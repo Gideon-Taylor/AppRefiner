@@ -3,6 +3,7 @@
 #include "MinimapManager.h"
 #include "ComboBoxButton.h"
 #include "SqlProxyIpc.h"
+#include "ProjectState.h"
 #include <winver.h>  // For version info APIs (GetFileVersionInfo, etc.)
 
 #pragma comment(lib, "version.lib")  // Link version.lib for file version APIs
@@ -85,6 +86,7 @@ void TearDownAndUnload() {
 
     // 0. Stop SQL proxy session (closes pipe handles, fails pending work) before UI teardown.
     ArSqlProxy::Shutdown();
+    ArProjectState::Shutdown();
 
     // 1. Disable minimaps on every registered Scintilla editor (destroys minimap child windows).
     for (HWND sci : GetRegisteredScintillaEditors()) {
@@ -1006,6 +1008,12 @@ LRESULT CALLBACK MainWindowSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
             const uint32_t cb = static_cast<uint32_t>(lParam);
             const BOOL ok = ArSqlProxy::HandleAttach(attach, cb);
             return ok ? 1 : 0;
+        }
+
+        // Live project state: must run here (App Designer's UI thread) because the project
+        // document isn't synchronized and the MFC module-state lookup is per-thread.
+        if (uMsg == WM_AR_GET_PROJECT_STATE) {
+            return ArProjectState::HandleRequest(wParam);
         }
 
         // Get the callback window from dwRefData

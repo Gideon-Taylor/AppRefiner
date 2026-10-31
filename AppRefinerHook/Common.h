@@ -39,6 +39,9 @@
 #define WM_AR_SQLPROXY_ATTACH (WM_USER + 1013)
 // SQL proxy: UI-thread pump — dequeue in-process work only (never carries SQL)
 #define WM_AR_SQLPROXY_PUMP (WM_USER + 1014)
+// Live project state: snapshot the open project into a hook-owned region (see ProjectState.h).
+// SendMessage to the main window; wParam reserved (0). Returns the region address, or 0.
+#define WM_AR_GET_PROJECT_STATE (WM_USER + 1015)
 
 /* TODO define messages with a mask to indicate "this is a scintilla event message" */
 #define WM_SCN_EVENT_MASK 0x7000

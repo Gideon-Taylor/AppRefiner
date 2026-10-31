@@ -161,6 +161,8 @@
     <ClInclude Include="SqlProxyIpc.h" />
     <ClInclude Include="SqlProxySam.h" />
     <ClInclude Include="SqlProxySqlPolicy.h" />
+    <ClInclude Include="ProjectState.h" />
+    <ClInclude Include="PsProjectState.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="AutoIndent.cpp" />
@@ -175,6 +177,7 @@
     <ClCompile Include="SqlProxyIpc.cpp" />
     <ClCompile Include="SqlProxySam.cpp" />
     <ClCompile Include="SqlProxySqlPolicy.cpp" />
+    <ClCompile Include="ProjectState.cpp" />
   </ItemGroup>
   <ItemGroup>
     <Text Include="License.txt" />
