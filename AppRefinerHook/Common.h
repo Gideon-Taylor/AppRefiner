@@ -41,6 +41,9 @@
 #define WM_AR_SQLPROXY_PUMP (WM_USER + 1014)
 // Main menu: the hook posts this to the main window to apply contents that arrived while a menu was open
 #define WM_AR_MENU_APPLY_PENDING (WM_USER + 1040)
+// Live project state: snapshot the open project into a hook-owned region (see ProjectState.h).
+// SendMessage to the main window; wParam reserved (0). Returns the region address, or 0.
+#define WM_AR_GET_PROJECT_STATE (WM_USER + 1015)
 
 /* TODO define messages with a mask to indicate "this is a scintilla event message" */
 #define WM_SCN_EVENT_MASK 0x7000

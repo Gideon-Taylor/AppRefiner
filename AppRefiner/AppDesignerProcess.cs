@@ -224,6 +224,89 @@ namespace AppRefiner
             return buffer;
         }
 
+        private readonly object liveProjectLock = new();
+
+        /// <summary>
+        /// Reads the project currently open in App Designer, including unsaved changes, via the
+        /// hook DLL (WM_AR_GET_PROJECT_STATE). The hook writes the snapshot into a region it owns
+        /// and reuses, and returns the region's address. We read it immediately; the next request
+        /// may move or overwrite it, so requests are serialized.
+        /// </summary>
+        /// <param name="failure">Why no state could be read, when this returns null.</param>
+        /// <returns>The snapshot (check its Status), or null if the request itself failed.</returns>
+        public LiveProject.LiveProjectState? GetLiveProjectState(out string? failure)
+        {
+            [DllImport("user32.dll", SetLastError = true)]
+            static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam,
+                uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+            const uint WM_AR_GET_PROJECT_STATE = 0x400 + 1015;
+            const uint SMTO_ABORTIFHUNG = 0x0002;
+            const uint TimeoutMs = 10_000;
+
+            failure = null;
+            if (!Events.EventHookInstaller.HasActiveHook(MainThreadId) || MainWindowHandle == IntPtr.Zero)
+            {
+                failure = "The AppRefiner hook isn't active in this App Designer.";
+                return null;
+            }
+
+            lock (liveProjectLock)
+            {
+                if (SendMessageTimeout(MainWindowHandle, WM_AR_GET_PROJECT_STATE, IntPtr.Zero, IntPtr.Zero,
+                        SMTO_ABORTIFHUNG, TimeoutMs, out IntPtr region) == IntPtr.Zero)
+                {
+                    failure = $"App Designer didn't answer the request (error {Marshal.GetLastWin32Error()}).";
+                    return null;
+                }
+                if (region == IntPtr.Zero)
+                {
+                    failure = "The hook couldn't allocate its result region (or is an older hook DLL).";
+                    return null;
+                }
+
+                byte[]? header = ReadMemory(region, LiveProject.LiveProjectState.HeaderSize);
+                if (header == null || LiveProject.LiveProjectState.ReadTotalSize(header) is not int total)
+                {
+                    failure = $"Unrecognized project state header at 0x{region:X}.";
+                    return null;
+                }
+
+                byte[]? data = ReadMemory(region, total);
+                if (data == null)
+                {
+                    failure = $"Couldn't read {total} bytes of project state at 0x{region:X}.";
+                    return null;
+                }
+
+                LiveProject.LiveProjectState state;
+                try
+                {
+                    state = LiveProject.LiveProjectState.Parse(data);
+                }
+                catch (FormatException ex)
+                {
+                    failure = ex.Message;
+                    return null;
+                }
+
+                // The build fingerprint and derived layout are what make a new PeopleTools
+                // build diagnosable from a user log: record them once per App Designer.
+                if (!liveProjectEnvironmentLogged)
+                {
+                    liveProjectEnvironmentLogged = true;
+                    Debug.Log($"Live project state: {state.DescribeEnvironment()}");
+                }
+                if (state.Status != LiveProject.LiveProjectStatus.Ok)
+                {
+                    Debug.Log($"Live project state: {state.Status} - {state.Error}");
+                }
+                return state;
+            }
+        }
+
+        private bool liveProjectEnvironmentLogged;
+
         public AppDesignerProcess(uint pid, IntPtr resultsListView, GeneralSettingsData settings, EventHookInstaller.ShortcutType enabledShortcuts = EventHookInstaller.ShortcutType.All)
         {
             ProcessId = pid;
