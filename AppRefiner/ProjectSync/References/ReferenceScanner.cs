@@ -36,6 +36,8 @@ namespace AppRefiner.ProjectSync.References
     /// <item>roles: <c>IsUserInRole("X")</c>; permission lists: <c>IsUserInPermissionList("X")</c>, and a role file's lists</item>
     /// <item>in a synced permission list file: the iScript programs it grants</item>
     /// <item>App Engine: <c>CallAppEngine("X")</c>; from program files their state / temp records, from section files the programs they call (call_program)</item>
+    /// <item>components: <c>Component.X</c> and <c>ItemName.X</c> (a menu item, usually named for its component), content reference
+    ///   targets, process definitions' components, permission list pages; from a synced component file its records and search-page messages</item>
     /// </list>
     /// Names in strings (<c>CreateSQL("...")</c>, <c>CreateRecord(@("Record." | &amp;x))</c>) can't
     /// be known statically and are not found.
@@ -127,8 +129,9 @@ namespace AppRefiner.ProjectSync.References
 
         /// <summary>
         /// A synced <c>permission_lists/&lt;CLASSID&gt;.yaml</c>: the iScript programs its web
-        /// library grants point at (<c>WEBLIB_X.FIELD.Event</c>). Components, service operations
-        /// and component interfaces aren't synced yet, so they aren't followed.
+        /// library grants point at (<c>WEBLIB_X.FIELD.Event</c>) and the components of its pages
+        /// (the menu item name, which is the component's name unless the menu renames it; the
+        /// market isn't stored, so GBL). Service operations and component interfaces aren't followed.
         /// </summary>
         public static ReferenceScan ScanPermissionListDefinition(string yaml)
         {
@@ -141,15 +144,29 @@ namespace AppRefiner.ProjectSync.References
                 scan.References.Add(new DefinitionReference(ReferenceKind.FunctionLibrary,
                     $"{weblib.Weblib.Trim().ToUpperInvariant()}.{weblib.Field.Trim().ToUpperInvariant()}.{weblib.Event.Trim()}"));
             }
+            foreach (var page in document?.Pages ?? new())
+                if (ComponentName(page.Component, null) is string component)
+                    scan.References.Add(new DefinitionReference(ReferenceKind.Component, component));
             return scan;
+        }
+
+        /// <summary>COMPONENT.MARKET for a reference, GBL when the market isn't known; null for a blank name.</summary>
+        public static string? ComponentName(string? component, string? market)
+        {
+            component = component?.Trim();
+            if (string.IsNullOrEmpty(component)) return null;
+            market = market?.Trim();
+            return $"{component.ToUpperInvariant()}.{(string.IsNullOrEmpty(market) ? "GBL" : market.ToUpperInvariant())}";
         }
 
         /// <summary>
         /// A synced curated definition file (Integration Broker, process scheduler, portal
-        /// registry), read as a YAML tree. Edges come from the format's key names, wherever they
-        /// appear: app_class, message / uri_document (NAME.VERSION), operations, service,
-        /// permission_lists, roles, iscript (WEBLIB_X.FIELD.Event.IScript_Y), records[].record,
-        /// and a process of type Application Engine.
+        /// registry, App Engine, components), read as a YAML tree. Edges come from the format's key
+        /// names, wherever they appear: app_class, message / uri_document (NAME.VERSION), operations,
+        /// service, permission_lists, roles, iscript (WEBLIB_X.FIELD.Event.IScript_Y), record,
+        /// search_record / add_search_record, call_program, a message_set + message_number pair
+        /// (message catalog), components (process definitions), a map with menu + component
+        /// (+ market: a content reference target), and a process of type Application Engine.
         /// </summary>
         public static ReferenceScan ScanCuratedDefinition(string yaml)
         {
@@ -181,6 +198,11 @@ namespace AppRefiner.ProjectSync.References
                 switch (node)
                 {
                     case IDictionary<object, object> map:
+                        if (map.TryGetValue("message_set", out var set) && map.TryGetValue("message_number", out var number)
+                            && Str(set) is string s1 && Str(number) is string n1 && int.TryParse(s1, out int setNumber) && int.TryParse(n1, out int messageNumber))
+                            Add(ReferenceKind.MessageCatalogEntry, $"{setNumber}.{messageNumber}");
+                        if (map.ContainsKey("menu") && map.TryGetValue("component", out var targetComponent))
+                            Add(ReferenceKind.Component, ComponentName(Str(targetComponent), map.TryGetValue("market", out var m) ? Str(m) : null));
                         foreach (var (key, value) in map)
                         {
                             switch (key as string)
@@ -192,7 +214,11 @@ namespace AppRefiner.ProjectSync.References
                                 case "operations": foreach (var o in Strings(value)) Add(ReferenceKind.ServiceOperation, o); break;
                                 case "permission_lists": foreach (var p in Strings(value)) Add(ReferenceKind.PermissionList, p); break;
                                 case "roles": foreach (var r in Strings(value)) Add(ReferenceKind.Role, r); break;
-                                case "record": Add(ReferenceKind.Record, Str(value)); break;
+                                case "record":
+                                case "search_record":
+                                case "add_search_record":
+                                    Add(ReferenceKind.Record, Str(value)); break;
+                                case "components": foreach (var c in Strings(value)) Add(ReferenceKind.Component, ComponentName(c, null)); break;
                                 case "call_program": Add(ReferenceKind.AppEngine, Str(value)); break;
                                 case "iscript" when Str(value) is string s && s.Split('.') is { Length: >= 3 } parts:
                                     Add(ReferenceKind.FunctionLibrary, $"{parts[0].ToUpperInvariant()}.{parts[1].ToUpperInvariant()}.{parts[2]}");
@@ -262,9 +288,12 @@ namespace AppRefiner.ProjectSync.References
                         "IMAGE" => ReferenceKind.Image,
                         "OPERATION" => ReferenceKind.ServiceOperation,
                         "MESSAGE" => ReferenceKind.Message,
+                        "COMPONENT" or "ITEMNAME" => ReferenceKind.Component,
                         _ => null,
                     };
-                    if (kind != null)
+                    if (kind == ReferenceKind.Component)
+                        scan.References.Add(new DefinitionReference(kind.Value, ComponentName(node.MemberName, null)!));
+                    else if (kind != null)
                         scan.References.Add(new DefinitionReference(kind.Value, node.MemberName.ToUpperInvariant()));
                 }
                 base.VisitMemberAccess(node);

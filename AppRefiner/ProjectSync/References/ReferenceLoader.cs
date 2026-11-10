@@ -304,6 +304,11 @@ namespace AppRefiner.ProjectSync.References
                     return GenericDefinitions.MessageCatalog.SubjectFor(reference.Name.Split('.'));
                 case ReferenceKind.Image:
                     return ContentSyncHandler.Image.SubjectFor(reference.Name);
+                case ReferenceKind.Component:
+                {
+                    var (name, market) = SplitComponent(reference.Name);
+                    return ComponentSyncHandler.SubjectFor(name, market);
+                }
                 default:
                     return SyncSubject.Definition(DefinitionOwnerType.Field, reference.Name);
             }
@@ -342,9 +347,38 @@ namespace AppRefiner.ProjectSync.References
                     return GenericDefinitions.MessageCatalog.Export(reference.Name.Split('.'), dataManager);
                 case ReferenceKind.Image:
                     return ContentSyncHandler.Image.ExportByName(reference.Name, dataManager);
+                case ReferenceKind.Component:
+                    return FetchComponent(reference.Name);
                 default:
                     return Array.Empty<SyncFile>();
             }
+        }
+
+        /// <summary>COMPONENT.MARKET (component names have no dots); GBL if there's no market.</summary>
+        private static (string Name, string Market) SplitComponent(string reference)
+        {
+            int dot = reference.LastIndexOf('.');
+            return dot <= 0 ? (reference, "GBL") : (reference[..dot], reference[(dot + 1)..]);
+        }
+
+        /// <summary>
+        /// A component in its market. Most referrers don't say which market (PeopleCode, permission
+        /// lists, process definitions) and GBL is assumed, so when there's no such market the one
+        /// that exists is loaded instead (GBL first, else the first), with a note.
+        /// </summary>
+        private IReadOnlyList<SyncFile> FetchComponent(string reference)
+        {
+            var (name, market) = SplitComponent(reference);
+            var handler = new ComponentSyncHandler();
+            var files = handler.Export(name, market, dataManager);
+            if (files.Count > 0) return files;
+
+            var rows = dataManager.QueryRecordRows("PSPNLGRPDEFN", string.Empty, new[] { "PNLGRPNAME" }, new[] { name }, 50);
+            var markets = rows.Rows.Cast<System.Data.DataRow>().Select(r => DbValue.Text(r, "MARKET")).Where(m => m.Length > 0).ToList();
+            if (markets.Count == 0) return files;
+            string actual = markets.FirstOrDefault(m => m.Equals("GBL", StringComparison.OrdinalIgnoreCase)) ?? markets[0];
+            lastFetchNote = $"no {market} market; loaded {name}.{actual}";
+            return handler.Export(name, actual, dataManager);
         }
 
         private static GenericDefinitionSyncHandler GenericHandler(ReferenceKind kind) => kind switch
@@ -417,7 +451,9 @@ namespace AppRefiner.ProjectSync.References
                 if (relativePath.StartsWith("integration_broker/", StringComparison.OrdinalIgnoreCase)
                     || relativePath.StartsWith("process_definitions/", StringComparison.OrdinalIgnoreCase)
                     || relativePath.StartsWith("recurrences/", StringComparison.OrdinalIgnoreCase)
-                    || relativePath.StartsWith(PortalRegistryLayout.RootDir + "/", StringComparison.OrdinalIgnoreCase))
+                    || relativePath.StartsWith(PortalRegistryLayout.RootDir + "/", StringComparison.OrdinalIgnoreCase)
+                    || (relativePath.StartsWith("components/", StringComparison.OrdinalIgnoreCase)
+                        && relativePath.EndsWith("/" + ComponentSyncHandler.ComponentFileName, StringComparison.OrdinalIgnoreCase)))
                     return ScanKind.GenericDefinition;
                 if (relativePath.StartsWith("app_engines/", StringComparison.OrdinalIgnoreCase))
                 {
@@ -461,6 +497,11 @@ namespace AppRefiner.ProjectSync.References
                     return projectPaths.Contains(GenericHandler(reference.Kind).PathFor(new[] { reference.Name }));
                 case ReferenceKind.MessageCatalogEntry:
                     return projectPaths.Contains(GenericDefinitions.MessageCatalog.PathFor(reference.Name.Split('.')));
+                case ReferenceKind.Component:
+                {
+                    var (name, market) = SplitComponent(reference.Name);
+                    return projectPaths.Contains(ComponentSyncHandler.PathFor(name, market));
+                }
                 case ReferenceKind.Image:
                 {
                     // The extension depends on the image format.
