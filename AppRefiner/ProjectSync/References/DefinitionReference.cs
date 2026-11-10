@@ -1,0 +1,65 @@
+namespace AppRefiner.ProjectSync.References
+{
+    public enum ReferenceKind
+    {
+        /// <summary>Application class, <c>PKG:SUB:Class</c>.</summary>
+        AppClass,
+        /// <summary>Record field PeopleCode a <c>Declare Function</c> points at, <c>REC.FIELD.Event</c>.</summary>
+        FunctionLibrary,
+        Sql,
+        Html,
+        Record,
+        Field,
+        Role,
+        /// <summary>Permission list, by CLASSID.</summary>
+        PermissionList,
+        /// <summary>Application Engine program, by AE_APPLID: all its sections, SQL and PeopleCode.</summary>
+        AppEngine,
+        /// <summary>Integration Broker service, by IB_SERVICENAME.</summary>
+        Service,
+        /// <summary>Integration Broker service operation, by IB_OPERATIONNAME.</summary>
+        ServiceOperation,
+        /// <summary>Integration Broker message, by MSGNAME.</summary>
+        Message,
+        /// <summary>Message catalog entry, as SET.NUMBER.</summary>
+        MessageCatalogEntry,
+        /// <summary>Image definition, by name.</summary>
+        Image,
+    }
+
+    /// <summary>
+    /// A definition some code refers to. Names compare case-insensitively (PeopleSoft names
+    /// do), so <see cref="Key"/> is what identifies one.
+    /// </summary>
+    public sealed record DefinitionReference(ReferenceKind Kind, string Name)
+    {
+        public string Key { get; } = $"{Kind}:{Name.Trim().ToUpperInvariant()}";
+
+        public string KindLabel => KindName(Kind);
+
+        public string Label => $"{KindLabel} {Name}";
+
+        public static string KindName(ReferenceKind kind) => kind switch
+        {
+            ReferenceKind.AppClass => "App class",
+            ReferenceKind.FunctionLibrary => "Function library",
+            ReferenceKind.Sql => "SQL",
+            ReferenceKind.Html => "HTML",
+            ReferenceKind.Record => "Record",
+            ReferenceKind.Field => "Field",
+            ReferenceKind.Role => "Role",
+            ReferenceKind.PermissionList => "Permission list",
+            ReferenceKind.AppEngine => "App Engine",
+            ReferenceKind.Service => "Service",
+            ReferenceKind.ServiceOperation => "Service operation",
+            ReferenceKind.Message => "Message",
+            ReferenceKind.MessageCatalogEntry => "Message catalog entry",
+            ReferenceKind.Image => "Image",
+            _ => kind.ToString(),
+        };
+
+        public bool Equals(DefinitionReference? other) => other != null && other.Key == Key;
+
+        public override int GetHashCode() => Key.GetHashCode();
+    }
+}

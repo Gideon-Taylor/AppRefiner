@@ -1,5 +1,4 @@
 #if DEBUG
-using AppRefiner.Database;
 using AppRefiner.Dialogs;
 using AppRefiner.LiveProject;
 using System.Diagnostics;
@@ -57,7 +56,7 @@ namespace AppRefiner.Commands.BuiltIn
             if (state.Status != LiveProjectStatus.Ok) return sb.ToString();
 
             // Items arrive in App Designer's tree order, which is already sorted by object type.
-            // Status isn't filtered yet: its meaning is still being worked out, so show it raw.
+            // Removed-but-unsaved items stay in the tree until save, so they're listed too.
             foreach (var group in state.Items.GroupBy(i => i.ObjectType))
             {
                 sb.AppendLine();
@@ -67,15 +66,13 @@ namespace AppRefiner.Commands.BuiltIn
 
                 foreach (var item in group)
                 {
-                    string keys = string.Join("  ", item.Keys.Select(k => $"{ClassName(k.ClassId)}={k.Value}"));
-                    sb.AppendLine($"  {keys}   [status {item.Status}]");
+                    // Same text format "Debug: Project - Insert Item..." accepts, so lines can be pasted there.
+                    sb.AppendLine($"  {LiveProjectKeyText.Format(item.Keys)}   " +
+                                  $"[{LiveProjectItemStatus.Describe(item.Status)}, {item.Attrs.Describe()}]");
                 }
             }
             return sb.ToString();
         }
-
-        private static string ClassName(int classId) =>
-            Enum.IsDefined(typeof(PSCLASSID), classId) ? ((PSCLASSID)classId).ToString() : $"#{classId}";
     }
 }
 #endif

@@ -125,7 +125,22 @@ namespace AppRefiner.Database
         private DataTable Query(string sql, IReadOnlyList<SqlProxyBind>? binds = null, int? maxRows = null)
         {
             EnsureConnected();
-            return connection.ExecuteQuery(sql, binds ?? Array.Empty<SqlProxyBind>(), maxRows);
+            return DropBlankRows(connection.ExecuteQuery(sql, binds ?? Array.Empty<SqlProxyBind>(), maxRows));
+        }
+
+        /// <summary>
+        /// The proxy can hand back one row with every column empty when a query matches nothing
+        /// (seen with SELECT * on PSOPRHDLR, PSPRSMATTR...). No real row has every column blank
+        /// (keys never are), so such rows are removed and "no rows" means not found again.
+        /// </summary>
+        private static DataTable DropBlankRows(DataTable table)
+        {
+            for (int i = table.Rows.Count - 1; i >= 0; i--)
+            {
+                bool blank = table.Rows[i].ItemArray.All(v => v is null or DBNull || (v is string s && s.Trim().Length == 0));
+                if (blank) table.Rows.RemoveAt(i);
+            }
+            return table;
         }
 
         private static SqlProxyBind S(string? value) => SqlProxyBind.FromObject(value ?? string.Empty);
@@ -157,6 +172,119 @@ namespace AppRefiner.Database
                 return string.Empty;
             }
             return result.Rows[0][0]?.ToString() ?? string.Empty;
+        }
+
+        public List<SqlDefinitionVariant> GetSqlDefinitionVariants(string sqlId, string sqlType)
+        {
+            DataTable result = Query(
+                SqlProxyQueryCatalog.GetSqlDefinitionVariants,
+                new[] { S(sqlId), S(sqlType) },
+                MultiChunkMaxRows);
+            return SqlDefinitionVariant.Assemble(result);
+        }
+
+        public string? GetDefinitionLastUpdOprid(DefinitionOwnerType type, string name)
+        {
+            string sql = type switch
+            {
+                DefinitionOwnerType.Sql => SqlProxyQueryCatalog.GetDefinitionLastUpdOpridSql,
+                DefinitionOwnerType.Html => SqlProxyQueryCatalog.GetDefinitionLastUpdOpridHtml,
+                DefinitionOwnerType.Record => SqlProxyQueryCatalog.GetDefinitionLastUpdOpridRecord,
+                DefinitionOwnerType.Field => SqlProxyQueryCatalog.GetDefinitionLastUpdOpridField,
+                DefinitionOwnerType.Role => SqlProxyQueryCatalog.GetDefinitionLastUpdOpridRole,
+                DefinitionOwnerType.PermissionList => SqlProxyQueryCatalog.GetDefinitionLastUpdOpridPermissionList,
+                DefinitionOwnerType.AppEngine => SqlProxyQueryCatalog.GetDefinitionLastUpdOpridAppEngine,
+                _ => throw new ArgumentOutOfRangeException(nameof(type)),
+            };
+            DataTable result = Query(sql, new[] { S(name) }, 1);
+            return result.Rows.Count == 0 ? null : result.Rows[0]["LASTUPDOPRID"]?.ToString()?.Trim();
+        }
+
+        public string? GetPeopleCodeLastUpdOprid(IReadOnlyList<Tuple<int, string>> programFields)
+        {
+            DataTable result = Query(
+                SqlProxyQueryCatalog.GetPeopleCodeLastUpdOprid,
+                BuildProgramFieldBinds(programFields, defaultObjVal: " "),
+                1);
+            return result.Rows.Count == 0 ? null : result.Rows[0]["LASTUPDOPRID"]?.ToString()?.Trim();
+        }
+
+        public RecordDefinition? GetRecordDefinition(string recordName)
+        {
+            DataTable defn = Query(SqlProxyQueryCatalog.GetRecordDefinitionDefn, new[] { S(recordName) }, 1);
+            if (defn.Rows.Count == 0) return null;
+
+            DataTable fields = Query(SqlProxyQueryCatalog.GetRecordDefinitionFields, new[] { S(recordName) }, MultiChunkMaxRows);
+            DataTable indexes = Query(SqlProxyQueryCatalog.GetRecordDefinitionIndexes, new[] { S(recordName) }, MultiChunkMaxRows);
+            DataTable keys = Query(SqlProxyQueryCatalog.GetRecordDefinitionKeys, new[] { S(recordName) }, MultiChunkMaxRows);
+            DataTable peopleCode = Query(SqlProxyQueryCatalog.GetRecordDefinitionPeopleCode, new[] { S(recordName) }, MultiChunkMaxRows);
+            return RecordDefinition.Assemble(defn, fields, indexes, keys, peopleCode);
+        }
+
+        public FieldDefinition? GetFieldDefinition(string fieldName)
+        {
+            DataTable defn = Query(SqlProxyQueryCatalog.GetFieldDefinitionDefn, new[] { S(fieldName) }, 1);
+            if (defn.Rows.Count == 0) return null;
+
+            DataTable labels = Query(SqlProxyQueryCatalog.GetFieldDefinitionLabels, new[] { S(fieldName) }, MultiChunkMaxRows);
+            DataTable translates = Query(SqlProxyQueryCatalog.GetFieldDefinitionTranslates, new[] { S(fieldName) }, MultiChunkMaxRows);
+            return FieldDefinition.Assemble(defn, labels, translates);
+        }
+
+        public RoleDefinition? GetRoleDefinition(string roleName)
+        {
+            DataTable defn = Query(SqlProxyQueryCatalog.GetRoleDefinitionDefn, new[] { S(roleName) }, 1);
+            if (defn.Rows.Count == 0) return null;
+
+            DataTable classes = Query(SqlProxyQueryCatalog.GetRoleDefinitionClasses, new[] { S(roleName) }, MultiChunkMaxRows);
+            return RoleDefinition.Assemble(defn, classes);
+        }
+
+        public PermissionListDefinition? GetPermissionListDefinition(string classId)
+        {
+            DataTable defn = Query(SqlProxyQueryCatalog.GetPermissionListDefinitionDefn, new[] { S(classId) }, 1);
+            if (defn.Rows.Count == 0) return null;
+
+            DataTable items = Query(SqlProxyQueryCatalog.GetPermissionListDefinitionItems, new[] { S(classId) }, MultiChunkMaxRows);
+            DataTable serviceOperations = Query(SqlProxyQueryCatalog.GetPermissionListDefinitionServiceOperations, new[] { S(classId) }, MultiChunkMaxRows);
+            DataTable componentInterfaces = Query(SqlProxyQueryCatalog.GetPermissionListDefinitionComponentInterfaces, new[] { S(classId) }, MultiChunkMaxRows);
+            return PermissionListDefinition.Assemble(defn, items, serviceOperations, componentInterfaces);
+        }
+
+        public AppEngineDefinition? GetAppEngineDefinition(string aeId)
+        {
+            DataTable Run(string sql, int maxRows = MultiChunkMaxRows) => Query(sql, new[] { S(aeId) }, maxRows);
+
+            DataTable defn = Run(SqlProxyQueryCatalog.GetAppEngineDefinitionDefn, 1);
+            if (defn.Rows.Count == 0) return null;
+
+            return AppEngineDefinition.Assemble(defn,
+                Run(SqlProxyQueryCatalog.GetAppEngineDefinitionState),
+                Run(SqlProxyQueryCatalog.GetAppEngineDefinitionTempTables),
+                Run(SqlProxyQueryCatalog.GetAppEngineDefinitionSections),
+                GetRecordsWithField("AE_APPLID").Any(r => r.RecName.Equals("PSAESECTDTLDEFN", StringComparison.OrdinalIgnoreCase))
+                    ? Run(SqlProxyQueryCatalog.GetAppEngineDefinitionSectionDetails)
+                    : new DataTable(),
+                Run(SqlProxyQueryCatalog.GetAppEngineDefinitionSteps),
+                Run(SqlProxyQueryCatalog.GetAppEngineDefinitionActions),
+                Run(SqlProxyQueryCatalog.GetAppEngineDefinitionPeopleCode));
+        }
+
+        public List<(string RecName, string SqlTableName)> GetRecordsWithField(string fieldName)
+        {
+            DataTable result = Query(SqlProxyQueryCatalog.GetRecordsWithField, new[] { S(fieldName) }, MultiChunkMaxRows);
+            return result.Rows.Cast<DataRow>()
+                .Select(r => (r["RECNAME"]?.ToString()?.Trim() ?? string.Empty, r["SQLTABLENAME"]?.ToString()?.Trim() ?? string.Empty))
+                .ToList();
+        }
+
+        public DataTable QueryRecordRows(string recName, string sqlTableName, IReadOnlyList<string> keyColumns, IReadOnlyList<string> keyValues, int maxRows)
+        {
+            // Built from SqlProxyQueryCatalog.QueryRecordRowsTemplate: %Table resolves the table name.
+            GenericDefinitionReader.RequireSafe(keyColumns.Append(recName).ToArray());
+            string where = string.Join(" AND ", keyColumns.Select((column, i) => $"{column} = :{i + 1}"));
+            string sql = SqlProxyQueryCatalog.QueryRecordRowsTemplate.Replace("{RECNAME}", recName).Replace("{WHERE}", where);
+            return Query(sql, keyValues.Select(S).ToList(), maxRows);
         }
 
         public string GetSqlDefinition(string objectName)

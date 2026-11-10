@@ -307,6 +307,403 @@ namespace AppRefiner
 
         private bool liveProjectEnvironmentLogged;
 
+        /// <summary>
+        /// Lists the definitions open in App Designer's editor windows, whether or not they are in
+        /// the project (WM_AR_GET_OPEN_DEFINITIONS). Same region handling as
+        /// <see cref="GetLiveProjectState"/>: read immediately, requests serialized.
+        /// </summary>
+        /// <param name="includeProject">Also list the project workspace window.</param>
+        /// <param name="failure">Why nothing could be read, when this returns null.</param>
+        /// <returns>The list (check its Status), or null if the request itself failed.</returns>
+        public LiveProject.OpenDefinitions? GetOpenDefinitions(bool includeProject, out string? failure)
+        {
+            const uint WM_AR_GET_OPEN_DEFINITIONS = 0x400 + 1021;
+            const uint SMTO_ABORTIFHUNG = 0x0002;
+
+            failure = null;
+            if (!Events.EventHookInstaller.HasActiveHook(MainThreadId) || MainWindowHandle == IntPtr.Zero)
+            {
+                failure = "The AppRefiner hook isn't active in this App Designer.";
+                return null;
+            }
+
+            lock (liveProjectLock)
+            {
+                if (SendMessageTimeoutProjectOp(MainWindowHandle, WM_AR_GET_OPEN_DEFINITIONS,
+                        (IntPtr)(includeProject ? 1 : 0), IntPtr.Zero, SMTO_ABORTIFHUNG, 10_000, out IntPtr region) == IntPtr.Zero)
+                {
+                    failure = $"App Designer didn't answer the request (error {Marshal.GetLastWin32Error()}).";
+                    return null;
+                }
+                if (region == IntPtr.Zero)
+                {
+                    failure = "The hook couldn't allocate its result region (or is an older hook DLL).";
+                    return null;
+                }
+
+                byte[]? header = ReadMemory(region, LiveProject.OpenDefinitions.HeaderSize);
+                if (header == null || LiveProject.OpenDefinitions.ReadTotalSize(header) is not int total)
+                {
+                    failure = $"Unrecognized open-definitions header at 0x{region:X}.";
+                    return null;
+                }
+
+                byte[]? data = ReadMemory(region, total);
+                if (data == null)
+                {
+                    failure = $"Couldn't read {total} bytes of open definitions at 0x{region:X}.";
+                    return null;
+                }
+
+                try
+                {
+                    var defs = LiveProject.OpenDefinitions.Parse(data);
+                    if (defs.Status != LiveProject.LiveProjectStatus.Ok)
+                        Debug.Log($"Open definitions: {defs.Status} - {defs.Error}");
+                    return defs;
+                }
+                catch (FormatException ex)
+                {
+                    failure = ex.Message;
+                    return null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Raised (on AppRefiner's UI thread) when App Designer's open project changes: an item
+        /// added or removed, Upgrade-tab values changed, a save, or a project opened. The
+        /// argument is the project's new modified flag (false after a save or open).
+        /// Notifications are coalesced, so one event can cover several changes; take a fresh
+        /// snapshot in response. Only raised while <see cref="StartProjectWatch"/> is active.
+        /// </summary>
+        public event Action<AppDesignerProcess, bool>? ProjectChanged;
+
+        /// <summary>Whether the hook is currently reporting project changes.</summary>
+        public bool IsWatchingProject { get; private set; }
+
+        // Several features can share the watch; the hook is told to stop when the last one does.
+        private readonly object projectWatchSync = new();
+        private int projectWatchUsers;
+
+        /// <summary>
+        /// Asks the hook to report project changes (WM_AR_PROJECT_WATCH). Returns false when the
+        /// hook can't be installed on this build; callers then fall back to polling snapshots.
+        /// Each successful call must be paired with one <see cref="StopProjectWatch"/>.
+        /// </summary>
+        public bool StartProjectWatch(out string? failure)
+        {
+            lock (projectWatchSync)
+            {
+                if (projectWatchUsers > 0)
+                {
+                    projectWatchUsers++;
+                    failure = null;
+                    return true;
+                }
+                if (!StartProjectWatchCore(out failure)) return false;
+                projectWatchUsers = 1;
+                return true;
+            }
+        }
+
+        private bool StartProjectWatchCore(out string? failure)
+        {
+            const uint WM_AR_PROJECT_WATCH = 0x400 + 1019;
+            const uint SMTO_ABORTIFHUNG = 0x0002;
+
+            failure = null;
+            if (!Events.EventHookInstaller.HasActiveHook(MainThreadId) || MainWindowHandle == IntPtr.Zero)
+            {
+                failure = "The AppRefiner hook isn't active in this App Designer.";
+                return false;
+            }
+            if (SendMessageTimeoutProjectOp(MainWindowHandle, WM_AR_PROJECT_WATCH, (IntPtr)1, CallbackWindow,
+                    SMTO_ABORTIFHUNG, 10_000, out IntPtr reply) == IntPtr.Zero)
+            {
+                failure = $"App Designer didn't answer the request (error {Marshal.GetLastWin32Error()}).";
+                return false;
+            }
+
+            var status = (LiveProject.LiveProjectStatus)reply.ToInt32();
+            if (status != LiveProject.LiveProjectStatus.Ok)
+            {
+                // The reason is in the hook's debug output; the snapshot error carries it too
+                // when the reader itself is unusable.
+                failure = $"The hook couldn't watch the project: {status}.";
+                Debug.Log($"Project watch: start failed ({status})");
+                return false;
+            }
+            IsWatchingProject = true;
+            Debug.Log("Project watch: started");
+            return true;
+        }
+
+        /// <summary>
+        /// Releases one <see cref="StartProjectWatch"/>; the hook stops reporting when the last
+        /// user releases it. Detaching the hook also stops the reports.
+        /// </summary>
+        public void StopProjectWatch()
+        {
+            lock (projectWatchSync)
+            {
+                if (projectWatchUsers == 0) return;
+                if (--projectWatchUsers > 0) return;
+                StopProjectWatchCore();
+            }
+        }
+
+        private void StopProjectWatchCore()
+        {
+            const uint WM_AR_PROJECT_WATCH = 0x400 + 1019;
+            const uint SMTO_ABORTIFHUNG = 0x0002;
+
+            IsWatchingProject = false;
+            if (!Events.EventHookInstaller.HasActiveHook(MainThreadId) || MainWindowHandle == IntPtr.Zero) return;
+            SendMessageTimeoutProjectOp(MainWindowHandle, WM_AR_PROJECT_WATCH, IntPtr.Zero, IntPtr.Zero,
+                SMTO_ABORTIFHUNG, 10_000, out _);
+            Debug.Log("Project watch: stopped");
+        }
+
+        /// <summary>Called by MainForm when the hook posts WM_AR_PROJECT_CHANGED for this process.</summary>
+        internal void OnProjectChanged(bool modified)
+        {
+            if (!IsWatchingProject) return;
+            ProjectChanged?.Invoke(this, modified);
+        }
+
+        /// <summary>
+        /// Reads the operator ID signed in to this App Designer (WM_AR_GET_OPRID). The hook calls
+        /// pssys's UpmGetUserId on App Designer's UI thread and returns its own copy, which the next
+        /// request reuses, so requests are serialized and the buffer is read immediately.
+        /// </summary>
+        /// <param name="failure">Why no OPRID is available, when this returns null.</param>
+        /// <returns>The OPRID, or null if unknown (no session yet, older hook, or the request failed).</returns>
+        public string? GetOprid(out string? failure)
+        {
+            const uint WM_AR_GET_OPRID = 0x400 + 1022;
+            const int OpridBufferChars = 32; // OPRID_BUFFER_CHARS in AppRefinerHook/Common.h
+            const uint SMTO_ABORTIFHUNG = 0x0002;
+
+            failure = null;
+            if (!Events.EventHookInstaller.HasActiveHook(MainThreadId) || MainWindowHandle == IntPtr.Zero)
+            {
+                failure = "The AppRefiner hook isn't active in this App Designer.";
+                return null;
+            }
+
+            lock (liveProjectLock)
+            {
+                if (SendMessageTimeoutProjectOp(MainWindowHandle, WM_AR_GET_OPRID, IntPtr.Zero, IntPtr.Zero,
+                        SMTO_ABORTIFHUNG, 5_000, out IntPtr buffer) == IntPtr.Zero)
+                {
+                    failure = $"App Designer didn't answer the request (error {Marshal.GetLastWin32Error()}).";
+                    return null;
+                }
+                if (buffer == IntPtr.Zero)
+                {
+                    failure = "No signed-in operator yet (or the hook DLL is older than this AppRefiner).";
+                    return null;
+                }
+
+                byte[]? data = ReadMemory(buffer, OpridBufferChars * 2);
+                if (data == null)
+                {
+                    failure = $"Couldn't read the OPRID buffer at 0x{buffer:X}.";
+                    return null;
+                }
+
+                string text = Encoding.Unicode.GetString(data);
+                int nul = text.IndexOf('\0');
+                string oprid = (nul >= 0 ? text[..nul] : text).Trim();
+                if (oprid.Length == 0)
+                {
+                    failure = "No signed-in operator yet.";
+                    return null;
+                }
+                return oprid;
+            }
+        }
+
+        [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
+        private static extern IntPtr SendMessageTimeoutProjectOp(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam,
+            uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        // One project operation at a time per App Designer (the hook queues only one).
+        private readonly SemaphoreSlim projectOpGate = new(1, 1);
+
+        /// <summary>
+        /// Adds a definition to the project open in App Designer (unsaved). Re-inserting an item
+        /// that was removed but not saved restores it (App Designer turns status 1 into 2).
+        /// </summary>
+        /// <param name="keys">The item's keys, as a snapshot reports them (1 to 7).</param>
+        /// <param name="flag">0 = just this definition. Non-zero lets App Designer add related
+        /// definitions, depending on its Tools &gt; Options.</param>
+        public Task<LiveProject.ProjectOperationResult> InsertProjectItemAsync(
+            IReadOnlyList<LiveProject.LiveProjectKey> keys, int flag = 0, CancellationToken cancellationToken = default)
+        {
+            if (keys.Count == 0 || keys.Count > LiveProject.ProjectOperationWire.MaxKeys)
+            {
+                Debug.Log($"Project op InsertItem rejected: {keys.Count} keys ({LiveProject.LiveProjectKeyText.Format(keys)})");
+                return Task.FromResult(new LiveProject.ProjectOperationResult(
+                    LiveProject.LiveProjectStatus.InvalidArgument, 0, $"Need 1 to 7 keys, got {keys.Count}"));
+            }
+            byte[] request = LiveProject.ProjectOperationWire.BuildRequest(
+                LiveProject.ProjectOperationWire.OpInsertItem, flag, -1, default, string.Empty, keys);
+            return RunProjectOperationAsync(request,
+                $"InsertItem flag={flag} keys=[{LiveProject.LiveProjectKeyText.Format(keys)}]", cancellationToken);
+        }
+
+        /// <summary>
+        /// Puts an item from a snapshot back into the open project: un-removes a removed-but-unsaved
+        /// item, or re-adds a recovered addition. Use this rather than <see cref="InsertProjectItemAsync"/>
+        /// for snapshot items: the hook adds keys App Designer keeps implicit (App Package PeopleCode's
+        /// METHOD=OnExecute) and confirms the item is now added or saved, returning NotApplied if not.
+        /// App Designer recomputes the Upgrade-tab values on insert; when <paramref name="attrs"/> is
+        /// valid, the hook writes the recorded values back and checks they stuck.
+        /// </summary>
+        public Task<LiveProject.ProjectOperationResult> RestoreProjectItemAsync(
+            int objectType, IReadOnlyList<LiveProject.LiveProjectKey> keys,
+            LiveProject.LiveProjectItemAttrs attrs = default, CancellationToken cancellationToken = default)
+        {
+            if (keys.Count == 0 || keys.Count > LiveProject.ProjectOperationWire.MaxKeys)
+            {
+                Debug.Log($"Project op RestoreItem rejected: {keys.Count} keys ({LiveProject.LiveProjectKeyText.Format(keys)})");
+                return Task.FromResult(new LiveProject.ProjectOperationResult(
+                    LiveProject.LiveProjectStatus.InvalidArgument, 0, $"Need 1 to 7 keys, got {keys.Count}"));
+            }
+            byte[] request = LiveProject.ProjectOperationWire.BuildRequest(
+                LiveProject.ProjectOperationWire.OpRestoreItem, 0, objectType, attrs, string.Empty, keys);
+            return RunProjectOperationAsync(request,
+                $"RestoreItem objectType={objectType} attrs=[{attrs.DescribeAll()}] " +
+                $"keys=[{LiveProject.LiveProjectKeyText.Format(keys)}]", cancellationToken);
+        }
+
+        /// <summary>
+        /// Opens a saved project in App Designer. App Designer may first ask whether to save the
+        /// current project; this waits for that prompt.
+        /// </summary>
+        public Task<LiveProject.ProjectOperationResult> OpenProjectAsync(string name, CancellationToken cancellationToken = default)
+        {
+            byte[] request = LiveProject.ProjectOperationWire.BuildRequest(
+                LiveProject.ProjectOperationWire.OpOpenProject, 0, -1, default, name, Array.Empty<LiveProject.LiveProjectKey>());
+            return RunProjectOperationAsync(request, $"OpenProject name=\"{name}\"", cancellationToken);
+        }
+
+        /// <summary>
+        /// Hands a request to the hook (WM_AR_PROJECT_OP) and polls for its result
+        /// (WM_AR_PROJECT_OP_RESULT). The hook runs the operation from a posted message
+        /// because it can show App Designer dialogs, so the result can take as long as the
+        /// user leaves such a dialog open.
+        /// </summary>
+        private async Task<LiveProject.ProjectOperationResult> RunProjectOperationAsync(
+            byte[] request, string description, CancellationToken cancellationToken)
+        {
+            const uint WM_AR_PROJECT_OP = 0x400 + 1016;
+            const uint WM_AR_PROJECT_OP_RESULT = 0x400 + 1018;
+            const uint SMTO_ABORTIFHUNG = 0x0002;
+            const uint SendTimeoutMs = 10_000;
+            const long RejectedInvalid = -1, RejectedBusy = -2;
+            const long ResultUnknown = 0, ResultPending = 1;
+            TimeSpan pollInterval = TimeSpan.FromMilliseconds(100);
+            TimeSpan maxWait = TimeSpan.FromMinutes(10); // a "save changes?" prompt waits for the user
+
+            LiveProject.ProjectOperationResult Finish(LiveProject.ProjectOperationResult result)
+            {
+                Debug.Log($"Project op {description}: {result.Status} appResult={result.AppResult}" +
+                          (result.Error.Length > 0 ? $" error=\"{result.Error}\"" : ""));
+                foreach (var item in result.Collateral)
+                {
+                    Debug.Log($"  collateral: {item.ObjectTypeName} ({item.ObjectType}) " +
+                              $"{LiveProject.LiveProjectKeyText.Format(item.Keys)} " +
+                              $"[{LiveProject.LiveProjectItemStatus.Describe(item.Status)}, {item.Attrs.DescribeAll()}]");
+                }
+                return result;
+            }
+
+            if (!Events.EventHookInstaller.HasActiveHook(MainThreadId) || MainWindowHandle == IntPtr.Zero)
+            {
+                return Finish(LiveProject.ProjectOperationResult.Failed("The AppRefiner hook isn't active in this App Designer."));
+            }
+
+            await projectOpGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                long opId;
+                lock (MemoryManager.SyncRoot)
+                {
+                    var buffer = MemoryManager.GetOrCreateBuffer("projectOp", (uint)Math.Max(request.Length, 4096));
+                    buffer.Reset();
+                    if (buffer.Write(request) is not IntPtr address)
+                    {
+                        return Finish(LiveProject.ProjectOperationResult.Failed("Couldn't write the request into App Designer."));
+                    }
+                    // The hook copies the request before returning, so the buffer is free again after this.
+                    if (SendMessageTimeoutProjectOp(MainWindowHandle, WM_AR_PROJECT_OP, address, (IntPtr)request.Length,
+                            SMTO_ABORTIFHUNG, SendTimeoutMs, out IntPtr reply) == IntPtr.Zero)
+                    {
+                        return Finish(LiveProject.ProjectOperationResult.Failed(
+                            $"App Designer didn't accept the request (error {Marshal.GetLastWin32Error()})."));
+                    }
+                    opId = reply.ToInt64();
+                }
+
+                if (opId == RejectedBusy)
+                    return Finish(new LiveProject.ProjectOperationResult(LiveProject.LiveProjectStatus.Busy, 0, "Another project operation is running."));
+                if (opId <= 0)
+                    return Finish(LiveProject.ProjectOperationResult.Failed(opId == RejectedInvalid
+                        ? "The hook rejected the request (malformed, or an older hook DLL)."
+                        : $"Unexpected reply {opId} from the hook."));
+
+                var started = Stopwatch.StartNew();
+                while (true)
+                {
+                    await Task.Delay(pollInterval, cancellationToken).ConfigureAwait(false);
+
+                    if (SendMessageTimeoutProjectOp(MainWindowHandle, WM_AR_PROJECT_OP_RESULT, (IntPtr)opId, IntPtr.Zero,
+                            SMTO_ABORTIFHUNG, SendTimeoutMs, out IntPtr reply) == IntPtr.Zero)
+                    {
+                        // App Designer busy or hung for a moment; keep waiting within maxWait.
+                        if (started.Elapsed > maxWait) break;
+                        continue;
+                    }
+
+                    long value = reply.ToInt64();
+                    if (value == ResultPending)
+                    {
+                        if (started.Elapsed > maxWait) break;
+                        continue;
+                    }
+                    if (value == ResultUnknown)
+                        return Finish(LiveProject.ProjectOperationResult.Failed($"The hook no longer knows operation {opId}."));
+
+                    // The result block is reused by the next operation; we hold projectOpGate, so
+                    // nothing else can start one before we've read it.
+                    byte[]? header = ReadMemory(reply, LiveProject.ProjectOperationWire.ResultHeaderSize);
+                    if (header == null || LiveProject.ProjectOperationWire.ReadResultSize(header, (uint)opId) is not int total)
+                        return Finish(LiveProject.ProjectOperationResult.Failed($"Unreadable result header for operation {opId}."));
+                    byte[]? data = ReadMemory(reply, total);
+                    if (data == null)
+                        return Finish(LiveProject.ProjectOperationResult.Failed($"Couldn't read the result of operation {opId}."));
+                    try
+                    {
+                        return Finish(LiveProject.ProjectOperationWire.ParseResult(data, (uint)opId));
+                    }
+                    catch (FormatException ex)
+                    {
+                        return Finish(LiveProject.ProjectOperationResult.Failed($"Malformed result for operation {opId}: {ex.Message}"));
+                    }
+                }
+
+                return Finish(LiveProject.ProjectOperationResult.Failed(
+                    $"Gave up waiting for operation {opId} after {maxWait.TotalMinutes:F0} minutes."));
+            }
+            finally
+            {
+                projectOpGate.Release();
+            }
+        }
+
         public AppDesignerProcess(uint pid, IntPtr resultsListView, GeneralSettingsData settings, EventHookInstaller.ShortcutType enabledShortcuts = EventHookInstaller.ShortcutType.All)
         {
             ProcessId = pid;

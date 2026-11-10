@@ -300,6 +300,236 @@ SELECT VERSION
  WHERE RECNAME = :1
 ";
 
+        public const string GetSqlDefinitionVariants = @"
+SELECT MARKET, DBTYPE, %DateOut(EFFDT) AS EFFDT, SEQNUM, SQLTEXT
+  FROM %Table(PSSQLTEXTDEFN)
+ WHERE SQLID = :1
+   AND SQLTYPE = :2
+ ORDER BY MARKET, DBTYPE, EFFDT DESC, SEQNUM
+";
+
+        public const string GetDefinitionLastUpdOpridSql = @"
+SELECT LASTUPDOPRID
+  FROM %Table(PSSQLDEFN)
+ WHERE SQLID = :1
+   AND SQLTYPE = '0'
+";
+
+        public const string GetDefinitionLastUpdOpridHtml = @"
+SELECT LASTUPDOPRID
+  FROM %Table(PSCONTDEFN)
+ WHERE CONTNAME = :1
+   AND CONTTYPE = 4
+";
+
+        public const string GetDefinitionLastUpdOpridRecord = @"
+SELECT LASTUPDOPRID
+  FROM %Table(PSRECDEFN)
+ WHERE RECNAME = :1
+";
+
+        public const string GetDefinitionLastUpdOpridField = @"
+SELECT LASTUPDOPRID
+  FROM %Table(PSDBFIELD)
+ WHERE FIELDNAME = :1
+";
+
+        public const string GetDefinitionLastUpdOpridRole = @"
+SELECT LASTUPDOPRID
+  FROM %Table(PSROLEDEFN)
+ WHERE ROLENAME = :1
+";
+
+        public const string GetDefinitionLastUpdOpridPermissionList = @"
+SELECT LASTUPDOPRID
+  FROM %Table(PSCLASSDEFN)
+ WHERE CLASSID = :1
+";
+
+        public const string GetDefinitionLastUpdOpridAppEngine = @"
+SELECT LASTUPDOPRID
+  FROM %Table(PSAEAPPLDEFN)
+ WHERE AE_APPLID = :1
+";
+
+        public const string GetAppEngineDefinitionDefn = @"
+SELECT *
+  FROM %Table(PSAEAPPLDEFN)
+ WHERE AE_APPLID = :1
+";
+
+        public const string GetAppEngineDefinitionState = @"
+SELECT *
+  FROM %Table(PSAEAPPLSTATE)
+ WHERE AE_APPLID = :1
+";
+
+        public const string GetAppEngineDefinitionTempTables = @"
+SELECT *
+  FROM %Table(PSAEAPPLTEMPTBL)
+ WHERE AE_APPLID = :1
+";
+
+        public const string GetAppEngineDefinitionSections = @"
+SELECT *
+  FROM %Table(PSAESECTDEFN)
+ WHERE AE_APPLID = :1
+";
+
+        public const string GetAppEngineDefinitionSectionDetails = @"
+SELECT *
+  FROM %Table(PSAESECTDTLDEFN)
+ WHERE AE_APPLID = :1
+";
+
+        public const string GetAppEngineDefinitionSteps = @"
+SELECT *
+  FROM %Table(PSAESTEPDEFN)
+ WHERE AE_APPLID = :1
+";
+
+        public const string GetAppEngineDefinitionActions = @"
+SELECT *
+  FROM %Table(PSAESTMTDEFN)
+ WHERE AE_APPLID = :1
+";
+
+        public const string GetAppEngineDefinitionPeopleCode = @"
+SELECT OBJECTID1, OBJECTVALUE1, OBJECTID2, OBJECTVALUE2, OBJECTID3, OBJECTVALUE3, OBJECTID4, OBJECTVALUE4,
+       OBJECTID5, OBJECTVALUE5, OBJECTID6, OBJECTVALUE6, OBJECTID7, OBJECTVALUE7
+  FROM %Table(PSPCMPROG)
+ WHERE OBJECTID1 = 66 AND OBJECTVALUE1 = :1 AND PROGSEQ = 0
+ ORDER BY OBJECTVALUE2, OBJECTVALUE3, OBJECTVALUE4, OBJECTVALUE5, OBJECTVALUE6
+";
+
+        public const string GetRecordsWithField = @"
+SELECT D.RECNAME, D.SQLTABLENAME
+  FROM %Table(PSRECFIELDDB) R, %Table(PSRECDEFN) D
+ WHERE R.FIELDNAME = :1
+   AND D.RECNAME = R.RECNAME
+   AND D.RECTYPE = 0
+ ORDER BY D.RECNAME
+";
+
+        /// <summary>
+        /// Template, not a fixed query: {RECNAME} and {WHERE} ("COL = :1 AND COL2 = :2") are filled
+        /// from <see cref="Models.GenericDefinitionSpec"/> names, checked to be plain identifiers.
+        /// </summary>
+        public const string QueryRecordRowsTemplate = @"
+SELECT *
+  FROM %Table({RECNAME})
+ WHERE {WHERE}
+";
+
+        public const string GetRoleDefinitionDefn = @"
+SELECT *
+  FROM %Table(PSROLEDEFN)
+ WHERE ROLENAME = :1
+";
+
+        public const string GetRoleDefinitionClasses = @"
+SELECT CLASSID
+  FROM %Table(PSROLECLASS)
+ WHERE ROLENAME = :1
+ ORDER BY CLASSID
+";
+
+        public const string GetPermissionListDefinitionDefn = @"
+SELECT *
+  FROM %Table(PSCLASSDEFN)
+ WHERE CLASSID = :1
+";
+
+        public const string GetPermissionListDefinitionItems = @"
+SELECT *
+  FROM %Table(PSAUTHITEM)
+ WHERE CLASSID = :1
+ ORDER BY MENUNAME, BARNAME, BARITEMNAME, PNLITEMNAME
+";
+
+        public const string GetPermissionListDefinitionServiceOperations = @"
+SELECT *
+  FROM %Table(PSAUTHWS)
+ WHERE CLASSID = :1
+ ORDER BY IB_OPERATIONNAME
+";
+
+        public const string GetPermissionListDefinitionComponentInterfaces = @"
+SELECT *
+  FROM %Table(PSAUTHBUSCOMP)
+ WHERE CLASSID = :1
+ ORDER BY BCNAME, BCMETHOD
+";
+
+        public const string GetPeopleCodeLastUpdOprid = @"
+SELECT LASTUPDOPRID
+  FROM %Table(PSPCMPROG)
+ WHERE OBJECTID1 = :1 AND OBJECTVALUE1 = :2
+   AND OBJECTID2 = :3 AND OBJECTVALUE2 = :4
+   AND OBJECTID3 = :5 AND OBJECTVALUE3 = :6
+   AND OBJECTID4 = :7 AND OBJECTVALUE4 = :8
+   AND OBJECTID5 = :9 AND OBJECTVALUE5 = :10
+   AND OBJECTID6 = :11 AND OBJECTVALUE6 = :12
+   AND OBJECTID7 = :13 AND OBJECTVALUE7 = :14
+   AND PROGSEQ = 0
+";
+
+        public const string GetRecordDefinitionDefn = @"
+SELECT *
+  FROM %Table(PSRECDEFN)
+ WHERE RECNAME = :1
+";
+
+        public const string GetRecordDefinitionFields = @"
+SELECT R.*, F.FIELDTYPE, F.LENGTH, F.DECIMALPOS
+  FROM %Table(PSRECFIELD) R
+  LEFT OUTER JOIN %Table(PSDBFIELD) F ON F.FIELDNAME = R.FIELDNAME AND R.SUBRECORD = 'N'
+ WHERE R.RECNAME = :1
+ ORDER BY R.FIELDNUM
+";
+
+        public const string GetRecordDefinitionIndexes = @"
+SELECT *
+  FROM %Table(PSINDEXDEFN)
+ WHERE RECNAME = :1
+ ORDER BY INDEXID
+";
+
+        public const string GetRecordDefinitionKeys = @"
+SELECT *
+  FROM %Table(PSKEYDEFN)
+ WHERE RECNAME = :1
+ ORDER BY INDEXID, KEYPOSN
+";
+
+        public const string GetRecordDefinitionPeopleCode = @"
+SELECT OBJECTVALUE2 AS FIELDNAME, OBJECTVALUE3 AS EVENT
+  FROM %Table(PSPCMPROG)
+ WHERE OBJECTID1 = 1 AND OBJECTVALUE1 = :1
+   AND OBJECTID2 = 2 AND OBJECTID3 = 12 AND PROGSEQ = 0
+ ORDER BY OBJECTVALUE2, OBJECTVALUE3
+";
+
+        public const string GetFieldDefinitionDefn = @"
+SELECT *
+  FROM %Table(PSDBFIELD)
+ WHERE FIELDNAME = :1
+";
+
+        public const string GetFieldDefinitionLabels = @"
+SELECT *
+  FROM %Table(PSDBFLDLABL)
+ WHERE FIELDNAME = :1
+ ORDER BY LABEL_ID
+";
+
+        public const string GetFieldDefinitionTranslates = @"
+SELECT X.*, %DateOut(X.EFFDT) AS EFFDT_TEXT
+  FROM %Table(PSXLATITEM) X
+ WHERE X.FIELDNAME = :1
+ ORDER BY FIELDVALUE, EFFDT
+";
+
         public const string GetSqlDefinition = @"
 SELECT B.SQLTEXT
   FROM %Table(PSSQLDEFN) A, %Table(PSSQLTEXTDEFN) B

@@ -1,3 +1,4 @@
+using System.Data;
 using AppRefiner.Database.Models;
 using PeopleCodeParser.SelfHosted.Nodes;
 using PeopleCodeTypeInfo.Contracts;
@@ -184,6 +185,63 @@ namespace AppRefiner.Database
         /// Disconnect from the database
         /// </summary>
         void Disconnect();
+
+        /// <summary>
+        /// Retrieves every market / platform variant of a SQL definition, each at its latest
+        /// effective date. Unlike <see cref="GetSqlDefinition"/>, filters by SQLTYPE
+        /// (0 = SQL object, 1 = App Engine statement, 2 = record view text) and keeps variants apart.
+        /// </summary>
+        /// <param name="sqlId">SQLID</param>
+        /// <param name="sqlType">SQLTYPE as stored ("0", "1", "2", ...)</param>
+        List<SqlDefinitionVariant> GetSqlDefinitionVariants(string sqlId, string sqlType);
+
+        /// <summary>
+        /// LASTUPDOPRID of a definition (e.g. "PPLTOOLS" for PeopleTools-delivered ones),
+        /// or null if it doesn't exist.
+        /// </summary>
+        string? GetDefinitionLastUpdOprid(DefinitionOwnerType type, string name);
+
+        /// <summary>
+        /// LASTUPDOPRID of a PeopleCode program, by its 7 PSPCMPROG key pairs (shorter lists
+        /// are padded with (0, " ")), or null if it doesn't exist.
+        /// </summary>
+        string? GetPeopleCodeLastUpdOprid(IReadOnlyList<Tuple<int, string>> programFields);
+
+        /// <summary>
+        /// A record definition with its fields, indexes and the list of its record field
+        /// PeopleCode programs, uncached; null if PSRECDEFN has no row. View text isn't included
+        /// (<see cref="GetSqlDefinitionVariants"/> with SQLTYPE "2").
+        /// </summary>
+        RecordDefinition? GetRecordDefinition(string recordName);
+
+        /// <summary>A field definition with its labels and translate values, uncached; null if PSDBFIELD has no row.</summary>
+        FieldDefinition? GetFieldDefinition(string fieldName);
+
+        /// <summary>A role with its permission lists, uncached; null if PSROLEDEFN has no row.</summary>
+        RoleDefinition? GetRoleDefinition(string roleName);
+
+        /// <summary>A permission list with its page, web library, service operation and CI grants, uncached; null if PSCLASSDEFN has no row.</summary>
+        PermissionListDefinition? GetPermissionListDefinition(string classId);
+
+        /// <summary>
+        /// An Application Engine program with every section, step and action and the keys of its
+        /// PeopleCode, uncached; null if PSAEAPPLDEFN has no row. Action SQL text isn't included
+        /// (<see cref="GetSqlDefinitionVariants"/> with the action's SQLID and SQLTYPE "1").
+        /// </summary>
+        AppEngineDefinition? GetAppEngineDefinition(string aeId);
+
+        /// <summary>
+        /// SQL tables (RECTYPE 0) that have <paramref name="fieldName"/>: record name and
+        /// SQLTABLENAME (blank when the default table name applies). Uncached; see
+        /// <see cref="GenericDefinitionReader"/>.
+        /// </summary>
+        List<(string RecName, string SqlTableName)> GetRecordsWithField(string fieldName);
+
+        /// <summary>
+        /// <c>SELECT *</c> from one record's table where each key column equals its value, at most
+        /// <paramref name="maxRows"/> rows. Names must be plain identifiers (checked); values are bound.
+        /// </summary>
+        DataTable QueryRecordRows(string recName, string sqlTableName, IReadOnlyList<string> keyColumns, IReadOnlyList<string> keyValues, int maxRows);
 
         /// <summary>
         /// Retrieves the SQL definition for a given object name

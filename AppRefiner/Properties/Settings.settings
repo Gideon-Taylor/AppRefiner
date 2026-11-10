@@ -134,5 +134,14 @@
     <Setting Name="MessageCatalogInsertFunction" Type="System.String" Scope="User">
       <Value Profile="(Default)">MsgGetText</Value>
     </Setting>
+    <Setting Name="ProjectSyncDirectory" Type="System.String" Scope="User">
+      <Value Profile="(Default)" />
+    </Setting>
+    <Setting Name="ProjectSyncPrefix" Type="System.String" Scope="User">
+      <Value Profile="(Default)" />
+    </Setting>
+    <Setting Name="ProjectSyncIncludePeopleTools" Type="System.Boolean" Scope="User">
+      <Value Profile="(Default)">False</Value>
+    </Setting>
   </Settings>
 </SettingsFile>

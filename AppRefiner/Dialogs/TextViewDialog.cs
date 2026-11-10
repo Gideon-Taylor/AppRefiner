@@ -18,7 +18,11 @@ namespace AppRefiner.Dialogs
         /// <param name="content">The text content to display</param>
         /// <param name="title">The title to display in the header</param>
         /// <param name="owner">The owner window handle</param>
-        public TextViewDialog(string content, string title, IntPtr owner = default)
+        /// <param name="acceptText">
+        /// If set, adds a button with this text that closes the dialog with <see cref="DialogResult.OK"/>
+        /// (Close returns Cancel), so the text can be a summary to approve.
+        /// </param>
+        public TextViewDialog(string content, string title, IntPtr owner = default, string? acceptText = null)
         {
             this.owner = owner;
             this.headerPanel = new Panel();
@@ -27,6 +31,30 @@ namespace AppRefiner.Dialogs
             this.closeButton = new Button();
 
             InitializeComponent(content, title);
+            if (acceptText != null) AddAcceptButton(acceptText);
+        }
+
+        private void AddAcceptButton(string text)
+        {
+            var acceptButton = new Button
+            {
+                Text = text,
+                Size = new Size(100, 30),
+                Location = new Point(470, 470),
+                TabIndex = 3,
+                BackColor = Color.FromArgb(0, 120, 215),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+            };
+            acceptButton.FlatAppearance.BorderSize = 0;
+            acceptButton.Click += (s, e) =>
+            {
+                this.DialogResult = DialogResult.OK;
+                this.Close();
+            };
+            this.closeButton.Text = "Cancel";
+            this.Controls.Add(acceptButton);
+            this.AcceptButton = acceptButton;
         }
 
         private void InitializeComponent(string content, string title)
