@@ -25,6 +25,8 @@ namespace AppRefiner.ProjectSync.References
         MessageCatalogEntry,
         /// <summary>Image definition, by name.</summary>
         Image,
+        /// <summary>Component, as COMPONENT.MARKET (GBL when the referrer doesn't say; the loader falls back to the market that exists).</summary>
+        Component,
     }
 
     /// <summary>
@@ -55,6 +57,7 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.Message => "Message",
             ReferenceKind.MessageCatalogEntry => "Message catalog entry",
             ReferenceKind.Image => "Image",
+            ReferenceKind.Component => "Component",
             _ => kind.ToString(),
         };
 
