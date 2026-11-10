@@ -1,0 +1,212 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Portal registry content reference",
+  "description": "portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml (PSPRSMDEFN and its child tables), in its parent folder. Values named *_code are stored codes not decoded yet.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "content_reference",
+    "portal"
+  ],
+  "properties": {
+    "content_reference": {
+      "type": "string",
+      "description": "Content reference object name (PORTAL_OBJNAME); also this file's name."
+    },
+    "portal": {
+      "type": "string",
+      "examples": [
+        "EMPLOYEE"
+      ]
+    },
+    "label": {
+      "type": "string",
+      "description": "Label shown in navigation."
+    },
+    "description": {
+      "type": "string"
+    },
+    "parent": {
+      "type": "string",
+      "description": "Parent folder's object name (PORTAL_PRNTOBJNAME); matches the folder this file sits in."
+    },
+    "sequence": {
+      "type": "integer",
+      "description": "Sort order within the parent folder."
+    },
+    "public": {
+      "const": true
+    },
+    "hidden": {
+      "const": true,
+      "description": "Hidden from portal navigation."
+    },
+    "effective_date": {
+      "type": "string"
+    },
+    "expires": {
+      "type": "string"
+    },
+    "fluid_mode_code": {
+      "type": "integer"
+    },
+    "product": {
+      "type": "string"
+    },
+    "template_name": {
+      "type": "string"
+    },
+    "link_to": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Content reference link: the entry this one points at.",
+      "properties": {
+        "portal": {
+          "type": "string"
+        },
+        "object": {
+          "type": "string"
+        }
+      }
+    },
+    "owner_id": {
+      "type": "string"
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "permission_lists": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cascade": {
+          "const": true,
+          "description": "Folder security cascades to its children."
+        }
+      }
+    },
+    "attributes": {
+      "type": "object",
+      "description": "Content reference attributes, name: value.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "attribute_labels": {
+      "type": "object",
+      "description": "Display names of attributes, name: label.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "tile": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Fluid tile settings; absent = default 1x1 tile.",
+      "properties": {
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "type_code": {
+          "type": "integer"
+        },
+        "auto_size": {
+          "const": true
+        },
+        "refresh_seconds": {
+          "type": "integer"
+        },
+        "url_type": {
+          "$ref": "#/definitions/url_type"
+        },
+        "hide_homepage_selector": {
+          "const": true
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the content reference opens. iscript: iscript; component: menu, component, market; otherwise url.",
+      "properties": {
+        "type": {
+          "$ref": "#/definitions/url_type"
+        },
+        "iscript": {
+          "type": "string",
+          "description": "WEBLIB_X.FIELD.FieldFormula.IScript_Name",
+          "examples": [
+            "WEBLIB_X.ISCRIPT1.FieldFormula.IScript_Main"
+          ]
+        },
+        "menu": {
+          "type": "string"
+        },
+        "component": {
+          "type": "string"
+        },
+        "market": {
+          "type": "string",
+          "examples": [
+            "GBL"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string",
+          "description": "Content provider node."
+        },
+        "template": {
+          "type": "string",
+          "description": "Raw PORTAL_CREF_TMPT."
+        },
+        "usage": {
+          "type": "string",
+          "description": "Raw PORTAL_CREF_USGT (target, frame, HTML area, homepage tile...)."
+        },
+        "storage": {
+          "type": "string",
+          "description": "Raw PORTAL_CREF_STGT."
+        },
+        "parameters": {
+          "type": "string",
+          "description": "Additional URL parameters (a=b&c=d)."
+        }
+      }
+    }
+  },
+  "definitions": {
+    "url_type": {
+      "anyOf": [
+        {
+          "enum": [
+            "iscript",
+            "component",
+            "external_url",
+            "peoplesoft_url",
+            "homepage"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Other PORTAL_CREF_URLT code, lower-cased."
+        }
+      ]
+    }
+  }
+}

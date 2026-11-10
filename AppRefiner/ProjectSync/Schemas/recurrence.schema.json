@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Process scheduler recurrence",
+  "description": "recurrences/<NAME>.yaml (PRCSRECUR, PRCSRECUREXMPT, PRCSRECURDATE). Values named *_code are stored codes not decoded yet; keep them as numbers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["recurrence"],
+  "properties": {
+    "recurrence": { "type": "string" },
+    "description": { "type": "string" },
+    "pattern_code": { "type": "integer", "description": "Raw RECURTYPE (daily, weekly, monthly...)." },
+    "every": { "type": "integer", "description": "Run every N of the pattern's unit." },
+    "starts": { "type": "string", "description": "YYYY-MM-DD HH:MM." },
+    "ends": { "type": "string", "description": "YYYY-MM-DD HH:MM." },
+    "days": {
+      "description": "Days of the week it runs on.",
+      "anyOf": [
+        { "const": "every day" },
+        { "type": "array", "items": { "enum": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] } }
+      ]
+    },
+    "weeks": {
+      "type": "array",
+      "description": "Weeks of the month it runs in (absent = every week).",
+      "items": { "type": "integer", "enum": [1, 2, 3, 4, 5, 6] }
+    },
+    "day_of_month": { "type": "integer" },
+    "use_current_date": { "const": true },
+    "initiate_when_code": { "type": "integer" },
+    "repeat": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Repeat within a run day.",
+      "properties": {
+        "every": { "type": "integer" },
+        "unit_code": { "type": "integer" },
+        "for": { "type": "integer" },
+        "for_unit_code": { "type": "integer" }
+      }
+    },
+    "exception_dates": { "type": "array", "items": { "type": "string" } }
+  }
+}

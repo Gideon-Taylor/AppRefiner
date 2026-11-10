@@ -1,0 +1,115 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PeopleSoft component",
+  "description": "components/<COMP>.<MARKET>/component.yaml (PSPNLGRPDEFN, PSPNLGROUP, and the pages' PSPNLFIELD rows). Component PeopleCode is in the .pcode files beside it. structure is derived from the pages (read-only): to change it, change the pages.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["component", "market"],
+  "properties": {
+    "component": { "type": "string" },
+    "market": { "type": "string", "examples": ["GBL"] },
+    "description": { "type": "string" },
+    "long_description": { "type": "string" },
+    "search_record": { "type": "string" },
+    "add_search_record": { "type": "string" },
+    "search_page": { "type": "string" },
+    "actions": {
+      "type": "array",
+      "description": "Actions the component allows.",
+      "items": { "enum": ["add", "update_display", "update_display_all", "correction"] }
+    },
+    "default_action_code": { "type": "integer" },
+    "primary_action_code": { "type": "integer" },
+    "default_search_type_code": { "type": "integer" },
+    "deferred_processing": { "const": true },
+    "disable_save": { "const": true },
+    "force_search": { "const": true },
+    "allow_action_mode_selection": { "const": true },
+    "include_navigation": { "const": true },
+    "expert_entry": { "const": true },
+    "require_ssl": { "const": true },
+    "wsrp_compliant": { "const": true },
+    "fluid": { "const": true },
+    "toolbar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "show_code": { "type": "integer" },
+        "buttons_code": { "type": "integer", "description": "Raw toolbar button bits." }
+      }
+    },
+    "search_messages": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Message catalog entries for the search page links and text.",
+      "properties": {
+        "add_link": { "$ref": "#/definitions/message" },
+        "search_link": { "$ref": "#/definitions/message" },
+        "search_text": { "$ref": "#/definitions/message" }
+      }
+    },
+    "owner_id": { "type": "string" },
+    "pages": {
+      "type": "array",
+      "description": "Pages on the component, in tab order.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["page"],
+        "properties": {
+          "page": { "type": "string" },
+          "item_name": { "type": "string", "description": "Item name when it differs from the page name." },
+          "label": { "type": "string" },
+          "tab_label": { "type": "string" },
+          "hidden": { "const": true }
+        }
+      }
+    },
+    "subpages": { "type": "array", "description": "Subpages used on the pages (directly or nested).", "items": { "type": "string" } },
+    "secondary_pages": { "type": "array", "description": "Secondary pages reachable from the pages (DoModal / secondary page buttons).", "items": { "type": "string" } },
+    "structure": { "$ref": "#/definitions/scroll", "description": "The component buffer: level 0 and its scrolls." }
+  },
+  "definitions": {
+    "message": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "message_set": { "type": "integer" },
+        "message_number": { "type": "integer" }
+      }
+    },
+    "scroll": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": { "type": "integer", "description": "Scroll level (absent for level 0)." },
+        "primary_record": { "type": "string", "description": "The scroll's primary record: what Scroll.<REC> names in GetRowset." },
+        "rowset": {
+          "type": "string",
+          "description": "PeopleCode path to this scroll's rowset from level 0; &r1, &r2... are row numbers at levels 1, 2...",
+          "examples": ["GetLevel0()(1).GetRowset(Scroll.ORDERS)(&r1).GetRowset(Scroll.ORDER_LINES)"]
+        },
+        "records": {
+          "type": "array",
+          "description": "Records in each row of this scroll. A table or view brings all its fields; a derived (work) record only the fields placed on the pages.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["record"],
+            "properties": {
+              "record": { "type": "string" },
+              "type": {
+                "anyOf": [
+                  { "enum": ["table", "view", "derived", "subrecord", "dynamic_view", "query_view", "temporary_table", "not_found"] },
+                  { "type": "string", "pattern": "^rectype_[0-9]+$" }
+                ]
+              },
+              "fields": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "scrolls": { "type": "array", "items": { "$ref": "#/definitions/scroll" } }
+      }
+    }
+  }
+}

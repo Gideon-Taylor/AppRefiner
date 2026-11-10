@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "File layout",
+  "description": "file_layouts/<NAME>.yaml (PSFLDDEFN, PSFLDSEGDEFN, PSFLDFIELDDEFN): format, segments (one per record) and their fields. Values named *_code are stored codes not decoded yet; keep them as numbers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["file_layout"],
+  "properties": {
+    "file_layout": { "type": "string" },
+    "description": { "type": "string" },
+    "long_description": { "type": "string" },
+    "format_code": { "type": "integer", "description": "Raw file format (fixed, CSV, XML)." },
+    "delimiter": { "type": "string" },
+    "qualifier": { "type": "string" },
+    "owner_id": { "type": "string" },
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "segment": { "type": "string" },
+          "record": { "type": "string" },
+          "parent": { "type": "string", "description": "Parent segment." },
+          "tag": { "type": "string" },
+          "description": { "type": "string" },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field": { "type": "string" },
+                "type_code": { "type": "integer" },
+                "start": { "type": "integer", "description": "Start column (fixed format)." },
+                "length": { "type": "integer" },
+                "decimals": { "type": "integer" },
+                "format": { "type": "string" },
+                "tag": { "type": "string" },
+                "default": { "type": "string" },
+                "description": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

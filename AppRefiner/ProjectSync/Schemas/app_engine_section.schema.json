@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Application Engine section",
+  "description": "app_engines/<AE>/<SECTION>[.<MKT>][.<PLATFORM>].section.yaml. One section: its steps in run order, each with its actions in the order App Engine runs them (Do When, Do While, Do Select, PeopleCode, SQL / Call Section / Log Message, Do Until). SQL and PeopleCode live in the files the actions list.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["app_engine", "section"],
+  "properties": {
+    "app_engine": { "type": "string" },
+    "section": { "type": "string", "maxLength": 8 },
+    "market": { "type": "string", "examples": ["GBL"] },
+    "platform": {
+      "description": "Database platform of this variant; absent = all platforms.",
+      "anyOf": [
+        { "enum": ["SQLBASE", "DB2", "ORACLE", "INFORMIX", "DB2UNIX", "ALLBASE", "SYBASE", "MSSQL", "DB2400"] },
+        { "type": "string", "pattern": "^DBTYPE" }
+      ]
+    },
+    "effective_date": { "type": "string" },
+    "description": { "type": "string" },
+    "active": { "type": "boolean" },
+    "public": { "type": "boolean", "description": "Callable from other programs." },
+    "section_type": { "enum": ["prepare_only", "critical_updates"] },
+    "auto_commit": { "const": true, "description": "Commit after the section." },
+    "owner_id": { "type": "string" },
+    "steps": { "type": "array", "items": { "$ref": "#/definitions/step" } }
+  },
+  "definitions": {
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 8, "examples": ["Step01"] },
+        "description": { "type": "string" },
+        "active": { "type": "boolean" },
+        "on_error": { "enum": ["abort", "ignore", "suppress"] },
+        "commit": { "enum": ["default", "later", "after_step"] },
+        "commit_frequency": { "type": "integer", "description": "Rows between commits inside a Do loop." },
+        "log_sql": { "const": true },
+        "actions": { "type": "array", "items": { "$ref": "#/definitions/action" } }
+      }
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "description": "Which keys apply depends on type: file/files for sql, do_select, do_when, do_while, do_until and peoplecode; select_type for do_select; on_no_rows for sql; on_return for peoplecode; call_section / call_program / dynamic for call_section; message_set / message_number for log_message.",
+      "properties": {
+        "type": {
+          "anyOf": [
+            { "enum": ["do_when", "do_while", "do_select", "peoplecode", "sql", "call_section", "xslt", "log_message", "do_until"] },
+            { "type": "string", "pattern": "^type_" }
+          ]
+        },
+        "description": { "type": "string" },
+        "file": { "type": "string", "description": "The action's .sql or .pcode file." },
+        "files": {
+          "type": "array",
+          "description": "The action's SQL files when it has platform variants (.<PLATFORM>.sql).",
+          "items": { "type": "string" }
+        },
+        "on_return": { "enum": ["abort", "break", "skip_step"], "description": "PeopleCode: what Exit(1) / a false return does." },
+        "select_type": { "enum": ["select_fetch", "reselect", "restartable"], "description": "Do Select only." },
+        "on_no_rows": { "enum": ["abort", "continue", "skip_step"], "description": "SQL only: what happens when the statement affects no rows." },
+        "call_section": { "type": "string", "description": "Section called (Call Section)." },
+        "call_program": { "type": "string", "description": "Program of the called section, when it's another program." },
+        "dynamic": { "const": true, "description": "Call Section is dynamic: the section comes from AE_SECTION (and AE_APPLID) on the state record." },
+        "message_set": { "type": "integer" },
+        "message_number": { "type": "integer" },
+        "reuse_statement": { "const": true }
+      }
+    }
+  }
+}

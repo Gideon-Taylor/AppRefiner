@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PeopleSoft role",
+  "description": "roles/<ROLE>.yaml. A role (PSROLEDEFN, PSROLECLASS). Role members are user data and aren't included.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["role"],
+  "properties": {
+    "role": { "type": "string" },
+    "role_type": { "type": "string", "description": "Raw PSROLEDEFN.ROLETYPE." },
+    "description": { "type": "string" },
+    "long_description": { "type": "string" },
+    "allow_notify": { "type": "boolean" },
+    "allow_lookup": { "type": "boolean", "description": "Allow recipient lookup." },
+    "permission_lists": {
+      "type": "array",
+      "description": "Permission lists (CLASSIDs) the role grants; see permission_lists/<CLASSID>.yaml.",
+      "items": { "type": "string" }
+    }
+  }
+}

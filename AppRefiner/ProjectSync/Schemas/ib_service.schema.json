@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Integration Broker service",
+  "description": "integration_broker/services/<SERVICE>.yaml (PSSERVICE, PSSERVICEOPR). Operations are their own files under integration_broker/service_operations/.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service"],
+  "properties": {
+    "service": { "type": "string" },
+    "description": { "type": "string" },
+    "type": {
+      "anyOf": [
+        { "enum": ["soap", "rest_consumer", "rest_provider"], "description": "soap = not a REST service." },
+        { "type": "string", "pattern": "^code_", "description": "Undecoded IB_REST_SERVICE." }
+      ]
+    },
+    "namespace": { "type": "string" },
+    "token_type": { "type": "string" },
+    "open_api": { "const": true },
+    "peoplesoft_service": { "const": true },
+    "owner_id": { "type": "string" },
+    "operations": { "type": "array", "description": "Service operation names.", "items": { "type": "string" } }
+  }
+}
