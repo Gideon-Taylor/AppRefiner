@@ -215,10 +215,11 @@ namespace AppRefiner.Database
             if (defn.Rows.Count == 0) return null;
 
             DataTable fields = Query(SqlProxyQueryCatalog.GetRecordDefinitionFields, new[] { S(recordName) }, MultiChunkMaxRows);
+            DataTable fieldTypes = Query(SqlProxyQueryCatalog.GetRecordDefinitionFieldTypes, new[] { S(recordName) }, MultiChunkMaxRows);
             DataTable indexes = Query(SqlProxyQueryCatalog.GetRecordDefinitionIndexes, new[] { S(recordName) }, MultiChunkMaxRows);
             DataTable keys = Query(SqlProxyQueryCatalog.GetRecordDefinitionKeys, new[] { S(recordName) }, MultiChunkMaxRows);
             DataTable peopleCode = Query(SqlProxyQueryCatalog.GetRecordDefinitionPeopleCode, new[] { S(recordName) }, MultiChunkMaxRows);
-            return RecordDefinition.Assemble(defn, fields, indexes, keys, peopleCode);
+            return RecordDefinition.Assemble(defn, fields, fieldTypes, indexes, keys, peopleCode);
         }
 
         public FieldDefinition? GetFieldDefinition(string fieldName)

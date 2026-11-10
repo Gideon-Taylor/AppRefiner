@@ -74,6 +74,13 @@ namespace AppRefiner.ProjectSync.Handlers
             return new[] { new SyncFile(PathFor(padded), program.GetProgramTextAsString()) };
         }
 
+        /// <summary>Package roots are always stored upper case; the rest of the path is case-sensitive.</summary>
+        internal static string CanonicalAppClassRoot(string qualifiedName)
+        {
+            int colon = qualifiedName.IndexOf(':');
+            return colon < 0 ? qualifiedName : qualifiedName[..colon].ToUpperInvariant() + qualifiedName[colon..];
+        }
+
         /// <summary>PSPCMPROG keys of an application class (<c>PKG:SUB:Class</c>).</summary>
         internal static List<Tuple<int, string>> AppClassFields(string qualifiedName)
         {

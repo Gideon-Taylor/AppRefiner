@@ -225,11 +225,15 @@ namespace AppRefiner.Database
             if (defn.Rows.Count == 0) return null;
 
             DataTable fields = Run(@"
-                SELECT R.*, F.FIELDTYPE, F.LENGTH, F.DECIMALPOS
-                FROM PSRECFIELD R
-                LEFT OUTER JOIN PSDBFIELD F ON F.FIELDNAME = R.FIELDNAME AND R.SUBRECORD = 'N'
-                WHERE R.RECNAME = :recName
-                ORDER BY R.FIELDNUM");
+                SELECT *
+                FROM PSRECFIELD
+                WHERE RECNAME = :recName
+                ORDER BY FIELDNUM");
+            // Separate from the SELECT * above: the SQL proxy doesn't name R.* columns of a join reliably.
+            DataTable fieldTypes = Run(@"
+                SELECT F.FIELDNAME, F.FIELDTYPE, F.LENGTH, F.DECIMALPOS
+                FROM PSRECFIELD R, PSDBFIELD F
+                WHERE R.RECNAME = :recName AND F.FIELDNAME = R.FIELDNAME");
             DataTable indexes = Run(@"
                 SELECT *
                 FROM PSINDEXDEFN
@@ -247,7 +251,7 @@ namespace AppRefiner.Database
                 AND OBJECTID2 = 2 AND OBJECTID3 = 12 AND PROGSEQ = 0
                 ORDER BY OBJECTVALUE2, OBJECTVALUE3");
 
-            return RecordDefinition.Assemble(defn, fields, indexes, keys, peopleCode);
+            return RecordDefinition.Assemble(defn, fields, fieldTypes, indexes, keys, peopleCode);
         }
 
         public FieldDefinition? GetFieldDefinition(string fieldName)
