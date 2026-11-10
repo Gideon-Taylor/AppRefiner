@@ -87,7 +87,7 @@ namespace AppRefiner.ProjectSync.References
                 sb.AppendLine();
                 sb.AppendLine(depth.Key == 1 ? "== Used by the project ==" : $"== Depth {depth.Key} ==");
                 foreach (var node in depth.OrderBy(n => n.Reference.Kind).ThenBy(n => n.Reference.Name, StringComparer.OrdinalIgnoreCase))
-                    sb.AppendLine($"  {node.Reference.Label}  <- {DescribeReferrers(node)}");
+                    sb.AppendLine($"  {node.Reference.Label}{(node.Note != null ? $" ({node.Note})" : "")}  <- {DescribeReferrers(node)}");
             }
 
             AppendList(sb, "Referenced, can't be synced yet", ReferenceStatus.NotSupported);
@@ -139,6 +139,8 @@ namespace AppRefiner.ProjectSync.References
         private readonly IDataManager dataManager;
         private readonly SyncFilter filter;
         private readonly Dictionary<string, List<string>> packageClasses = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<string>> classPathsByRoot = new(StringComparer.OrdinalIgnoreCase);
+        private string? lastFetchNote;
 
         public ReferenceLoader(IDataManager dataManager, SyncFilter filter)
         {
@@ -256,7 +258,9 @@ namespace AppRefiner.ProjectSync.References
 
             try
             {
+                lastFetchNote = null;
                 node.Files = Fetch(reference);
+                node.Note = lastFetchNote;
             }
             catch (Exception ex)
             {
@@ -310,7 +314,7 @@ namespace AppRefiner.ProjectSync.References
             switch (reference.Kind)
             {
                 case ReferenceKind.AppClass:
-                    return PeopleCodeSyncHandler.ExportProgram(PeopleCodeSyncHandler.AppClassFields(reference.Name), dataManager);
+                    return FetchAppClass(reference.Name);
                 case ReferenceKind.FunctionLibrary:
                 {
                     string[] parts = reference.Name.Split('.');
@@ -349,6 +353,52 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.ServiceOperation => GenericDefinitions.ServiceOperation,
             _ => GenericDefinitions.Message,
         };
+
+        /// <summary>
+        /// An app class by the path the code uses. Package roots are always upper case, so the root is
+        /// upper-cased; subpackages and classes are case-sensitive, so if the path isn't found as written,
+        /// the class is looked up under its root ignoring case and loaded under its real path, with a
+        /// note: the code's path is wrong, which is worth knowing.
+        /// </summary>
+        private IReadOnlyList<SyncFile> FetchAppClass(string written)
+        {
+            string path = PeopleCodeSyncHandler.CanonicalAppClassRoot(written);
+            var files = PeopleCodeSyncHandler.ExportProgram(PeopleCodeSyncHandler.AppClassFields(path), dataManager);
+            if (files.Count > 0)
+            {
+                if (path != written) lastFetchNote = $"the code writes the package root in lower case ({written})";
+                return files;
+            }
+
+            string root = path.Split(':')[0];
+            if (!classPathsByRoot.TryGetValue(root, out var paths))
+            {
+                paths = new List<string>();
+                try
+                {
+                    var rows = dataManager.QueryRecordRows("PSAPPCLASSDEFN", string.Empty, new[] { "PACKAGEROOT" }, new[] { root }, 10000);
+                    foreach (System.Data.DataRow row in rows.Rows)
+                    {
+                        string qualify = row["QUALIFYPATH"]?.ToString()?.Trim() ?? string.Empty;
+                        string className = row["APPCLASSID"]?.ToString()?.Trim() ?? string.Empty;
+                        var parts = new List<string> { root };
+                        parts.AddRange(qualify.Split(':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                        parts.Add(className);
+                        paths.Add(string.Join(":", parts));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.Log($"ProjectSync references: listing classes of {root} failed: {ex.Message}");
+                }
+                classPathsByRoot[root] = paths;
+            }
+
+            string? actual = paths.FirstOrDefault(p => p.Equals(path, StringComparison.OrdinalIgnoreCase) && p != path);
+            if (actual == null) return files;
+            lastFetchNote = $"the code writes {written}, but the class is {actual} (subpackages and classes are case-sensitive)";
+            return PeopleCodeSyncHandler.ExportProgram(PeopleCodeSyncHandler.AppClassFields(actual), dataManager);
+        }
 
         private enum ScanKind { PeopleCode, Sql, RecordDefinition, RoleDefinition, PermissionListDefinition, AppEngineProgram, AppEngineSection, GenericDefinition }
 
@@ -535,6 +585,7 @@ namespace AppRefiner.ProjectSync.References
                         Name = n.Reference.Name,
                         Depth = n.Depth,
                         Files = n.Files.Select(f => SyncPaths.ReferencesDir + "/" + f.RelativePath).ToList(),
+                        Note = n.Note,
                         ReferencedBy = n.ReferencedBy,
                     }).ToList(),
                 NotLoaded = plan.Nodes
@@ -582,6 +633,8 @@ namespace AppRefiner.ProjectSync.References
             public int Depth { get; set; }
             public List<string>? Files { get; set; }
             public string? Reason { get; set; }
+            /// <summary>For a loaded reference: something worth knowing, e.g. the code spells its path wrong.</summary>
+            public string? Note { get; set; }
             public List<string> ReferencedBy { get; set; } = new();
         }
     }

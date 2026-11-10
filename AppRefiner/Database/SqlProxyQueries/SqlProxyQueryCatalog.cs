@@ -481,11 +481,18 @@ SELECT *
 ";
 
         public const string GetRecordDefinitionFields = @"
-SELECT R.*, F.FIELDTYPE, F.LENGTH, F.DECIMALPOS
-  FROM %Table(PSRECFIELD) R
-  LEFT OUTER JOIN %Table(PSDBFIELD) F ON F.FIELDNAME = R.FIELDNAME AND R.SUBRECORD = 'N'
+SELECT *
+  FROM %Table(PSRECFIELD)
+ WHERE RECNAME = :1
+ ORDER BY FIELDNUM
+";
+
+        /// <summary>Field types of a record's fields; kept apart from the SELECT * (the proxy can't name R.* columns of a join).</summary>
+        public const string GetRecordDefinitionFieldTypes = @"
+SELECT F.FIELDNAME, F.FIELDTYPE, F.LENGTH, F.DECIMALPOS
+  FROM %Table(PSRECFIELD) R, %Table(PSDBFIELD) F
  WHERE R.RECNAME = :1
- ORDER BY R.FIELDNUM
+   AND F.FIELDNAME = R.FIELDNAME
 ";
 
         public const string GetRecordDefinitionIndexes = @"

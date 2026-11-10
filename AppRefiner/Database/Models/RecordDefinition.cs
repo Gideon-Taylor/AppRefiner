@@ -32,7 +32,7 @@ namespace AppRefiner.Database.Models
         /// Builds the definition from query results; null if <paramref name="defn"/> has no row.
         /// Column sets are the ones the data managers select (see GetRecordDefinition).
         /// </summary>
-        public static RecordDefinition? Assemble(DataTable defn, DataTable fields, DataTable indexes, DataTable keys, DataTable peopleCode)
+        public static RecordDefinition? Assemble(DataTable defn, DataTable fields, DataTable fieldTypes, DataTable indexes, DataTable keys, DataTable peopleCode)
         {
             if (defn.Rows.Count == 0) return null;
             DataRow r = defn.Rows[0];
@@ -53,8 +53,15 @@ namespace AppRefiner.Database.Models
                 ObjectOwnerId = DbValue.Text(r, "OBJECTOWNERID"),
             };
 
+            // PSDBFIELD type of each plain field (subrecord rows have none).
+            var types = fieldTypes.Rows.Cast<DataRow>()
+                .GroupBy(r => DbValue.Text(r, "FIELDNAME"), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
             foreach (DataRow row in fields.Rows)
             {
+                bool isSubrecord = DbValue.Text(row, "SUBRECORD").Equals("Y", StringComparison.OrdinalIgnoreCase);
+                DataRow? type = !isSubrecord && types.TryGetValue(DbValue.Text(row, "FIELDNAME"), out var t) ? t : null;
                 record.Fields.Add(new RecordFieldDefinition
                 {
                     FieldName = DbValue.Text(row, "FIELDNAME"),
@@ -66,10 +73,10 @@ namespace AppRefiner.Database.Models
                     DefaultFieldName = DbValue.Text(row, "DEFFIELDNAME"),
                     SetControlField = DbValue.Text(row, "SETCNTRLFLD"),
                     LabelId = DbValue.Text(row, "LABEL_ID"),
-                    IsSubrecord = DbValue.Text(row, "SUBRECORD").Equals("Y", StringComparison.OrdinalIgnoreCase),
-                    FieldType = DbValue.NullableInt(row, "FIELDTYPE"),
-                    Length = DbValue.Int(row, "LENGTH"),
-                    DecimalPos = DbValue.Int(row, "DECIMALPOS"),
+                    IsSubrecord = isSubrecord,
+                    FieldType = type == null ? null : DbValue.NullableInt(type, "FIELDTYPE"),
+                    Length = type == null ? 0 : DbValue.Int(type, "LENGTH"),
+                    DecimalPos = type == null ? 0 : DbValue.Int(type, "DECIMALPOS"),
                 });
             }
             record.Fields.Sort((a, b) => a.FieldNum.CompareTo(b.FieldNum));
