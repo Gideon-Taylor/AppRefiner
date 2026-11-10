@@ -147,10 +147,36 @@ namespace AppRefiner.Database.Models
                     spec.TextSuffix ?? "." + spec.RecName.ToLowerInvariant() + ".txt");
             }
 
+            // Compressed binary in sequenced rows (PSIBMSGSCHEMA: DATASEQNO + IB_SCHEMADATA): one zlib
+            // stream split across rows, so the bytes are joined before decompressing.
+            if (spec.TextSuffix != null
+                && (table.Columns.Contains("IB_SCHEMADATA") ? "IB_SCHEMADATA" : table.Columns.Contains("IB_ZIPDATA") ? "IB_ZIPDATA" : null) is string dataColumn
+                && (table.Columns.Contains("DATASEQNO") ? "DATASEQNO" : table.Columns.Contains("SEQNO") ? "SEQNO" : null) is string seqColumn)
+            {
+                using var joined = new MemoryStream();
+                foreach (var row in table.Rows.Cast<DataRow>().OrderBy(r => DbValue.Int(r, seqColumn)))
+                {
+                    byte[] part = row[dataColumn] switch
+                    {
+                        byte[] b => b,
+                        string s when s.Length > 0 => TryBase64(s) ?? System.Text.Encoding.UTF8.GetBytes(s),
+                        _ => Array.Empty<byte>(),
+                    };
+                    joined.Write(part, 0, part.Length);
+                }
+                return new GenericTableRows(spec.RecName, new(), truncated, StoredText.FromBytes(joined.ToArray()), spec.TextSuffix);
+            }
+
             var rows = table.Rows.Cast<DataRow>().Select(r => DbValue.Properties(r, keyColumns.ToArray())).ToList();
             static string Joined(SortedDictionary<string, string> p) => string.Join("\n", p.Select(kv => kv.Key + "=" + kv.Value));
             rows.Sort((a, b) => string.CompareOrdinal(Joined(a), Joined(b)));
             return new GenericTableRows(spec.RecName, rows, truncated);
+        }
+
+        private static byte[]? TryBase64(string value)
+        {
+            try { return Convert.FromBase64String(value.Trim()); }
+            catch (FormatException) { return null; }
         }
 
         private static List<(string RecName, string SqlTableName)> TablesWithField(IDataManager dataManager, string field)

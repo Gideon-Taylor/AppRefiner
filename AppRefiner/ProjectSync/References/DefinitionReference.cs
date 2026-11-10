@@ -27,6 +27,12 @@ namespace AppRefiner.ProjectSync.References
         Image,
         /// <summary>Component, as COMPONENT.MARKET (GBL when the referrer doesn't say; the loader falls back to the market that exists).</summary>
         Component,
+        /// <summary>Menu, by MENUNAME.</summary>
+        Menu,
+        /// <summary>Process scheduler job definition, by PRCSJOBNAME.</summary>
+        JobDefinition,
+        /// <summary>Integration Broker queue, by QUEUENAME.</summary>
+        Queue,
     }
 
     /// <summary>
@@ -58,6 +64,9 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.MessageCatalogEntry => "Message catalog entry",
             ReferenceKind.Image => "Image",
             ReferenceKind.Component => "Component",
+            ReferenceKind.Menu => "Menu",
+            ReferenceKind.JobDefinition => "Job definition",
+            ReferenceKind.Queue => "IB queue",
             _ => kind.ToString(),
         };
 

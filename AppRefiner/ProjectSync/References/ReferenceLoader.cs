@@ -298,7 +298,8 @@ namespace AppRefiner.ProjectSync.References
                     return SyncSubject.Definition(DefinitionOwnerType.PermissionList, reference.Name);
                 case ReferenceKind.AppEngine:
                     return AppEngineLayout.Subject(reference.Name);
-                case ReferenceKind.Service or ReferenceKind.ServiceOperation or ReferenceKind.Message:
+                case ReferenceKind.Service or ReferenceKind.ServiceOperation or ReferenceKind.Message
+                    or ReferenceKind.Menu or ReferenceKind.JobDefinition or ReferenceKind.Queue:
                     return GenericHandler(reference.Kind).SubjectFor(new[] { reference.Name });
                 case ReferenceKind.MessageCatalogEntry:
                     return GenericDefinitions.MessageCatalog.SubjectFor(reference.Name.Split('.'));
@@ -341,7 +342,8 @@ namespace AppRefiner.ProjectSync.References
                     return PermissionListSyncHandler.ExportPermissionList(reference.Name, dataManager);
                 case ReferenceKind.AppEngine:
                     return AppEngineLayout.ExportAll(reference.Name, dataManager);
-                case ReferenceKind.Service or ReferenceKind.ServiceOperation or ReferenceKind.Message:
+                case ReferenceKind.Service or ReferenceKind.ServiceOperation or ReferenceKind.Message
+                    or ReferenceKind.Menu or ReferenceKind.JobDefinition or ReferenceKind.Queue:
                     return GenericHandler(reference.Kind).Export(new[] { reference.Name }, dataManager);
                 case ReferenceKind.MessageCatalogEntry:
                     return GenericDefinitions.MessageCatalog.Export(reference.Name.Split('.'), dataManager);
@@ -385,6 +387,9 @@ namespace AppRefiner.ProjectSync.References
         {
             ReferenceKind.Service => GenericDefinitions.Service,
             ReferenceKind.ServiceOperation => GenericDefinitions.ServiceOperation,
+            ReferenceKind.Menu => GenericDefinitions.Menu,
+            ReferenceKind.JobDefinition => GenericDefinitions.JobDefinition,
+            ReferenceKind.Queue => GenericDefinitions.Queue,
             _ => GenericDefinitions.Message,
         };
 
@@ -451,6 +456,8 @@ namespace AppRefiner.ProjectSync.References
                 if (relativePath.StartsWith("integration_broker/", StringComparison.OrdinalIgnoreCase)
                     || relativePath.StartsWith("process_definitions/", StringComparison.OrdinalIgnoreCase)
                     || relativePath.StartsWith("recurrences/", StringComparison.OrdinalIgnoreCase)
+                    || relativePath.StartsWith("job_definitions/", StringComparison.OrdinalIgnoreCase)
+                    || (relativePath.StartsWith("menus/", StringComparison.OrdinalIgnoreCase) && relativePath.EndsWith("/menu.yaml", StringComparison.OrdinalIgnoreCase))
                     || relativePath.StartsWith(PortalRegistryLayout.RootDir + "/", StringComparison.OrdinalIgnoreCase)
                     || (relativePath.StartsWith("components/", StringComparison.OrdinalIgnoreCase)
                         && relativePath.EndsWith("/" + ComponentSyncHandler.ComponentFileName, StringComparison.OrdinalIgnoreCase)))
@@ -493,7 +500,8 @@ namespace AppRefiner.ProjectSync.References
                     return projectPaths.Contains(PermissionListSyncHandler.PathFor(reference.Name));
                 case ReferenceKind.AppEngine:
                     return projectPaths.Contains(AppEngineLayout.ProgramPath(reference.Name));
-                case ReferenceKind.Service or ReferenceKind.ServiceOperation or ReferenceKind.Message:
+                case ReferenceKind.Service or ReferenceKind.ServiceOperation or ReferenceKind.Message
+                    or ReferenceKind.Menu or ReferenceKind.JobDefinition or ReferenceKind.Queue:
                     return projectPaths.Contains(GenericHandler(reference.Kind).PathFor(new[] { reference.Name }));
                 case ReferenceKind.MessageCatalogEntry:
                     return projectPaths.Contains(GenericDefinitions.MessageCatalog.PathFor(reference.Name.Split('.')));
@@ -614,6 +622,7 @@ namespace AppRefiner.ProjectSync.References
                 ReferenceKind.AppEngine => "app_engine",
                 ReferenceKind.ServiceOperation => "service_operation",
                 ReferenceKind.MessageCatalogEntry => "message_catalog_entry",
+                ReferenceKind.JobDefinition => "job_definition",
                 _ => kind.ToString().ToLowerInvariant(),
             };
 

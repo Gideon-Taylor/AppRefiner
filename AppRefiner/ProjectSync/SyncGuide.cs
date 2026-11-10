@@ -19,6 +19,7 @@ database and rewrites it on every sync. This file is generated; edit nothing in 
 | `components/<COMP>.<MARKET>/[<REC>/][<FIELD>.]<Event>.pcode` | Component, component record and component record field PeopleCode |
 | `components/<COMP>.<MARKET>/component.yaml` | Component: properties, pages, and its structure (the component buffer: records and fields at each scroll level, with the PeopleCode path to each scroll's rowset) |
 | `menus/<MENU>/<BAR>.<ITEM>.<Event>.pcode` | Menu PeopleCode |
+| `menus/<MENU>/menu.yaml` | Menu: properties, bars and their items, each with the component it opens |
 | `component_interfaces/<CI>/<Method>.pcode` | Component interface PeopleCode |
 | `messages/<MSG>/...` | Message and subscription PeopleCode |
 | `sql/<NAME>[.<MARKET>][.<PLATFORM>].sql` | SQL definitions; a suffix marks a market or database-specific variant |
@@ -39,9 +40,12 @@ database and rewrites it on every sync. This file is generated; edit nothing in 
 | `integration_broker/services/<SERVICE>.yaml` | Integration Broker service |
 | `integration_broker/service_operations/<OPERATION>.yaml` | Service operation with its versions, handlers, routings and security |
 | `integration_broker/messages/<MESSAGE>.yaml` | Message definition |
+| `integration_broker/messages/<MESSAGE>.<VERSION>.xsd` | Message schema of one message version |
 | `integration_broker/documents/<PACKAGE>/<DOCUMENT>.<VERSION>.yaml` | Document: elements, formats, messages; its generated XML / JSON schema beside it as `.xsd` / `.schema.json` |
 | `process_definitions/<TYPE>/<NAME>.yaml` | Process scheduler process definition |
 | `recurrences/<NAME>.yaml` | Process scheduler recurrence |
+| `job_definitions/<NAME>.yaml` | Process scheduler job: settings and its steps (processes or nested jobs) in run order |
+| `integration_broker/queues/<QUEUE>.yaml` | Integration Broker queue |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml` | Portal registry folder, nested under its parent folders |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml` | Content reference, in its folder, with its security and attributes |
 | `references/` | Definitions that are **not** in the project: items removed from it, and related definitions fetched for reading. Same layout as above. |

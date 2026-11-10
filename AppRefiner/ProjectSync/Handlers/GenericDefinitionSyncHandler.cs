@@ -183,7 +183,25 @@ namespace AppRefiner.ProjectSync.Handlers
             keys => SyncPaths.Relative("file_layouts", keys[0] + ".yaml"),
             CuratedFormats.FileLayout);
 
+        public static readonly GenericDefinitionSyncHandler JobDefinition = new("Job Definition", ProjectObjectType.JobDefinition,
+            Spec("Job Definition", new[] { "PRCSJOBNAME" },
+                "PRCSJOBDEFN", "PRCSJOBITEM", "PRCSJOBPNL", "PRCSJOBGRP", "PRCSJOBMESSAGE", "PRCSJOBNOTIFY", "PRCSJOBCNTDIST"),
+            keys => SyncPaths.Relative("job_definitions", keys[0] + ".yaml"),
+            CuratedFormats.JobDefinition);
+
+        /// <summary>Menus, beside the menu PeopleCode (menus/&lt;MENU&gt;/&lt;BAR&gt;.&lt;ITEM&gt;.&lt;Event&gt;.pcode).</summary>
+        public static readonly GenericDefinitionSyncHandler Menu = new("Menu", ProjectObjectType.Menu,
+            Spec("Menu", new[] { "MENUNAME" }, "PSMENUDEFN", "PSMENUITEM", "PSXFERITEM"),
+            keys => SyncPaths.Relative("menus", keys[0], "menu.yaml"),
+            CuratedFormats.Menu);
+
+        public static readonly GenericDefinitionSyncHandler Queue = new("IB Queue", ProjectObjectType.IbQueue,
+            Spec("IB Queue", new[] { "QUEUENAME" }, "PSQUEUEDEFN", "PSQUEUEPART", "PSQUEUEOVRD"),
+            keys => SyncPaths.Relative("integration_broker", "queues", keys[0] + ".yaml"),
+            CuratedFormats.Queue);
+
         public static IReadOnlyList<GenericDefinitionSyncHandler> All { get; } =
-            new[] { Service, ServiceOperation, Message, Document, ProcessDefinition, Recurrence, PortalRegistry, MessageCatalog, FileLayout };
+            new[] { Service, ServiceOperation, Message, Document, ProcessDefinition, Recurrence, PortalRegistry, MessageCatalog, FileLayout,
+                JobDefinition, Menu, Queue };
     }
 }
