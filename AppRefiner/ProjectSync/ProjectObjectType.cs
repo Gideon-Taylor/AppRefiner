@@ -17,6 +17,7 @@ namespace AppRefiner.ProjectSync
         public const int RecordPeopleCode = 8;
         public const int MenuPeopleCode = 9;
         public const int ProcessDefinition = 20;
+        public const int JobDefinition = 23;
         public const int Recurrence = 24;
         public const int MessageCatalogEntry = 25;
         public const int Role = 19;
@@ -45,6 +46,8 @@ namespace AppRefiner.ProjectSync
         public const int ServiceOperationHandler = 81;
         public const int ServiceOperationVersion = 82;
         public const int ServiceOperationRouting = 83;
+        public const int IbQueue = 84;
+        public const int MessageSchema = 90;
         public const int Document = 92;
         public const int XmlDocument = 93;
         public const int DocumentSchema = 96;

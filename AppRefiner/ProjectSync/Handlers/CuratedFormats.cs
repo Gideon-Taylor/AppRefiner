@@ -546,6 +546,141 @@ namespace AppRefiner.ProjectSync.Handlers
             return m.Success ? $"{m.Groups[1].Value} {m.Groups[2].Value}:{m.Groups[3].Value}" : value;
         }
 
+        /// <summary>
+        /// Job definition (PRCSJOBDEFN) and its steps (PRCSJOBITEM) in run order; the child tables
+        /// shared with process definitions (components, process groups, event messages) the same way.
+        /// </summary>
+        public static FormatResult JobDefinition(IReadOnlyList<string> keys, DefinitionRows rows, string stem)
+        {
+            var j = rows.Row("PRCSJOBDEFN");
+            var doc = new YamlMap()
+                .Set("job", keys[0])
+                .Set("type", j?.Text("prcstype"))
+                .Set("description", j?.Text("descr"))
+                .Set("long_description", j?.Text("descrlong"))
+                .Set("category", j?.Text("prcscategory"))
+                .Set("priority", j?.Int("jobpriority"))
+                .Set("run_mode", JobRunMode(j?.Text("jobrunmode")))
+                .Set("server", j?.Text("servername"))
+                .Set("recurrence", j?.Text("recurname"))
+                .Set("retry_count", j?.Int("retrycount") is > 0 and var retries ? retries : null)
+                .Set("max_concurrent", j?.Int("maxconcurrent") is > 0 and var max ? max : null)
+                .Set("timeout_minutes", j?.Int("timeoutmaxmins") is > 0 and var t ? t : null)
+                .Set("retention_days", j?.FlagIfSet("ovrrdprcsretndays") == true ? j.Int("pt_retentiondays") : null)
+                .Set("file_name", j?.Text("prcsfilename"))
+                .Set("recovery_process", j?.Text("recvryprcsname") is string recovery
+                    ? new YamlMap().Set("type", j.Text("recvryprcstype")).Set("process", recovery)
+                    : null)
+                .Set("job_notification_overrides_processes", j?.FlagIfSet("notifyprcsovrd"))
+                .Set("job_distribution_overrides_processes", j?.FlagIfSet("cntdistprcsovrd"))
+                .Set("override_default_values", j?.FlagIfSet("overridedfltvalue"))
+                .Set("generic_run_control", j?.FlagIfSet("pt_prcs_en_gen_run"))
+                .Set("run_control_security", j?.FlagIfSet("pt_prcs_runcntlsec"))
+                .Set("email", new YamlMap()
+                    .Set("to", j?.Text("emailid"))
+                    .Set("from_override", j?.Text("pt_ovrdfromemailid")))
+                .Set("steps", rows.Rows("PRCSJOBITEM").OrderBy(s => s.Int("prcsjobseq") ?? 0).Select(s => new YamlMap()
+                    .Set("step", s.Int("prcsjobseq"))
+                    .Set("type", s.Text("prcstype"))
+                    .Set("process", s.Text("prcsname"))
+                    .Set("run_always", s.FlagIfSet("runalways"))).ToList())
+                .Set("components", rows.Rows("PRCSJOBPNL").Select(r => r.Text("pnlgrpname")).OfType<string>().ToList())
+                .Set("process_groups", rows.Rows("PRCSJOBGRP").Select(r => r.Text("prcsgrp")).OfType<string>().ToList())
+                .Set("event_messages", rows.Rows("PRCSJOBMESSAGE").Select(m => new YamlMap()
+                    .Set("event_code", m.Text("prcseventtype"))
+                    .Set("message_set", m.Int("message_set_nbr") is > 0 and var ms ? ms : null)
+                    .Set("message_number", m.Int("message_nbr") is > 0 and var mn ? mn : null)
+                    .Set("text", m.Text("msgtext") ?? m.Text("descrlong"))).ToList());
+            j?.Skip("pt_retentiondays");
+            foreach (var table in new[] { "PRCSJOBNOTIFY", "PRCSJOBCNTDIST" })
+                rows.Rows(table); // reported if they have rows
+            return new FormatResult(doc, Array.Empty<SyncFile>());
+        }
+
+        /// <summary>JOBRUNMODE: 0 serial, 1 parallel.</summary>
+        private static string? JobRunMode(string? code) => code?.Trim() switch
+        {
+            null => null,
+            "0" => "serial",
+            "1" => "parallel",
+            var other => $"code_{other}",
+        };
+
+        // ---------------------------------------------------------------- Menus
+
+        /// <summary>
+        /// Menu (PSMENUDEFN) with its bars and items (PSMENUITEM). Bars come in the order of their
+        /// first item; items by ITEMNUM. Labels are kept as stored, &amp; accelerators included.
+        /// </summary>
+        public static FormatResult Menu(IReadOnlyList<string> keys, DefinitionRows rows, string stem)
+        {
+            var m = rows.Row("PSMENUDEFN");
+            var items = rows.Rows("PSMENUITEM").OrderBy(i => i.Int("itemnum") ?? 0).ToList();
+            var bars = items.GroupBy(i => i.Text("barname") ?? string.Empty).Select(bar =>
+            {
+                foreach (var other in bar.Skip(1)) other.Skip("barlabel"); // one label per bar
+                return new YamlMap()
+                    .Set("bar", bar.Key)
+                    .Set("label", bar.First().Text("barlabel"))
+                    .Set("items", bar.Select(i => new YamlMap()
+                        .Set("item", i.Text("itemname"))
+                        .Set("label", i.Text("itemlabel"))
+                        .Set("type", MenuItemType(i.Int("itemtype")))
+                        .Set("component", i.Text("pnlgrpname"))
+                        .Set("market", i.Text("market"))
+                        .Set("search_record", i.Text("searchrecname"))
+                        .Set("transfer_count", i.Int("xfercount") is > 0 and var x ? x : null)).ToList());
+            }).ToList();
+            foreach (var row in rows.Rows("PSXFERITEM")) row.Skip("menuname"); // reported if it carries anything
+
+            var doc = new YamlMap()
+                .Set("menu", keys[0])
+                .Set("label", m?.Text("menulabel"))
+                .Set("description", m?.Text("descr"))
+                .Set("long_description", m?.Text("descrlong"))
+                .Set("type", m?.Int("menutype") switch { null => null, 0 => "standard", 1 => "popup", var t => $"code_{t}" })
+                .Set("group", m?.Text("menugroup"))
+                .Set("group_order", m?.Int("grouporder"))
+                .Set("menu_order", m?.Int("menuorder"))
+                .Set("group_separator", m?.FlagIfSet("groupsep"))
+                .Set("menu_separator", m?.FlagIfSet("menusep"))
+                .Set("installed", m?.Flag("installed"))
+                .Set("owner_id", m?.Text("objectownerid"))
+                .Set("bars", bars);
+            return new FormatResult(doc, Array.Empty<SyncFile>());
+        }
+
+        /// <summary>PSMENUITEM.ITEMTYPE: 5 component; others as codes until seen.</summary>
+        private static string? MenuItemType(int? code) => code switch
+        {
+            null => null,
+            5 => "component",
+            var other => $"code_{other}",
+        };
+
+        // ---------------------------------------------------------------- IB queues
+
+        /// <summary>Queue (PSQUEUEDEFN) with its partitioning fields (PSQUEUEPART); column names of the latter are a first guess.</summary>
+        public static FormatResult Queue(IReadOnlyList<string> keys, DefinitionRows rows, string stem)
+        {
+            var q = rows.Row("PSQUEUEDEFN");
+            var doc = new YamlMap()
+                .Set("queue", keys[0])
+                .Set("description", q?.Text("descr"))
+                .Set("long_description", q?.Text("descrlong"))
+                .Set("status_code", q?.Int("queuestatus"))
+                .Set("throughput_code", q?.Int("thruputtype"))
+                .Set("archive", q?.FlagIfSet("archive"))
+                .Set("purge_data", q?.FlagIfSet("ib_purge_data"))
+                .Set("owner_id", q?.Text("objectownerid"))
+                .Set("partition_fields", rows.Rows("PSQUEUEPART").Select(p => new YamlMap()
+                    .Set("record", p.Text("recname"))
+                    .Set("field", p.Text("fieldname"))
+                    .Set("alias", p.Text("ib_partition_alias") ?? p.Text("aliasname"))).ToList());
+            rows.Rows("PSQUEUEOVRD"); // reported if it has rows
+            return new FormatResult(doc, Array.Empty<SyncFile>());
+        }
+
         // ---------------------------------------------------------------- Message catalog
 
         public static FormatResult MessageCatalogEntry(IReadOnlyList<string> keys, DefinitionRows rows, string stem)

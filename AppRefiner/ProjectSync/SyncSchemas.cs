@@ -39,6 +39,9 @@ namespace AppRefiner.ProjectSync
             (Pattern(@"portal_registry/.+\.yaml"), "portal_content_reference"),
             (Pattern(@"message_catalog/[^/]+/[^/]+\.yaml"), "message_catalog_entry"),
             (Pattern(@"file_layouts/[^/]+\.yaml"), "file_layout"),
+            (Pattern(@"menus/[^/]+/menu\.yaml"), "menu"),
+            (Pattern(@"job_definitions/[^/]+\.yaml"), "job_definition"),
+            (Pattern(@"integration_broker/queues/[^/]+\.yaml"), "ib_queue"),
         };
 
         private static Regex Pattern(string path) => new("^" + path + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Integration Broker queue",
+  "description": "integration_broker/queues/<QUEUE>.yaml (PSQUEUEDEFN, PSQUEUEPART). Asynchronous service operation versions name their queue. Values named *_code are stored codes not decoded yet; keep them as numbers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["queue"],
+  "properties": {
+    "queue": { "type": "string" },
+    "description": { "type": "string" },
+    "long_description": { "type": "string" },
+    "status_code": { "type": "integer", "description": "Raw QUEUESTATUS (run / pause)." },
+    "throughput_code": { "type": "integer", "description": "Raw THRUPUTTYPE (ordered / unordered)." },
+    "archive": { "const": true },
+    "purge_data": { "const": true },
+    "owner_id": { "type": "string" },
+    "partition_fields": {
+      "type": "array",
+      "description": "Fields messages are partitioned by.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "record": { "type": "string" },
+          "field": { "type": "string" },
+          "alias": { "type": "string" }
+        }
+      }
+    }
+  }
+}

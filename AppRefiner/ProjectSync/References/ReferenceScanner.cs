@@ -36,6 +36,8 @@ namespace AppRefiner.ProjectSync.References
     /// <item>roles: <c>IsUserInRole("X")</c>; permission lists: <c>IsUserInPermissionList("X")</c>, and a role file's lists</item>
     /// <item>in a synced permission list file: the iScript programs it grants</item>
     /// <item>App Engine: <c>CallAppEngine("X")</c>; from program files their state / temp records, from section files the programs they call (call_program)</item>
+    /// <item>menus: <c>MenuName.X</c>, content reference targets, permission list pages; job definitions: a job step of type PSJob;
+    ///   IB queues: <c>queue</c> in service operation versions</item>
     /// <item>components: <c>Component.X</c> and <c>ItemName.X</c> (a menu item, usually named for its component), content reference
     ///   targets, process definitions' components, permission list pages; from a synced component file its records and search-page messages</item>
     /// </list>
@@ -145,8 +147,12 @@ namespace AppRefiner.ProjectSync.References
                     $"{weblib.Weblib.Trim().ToUpperInvariant()}.{weblib.Field.Trim().ToUpperInvariant()}.{weblib.Event.Trim()}"));
             }
             foreach (var page in document?.Pages ?? new())
+            {
                 if (ComponentName(page.Component, null) is string component)
                     scan.References.Add(new DefinitionReference(ReferenceKind.Component, component));
+                if (!string.IsNullOrWhiteSpace(page.Menu))
+                    scan.References.Add(new DefinitionReference(ReferenceKind.Menu, page.Menu.Trim().ToUpperInvariant()));
+            }
             return scan;
         }
 
@@ -186,9 +192,6 @@ namespace AppRefiner.ProjectSync.References
 
             if (root is IDictionary<object, object> top)
             {
-                if (top.TryGetValue("process", out var process) && top.TryGetValue("type", out var type)
-                    && string.Equals(Str(type), "Application Engine", StringComparison.OrdinalIgnoreCase))
-                    Add(ReferenceKind.AppEngine, Str(process));
                 if (top.ContainsKey("service_operation") && top.TryGetValue("service", out var service))
                     Add(ReferenceKind.Service, Str(service));
             }
@@ -201,8 +204,19 @@ namespace AppRefiner.ProjectSync.References
                         if (map.TryGetValue("message_set", out var set) && map.TryGetValue("message_number", out var number)
                             && Str(set) is string s1 && Str(number) is string n1 && int.TryParse(s1, out int setNumber) && int.TryParse(n1, out int messageNumber))
                             Add(ReferenceKind.MessageCatalogEntry, $"{setNumber}.{messageNumber}");
-                        if (map.ContainsKey("menu") && map.TryGetValue("component", out var targetComponent))
+                        // A content reference target (menu + component) or a menu item (item + component).
+                        if ((map.ContainsKey("menu") || map.ContainsKey("item")) && map.TryGetValue("component", out var targetComponent))
                             Add(ReferenceKind.Component, ComponentName(Str(targetComponent), map.TryGetValue("market", out var m) ? Str(m) : null));
+                        if (map.ContainsKey("component") && map.TryGetValue("menu", out var targetMenu))
+                            Add(ReferenceKind.Menu, Str(targetMenu));
+                        // A process definition or job step: process + type.
+                        if (map.TryGetValue("process", out var process) && map.TryGetValue("type", out var processType))
+                        {
+                            if (string.Equals(Str(processType), "Application Engine", StringComparison.OrdinalIgnoreCase))
+                                Add(ReferenceKind.AppEngine, Str(process));
+                            else if (string.Equals(Str(processType), "PSJob", StringComparison.OrdinalIgnoreCase))
+                                Add(ReferenceKind.JobDefinition, Str(process));
+                        }
                         foreach (var (key, value) in map)
                         {
                             switch (key as string)
@@ -220,6 +234,7 @@ namespace AppRefiner.ProjectSync.References
                                     Add(ReferenceKind.Record, Str(value)); break;
                                 case "components": foreach (var c in Strings(value)) Add(ReferenceKind.Component, ComponentName(c, null)); break;
                                 case "call_program": Add(ReferenceKind.AppEngine, Str(value)); break;
+                                case "queue": Add(ReferenceKind.Queue, Str(value)); break;
                                 case "iscript" when Str(value) is string s && s.Split('.') is { Length: >= 3 } parts:
                                     Add(ReferenceKind.FunctionLibrary, $"{parts[0].ToUpperInvariant()}.{parts[1].ToUpperInvariant()}.{parts[2]}");
                                     break;
@@ -289,6 +304,7 @@ namespace AppRefiner.ProjectSync.References
                         "OPERATION" => ReferenceKind.ServiceOperation,
                         "MESSAGE" => ReferenceKind.Message,
                         "COMPONENT" or "ITEMNAME" => ReferenceKind.Component,
+                        "MENUNAME" => ReferenceKind.Menu,
                         _ => null,
                     };
                     if (kind == ReferenceKind.Component)

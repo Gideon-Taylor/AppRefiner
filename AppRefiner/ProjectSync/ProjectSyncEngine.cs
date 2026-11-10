@@ -42,6 +42,7 @@ namespace AppRefiner.ProjectSync
             new AppEngineProgramSyncHandler(),
             new AppEngineSectionSyncHandler(),
             new ComponentSyncHandler(),
+            new MessageSchemaSyncHandler(),
             ContentSyncHandler.StyleSheet,
             ContentSyncHandler.Image,
         }.Concat(GenericDefinitions.All).ToArray();

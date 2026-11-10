@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PeopleSoft menu",
+  "description": "menus/<MENU>/menu.yaml (PSMENUDEFN, PSMENUITEM). Menu item PeopleCode is in <BAR>.<ITEM>.<Event>.pcode beside it. Transfer(..., MenuName.X, BarName.Y, ItemName.Z, ...) and permission list page access name a menu item by menu, bar and item; the item opens its component.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["menu"],
+  "properties": {
+    "menu": { "type": "string" },
+    "label": { "type": "string" },
+    "description": { "type": "string" },
+    "long_description": { "type": "string" },
+    "type": {
+      "anyOf": [
+        { "enum": ["standard", "popup"] },
+        { "type": "string", "pattern": "^code_" }
+      ]
+    },
+    "group": { "type": "string", "description": "Menu group (classic navigation)." },
+    "group_order": { "type": "integer" },
+    "menu_order": { "type": "integer" },
+    "group_separator": { "const": true },
+    "menu_separator": { "const": true },
+    "installed": { "type": "boolean" },
+    "owner_id": { "type": "string" },
+    "bars": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bar"],
+        "properties": {
+          "bar": { "type": "string", "examples": ["USE"] },
+          "label": { "type": "string", "description": "As stored; & marks the keyboard accelerator.", "examples": ["&Use"] },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["item"],
+              "properties": {
+                "item": { "type": "string", "description": "Menu item name (ItemName.X). Usually the component's name, but not always." },
+                "label": { "type": "string" },
+                "type": {
+                  "anyOf": [
+                    { "enum": ["component"] },
+                    { "type": "string", "pattern": "^code_" }
+                  ]
+                },
+                "component": { "type": "string", "description": "The component the item opens (see components/<COMP>.<MARKET>/component.yaml)." },
+                "market": { "type": "string", "examples": ["GBL"] },
+                "search_record": { "type": "string", "description": "Search record override for this item." },
+                "transfer_count": { "type": "integer" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
