@@ -22,9 +22,9 @@ SELECT *
  ORDER BY LABEL_ID
 
 -- GetFieldDefinitionTranslates
-SELECT X.*, %DateOut(X.EFFDT) AS EFFDT_TEXT
-  FROM %Table(PSXLATITEM) X
- WHERE X.FIELDNAME = :1
+SELECT FIELDVALUE, %DateOut(EFFDT) AS EFFDT_TEXT, EFF_STATUS, XLATLONGNAME, XLATSHORTNAME
+  FROM %Table(PSXLATITEM)
+ WHERE FIELDNAME = :1
  ORDER BY FIELDVALUE, EFFDT
 ```
 
@@ -34,6 +34,7 @@ SELECT X.*, %DateOut(X.EFFDT) AS EFFDT_TEXT
 ## Notes / residual risks
 - Every effective-dated translate row is returned, not just the current one.
 - EFFDT comes back as YYYY-MM-DD text so the three managers agree.
+- Translates name their columns: the proxy loses columns on `X.*, <expr>` (only FIELDVALUE came back).
 
 ## Checklist
 - [x] %Table record names

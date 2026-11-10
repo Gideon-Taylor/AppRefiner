@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PeopleSoft permission list",
+  "description": "permission_lists/<CLASSID>.yaml. A permission list (PSCLASSDEFN, PSAUTHITEM, PSAUTHWS, PSAUTHBUSCOMP).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["permission_list", "timeout_minutes"],
+  "properties": {
+    "permission_list": { "type": "string", "description": "CLASSID." },
+    "description": { "type": "string" },
+    "long_description": { "type": "string" },
+    "timeout_minutes": { "type": "integer", "description": "Session timeout; 0 = never." },
+    "navigator_homepage": { "type": "string" },
+    "can_start_application_server": { "const": true },
+    "allow_password_email": { "const": true },
+    "pages": {
+      "type": "array",
+      "description": "Page access, by menu / bar / component / page.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["menu", "bar", "component", "page", "authorized_actions"],
+        "properties": {
+          "menu": { "type": "string" },
+          "bar": { "type": "string" },
+          "component": { "type": "string", "description": "BARITEMNAME (the component's menu item)." },
+          "page": { "type": "string" },
+          "display_only": { "const": true },
+          "actions": {
+            "type": "array",
+            "description": "Decoded from authorized_actions; change both together.",
+            "items": { "enum": ["add", "update_display", "update_display_all", "correction"] }
+          },
+          "authorized_actions": { "type": "integer", "description": "Raw bits: 1 add, 2 update/display, 4 update/display all, 8 correction." }
+        }
+      }
+    },
+    "web_libraries": {
+      "type": "array",
+      "description": "Web library (iScript) access: WEBLIB_ record, field, event, and the iScript functions granted.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["weblib", "field", "event", "functions"],
+        "properties": {
+          "weblib": { "type": "string", "pattern": "^WEBLIB_" },
+          "field": { "type": "string" },
+          "event": { "type": "string", "examples": ["FieldFormula"] },
+          "functions": { "type": "array", "items": { "type": "string", "examples": ["IScript_Main"] } }
+        }
+      }
+    },
+    "service_operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["service_operation"],
+        "properties": {
+          "service_operation": { "type": "string" },
+          "full_access": { "const": true },
+          "authorized_actions": { "type": "integer", "description": "Raw value, present only when not full access (4)." }
+        }
+      }
+    },
+    "component_interfaces": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["component_interface", "method"],
+        "properties": {
+          "component_interface": { "type": "string" },
+          "method": { "type": "string" },
+          "full_access": { "const": true },
+          "authorized_actions": { "type": "integer", "description": "Raw value, present only when not full access (4)." }
+        }
+      }
+    }
+  }
+}

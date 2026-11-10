@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PeopleSoft field definition",
+  "description": "fields/<FIELD>.yaml. One field definition (PSDBFIELD, PSDBFLDLABL, PSXLATITEM). Record-specific settings (key, required, prompt table...) are in records/<REC>/record.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["field", "type", "format"],
+  "properties": {
+    "field": { "type": "string", "pattern": "^[A-Z0-9_#@$]+$" },
+    "type": {
+      "anyOf": [
+        { "enum": ["char", "long", "number", "signed_number", "date", "time", "datetime", "image", "image_ref"] },
+        { "type": "string", "pattern": "^fieldtype_[0-9]+$" }
+      ]
+    },
+    "length": { "type": "integer", "description": "Character length, or total digits for number types. Only for char, long, number, signed_number." },
+    "decimals": { "type": "integer", "description": "Decimal places; number and signed_number only." },
+    "format": { "type": "integer", "description": "Raw PSDBFIELD.FORMAT (field format family, e.g. upper case, mixed case, phone, SSN)." },
+    "format_length": { "type": "integer" },
+    "display_format": { "type": "string" },
+    "description": { "type": "string", "description": "Long description." },
+    "owner_id": { "type": "string" },
+    "labels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "long", "short"],
+        "properties": {
+          "id": { "type": "string" },
+          "long": { "type": "string" },
+          "short": { "type": "string" },
+          "default": { "const": true, "description": "The field's default label (exactly one should have it)." }
+        }
+      }
+    },
+    "translate_values": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value", "effective_date", "status", "long", "short"],
+        "properties": {
+          "value": { "type": "string" },
+          "effective_date": { "type": "string", "description": "YYYY-MM-DD." },
+          "status": { "enum": ["active", "inactive"] },
+          "long": { "type": "string" },
+          "short": { "type": "string" }
+        }
+      }
+    },
+    "use_edit": { "type": "integer", "description": "Raw PSDBFIELD.USEEDIT." },
+    "use_edit2": { "type": "integer", "description": "Raw PSDBFIELD.USEEDIT2 (8.61+)." }
+  }
+}

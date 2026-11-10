@@ -1,0 +1,72 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Application Engine program",
+  "description": "app_engines/<AE>/program.yaml. Program properties, state records, temp tables and the list of sections; each section is its own <SECTION>[.<MKT>][.<PLATFORM>].section.yaml beside this file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["app_engine"],
+  "properties": {
+    "app_engine": { "type": "string", "description": "AE_APPLID." },
+    "description": { "type": "string" },
+    "long_description": { "type": "string" },
+    "type": { "enum": ["standard", "upgrade_only", "import_only", "daemon", "transform"] },
+    "library": { "const": true, "description": "Application library: only public sections, called from other programs; no MAIN." },
+    "disable_restart": { "const": true },
+    "as_of_date_override": { "const": true },
+    "as_of_date": { "type": "string", "description": "YYYY-MM-DD." },
+    "temp_table_instances": { "type": "integer", "description": "Dedicated temp table instances for batch runs." },
+    "message_set": { "type": "integer", "description": "Message catalog set used by Log Message actions." },
+    "owner_id": { "type": "string" },
+    "state_records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["record"],
+        "properties": {
+          "record": { "type": "string", "description": "State record (usually ends in _AET)." },
+          "default": { "const": true, "description": "The default state record (exactly one)." }
+        }
+      }
+    },
+    "temp_tables": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["record"],
+        "properties": { "record": { "type": "string", "description": "Temporary table record (usually ends in _TAO)." } }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "description": "Every section variant. To add a section, add an entry here and create its file.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "file"],
+        "properties": {
+          "name": { "type": "string", "maxLength": 8, "examples": ["MAIN"] },
+          "market": { "type": "string", "examples": ["GBL"] },
+          "platform": { "$ref": "#/definitions/platform" },
+          "effective_date": { "type": "string" },
+          "file": { "type": "string", "description": "The section's .section.yaml." }
+        }
+      }
+    },
+    "peoplecode": {
+      "type": "array",
+      "description": "PeopleCode action files of this program (<SECTION>[...].<STEP>.pcode).",
+      "items": { "type": "string" }
+    }
+  },
+  "definitions": {
+    "platform": {
+      "description": "Database platform of a platform-specific variant; absent = all platforms.",
+      "anyOf": [
+        { "enum": ["SQLBASE", "DB2", "ORACLE", "INFORMIX", "DB2UNIX", "ALLBASE", "SYBASE", "MSSQL", "DB2400"] },
+        { "type": "string", "pattern": "^DBTYPE" }
+      ]
+    }
+  }
+}

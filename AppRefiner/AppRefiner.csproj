@@ -26,6 +26,11 @@
     <EmbeddedResource Include="Themes\**\*.rgba" />
   </ItemGroup>
 
+  <!-- JSON Schemas for the YAML files project sync writes (see ProjectSync/SyncSchemas.cs) -->
+  <ItemGroup>
+    <EmbeddedResource Include="ProjectSync\Schemas\*.schema.json" LogicalName="ProjectSyncSchemas.%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Hogimn.Sql.Formatter" Version="2.0.2" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.2" />

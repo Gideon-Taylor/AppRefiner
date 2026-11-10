@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Integration Broker document",
+  "description": "integration_broker/documents/<PACKAGE>/<DOCUMENT>.<VERSION>.yaml. A document (logical schema): its element tree, the formats it has, and the messages built on it. The generated XML / JSON schemas are beside it as .xsd / .schema.json; they're derived from the elements, so change the elements.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["document", "package", "version"],
+  "properties": {
+    "document": { "type": "string" },
+    "package": { "type": "string" },
+    "version": { "type": "string", "examples": ["v1"] },
+    "description": { "type": "string" },
+    "container": { "const": true },
+    "private": { "const": true },
+    "imported": { "const": true },
+    "generated": { "const": true },
+    "complex_primitive": { "const": true },
+    "elements": { "type": "array", "items": { "$ref": "#/definitions/element" } },
+    "formats": {
+      "type": "object",
+      "description": "Formats the document has, by name (xml, json, html...). An empty map means the format exists with no further settings.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "namespace": { "type": "string" },
+          "schema": { "type": "string", "description": "The generated schema file (read-only output)." }
+        }
+      }
+    },
+    "messages": { "type": "array", "description": "Messages whose versions use this document.", "items": { "type": "string" } }
+  },
+  "definitions": {
+    "element": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "name": { "type": "string" },
+        "label": { "type": "string" },
+        "required": { "const": true },
+        "type": {
+          "description": "Primitive type (string...), or compound / collection with nested elements.",
+          "anyOf": [
+            { "enum": ["string", "compound", "collection", "unknown"] },
+            { "type": "string", "pattern": "^type_[0-9]+$", "description": "Undecoded primitive type code." }
+          ]
+        },
+        "length": { "type": "integer" },
+        "decimals": { "type": "integer" },
+        "max": { "type": "string", "description": "Max inclusive value." },
+        "min": { "type": "string", "description": "Min inclusive value." },
+        "values": { "type": "array", "description": "Allowed values (enumeration).", "items": { "type": "string" } },
+        "elements": { "type": "array", "description": "Compound and collection children.", "items": { "$ref": "#/definitions/element" } }
+      }
+    }
+  }
+}

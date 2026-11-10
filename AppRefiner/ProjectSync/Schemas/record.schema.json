@@ -1,0 +1,124 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PeopleSoft record definition",
+  "description": "records/<REC>/record.yaml. One record definition (PSRECDEFN, PSRECFIELD, PSINDEXDEFN/PSKEYDEFN). Field definitions themselves are fields/<FIELD>.yaml; only record-level settings for each field are here. Keys that would be empty, false or zero are left out.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["record", "type"],
+  "properties": {
+    "record": { "type": "string", "description": "Record name, without the PS_ prefix of its table.", "pattern": "^[A-Z0-9_#@$]+$" },
+    "type": {
+      "description": "Record type.",
+      "anyOf": [
+        { "enum": ["table", "view", "derived", "subrecord", "dynamic_view", "query_view", "temporary_table"] },
+        { "type": "string", "pattern": "^rectype_[0-9]+$", "description": "Undecoded RECTYPE." }
+      ]
+    },
+    "description": { "type": "string" },
+    "long_description": { "type": "string" },
+    "sql_table_name": { "type": "string", "description": "Non-standard SQL table name, when set." },
+    "parent_record": { "type": "string" },
+    "related_language_record": { "type": "string" },
+    "query_security_record": { "type": "string" },
+    "audit_record": { "type": "string" },
+    "set_control_field": { "type": "string" },
+    "owner_id": { "type": "string", "description": "OBJECTOWNERID." },
+    "view_sql": {
+      "type": "array",
+      "description": "View text files next to this file (views only): records/<REC>/view[.<MARKET>][.<PLATFORM>].sql. Edit the SQL in those files.",
+      "items": { "type": "string" }
+    },
+    "fields": {
+      "type": "array",
+      "description": "Fields and subrecords in record order.",
+      "items": { "$ref": "#/definitions/field" }
+    },
+    "indexes": { "type": "array", "items": { "$ref": "#/definitions/index" } },
+    "peoplecode": {
+      "type": "array",
+      "description": "Record field PeopleCode programs that exist on this record, for reference. The code is in the .pcode files listed.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field", "event", "file"],
+        "properties": {
+          "field": { "type": "string" },
+          "event": { "type": "string", "examples": ["FieldFormula", "FieldChange", "RowInit", "SaveEdit"] },
+          "file": { "type": "string" }
+        }
+      }
+    },
+    "raw": {
+      "type": "object",
+      "description": "Stored values kept as they are. Don't edit.",
+      "additionalProperties": false,
+      "properties": {
+        "rectype": { "type": "integer" },
+        "recuse": { "type": "integer" },
+        "auxflagmask": { "type": "integer" }
+      }
+    }
+  },
+  "definitions": {
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "description": "A field on the record (or a subrecord, with subrecord: true). The flags are decoded from use_edit; change the flags, not the number.",
+      "properties": {
+        "name": { "type": "string", "description": "Field name, or the subrecord's record name." },
+        "subrecord": { "const": true, "description": "This entry is a subrecord, not a field." },
+        "type": {
+          "type": "string",
+          "description": "The field's type, for reference (it belongs to the field definition): char(n), long, long(n), number(n,d), signed_number(n,d), date, time, datetime, image, image_ref.",
+          "pattern": "^(char\\([0-9]+\\)|long(\\([0-9]+\\))?|(number|signed_number)\\([0-9]+,[0-9]+\\)|date|time|datetime|image|image_ref|fieldtype_[0-9]+)$"
+        },
+        "key": { "const": true },
+        "duplicate_order_key": { "const": true },
+        "descending_key": { "const": true },
+        "search_key": { "const": true },
+        "alternate_search_key": { "const": true },
+        "list_box_item": { "const": true },
+        "required": { "const": true },
+        "system_maintained": { "const": true },
+        "auto_update": { "const": true },
+        "translate_table_edit": { "const": true },
+        "yes_no_table_edit": { "const": true },
+        "prompt_table_edit": { "const": true },
+        "reasonable_date": { "const": true },
+        "audit_add": { "const": true },
+        "audit_change": { "const": true },
+        "audit_delete": { "const": true },
+        "prompt_table": { "type": "string", "description": "Prompt table record (may be %EDITTABLE-style indirection)." },
+        "default_value": { "type": "string", "description": "Constant default or system variable such as %DATE." },
+        "default_from": { "type": "string", "description": "REC.FIELD the default comes from.", "pattern": "^[^.]+\\.[^.]+$" },
+        "set_control_field": { "type": "string" },
+        "label_id": { "type": "string", "description": "Which of the field's labels this record uses." },
+        "use_edit": { "type": "integer", "description": "Raw PSRECFIELD.USEEDIT bits; the flags above are decoded from it." },
+        "use_edit2": { "type": "integer", "description": "Raw PSRECFIELD.USEEDIT2 (8.61+)." }
+      }
+    },
+    "index": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "active"],
+      "properties": {
+        "id": { "type": "string", "description": "Index id: _ for the key index, A-Z/0-9 for others." },
+        "type": {
+          "anyOf": [
+            { "enum": ["key", "user", "alternate_search_key", "custom"] },
+            { "type": "string", "pattern": "^indextype_[0-9]+$" }
+          ]
+        },
+        "unique": { "const": true },
+        "active": { "type": "boolean" },
+        "clustered": { "const": true },
+        "keys": {
+          "type": "array",
+          "description": "Key fields in order; a ' desc' suffix marks a descending key.",
+          "items": { "type": "string", "pattern": "^[A-Z0-9_#@$]+( desc)?$" }
+        }
+      }
+    }
+  }
+}

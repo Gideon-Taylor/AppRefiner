@@ -1,0 +1,161 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Integration Broker service operation",
+  "description": "integration_broker/service_operations/<OPERATION>.yaml. The operation with its versions, handlers, routings and security.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service_operation"],
+  "properties": {
+    "service_operation": { "type": "string" },
+    "service": { "type": "string" },
+    "description": { "type": "string" },
+    "long_description": { "type": "string" },
+    "type": {
+      "anyOf": [
+        { "enum": ["soap", "rest_consumer", "rest_provider"] },
+        { "type": "string", "pattern": "^code_" }
+      ]
+    },
+    "routing": { "$ref": "#/definitions/routing_type", "description": "Operation type: synchronous or asynchronous." },
+    "default_version": { "type": "string", "examples": ["v1"] },
+    "alias": { "type": "string" },
+    "owner_id": { "type": "string" },
+    "rest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "REST operations only.",
+      "properties": {
+        "method": { "type": "string", "examples": ["GET", "POST", "PUT", "DELETE", "PATCH"] },
+        "base_url": { "type": "string" },
+        "uri_templates": {
+          "type": "array",
+          "description": "URI templates in order, e.g. users/{id}; placeholders come from the uri_document.",
+          "items": { "type": "string" }
+        },
+        "uri_document": { "type": "string", "description": "Message (MESSAGE.VERSION) holding the URI template parameters." },
+        "require_verification": {
+          "anyOf": [
+            { "enum": ["none", "peoplesoft_token", "basic_authentication"] },
+            { "type": "string", "pattern": "^code_" }
+          ]
+        },
+        "user_password_required": { "const": true },
+        "override_url": { "const": true }
+      }
+    },
+    "versions": { "type": "array", "items": { "$ref": "#/definitions/version" } },
+    "handlers": { "type": "array", "items": { "$ref": "#/definitions/handler" } },
+    "routings": { "type": "array", "items": { "$ref": "#/definitions/routing" } },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "permission_lists": {
+          "type": "array",
+          "description": "Permission lists with full access.",
+          "items": { "type": "string" }
+        },
+        "other_access": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "permission_list": { "type": "string" },
+              "authorized_actions": { "type": "integer" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "routing_type": {
+      "anyOf": [
+        { "enum": ["synchronous", "asynchronous"] },
+        { "type": "string", "pattern": "^code_" }
+      ]
+    },
+    "message_ref": { "type": "string", "description": "MESSAGE.VERSION, or MESSAGE when unversioned.", "examples": ["IDA_TOOL_EXEC.v1"] },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "message": { "$ref": "#/definitions/message_ref" },
+        "content_type": { "type": "string", "examples": ["application/json"] },
+        "queue": { "type": "string" },
+        "status_code": { "type": "integer", "description": "HTTP status returned (REST)." },
+        "optional_status_codes": { "type": "array", "items": { "type": "integer" } }
+      }
+    },
+    "version": {
+      "type": "object",
+      "required": ["version"],
+      "description": "One operation version. Its messages are under request, response and fault (and any other parameter name, lower-cased).",
+      "properties": {
+        "version": { "type": "string" },
+        "active": { "type": "boolean" },
+        "description": { "type": "string" },
+        "long_description": { "type": "string" },
+        "non_repudiation": { "const": true },
+        "validate": { "const": true },
+        "multiple_queues": { "const": true },
+        "synchronous_non_blocking": { "const": true },
+        "client_implementation": { "const": true },
+        "owner_id": { "type": "string" },
+        "request": { "$ref": "#/definitions/parameter" },
+        "response": { "$ref": "#/definitions/parameter" },
+        "fault": { "$ref": "#/definitions/parameter" }
+      },
+      "additionalProperties": { "$ref": "#/definitions/parameter" }
+    },
+    "handler": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "type": {
+          "description": "Handler event.",
+          "anyOf": [
+            { "enum": ["on_request", "on_notify", "on_response", "on_route", "on_send", "on_receive", "on_ack_receive"] },
+            { "type": "string", "pattern": "^[a-z0-9_]+$" }
+          ]
+        },
+        "implementation": { "type": "string", "description": "Raw HANDLERTYPE (e.g. application class)." },
+        "active": { "type": "boolean" },
+        "description": { "type": "string" },
+        "app_class": { "type": "string", "description": "PACKAGE:SUB:Class implementing the handler.", "pattern": "^[^:]+(:[^:]+)+$" },
+        "method": { "type": "string", "examples": ["OnRequest", "OnNotify"] },
+        "sequence": { "type": "integer" },
+        "owner_id": { "type": "string" }
+      }
+    },
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "generated": { "const": true },
+        "active": { "type": "boolean" },
+        "version": { "type": "string" },
+        "type": { "$ref": "#/definitions/routing_type" },
+        "from": { "type": "string", "description": "Sender node." },
+        "to": { "type": "string", "description": "Receiver node." },
+        "method": { "type": "string" },
+        "connector": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "gateway": { "type": "string" },
+            "id": { "type": "string" },
+            "override": { "const": true }
+          }
+        },
+        "parameters": { "type": "array", "items": { "type": "string" } },
+        "description": { "type": "string" }
+      }
+    }
+  }
+}

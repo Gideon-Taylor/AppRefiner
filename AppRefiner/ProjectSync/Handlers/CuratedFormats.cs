@@ -129,6 +129,7 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("version", name)
                     .Set("active", version.Text("active_flag") is string a ? a == "A" : null)
                     .Set("description", version.Text("descr"))
+                    .Set("long_description", version.Text("descrlong"))
                     .Set("non_repudiation", version.FlagIfSet("nr_flag"))
                     .Set("validate", version.FlagIfSet("ib_validation"))
                     .Set("multiple_queues", version.FlagIfSet("ib_multiqueue"))
@@ -271,6 +272,7 @@ namespace AppRefiner.ProjectSync.Handlers
         {
             var defn = rows.Row("PSMSGDEFN");
             var records = rows.Rows("PSMSGREC");
+            var fieldOverrides = rows.Rows("PSMSGFLDOVR");
             var versions = rows.Rows("PSMSGVER").Select(v =>
             {
                 string? version = v.Text("apmsgver");
@@ -278,16 +280,31 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("version", version)
                     .Set("type", MessageType(v.Int("ib_msgtype")))
                     .Set("document", DocumentRef(v.Text("ib_packageid"), v.Text("ib_schemaname"), v.Text("ib_variantname")))
+                    .Set("schema", FlagOrCode(v, "ib_msgschema"))
                     .Set("records", records.Where(r => r.Text("apmsgver") == version)
-                        .Select(r => new YamlMap()
-                            .Set("record", r.Text("recname"))
-                            .Set("parent", r.Text("prntrecname") ?? r.Text("parentrecname"))
-                            .Set("level", r.Int("msglevel"))
-                            .Set("xml_alias", r.Text("xmlalias"))
-                            .Set("max_occurs_code", r.Int("ib_schemamax")))
+                        .Select(r =>
+                        {
+                            string? record = r.Text("recname");
+                            string? parent = r.Text("prntrecname") ?? r.Text("parentrecname");
+                            return new YamlMap()
+                                .Set("record", record)
+                                .Set("parent", parent)
+                                .Set("level", r.Int("msglevel"))
+                                .Set("xml_alias", r.Text("xmlalias"))
+                                .Set("max_occurs_code", r.Int("ib_schemamax"))
+                                .Set("fields", fieldOverrides
+                                    .Where(f => f.Text("apmsgver") == version && f.Text("recname") == record
+                                                && (f.Text("prntrecname") ?? parent) == parent)
+                                    .Select(f => new YamlMap()
+                                        .Set("field", f.Text("fieldname"))
+                                        .Set("xml_alias", f.Text("xmlalias"))
+                                        .Set("cdata_wrap", FlagOrCode(f, "ib_cdatawrap"))
+                                        .Set("min_occurs_code", f.Int("ib_schemamin"))
+                                        .Set("max_occurs_code", f.Int("ib_schemamax")))
+                                    .ToList());
+                        })
                         .ToList());
             }).ToList();
-            rows.Rows("PSMSGFLDOVR");
             rows.Rows("PSMSGPARTS");
 
             var doc = new YamlMap()
@@ -299,6 +316,14 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("versions", versions);
             return new FormatResult(doc, Array.Empty<SyncFile>());
         }
+
+        /// <summary>Y/1 as true, N/0/blank left out, anything else kept as stored (so an unexpected code isn't lost).</summary>
+        private static object? FlagOrCode(RowView row, string column) => row.Flag(column) switch
+        {
+            true => true,
+            false => null,
+            null => row.Text(column),
+        };
 
         /// <summary>IB_MSGTYPE: 1 rowset (has records), 2 nonrowset, 6 document-based; others as type_N.</summary>
         private static string? MessageType(int? code) => code switch
@@ -329,7 +354,7 @@ namespace AppRefiner.ProjectSync.Handlers
             {
                 string format = (physical.Text("ib_physschemaname") ?? "format").ToLowerInvariant();
                 physical.Skip("compdatalen", "uncompdatalen", "descr", "ib_physschematype");
-                formats.Set(format, new YamlMap());
+                formats[format] = new YamlMap(); // not Set: an empty map would be skipped, and a format with no settings still exists
             }
             foreach (var physicalBody in rows.Rows("PSPHYSSCHBODY"))
             {
@@ -344,7 +369,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 if (rows.Table(table)?.Text is not string text) return;
                 var file = new SyncFile(stem + suffix, text);
                 extra.Add(file);
-                if (!formats.ContainsKey(format)) formats.Set(format, new YamlMap());
+                if (!formats.ContainsKey(format)) formats[format] = new YamlMap();
                 ((YamlMap)formats[format]!).Set("schema", file.RelativePath);
             }
             AddSchema("PSDOCSCMADATA", "xml", ".xsd");

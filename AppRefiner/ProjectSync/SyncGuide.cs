@@ -17,6 +17,7 @@ database and rewrites it on every sync. This file is generated; edit nothing in 
 | `records/<REC>/<FIELD>.<Event>.pcode` | Record field PeopleCode (FieldFormula on WEBLIB_/FUNCLIB_ records holds iScripts and function libraries) |
 | `pages/<PAGE>/<Event>.pcode` | Page PeopleCode |
 | `components/<COMP>.<MARKET>/[<REC>/][<FIELD>.]<Event>.pcode` | Component, component record and component record field PeopleCode |
+| `components/<COMP>.<MARKET>/component.yaml` | Component: properties, pages, and its structure (the component buffer: records and fields at each scroll level, with the PeopleCode path to each scroll's rowset) |
 | `menus/<MENU>/<BAR>.<ITEM>.<Event>.pcode` | Menu PeopleCode |
 | `component_interfaces/<CI>/<Method>.pcode` | Component interface PeopleCode |
 | `messages/<MSG>/...` | Message and subscription PeopleCode |
@@ -47,6 +48,7 @@ database and rewrites it on every sync. This file is generated; edit nothing in 
 | `notes/` | Yours. Documentation, design notes, comments. Sync never touches it. |
 | `.apprefiner/project-items.yaml` | Every item in the project, including types not synced yet |
 | `.apprefiner/manifest.json` | What sync wrote, with content hashes |
+| `.apprefiner/schemas/<kind>.schema.json` | JSON Schema for each kind of YAML file: the keys it may have, their types and allowed values, with descriptions |
 | `.apprefiner/last-sync.txt` | The last sync's report, including warnings about stored values a file format doesn't cover |
 | `.apprefiner/references.yaml` | What the last "load references" put in `references/`, and which files refer to each definition; also lists what was skipped by the filter or not found |
 
@@ -63,6 +65,10 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - Files under `references/` are read-only context; changes there are never applied.
 - Comments belong inside PeopleCode, SQL and HTML, where they survive the round trip. The YAML
   files are regenerated whole from the definition, so comments added to them are lost.
+- Every YAML file starts with a `# yaml-language-server: $schema=...` line naming its schema in
+  `.apprefiner/schemas/`. Read the schema before editing or creating a YAML file: it lists the
+  keys a file may have and the values each accepts. Keys not in the schema aren't applied. A new
+  YAML file you create should start with the same line.
 - In `record.yaml`, the flags under a field are decoded from `use_edit`; change the flags, not the number.
 - Values named `*_code` are stored codes not decoded yet; leave them as numbers.
 """;

@@ -527,7 +527,7 @@ namespace AppRefiner.ProjectSync.References
                 {
                     string relative = SyncPaths.ReferencesDir + "/" + file.RelativePath;
                     string path = SyncPaths.Absolute(plan.Root, relative);
-                    byte[] bytes = file.ToBytes();
+                    byte[] bytes = SyncSchemas.Annotate(file, relative).ToBytes();
                     try
                     {
                         if (File.Exists(path))
@@ -556,6 +556,8 @@ namespace AppRefiner.ProjectSync.References
             }
 
             WriteIndex(plan);
+            try { SyncSchemas.WriteAll(plan.Root); }
+            catch (Exception ex) { report.Errors.Add($"{SyncSchemas.SchemaDir}: {ex.Message}"); }
             stopwatch.Stop();
             report.Elapsed = stopwatch.Elapsed;
             return report;

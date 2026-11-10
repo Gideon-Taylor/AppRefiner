@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Message catalog entry",
+  "description": "message_catalog/<SET>/<NUMBER>.yaml (PSMSGCATDEFN). Used from PeopleCode by MsgGet / MsgGetText / MsgGetExplainText / MessageBox(set, number, ...). Placeholders %1, %2... are filled from the call's parameters.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["message_set", "message_number"],
+  "properties": {
+    "message_set": { "type": "integer" },
+    "message_number": { "type": "integer" },
+    "severity": { "enum": ["message", "warning", "error", "cancel"] },
+    "text": { "type": "string", "description": "Message text (up to 100 characters)." },
+    "explanation": { "type": "string", "description": "Explanation (long text)." }
+  }
+}

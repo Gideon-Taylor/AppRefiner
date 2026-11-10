@@ -41,6 +41,7 @@ namespace AppRefiner.ProjectSync
             new PermissionListSyncHandler(),
             new AppEngineProgramSyncHandler(),
             new AppEngineSectionSyncHandler(),
+            new ComponentSyncHandler(),
             ContentSyncHandler.StyleSheet,
             ContentSyncHandler.Image,
         }.Concat(GenericDefinitions.All).ToArray();
@@ -183,8 +184,14 @@ namespace AppRefiner.ProjectSync
                 IReadOnlyList<SyncFile> files;
                 try
                 {
-                    files = handler.Export(item, dataManager);
+                    files = handler.Export(item, dataManager).Select(f => SyncSchemas.Annotate(f, f.RelativePath)).ToList();
                     foreach (string warning in handler.TakeWarnings()) report.Warnings.Add($"{label}: {warning}");
+                    foreach (var file in files)
+                    {
+                        if (file.Bytes != null || SyncSchemas.SchemaFor(file.RelativePath) is not string schema) continue;
+                        foreach (string problem in SyncSchemas.Check(file.Content, schema))
+                            report.Warnings.Add($"{label}: {file.RelativePath} doesn't match {SyncSchemas.FileName(schema)}: {problem}");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -316,6 +323,7 @@ namespace AppRefiner.ProjectSync
             PruneEmptyDirectories(Path.GetDirectoryName(source)!, root);
 
             bool changed = SyncManifest.Hash(File.ReadAllBytes(target)) != file.Sha256;
+            SyncSchemas.Repoint(target, referencePath); // one level deeper now
             report.Add(SyncFileAction.MovedToReferences, file.Path,
                 changed ? $"-> {referencePath}; had changes since last sync" : $"-> {referencePath}");
         }
@@ -369,6 +377,7 @@ namespace AppRefiner.ProjectSync
                 serializer.Serialize(itemsDoc));
 
             WriteText(root, SyncPaths.GuideFile, SyncGuide.Text);
+            SyncSchemas.WriteAll(root);
 
             string notes = SyncPaths.Absolute(root, SyncPaths.NotesDir);
             if (!Directory.Exists(notes))
