@@ -1,40 +1,40 @@
 // PsProjectState.hpp
 //
-// Read App Designer's *live* project (name + every item, including items added
-// but not yet saved, and brand-new unsaved projects) from inside pside.exe.
+// Read and modify App Designer's *live* project from inside pside.exe:
+//   * Snapshot()    - project name + every item (incl. unsaved adds/removals)
+//   * InsertItem()  - add a definition to the open project (also un-removes a
+//                     pending-removal item: App Designer flips status 1 -> 2)
+//   * OpenProject() - open a saved project by name
 //
 // See docs/Project-State-Research.md for the reverse-engineering behind this.
 //
 // How it works
 //   app --(RTTI cast)--> IPSDevEnv --vfn[3]--> IPSProject (inside CPSPrjDoc)
-//   then walks CPSPrjDoc's live item tree (std::set<PrjItem*>) directly.
-//   Each PrjItem = { int objectType; CPSObjectID id; ...; int status @+0xD8 }.
+//   Snapshot : walks CPSPrjDoc's live item tree (std::set<PrjItem*>)
+//              PrjItem = { int objectType; CPSObjectID id; ...; int status }
+//   Insert   : IPSProject vfn[2](const IPSObjectID*, int flag)   (what pstls!TlsInsertIntoProject
+//              calls, minus its "insert on save" option gate)
+//   Open     : CPSPrjDoc's IPSTool vfn[3](const IPSObjectID* {PROJECT, name}, int)
+//   Object IDs are built with pscmnutils64!IPSObjectID::Create + AtomFind.
 //
-//   NOTE: IPSProject's own "items by PSCLASSID" methods (vfn 6/7) are NOT a
-//   full enumeration - they return items of the *first* object type whose
-//   class matches (e.g. App Package hides App Package PeopleCode). Don't use
-//   them for listing.
+//   NOTE: IPSProject vfn 6/7 ("items by PSCLASSID") are NOT a full enumeration
+//   (they return one object type per class). Don't use them for listing.
 //
-// Version independence (verified on 8.60.09, 8.61.06, 8.62.03)
-//   * Named exports: pssys!PjmGetCurrentProject, psprj!GetObjectTypeName.
-//   * MSVC RTTI for the IPSDevEnv cast and for type checks.
-//   * Interface vtable slots (IPSDevEnv 3, IPSProject 7, IPSObjectID 9/12/13).
-//   * Per-build data offsets are *derived from code* at runtime:
-//       - item-tree offset  : "mov r64,[reg+X] ; cmp [reg+X+10h],r64" in IPSProject vfn[7]
-//                             (8.60 0xB68, 8.61 0xB78, 8.62 0xD18 - relative to IPSProject*)
-//       - item status offset: "cmp dword [reg+X],1" in IPSProject vfn[7] (0xD8 on all three)
-//       - object-type count : "cmp r32,imm32 ; jl" in IPSProject vfn[7] (0x82 / 0x83 / 0x83)
-//   * Everything is validated (RTTI names, tree invariants) before use;
-//     unknown build => Status::Unsupported, never a crash.
+// Version independence (static checks on 8.60.09, 8.61.06, 8.62.03)
+//   * Named exports: pssys!PjmGetCurrentProject, psprj!GetObjectTypeName,
+//     pscmnutils64!{IPSObjectID::Create, IPSObjectID::ClassIDFromString, AtomFind, g_AtomNull}.
+//   * MSVC RTTI for casts and type checks.
+//   * Interface vtable slots (IPSDevEnv 3; IPSProject 2/7/10; IPSTool 3; IPSObjectID 9/12/13).
+//   * Per-build data offsets are *derived from code* at runtime (tree, status,
+//     object-type count, project-name buffer) and validated before use.
+//   * Unknown build => Status::Unsupported + LastError(), never a crash.
 //
 // Requirements / caveats
 //   * x64, MSVC (uses __try/__except and the MSVC x64 RTTI + std::_Tree layout).
-//   * Call ONLY on App Designer's UI thread. The doc is not synchronized.
-//   * Snapshot copies everything out; no pointers into App Designer are kept.
-//
-// Usage
-//   psproj::ProjectSnapshot snap;
-//   if (psproj::Reader::Instance().Snapshot(snap) == psproj::Status::Ok) { ... }
+//   * Call ONLY on App Designer's UI thread. Insert/Open may show App Designer
+//     dialogs (e.g. "save changes?"), i.e. they can pump messages / re-enter.
+//   * InsertItem/OpenProject are statically verified only - see the doc's
+//     "live test" list before shipping.
 
 #pragma once
 
@@ -45,6 +45,7 @@
 #include <vector>
 
 #pragma comment(lib, "version.lib")
+#pragma comment(lib, "user32.lib")
 
 namespace psproj {
 
@@ -53,16 +54,47 @@ namespace psproj {
 // ---------------------------------------------------------------------------
 
 struct ProjectKey {
-    int          classId = 0;   // PSCLASSID
+    int          classId = 0;   // PSCLASSID (e.g. 104 APPLICATION_PACKAGE, 11 PROJECT)
     std::wstring value;         // becomes PSPROJECTITEM.OBJECTVALUEn on save
 };
 
+// PrjItem status (confirmed live on 8.61).
+enum ItemStatus : int {
+    RemovedUnsaved = 1,  // removed from the project, not saved yet (still in PSPROJECTITEM)
+    AddedUnsaved   = 2,  // added to the project, not saved yet (not in PSPROJECTITEM)
+    Saved          = 3,  // in the project and saved
+};
+
+// Upgrade-tab attributes of a project item (PrjItem block before/after the
+// status field; loaded from / saved to PSPROJECTITEM via PJMPIT+0x33C..0x354).
+// Raw values; known: upgradeAction 0 Copy, 1 Delete, 2 None, 3 CopyProp; takeAction 0 No, 1 Yes.
+struct UpgradeAttrs {
+    bool     valid = false;
+    int32_t  sourceStatus = 0;   // item +0xC0  (PJMPIT +0x33C)
+    int32_t  targetStatus = 0;   // item +0xC4  (PJMPIT +0x340)
+    int32_t  upgradeAction = 0;  // item +0xC8  (PJMPIT +0x344)
+    int32_t  takeAction = 0;     // item +0xCC  (PJMPIT +0x348)
+    int32_t  copyDone = 0;       // item +0xD0  (PJMPIT +0x34C)
+    int32_t  attr5 = 0;          // item +0xD4  (PJMPIT +0x354)
+    uint16_t flags[4] = {};      // item +0xDC..+0xE2 (meaning not mapped yet)
+
+    bool operator==(const UpgradeAttrs& o) const {
+        return sourceStatus == o.sourceStatus && targetStatus == o.targetStatus &&
+               upgradeAction == o.upgradeAction && takeAction == o.takeAction &&
+               copyDone == o.copyDone && attr5 == o.attr5 &&
+               std::memcmp(flags, o.flags, sizeof(flags)) == 0;
+    }
+};
+
 struct ProjectItem {
-    int                     objectType = -1;  // EPJMOBJTYP == PSPROJECTITEM.OBJECTTYPE (e.g. 57 App Package, 58 App Package PeopleCode)
-    std::wstring            objectTypeName;   // localized display name from psprj!GetObjectTypeName
-    int                     status = 0;       // raw PrjItem status (+0xD8). App Designer's own enumeration
-                                              // skips 1; save skips 3. Meaning not yet confirmed - see doc.
-    std::vector<ProjectKey> keys;             // IPSObjectID keys, in order
+    int                     objectType = -1;  // EPJMOBJTYP == PSPROJECTITEM.OBJECTTYPE
+    std::wstring            objectTypeName;   // localized display name (psprj!GetObjectTypeName)
+    int                     status = 0;       // ItemStatus
+    std::vector<ProjectKey> keys;             // IPSObjectID keys, in order (max 7 for InsertItem)
+    UpgradeAttrs            attrs;            // Upgrade-tab values (persist these for recovery)
+
+    bool IsInProject() const { return status != RemovedUnsaved; }  // what the project tree shows
+    bool IsPending()   const { return status == RemovedUnsaved || status == AddedUnsaved; }
 };
 
 struct ProjectSnapshot {
@@ -70,20 +102,32 @@ struct ProjectSnapshot {
     std::vector<ProjectItem> items;  // tree order (sorted by object type)
 };
 
+// One definition open in an App Designer editor window (any MDI document that
+// implements IPSTool), whether or not it is in the project.
+struct OpenDefinition {
+    std::vector<ProjectKey> keys;       // IPSTool::GetID() keys, e.g. {RECORD, X}{FIELD, Y}{METHOD, FieldChange}
+    std::wstring            title;      // CDocument::m_strTitle (window caption text)
+    std::string             docClass;   // RTTI name, e.g. ".?AVCPSRedDoc@@" (diagnostics)
+    bool                    modified = false;  // CDocument::IsModified() - unsaved edits
+    bool                    isProject = false; // the project workspace document itself
+};
+
 struct ModuleFingerprint {
     std::wstring module;
-    uint32_t     timeDateStamp = 0;  // IMAGE_FILE_HEADER.TimeDateStamp
-    uint32_t     sizeOfImage   = 0;  // IMAGE_OPTIONAL_HEADER.SizeOfImage
-    uint16_t     version[4]    = {}; // VS_FIXEDFILEINFO, e.g. 8.61.6.0
+    uint32_t     timeDateStamp = 0;
+    uint32_t     sizeOfImage   = 0;
+    uint16_t     version[4]    = {};
     bool         loaded        = false;
 };
 
 enum class Status {
     Ok,
-    NotInitialized,  // a required PeopleTools module is not loaded yet / no app yet
+    NotInitialized,  // PeopleTools modules not loaded yet / no app yet / wrong thread
     NoProject,       // no project document
+    InvalidArgument, // bad keys (0 or >7, empty class) etc.
+    NotApplied,      // call returned, but the project doesn't show the expected result
     Unsupported,     // a layout/shape check failed -> unknown build, refuse
-    Fault            // access violation while reading (should never happen)
+    Fault            // access violation (should never happen)
 };
 
 // ---------------------------------------------------------------------------
@@ -93,14 +137,35 @@ namespace detail {
 
 // Interface vtable slots. Verified identical on 8.60.09, 8.61.06, 8.62.03.
 constexpr size_t kDevEnv_GetProject = 3;   // IPSDevEnv  -> IPSProject*
-constexpr size_t kProj_ItemsByClass = 7;   // IPSProject: only used as a code anchor (offset derivation)
+constexpr size_t kProj_Refresh      = 1;   // IPSProject: doc->UpdateAllViews(NULL,0,NULL) - code anchor for UpdateAllViews
+constexpr size_t kProj_InsertItem   = 2;   // IPSProject (const IPSObjectID*, int flag) -> int
+constexpr size_t kProj_ItemsByClass = 7;   // IPSProject: code anchor only (offset derivation)
+constexpr size_t kProj_GetName      = 10;  // IPSProject: code anchor only (name-buffer offset)
+constexpr size_t kTool_Open         = 3;   // IPSTool    (const IPSObjectID*, int) -> int
 constexpr size_t kOid_GetKeyCount   = 9;   // IPSObjectID () -> int
 constexpr size_t kOid_GetClassID    = 12;  // IPSObjectID (int i) -> PSCLASSID
 constexpr size_t kOid_GetKeyValue   = 13;  // IPSObjectID (int i) -> const wchar_t* (never null)
+constexpr size_t kRef_Release       = 2;   // IPSRefCountable (virtual base): 0 GetRefCount, 1 AddRef, 2 Release
 
-constexpr uint32_t kAfxGetModuleStateOrdinal = 2212;  // mfc140u; same in 14.16 and 14.32
-constexpr size_t   kItemObjectIdOffset       = 0x08;  // PrjItem: CPSObjectID follows the int object type
+// Open-document enumeration (MFC ABI; mfc140u ordinals identical in 14.16 and 14.32).
+constexpr size_t   kTool_GetID               = 2;     // IPSTool () -> const IPSObjectID* (borrowed, owned by the doc)
+constexpr size_t   kDocMgr_GetFirstTemplate  = 6;     // CDocManager::GetFirstDocTemplatePosition  (#5400)
+constexpr size_t   kDocMgr_GetNextTemplate   = 7;     // CDocManager::GetNextDocTemplate(POSITION&) (#5970)
+constexpr size_t   kTmpl_GetFirstDoc         = 23;    // CMultiDocTemplate::GetFirstDocPosition     (#5398)
+constexpr size_t   kTmpl_GetNextDoc          = 24;    // CMultiDocTemplate::GetNextDoc(POSITION&)   (#5968)
+constexpr size_t   kDoc_IsModified           = 26;    // CDocument::IsModified (27 = SetModifiedFlag)
+constexpr uint32_t kOrd_DocMgrFirstTemplate  = 5400;
+constexpr uint32_t kOrd_DocMgrNextTemplate   = 5970;
+constexpr uint32_t kOrd_TmplFirstDoc         = 5398;
+constexpr uint32_t kOrd_TmplNextDoc          = 5968;
+constexpr size_t   kAppDocManagerOffset      = 0xB8;  // CWinApp::m_pDocManager (8.60/8.61/8.62)
+constexpr size_t   kDocTitleOffset           = 0x40;  // CDocument::m_strTitle (CString data ptr)
+constexpr size_t   kMaxOpenDocs              = 4096;  // sanity cap
+
+constexpr uint32_t kAfxGetModuleStateOrdinal = 2212;   // mfc140u; same in 14.16 and 14.32
+constexpr size_t   kItemObjectIdOffset       = 0x08;   // PrjItem: CPSObjectID follows the int object type
 constexpr size_t   kMaxItems                 = 200000; // sanity cap on tree size
+constexpr int      kMaxKeys                  = 7;      // IPSObjectID::Create takes 7 (class, atom) pairs
 
 inline void** Vtbl(void* obj) { return *reinterpret_cast<void***>(obj); }
 
@@ -133,7 +198,6 @@ inline const char* TypeName(void* obj) {
 }
 
 // dynamic_cast<Base*>(obj) for a non-virtual base, by mangled base name.
-// Version-independent: e.g. IPSDevEnv sits at +0x968 in 8.60/8.61 and +0xB00 in 8.62.
 inline void* CastToBase(void* obj, const char* baseName) {
     const RttiCol* c = ColOf(obj);
     if (c->signature != 1) return nullptr;
@@ -157,6 +221,12 @@ inline bool AddressInModule(const void* addr, HMODULE mod) {
                               static_cast<LPCWSTR>(addr), &owner) && owner == mod;
 }
 
+inline bool Contains(const uint8_t* code, size_t scan, const void* needle, size_t len) {
+    for (size_t i = 0; i + len <= scan; ++i)
+        if (std::memcmp(code + i, needle, len) == 0) return true;
+    return false;
+}
+
 // ---- code-derived values ---------------------------------------------------
 
 // Follow "call rel32" -> "jmp [rip+rel32]" (import thunk) -> IAT value.
@@ -170,9 +240,7 @@ inline void* ResolveFirstCallThroughThunk(const uint8_t* fn, size_t scan) {
     return nullptr;
 }
 
-// Item tree head offset (relative to IPSProject*):
-//   mov r64,[base+X] ; cmp [base+X+10h],r64        (REX.W 8B /r disp32 ; REX.W 39 /r disp32)
-// The +10h field is the doc's tree cursor (iterator) that sits after {head, size}.
+// Item tree head (rel. IPSProject*): "mov r64,[base+X] ; cmp [base+X+10h],r64".
 inline int32_t FindItemTreeOffset(const uint8_t* fn, size_t scan) {
     for (size_t i = 0; i + 14 <= scan; ++i) {
         const uint8_t rex = fn[i], modrm = fn[i + 2];
@@ -186,7 +254,7 @@ inline int32_t FindItemTreeOffset(const uint8_t* fn, size_t scan) {
     return 0;
 }
 
-// Item status offset: "cmp dword [reg+X], 1"   (83 /7 disp32 01), X in a plausible range.
+// Item status offset: "cmp dword [reg+X], 1"   (83 /7 disp32 01).
 inline int32_t FindItemStatusOffset(const uint8_t* fn, size_t scan) {
     for (size_t i = 0; i + 7 <= scan; ++i) {
         if (fn[i] == 0x83 && (fn[i + 1] & 0xF8) == 0xB8 && (fn[i + 1] & 7) != 4 && fn[i + 6] == 0x01) {
@@ -207,6 +275,13 @@ inline int FindObjTypeCount(const uint8_t* fn, size_t scan) {
         }
     }
     return 0;
+}
+
+// Name buffer (rel. IPSProject*) from GetName: "push rbx; sub rsp,30h; mov rbx,rdx; lea rdx,[rcx+X]".
+inline int32_t FindNameOffset(const uint8_t* fn) {
+    static const uint8_t prefix[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0xDA, 0x48, 0x8D, 0x91};
+    if (std::memcmp(fn, prefix, sizeof(prefix)) != 0) return 0;
+    return *reinterpret_cast<const int32_t*>(fn + sizeof(prefix));
 }
 
 // ---- MSVC std::_Tree node --------------------------------------------------
@@ -231,10 +306,77 @@ inline TreeNode* TreeNext(TreeNode* node) {
     return p;  // head when done
 }
 
+// ---- RTTI: locate a class's primary vftable by mangled name ---------------
+// Finds the TypeDescriptor ".?AV<name>@@", then the Complete Object Locator
+// (signature 1, offset 0) that references it, then the slot pointing at that
+// COL; the vftable starts right after it.
+inline void** FindVftableForTd(uint8_t* base, IMAGE_NT_HEADERS64* nt, IMAGE_SECTION_HEADER* sec, uint32_t tdRva);
+
+inline void** FindVftable(HMODULE mod, const char* mangled) {
+    auto base = reinterpret_cast<uint8_t*>(mod);
+    auto nt   = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    const size_t nameLen = std::strlen(mangled) + 1;
+    // Every occurrence of the name that is laid out like a TypeDescriptor
+    // ({type_info vftable != 0, spare == 0, name}) is a candidate.
+    for (int ti = 0; ti < nt->FileHeader.NumberOfSections; ++ti) {
+        if (sec[ti].Characteristics & IMAGE_SCN_MEM_EXECUTE) continue;
+        uint8_t* ts = base + sec[ti].VirtualAddress;
+        const size_t tn = sec[ti].Misc.VirtualSize;
+        for (size_t to = 0x10; to + nameLen <= tn; to += 8) {   // TypeDescriptors are 8-aligned; name at +0x10
+            if (ts[to] != '.' || std::memcmp(ts + to, mangled, nameLen) != 0) continue;
+            auto td = reinterpret_cast<RttiTypeDescriptor*>(ts + to - 0x10);
+            if (!td->vftable || td->spare) continue;
+            const uint32_t tdRva = static_cast<uint32_t>(sec[ti].VirtualAddress + to - 0x10);
+            if (void** vt = FindVftableForTd(base, nt, sec, tdRva)) return vt;
+        }
+    }
+    return nullptr;
+}
+
+inline void** FindVftableForTd(uint8_t* base, IMAGE_NT_HEADERS64* nt, IMAGE_SECTION_HEADER* sec, uint32_t tdRva) {
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+        if (sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) continue;
+        uint8_t* s = base + sec[i].VirtualAddress;
+        const size_t n = sec[i].Misc.VirtualSize;
+        for (size_t o = 0; o + sizeof(RttiCol) <= n; o += 4) {
+            auto col = reinterpret_cast<RttiCol*>(s + o);
+            if (col->signature != 1 || col->offset != 0 || static_cast<uint32_t>(col->typeDesc) != tdRva ||
+                static_cast<uint32_t>(col->self) != sec[i].VirtualAddress + o) continue;
+            for (int j = 0; j < nt->FileHeader.NumberOfSections; ++j) {
+                if (sec[j].Characteristics & IMAGE_SCN_MEM_EXECUTE) continue;
+                uint8_t* t = base + sec[j].VirtualAddress;
+                const size_t m = sec[j].Misc.VirtualSize;
+                for (size_t q = 0; q + 16 <= m; q += 8)
+                    if (*reinterpret_cast<void**>(t + q) == col) return reinterpret_cast<void**>(t + q + 8);
+            }
+        }
+    }
+    return nullptr;
+}
+
+// A vtable slot may hold an import thunk ("jmp [rip+rel32]"); return its target.
+inline const void* FollowJmpThunk(const void* fn) {
+    auto c = static_cast<const uint8_t*>(fn);
+    if (c[0] == 0xFF && c[1] == 0x25)
+        return *reinterpret_cast<void* const*>(c + 6 + *reinterpret_cast<const int32_t*>(c + 2));
+    return fn;
+}
+
+// ---- IPSObjectID refcounting ----------------------------------------------
+// IPSRefCountable is a *virtual* base: locate it through the vbtable at +8.
+inline void ReleaseObjectId(void* oid) {
+    if (!oid) return;
+    auto obj    = static_cast<uint8_t*>(oid);
+    auto vbtbl  = *reinterpret_cast<int32_t**>(obj + 8);
+    void* vbase = obj + 8 + vbtbl[1];
+    VCall<int>(vbase, kRef_Release);
+}
+
 }  // namespace detail
 
 // ---------------------------------------------------------------------------
-// Build fingerprint (for logging / telemetry / an optional override table)
+// Build fingerprint (for logging / telemetry)
 // ---------------------------------------------------------------------------
 inline ModuleFingerprint Fingerprint(const wchar_t* moduleName) {
     ModuleFingerprint fp;
@@ -265,26 +407,211 @@ inline ModuleFingerprint Fingerprint(const wchar_t* moduleName) {
 }
 
 // ---------------------------------------------------------------------------
-// Reader
+// Reader (read + write access to the live project)
 // ---------------------------------------------------------------------------
 class Reader {
 public:
     static Reader& Instance() { static Reader r; return r; }
 
-    // Last diagnostic (which check failed). ASCII, for logs.
-    const char* LastError() const { return lastError_; }
+    const char* LastError() const { return lastError_; }   // ASCII, for logs
 
     // Derived layout, for logging alongside Fingerprint().
     int32_t TreeOffset() const { return treeOffset_; }
     int32_t StatusOffset() const { return statusOffset_; }
+    int32_t NameOffset() const { return nameOffset_; }
     int     ObjectTypeCount() const { return objTypeCount_; }
 
+    // Snapshot of the live project (name + all tree items, any status).
     Status Snapshot(ProjectSnapshot& out) {
         out = ProjectSnapshot{};
         if (!Init()) return state_;
-        Status st = Status::Fault;
-        SnapshotSeh(out, st);
-        return st;
+        auto fn = [&]() { return SnapshotImpl(out); };
+        return Guarded(fn);
+    }
+
+    // Add one definition to the open project (unsaved).
+    //   keys : the item's keys as returned by Snapshot (1..7 entries).
+    //   flag : 0 = only this definition (recommended);
+    //          non-zero = App Designer may also add related definitions
+    //          (depending on Tools > Options).
+    //   appResult receives IPSProject::InsertItem's raw return value.
+    // If the item is present as RemovedUnsaved, App Designer turns it into
+    // AddedUnsaved (that is the "un-remove" operation).
+    Status InsertItem(const std::vector<ProjectKey>& keys, int flag = 0, int* appResult = nullptr) {
+        if (!Init()) return state_;
+        if (keys.empty() || keys.size() > static_cast<size_t>(detail::kMaxKeys))
+            return Fail(Status::InvalidArgument, "InsertItem: need 1..7 keys");
+        for (auto& k : keys)
+            if (k.classId <= 0) return Fail(Status::InvalidArgument, "InsertItem: key with NONE class");
+        auto fn = [&]() { return InsertImpl(keys, flag, appResult); };
+        return Guarded(fn);
+    }
+
+    // Open a saved project by name. App Designer may prompt to save the
+    // current project first. appResult receives IPSTool::Open's raw return value.
+    Status OpenProject(const std::wstring& name, int* appResult = nullptr) {
+        if (!Init()) return state_;
+        if (name.empty()) return Fail(Status::InvalidArgument, "OpenProject: empty name");
+        auto fn = [&]() { return OpenImpl(name, appResult); };
+        return Guarded(fn);
+    }
+
+    // Keys to pass to InsertItem() for an item taken from a Snapshot.
+    // App Designer classifies an insert by its key classes, and for App Package
+    // PeopleCode (type 58) it keeps the METHOD key "OnExecute" *implicit* in the
+    // tree item - without it the insert is classified as an App Package (57).
+    std::vector<ProjectKey> InsertKeysFor(const ProjectItem& item) {
+        std::vector<ProjectKey> keys = item.keys;
+        if (item.objectType == kAppPackagePeopleCode && Init()) {
+            const int method = classIdFromString_ ? classIdFromString_(L"METHOD") : 0;  // 12
+            bool hasMethod = false;
+            for (auto& k : keys) hasMethod |= (k.classId == method);
+            if (method > 0 && !hasMethod && keys.size() < static_cast<size_t>(detail::kMaxKeys))
+                keys.push_back(ProjectKey{method, L"OnExecute"});
+        }
+        return keys;
+    }
+
+    // Re-insert a Snapshot item (e.g. un-remove a RemovedUnsaved item, or
+    // re-add a recovered AddedUnsaved item) and VERIFY the result:
+    //   Ok         - an item with the same objectType + keys is now status 2 or 3
+    //                (and, if item.attrs.valid, has those Upgrade attributes again)
+    //   NotApplied - App Designer did something else
+    // `collateral` (optional) receives the OTHER items App Designer added or
+    // re-inserted as a side effect (e.g. a view record's SQL definition, which
+    // App Designer always pulls in), as they are after the call.
+    //
+    // App Designer recomputes Upgrade attributes on every insert (and may log
+    // "Project Item Conflict"). With restoreAttrs, RestoreItem writes back
+    //   * the recorded attrs of the target item, and
+    //   * the pre-insert attrs of every collateral item that already existed,
+    // then tells App Designer's views to refresh (same hint its own Upgrade
+    // commands use), so the Upgrade grid shows the restored values.
+    Status RestoreItem(const ProjectItem& item, int* appResult = nullptr,
+                       std::vector<ProjectItem>* collateral = nullptr, bool restoreAttrs = true) {
+        ProjectSnapshot before, after;
+        Status st = Snapshot(before);
+        if (st != Status::Ok) return st;
+        st = InsertItem(InsertKeysFor(item), 0, appResult);
+        if (st != Status::Ok) return st;
+
+        if (restoreAttrs) {
+            ProjectSnapshot mid;
+            st = Snapshot(mid);
+            if (st != Status::Ok) return st;
+            if (item.attrs.valid) {
+                auto fn = [&]() { return WriteAttrsImpl(item); };
+                st = Guarded(fn);
+                if (st != Status::Ok) return st;
+            }
+            // Collateral items that existed before: put their attrs back.
+            for (auto& m : mid.items) {
+                if (SameItem(m, item) || m.status == RemovedUnsaved) continue;
+                for (auto& b : before.items) {
+                    if (!SameItem(m, b) || !b.attrs.valid || m.attrs == b.attrs) continue;
+                    auto fn = [&]() { return WriteAttrsImpl(b); };
+                    Guarded(fn);   // best effort; verified below via `collateral`
+                    break;
+                }
+            }
+        }
+        RefreshViews();   // best effort; harmless if unavailable
+
+        st = Snapshot(after);
+        if (st != Status::Ok) return st;
+
+        bool ok = false;
+        for (auto& a : after.items)
+            if (SameItem(a, item) && (a.status == AddedUnsaved || a.status == Saved) &&
+                (!restoreAttrs || !item.attrs.valid || a.attrs == item.attrs)) ok = true;
+        if (collateral) {
+            collateral->clear();
+            for (auto& a : after.items) {
+                if (SameItem(a, item)) continue;
+                bool unchanged = false;
+                for (auto& b : before.items)
+                    if (SameItem(a, b) && a.status == b.status && a.attrs == b.attrs) { unchanged = true; break; }
+                if (!unchanged) collateral->push_back(a);
+            }
+        }
+        if (!ok) return Fail(Status::NotApplied, "RestoreItem: expected item not added/un-removed");
+        return Status::Ok;
+    }
+
+    // Ask App Designer to redraw its project views (tree + Upgrade grid):
+    // CDocument::UpdateAllViews(NULL, 0, &CPrjHint{2, 0x83}) - the same call its
+    // own "set upgrade values" commands make. Use after writing item attributes.
+    Status RefreshViews() {
+        if (!Init()) return state_;
+        auto fn = [&]() { return RefreshViewsImpl(); };
+        return Guarded(fn);
+    }
+
+    // Same object type and identical key sequence.
+    static bool SameItem(const ProjectItem& a, const ProjectItem& b) {
+        if (a.objectType != b.objectType || a.keys.size() != b.keys.size()) return false;
+        for (size_t i = 0; i < a.keys.size(); ++i)
+            if (a.keys[i].classId != b.keys[i].classId || a.keys[i].value != b.keys[i].value) return false;
+        return true;
+    }
+
+    static constexpr int kAppPackagePeopleCode = 58;  // EPJMOBJTYP
+
+    // ---- Change notification ----------------------------------------------
+    // Every project edit App Designer makes (insert, remove, Upgrade-value
+    // changes, save, project load/clear) ends in the document's virtual
+    // CDocument::SetModifiedFlag(BOOL) - CPSPrjDoc vtable slot 27, which it
+    // overrides as "m_bModified = b". InstallChangeHook patches that slot (in
+    // psprj's vtable, so it survives the doc being recreated) with a hook that
+    // calls the original and then PostMessage(notifyWnd, notifyMsg, bModified, 0).
+    // Notifications are coalesced: after one is posted, no more are posted
+    // until AcknowledgeChange() is called (call it when handling the message,
+    // *before* taking the snapshot).
+    //   * UI thread only. Uninstall before your DLL unloads (or it will crash).
+    //   * The message arrives after App Designer's current operation returns to
+    //     the message loop, so the snapshot sees a consistent state.
+    Status InstallChangeHook(HWND notifyWnd, UINT notifyMsg) {
+        if (!Init()) return state_;
+        if (!notifyWnd) return Fail(Status::InvalidArgument, "InstallChangeHook: no window");
+        auto fn = [&]() { return InstallHookImpl(notifyWnd, notifyMsg); };
+        return Guarded(fn);
+    }
+
+    void UninstallChangeHook() {
+        if (!hookSlot_) return;
+        DWORD old = 0;
+        if (VirtualProtect(hookSlot_, sizeof(void*), PAGE_READWRITE, &old)) {
+            if (*hookSlot_ == reinterpret_cast<void*>(&HookSetModifiedFlag))
+                InterlockedExchangePointer(hookSlot_, reinterpret_cast<void*>(hookOriginal_));
+            VirtualProtect(hookSlot_, sizeof(void*), old, &old);
+        }
+        hookSlot_ = nullptr;
+        hookWnd_ = nullptr;
+    }
+
+    void AcknowledgeChange() { InterlockedExchange(&hookPending_, 0); }
+    bool ChangeHookInstalled() const { return hookSlot_ != nullptr; }
+
+    // ---- Open definitions -------------------------------------------------
+    // Every definition currently open in an App Designer editor window, in or
+    // out of the project. Walks the same structure App Designer uses to find an
+    // already-open definition: app->m_pDocManager (CPSIDEObjectManager) ->
+    // doc templates -> documents -> dynamic_cast<IPSTool*> -> GetID().
+    //   * UI thread only. Doesn't need a project to be open.
+    //   * PeopleCode editor windows report the program currently shown
+    //     (switching the event drop-down changes the METHOD key).
+    //   * includeProject: also return the project workspace document (class PROJECT).
+    Status ListOpenDefinitions(std::vector<OpenDefinition>& out, bool includeProject = false) {
+        out.clear();
+        if (!Init()) return state_;
+        auto fn = [&]() { return ListOpenImpl(out, includeProject); };
+        return Guarded(fn);
+    }
+
+    // PSCLASSID from its PeopleTools name ("PROJECT", "RECORD", ...); 0 = NONE/unknown.
+    int ClassIdFromString(const wchar_t* name) {
+        if (!Init() || !classIdFromString_) return 0;
+        return classIdFromString_(name);
     }
 
 private:
@@ -292,8 +619,47 @@ private:
     using PfnPjmGetCurrentProject = wchar_t* (*)();
     using PfnGetObjectTypeName    = const wchar_t* (*)(int);
     using PfnFree                 = void (*)(void*);
+    using PfnAtomFind             = void** (*)(void** ret, const wchar_t* s);        // ATOMPTR == { const wchar_t* }
+    using PfnClassIdFromString    = int (*)(const wchar_t*);
+    using PfnUpdateAllViews       = void (*)(void* doc, void* pSender, intptr_t lHint, void* pHint);  // CDocument::UpdateAllViews
+    using PfnCreateObjectId       = void** (*)(void** ret,                            // CPSRefCountedPtr<IPSObjectID>
+                                               int c1, void* const* a1, int c2, void* const* a2,
+                                               int c3, void* const* a3, int c4, void* const* a4,
+                                               int c5, void* const* a5, int c6, void* const* a6,
+                                               int c7, void* const* a7);
 
-    Status Fail(Status s, const char* why) { state_ = s; lastError_ = why; return s; }
+    Status Fail(Status s, const char* why) {
+        if (s == Status::Unsupported || s == Status::NotInitialized) state_ = s;
+        lastError_ = why;
+        return s;
+    }
+
+    // AppRefiner change: a write-path check failure disables the write operations only.
+    // Fail(Unsupported) would also latch state_ and switch Snapshot() off, but capture
+    // should keep running on a build where only the write path is unverified.
+    Status FailHook(const char* why) {
+        lastError_ = why;
+        return Status::Unsupported;
+    }
+
+    Status FailWrite(const char* why) {
+        writeUnsupported_ = true;
+        lastError_ = why;
+        return Status::Unsupported;
+    }
+
+    template <typename F>
+    Status Guarded(F& fn) {   // no unwindable objects in this frame (C2712)
+        Status st = Status::Fault;
+        __try {
+            st = fn();
+        } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                      : EXCEPTION_CONTINUE_SEARCH) {
+            st = Status::Fault;
+            lastError_ = "access violation inside App Designer call";
+        }
+        return st;
+    }
 
     bool Init() {
         if (state_ == Status::Ok) return true;
@@ -301,26 +667,36 @@ private:
 
         HMODULE pssys = GetModuleHandleW(L"pssys.dll");
         HMODULE psprj = GetModuleHandleW(L"psprj.dll");
+        HMODULE pstls = GetModuleHandleW(L"pstls.dll");
+        HMODULE pcu   = GetModuleHandleW(L"pscmnutils64.dll");
         HMODULE mfc   = GetModuleHandleW(L"mfc140u.dll");
         HMODULE ucrt  = GetModuleHandleW(L"ucrtbase.dll");
-        if (!pssys || !psprj || !mfc || !ucrt) {
+        if (!pssys || !psprj || !pstls || !pcu || !mfc || !ucrt) {
             Fail(Status::NotInitialized, "PeopleTools modules not loaded yet");
             return false;
         }
         psprj_ = psprj;
+        pstls_ = pstls;
+        mfc_   = mfc;
 
         pjmGetCurrentProject_ = reinterpret_cast<PfnPjmGetCurrentProject>(
             GetProcAddress(pssys, "?PjmGetCurrentProject@@YAPEA_WXZ"));
-        getObjectTypeName_ = reinterpret_cast<PfnGetObjectTypeName>(
-            GetProcAddress(psprj, "GetObjectTypeName"));
+        getObjectTypeName_ = reinterpret_cast<PfnGetObjectTypeName>(GetProcAddress(psprj, "GetObjectTypeName"));
         free_ = reinterpret_cast<PfnFree>(GetProcAddress(ucrt, "free"));
+        atomFind_ = reinterpret_cast<PfnAtomFind>(GetProcAddress(pcu, "?AtomFind@@YA?AVATOMPTR@@PEB_W@Z"));
+        atomNull_ = reinterpret_cast<void* const*>(GetProcAddress(pcu, "?g_AtomNull@@3VATOMPTR@@A"));
+        classIdFromString_ = reinterpret_cast<PfnClassIdFromString>(
+            GetProcAddress(pcu, "?ClassIDFromString@IPSObjectID@@SA?AW4PSCLASSID@@PEB_W@Z"));
+        createObjectId_ = reinterpret_cast<PfnCreateObjectId>(GetProcAddress(pcu,
+            "?Create@IPSObjectID@@SA?AV?$CPSRefCountedPtr@UIPSObjectID@@@@W4PSCLASSID@@AEBVATOMPTR@@010101010101@Z"));
+        insertHook_ = reinterpret_cast<const uint8_t*>(
+            GetProcAddress(pstls, "?TlsInsertIntoProject@@YAXPEBUIPSObjectID@@H@Z"));
         if (!pjmGetCurrentProject_ || !free_) {
             Fail(Status::Unsupported, "missing pssys/ucrt export");
             return false;
         }
+        // Write-path exports are optional for Snapshot(); checked when used.
 
-        // AfxGetModuleState: take it from the first call inside PjmGetCurrentProject
-        // (exactly what pssys itself uses); fall back to the mfc140u ordinal.
         void* afx = detail::ResolveFirstCallThroughThunk(
             reinterpret_cast<const uint8_t*>(pjmGetCurrentProject_), 16);
         if (!afx || !detail::AddressInModule(afx, mfc))
@@ -336,7 +712,106 @@ private:
         return true;
     }
 
-    // One-time validation of the live IPSProject object + derivation of offsets.
+    void* GetApp() {
+        void* moduleState = afxGetModuleState_();
+        return moduleState ? *reinterpret_cast<void**>(static_cast<uint8_t*>(moduleState) + 8)  // m_pCurrentWinApp
+                           : nullptr;
+    }
+
+    // One-time check that the doc manager / template slots are MFC's.
+    bool ValidateDocEnum(void* docMgr, void* tmpl) {
+        using namespace detail;
+        auto is = [&](void* obj, size_t slot, uint32_t ord) {
+            const void* want = reinterpret_cast<const void*>(GetProcAddress(mfc_, MAKEINTRESOURCEA(ord)));
+            return want && FollowJmpThunk(Vtbl(obj)[slot]) == want;
+        };
+        if (!docEnumMgrOk_) {
+            if (!is(docMgr, kDocMgr_GetFirstTemplate, kOrd_DocMgrFirstTemplate) ||
+                !is(docMgr, kDocMgr_GetNextTemplate, kOrd_DocMgrNextTemplate)) {
+                FailHook("CDocManager template-enumeration slots are not MFC's"); return false;
+            }
+            docEnumMgrOk_ = true;
+        }
+        if (tmpl && !docEnumTmplOk_) {
+            if (!is(tmpl, kTmpl_GetFirstDoc, kOrd_TmplFirstDoc) || !is(tmpl, kTmpl_GetNextDoc, kOrd_TmplNextDoc)) {
+                FailHook("CDocTemplate document-enumeration slots are not MFC's"); return false;
+            }
+            docEnumTmplOk_ = true;
+        }
+        return true;
+    }
+
+    Status ListOpenImpl(std::vector<OpenDefinition>& out, bool includeProject) {
+        using namespace detail;
+        void* app = GetApp();
+        if (!app) return Fail(Status::NotInitialized, "no CWinApp (wrong thread or too early?)");
+        if (!CastToBase(app, ".?AVCWinApp@@")) return FailHook("app is not a CWinApp");
+        void* docMgr = *reinterpret_cast<void**>(static_cast<uint8_t*>(app) + kAppDocManagerOffset);
+        if (!docMgr) return Status::Ok;   // no doc manager yet -> nothing open
+        const char* mgrName = TypeName(docMgr);
+        if (!mgrName || std::strcmp(mgrName, ".?AVCPSIDEObjectManager@@") != 0)
+            return FailHook("CWinApp+0xB8 is not CPSIDEObjectManager");
+        if (!ValidateDocEnum(docMgr, nullptr)) return Status::Unsupported;
+        if (projectClassId_ <= 0 && classIdFromString_) projectClassId_ = classIdFromString_(L"PROJECT");
+
+        size_t guard = 0;
+        void* tpos = VCall<void*>(docMgr, kDocMgr_GetFirstTemplate);
+        while (tpos) {
+            void* tmpl = VCall<void*>(docMgr, kDocMgr_GetNextTemplate, &tpos);
+            if (++guard > kMaxOpenDocs) return FailHook("template list walk runaway");
+            if (!tmpl || CastToBase(tmpl, ".?AVCMultiDocTemplate@@") != tmpl) continue;
+            if (!ValidateDocEnum(docMgr, tmpl)) return Status::Unsupported;
+
+            void* dpos = VCall<void*>(tmpl, kTmpl_GetFirstDoc);
+            while (dpos) {
+                void* doc = VCall<void*>(tmpl, kTmpl_GetNextDoc, &dpos);
+                if (++guard > kMaxOpenDocs) return FailHook("document list walk runaway");
+                if (!doc || CastToBase(doc, ".?AVCDocument@@") != doc) continue;
+                void* tool = CastToBase(doc, ".?AUIPSTool@@");
+                if (!tool) continue;                        // not a definition editor
+                void* oid = VCall<void*>(tool, kTool_GetID);
+                if (!oid) continue;
+                const char* oidName = TypeName(oid);
+                if (!oidName || std::strcmp(oidName, ".?AVCPSObjectID@@") != 0) continue;
+
+                OpenDefinition d;
+                const int keys = VCall<int>(oid, kOid_GetKeyCount);
+                if (keys < 0 || keys > kMaxKeys) continue;
+                for (int k = 0; k < keys; ++k) {
+                    ProjectKey key;
+                    key.classId = VCall<int>(oid, kOid_GetClassID, k);
+                    if (const wchar_t* v = VCall<const wchar_t*>(oid, kOid_GetKeyValue, k)) key.value = v;
+                    d.keys.push_back(std::move(key));
+                }
+                d.isProject = !d.keys.empty() && d.keys[0].classId == projectClassId_;
+                if (d.isProject && !includeProject) continue;
+                if (const char* dn = TypeName(doc)) d.docClass = dn;
+                if (auto t = *reinterpret_cast<const wchar_t* const*>(static_cast<uint8_t*>(doc) + kDocTitleOffset))
+                    d.title = t;
+                d.modified = VCall<int>(doc, kDoc_IsModified) != 0;
+                out.push_back(std::move(d));
+            }
+        }
+        return Status::Ok;
+    }
+
+    // app -> IPSDevEnv -> IPSProject (validated). Returns Ok and sets proj.
+    Status GetProject(void*& proj) {
+        using namespace detail;
+        proj = nullptr;
+        void* moduleState = afxGetModuleState_();
+        void* app = moduleState ? *reinterpret_cast<void**>(static_cast<uint8_t*>(moduleState) + 8)  // m_pCurrentWinApp
+                                : nullptr;
+        if (!app) return Fail(Status::NotInitialized, "no CWinApp (wrong thread or too early?)");
+        void* devEnv = CastToBase(app, ".?AUIPSDevEnv@@");
+        if (!devEnv) return Fail(Status::Unsupported, "app does not implement IPSDevEnv");
+        proj = VCall<void*>(devEnv, kDevEnv_GetProject);
+        if (!proj) return Status::NoProject;
+        if (!ValidateProject(proj)) return state_;
+        return Status::Ok;
+    }
+
+    // One-time validation of IPSProject + derivation of per-build offsets.
     bool ValidateProject(void* proj) {
         if (projectValidated_) return true;
         using namespace detail;
@@ -351,15 +826,16 @@ private:
         treeOffset_   = FindItemTreeOffset(code, 0x600);
         statusOffset_ = FindItemStatusOffset(code, 0x600);
         objTypeCount_ = FindObjTypeCount(code, 0x600);
+        nameOffset_   = FindNameOffset(static_cast<const uint8_t*>(vt[kProj_GetName]));
         if (!treeOffset_)   { Fail(Status::Unsupported, "item tree offset not found"); return false; }
         if (!statusOffset_) { Fail(Status::Unsupported, "item status offset not found"); return false; }
         if (!objTypeCount_) { Fail(Status::Unsupported, "object type count not found"); return false; }
+        if (!nameOffset_)   { Fail(Status::Unsupported, "project name offset not found"); return false; }
 
         projectValidated_ = true;
         return true;
     }
 
-    // First item seen: its CPSObjectID must really be a CPSObjectID.
     bool ValidateItem(void* item) {
         if (itemValidated_) return true;
         void* oid = static_cast<uint8_t*>(item) + detail::kItemObjectIdOffset;
@@ -371,28 +847,71 @@ private:
         return true;
     }
 
-    // Plain C++ work; may raise an SEH exception that SnapshotSeh catches.
+    // One-time checks for the write path.
+    bool ValidateWritePath(void* proj) {
+        if (writeValidated_) return true;
+        if (writeUnsupported_) return false;  // AppRefiner: checked once; don't retry a bad build
+        using namespace detail;
+        if (!atomFind_ || !atomNull_ || !createObjectId_ || !classIdFromString_) {
+            FailWrite("missing pscmnutils64 object-id exports"); return false;
+        }
+        // PROJECT class id must resolve (11 on 8.60-8.62).
+        projectClassId_ = classIdFromString_(L"PROJECT");
+        if (projectClassId_ <= 0) { FailWrite("ClassIDFromString(PROJECT) failed"); return false; }
+
+        // Slot 2 really is "insert": pstls!TlsInsertIntoProject ends with
+        //   call [rax+18h] (IPSDevEnv::GetProject) ... then IPSProject vfn[2], either
+        //   "call [r9+10h]" (8.60/8.61) or "mov r9,[rcx+10h] ; call r9" (8.62).
+        if (!insertHook_) { FailWrite("missing pstls!TlsInsertIntoProject"); return false; }
+        static const uint8_t callGetProject[] = {0xFF, 0x50, 0x18};
+        static const uint8_t callInsertA[]    = {0x41, 0xFF, 0x51, 0x10};
+        static const uint8_t callInsertB[]    = {0x4C, 0x8B, 0x49, 0x10};
+        if (!Contains(insertHook_, 0xC0, callGetProject, sizeof(callGetProject)) ||
+            (!Contains(insertHook_, 0xC0, callInsertA, sizeof(callInsertA)) &&
+             !Contains(insertHook_, 0xC0, callInsertB, sizeof(callInsertB)))) {
+            FailWrite("TlsInsertIntoProject shape changed (insert slot unverified)"); return false;
+        }
+
+        // IPSTool::Open must reference the project-name buffer (IPSTool-relative).
+        void* tool = CastToBase(proj, ".?AUIPSTool@@");
+        if (!tool) { FailWrite("CPSPrjDoc has no IPSTool"); return false; }
+        const int32_t toolDelta = static_cast<int32_t>(static_cast<uint8_t*>(proj) - static_cast<uint8_t*>(tool));
+        const int32_t needle = nameOffset_ + toolDelta;
+        if (!Contains(static_cast<const uint8_t*>(Vtbl(tool)[kTool_Open]), 0x200, &needle, sizeof(needle))) {
+            FailWrite("IPSTool::Open shape changed"); return false;
+        }
+        writeValidated_ = true;
+        return true;
+    }
+
+    // Build a refcounted IPSObjectID (caller must ReleaseObjectId).
+    void* MakeObjectId(const std::vector<ProjectKey>& keys) {
+        void* atoms[detail::kMaxKeys] = {};
+        int   cls[detail::kMaxKeys]   = {};
+        for (size_t i = 0; i < keys.size(); ++i) {
+            atomFind_(&atoms[i], keys[i].value.c_str());   // find-or-add, interned (never freed)
+            cls[i] = keys[i].classId;
+        }
+        void* const* a[detail::kMaxKeys];
+        for (int i = 0; i < detail::kMaxKeys; ++i)
+            a[i] = (static_cast<size_t>(i) < keys.size()) ? &atoms[i] : atomNull_;
+        void* oid = nullptr;
+        createObjectId_(&oid, cls[0], a[0], cls[1], a[1], cls[2], a[2], cls[3], a[3],
+                        cls[4], a[4], cls[5], a[5], cls[6], a[6]);
+        return oid;
+    }
+
     Status SnapshotImpl(ProjectSnapshot& out) {
         using namespace detail;
+        void* proj = nullptr;
+        Status st = GetProject(proj);
+        if (st != Status::Ok) return st;
 
-        // 1) app -> IPSDevEnv -> IPSProject   (mirrors pssys!PjmGetCurrentProject)
-        void* moduleState = afxGetModuleState_();
-        void* app = moduleState ? *reinterpret_cast<void**>(static_cast<uint8_t*>(moduleState) + 8)  // m_pCurrentWinApp
-                                : nullptr;
-        if (!app) return Fail(Status::NotInitialized, "no CWinApp (wrong thread or too early?)");
-        void* devEnv = CastToBase(app, ".?AUIPSDevEnv@@");
-        if (!devEnv) return Fail(Status::Unsupported, "app does not implement IPSDevEnv");
-        void* proj = VCall<void*>(devEnv, kDevEnv_GetProject);
-        if (!proj) return Status::NoProject;
-        if (!ValidateProject(proj)) return state_;
-
-        // 2) name  (malloc'd copy; empty for an unsaved new project)
         if (wchar_t* nm = pjmGetCurrentProject_()) { out.name = nm; free_(nm); }
 
-        // 3) items: in-order walk of the doc's live std::set<PrjItem*>
         auto base = static_cast<uint8_t*>(proj) + treeOffset_;
-        TreeNode* head  = *reinterpret_cast<TreeNode**>(base);
-        size_t    size  = *reinterpret_cast<size_t*>(base + sizeof(void*));
+        TreeNode* head = *reinterpret_cast<TreeNode**>(base);
+        size_t    size = *reinterpret_cast<size_t*>(base + sizeof(void*));
         if (!head || !head->isNil || size > kMaxItems)
             return Fail(Status::Unsupported, "item tree header invalid");
 
@@ -407,49 +926,216 @@ private:
             if (Vtbl(oid) != oidVtbl_) return Fail(Status::Unsupported, "unexpected item object type");
 
             ProjectItem pi;
-            pi.objectType = *reinterpret_cast<int*>(item);
-            pi.status     = *reinterpret_cast<int*>(item + statusOffset_);
-            if (getObjectTypeName_ && pi.objectType >= 0 && pi.objectType < objTypeCount_)
-                if (const wchar_t* tn = getObjectTypeName_(pi.objectType)) pi.objectTypeName = tn;
-
-            const int keys = VCall<int>(oid, kOid_GetKeyCount);
-            for (int k = 0; k < keys; ++k) {
-                ProjectKey key;
-                key.classId = VCall<int>(oid, kOid_GetClassID, k);
-                key.value   = VCall<const wchar_t*>(oid, kOid_GetKeyValue, k);
-                pi.keys.push_back(std::move(key));
-            }
+            ReadItem(item, pi, true);
             out.items.push_back(std::move(pi));
         }
         if (walked != size) return Fail(Status::Unsupported, "item tree size mismatch");
         return Status::Ok;
     }
 
-    // No C++ objects with destructors in this frame (C2712).
-    void SnapshotSeh(ProjectSnapshot& out, Status& st) {
-        __try {
-            st = SnapshotImpl(out);
-        } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
-                                                                      : EXCEPTION_CONTINUE_SEARCH) {
-            st = Status::Fault;
-            lastError_ = "access violation while reading project";
+    // Upgrade attributes sit around the status field: [status-0x18, status+0x0C).
+    uint8_t* AttrBase(uint8_t* item) const { return item + statusOffset_ - 0x18; }
+
+    void ReadItem(uint8_t* item, ProjectItem& pi, bool withName) {
+        using namespace detail;
+        void* oid = item + kItemObjectIdOffset;
+        pi.objectType = *reinterpret_cast<int*>(item);
+        pi.status     = *reinterpret_cast<int*>(item + statusOffset_);
+        if (withName && getObjectTypeName_ && pi.objectType >= 0 && pi.objectType < objTypeCount_)
+            if (const wchar_t* tn = getObjectTypeName_(pi.objectType)) pi.objectTypeName = tn;
+
+        const int keys = VCall<int>(oid, kOid_GetKeyCount);
+        for (int k = 0; k < keys; ++k) {
+            ProjectKey key;
+            key.classId = VCall<int>(oid, kOid_GetClassID, k);
+            key.value   = VCall<const wchar_t*>(oid, kOid_GetKeyValue, k);
+            pi.keys.push_back(std::move(key));
         }
+        if (statusOffset_ >= 0x18) {
+            const uint8_t* a = AttrBase(item);
+            UpgradeAttrs& u = pi.attrs;
+            std::memcpy(&u.sourceStatus,  a + 0x00, 4);
+            std::memcpy(&u.targetStatus,  a + 0x04, 4);
+            std::memcpy(&u.upgradeAction, a + 0x08, 4);
+            std::memcpy(&u.takeAction,    a + 0x0C, 4);
+            std::memcpy(&u.copyDone,      a + 0x10, 4);
+            std::memcpy(&u.attr5,         a + 0x14, 4);
+            std::memcpy(u.flags,          a + 0x1C, sizeof(u.flags));   // skips status at +0x18
+            u.valid = true;
+        }
+    }
+
+    using PfnSetModifiedFlag = void (*)(void* doc, int bModified);   // CDocument::SetModifiedFlag(BOOL)
+
+    // Hook state is static: the hook function has no other way to reach it.
+    static inline PfnSetModifiedFlag hookOriginal_ = nullptr;
+    static inline HWND               hookWnd_ = nullptr;
+    static inline UINT               hookMsg_ = 0;
+    static inline volatile LONG      hookPending_ = 0;
+    static inline void**             hookSlot_ = nullptr;
+
+    static void HookSetModifiedFlag(void* doc, int bModified) {
+        hookOriginal_(doc, bModified);
+        if (hookWnd_ && InterlockedExchange(&hookPending_, 1) == 0)
+            PostMessageW(hookWnd_, hookMsg_, static_cast<WPARAM>(bModified), 0);
+    }
+
+    Status InstallHookImpl(HWND wnd, UINT msg) {
+        using namespace detail;
+        constexpr size_t kDoc_SetModifiedFlag = 27;   // MFC 14 CDocument vtable; same on 8.60-8.62
+        if (hookSlot_) { hookWnd_ = wnd; hookMsg_ = msg; return Status::Ok; }   // already installed
+        void* proj = nullptr;
+        Status st = GetProject(proj);
+        if (st != Status::Ok) return st;
+        void* doc = static_cast<uint8_t*>(proj) - ColOf(proj)->offset;           // CPSPrjDoc
+        void** vt = Vtbl(doc);
+        if (!AddressInModule(vt, psprj_)) return FailHook("CPSPrjDoc vtable not in psprj");
+        auto target = static_cast<const uint8_t*>(vt[kDoc_SetModifiedFlag]);
+        // CPSPrjDoc::SetModifiedFlag = "mov [rcx+disp32], edx ; ret"
+        if (!(target[0] == 0x89 && target[1] == 0x91 && target[6] == 0xC3))
+            return FailHook("SetModifiedFlag slot shape changed");
+
+        hookOriginal_ = reinterpret_cast<PfnSetModifiedFlag>(vt[kDoc_SetModifiedFlag]);
+        hookWnd_ = wnd;
+        hookMsg_ = msg;
+        hookPending_ = 0;
+        void** slot = &vt[kDoc_SetModifiedFlag];
+        DWORD old = 0;
+        if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old))
+            return Fail(Status::NotApplied, "VirtualProtect failed on vtable");
+        InterlockedExchangePointer(slot, reinterpret_cast<void*>(&HookSetModifiedFlag));
+        VirtualProtect(slot, sizeof(void*), old, &old);
+        FlushInstructionCache(GetCurrentProcess(), slot, sizeof(void*));
+        hookSlot_ = slot;
+        return Status::Ok;
+    }
+
+    Status RefreshViewsImpl() {
+        using namespace detail;
+        void* proj = nullptr;
+        Status st = GetProject(proj);
+        if (st != Status::Ok) return st;
+        if (!viewsResolved_) {
+            viewsResolved_ = true;
+            // IPSProject vfn[1] = "sub rsp,28h; add rcx,-188h; xor r9d,r9d; xor r8d,r8d; xor edx,edx;
+            // call UpdateAllViews" (identical on 8.60-8.62) -> take UpdateAllViews from its import thunk.
+            auto s1 = static_cast<const uint8_t*>(Vtbl(proj)[kProj_Refresh]);
+            static const uint8_t prefix[] = {0x48, 0x83, 0xEC, 0x28, 0x48, 0x81, 0xC1};
+            void* uav = std::memcmp(s1, prefix, sizeof(prefix)) == 0 ? ResolveFirstCallThroughThunk(s1, 0x20) : nullptr;
+            if (uav && AddressInModule(uav, mfc_)) updateAllViews_ = reinterpret_cast<PfnUpdateAllViews>(uav);
+            prjHintVtbl_ = FindVftable(psprj_, ".?AVCPrjHint@@");
+        }
+        if (!updateAllViews_ || !prjHintVtbl_) return Fail(Status::NotApplied, "RefreshViews: UpdateAllViews/CPrjHint not found");
+        struct PrjHint { void** vtbl; int32_t code; int32_t objectType; } hint{prjHintVtbl_, 2, 0x83};
+        void* doc = static_cast<uint8_t*>(proj) - ColOf(proj)->offset;   // CPSPrjDoc (complete object)
+        updateAllViews_(doc, nullptr, 0, &hint);
+        return Status::Ok;
+    }
+
+    // Write recorded Upgrade attributes back into the live tree item matching `want`.
+    Status WriteAttrsImpl(const ProjectItem& want) {
+        using namespace detail;
+        if (statusOffset_ < 0x18) return FailWrite("attribute block offset unknown");
+        void* proj = nullptr;
+        Status st = GetProject(proj);
+        if (st != Status::Ok) return st;
+        auto base = static_cast<uint8_t*>(proj) + treeOffset_;
+        TreeNode* head = *reinterpret_cast<TreeNode**>(base);
+        size_t    size = *reinterpret_cast<size_t*>(base + sizeof(void*));
+        size_t walked = 0;
+        for (TreeNode* n = head->left; n != head; n = TreeNext(n)) {
+            if (++walked > size) return Fail(Status::Unsupported, "item tree walk exceeded size");
+            auto item = static_cast<uint8_t*>(n->value);
+            if (!item || *reinterpret_cast<int*>(item) != want.objectType) continue;
+            if (Vtbl(item + kItemObjectIdOffset) != oidVtbl_) continue;
+            ProjectItem cur;
+            ReadItem(item, cur, false);
+            if (!SameItem(cur, want) || cur.status == RemovedUnsaved) continue;
+            uint8_t* a = AttrBase(item);
+            const UpgradeAttrs& u = want.attrs;
+            std::memcpy(a + 0x00, &u.sourceStatus,  4);
+            std::memcpy(a + 0x04, &u.targetStatus,  4);
+            std::memcpy(a + 0x08, &u.upgradeAction, 4);
+            std::memcpy(a + 0x0C, &u.takeAction,    4);
+            std::memcpy(a + 0x10, &u.copyDone,      4);
+            std::memcpy(a + 0x14, &u.attr5,         4);
+            std::memcpy(a + 0x1C, u.flags,          sizeof(u.flags));
+            return Status::Ok;
+        }
+        return Fail(Status::NotApplied, "RestoreItem: inserted item not found to restore attributes");
+    }
+
+    Status InsertImpl(const std::vector<ProjectKey>& keys, int flag, int* appResult) {
+        using namespace detail;
+        void* proj = nullptr;
+        Status st = GetProject(proj);
+        if (st != Status::Ok) return st;
+        if (!ValidateWritePath(proj)) return Status::Unsupported;
+
+        void* oid = MakeObjectId(keys);
+        if (!oid) return Fail(Status::Fault, "IPSObjectID::Create returned null");
+        const char* tn = TypeName(oid);
+        if (!tn || std::strcmp(tn, ".?AVCPSObjectID@@") != 0 ||
+            VCall<int>(oid, kOid_GetKeyCount) != static_cast<int>(keys.size())) {
+            ReleaseObjectId(oid);
+            return FailWrite("created object id failed validation");
+        }
+        const int r = VCall<int>(proj, kProj_InsertItem, static_cast<const void*>(oid), flag);
+        ReleaseObjectId(oid);
+        if (appResult) *appResult = r;
+        return Status::Ok;
+    }
+
+    Status OpenImpl(const std::wstring& name, int* appResult) {
+        using namespace detail;
+        void* proj = nullptr;
+        Status st = GetProject(proj);
+        if (st != Status::Ok) return st;
+        if (!ValidateWritePath(proj)) return Status::Unsupported;
+
+        std::vector<ProjectKey> keys(1);
+        keys[0].classId = projectClassId_;
+        keys[0].value   = name;
+        void* tool = CastToBase(proj, ".?AUIPSTool@@");
+        if (!tool) return FailWrite("CPSPrjDoc has no IPSTool");
+        void* oid = MakeObjectId(keys);
+        if (!oid) return Fail(Status::Fault, "IPSObjectID::Create returned null");
+        const int r = VCall<int>(tool, kTool_Open, static_cast<const void*>(oid), 0);
+        ReleaseObjectId(oid);
+        if (appResult) *appResult = r;
+        return Status::Ok;
     }
 
     Status      state_ = Status::NotInitialized;
     const char* lastError_ = "not initialized";
+    bool        docEnumMgrOk_ = false;
+    bool        docEnumTmplOk_ = false;
     HMODULE     psprj_ = nullptr;
+    HMODULE     pstls_ = nullptr;
+    HMODULE     mfc_ = nullptr;
+    bool        viewsResolved_ = false;
+    void**      prjHintVtbl_ = nullptr;
     bool        projectValidated_ = false;
     bool        itemValidated_ = false;
+    bool        writeValidated_ = false;
+    bool        writeUnsupported_ = false;
     void**      oidVtbl_ = nullptr;
     int32_t     treeOffset_ = 0;
     int32_t     statusOffset_ = 0;
+    int32_t     nameOffset_ = 0;
     int         objTypeCount_ = 0;
+    int         projectClassId_ = 0;
 
     PfnAfxGetModuleState    afxGetModuleState_ = nullptr;
     PfnPjmGetCurrentProject pjmGetCurrentProject_ = nullptr;
     PfnGetObjectTypeName    getObjectTypeName_ = nullptr;
     PfnFree                 free_ = nullptr;
+    PfnAtomFind             atomFind_ = nullptr;
+    void* const*            atomNull_ = nullptr;
+    PfnClassIdFromString    classIdFromString_ = nullptr;
+    PfnCreateObjectId       createObjectId_ = nullptr;
+    PfnUpdateAllViews       updateAllViews_ = nullptr;
+    const uint8_t*          insertHook_ = nullptr;
 };
 
 }  // namespace psproj

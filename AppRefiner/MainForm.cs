@@ -141,6 +141,7 @@ namespace AppRefiner
         private const int AR_DOC_MODIFIED = 2521; // Document text changed (posted; wParam=PACK(hwnd, 0)) - invalidates content caches
         private const int AR_SUBCLASS_ACK = 2522; // Subclass request result (wParam=PACK(scintillaHwnd, SubclassAckFlags), lParam=parentHwnd)
         private const int AR_EDITOR_DESTROYED = 2523; // Subclassed editor received WM_NCDESTROY (posted; wParam=PACK(hwnd, 0)) - evicts tracked editor state
+        private const int AR_PROJECT_CHANGED = 2527; // Open project changed (posted, coalesced; wParam=modified flag, lParam=App Designer main window)
         private const int AR_FUNCTION_SUGGEST = 2524; // Function name suggestions (Ctrl+Space on a plain identifier; C#-only, no hook producer)
         private const int AR_DEFINITION_SUGGEST = 2525; // Definition name suggestions after <keyword>.<ident> (wParam=position, lParam=PACK(hwnd, 0))
         private const int AR_ANNOTATION_SUGGEST = 2526; // Annotation type suggestions inside "/* as " (wParam=position, lParam=PACK(hwnd, 0))
@@ -3176,6 +3177,13 @@ namespace AppRefiner
             else if (m.Msg == AR_SUBCLASS_ACK)
             {
                 HandleSubclassAck(UnpackHwnd(m.WParam), (EventHookInstaller.SubclassAckFlags)(uint)UnpackValue(m.WParam), m.LParam);
+            }
+            else if (m.Msg == AR_PROJECT_CHANGED)
+            {
+                // lParam identifies the App Designer instance (its main window).
+                IntPtr mainWindow = m.LParam;
+                var source = AppDesignerProcesses.Values.FirstOrDefault(p => p.MainWindowHandle == mainWindow);
+                source?.OnProjectChanged(m.WParam != IntPtr.Zero);
             }
             else if (m.Msg == AR_EDITOR_DESTROYED)
             {

@@ -1,0 +1,327 @@
+using PeopleCodeParser.SelfHosted.Lexing;
+using PeopleCodeParser.SelfHosted.Nodes;
+using PeopleCodeParser.SelfHosted.Visitors;
+using System.Text.RegularExpressions;
+
+namespace AppRefiner.ProjectSync.References
+{
+    /// <summary>What one program or SQL text refers to.</summary>
+    public sealed class ReferenceScan
+    {
+        public HashSet<DefinitionReference> References { get; } = new();
+
+        /// <summary>
+        /// Class names used without a package that no specific import resolves. Only possible in
+        /// files edited outside App Designer (it qualifies names on save); the loader tries the
+        /// wildcard-imported packages for them.
+        /// </summary>
+        public HashSet<string> BareClassNames { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Package paths imported with <c>:*</c>, e.g. <c>PKG:SUB</c>.</summary>
+        public List<string> WildcardPackages { get; } = new();
+
+        public int ParseErrors { get; set; }
+    }
+
+    /// <summary>
+    /// Finds the definitions PeopleCode and SQL text refer to:
+    /// <list type="bullet">
+    /// <item>app classes: imports, and every qualified class name used as a type, in
+    ///   <c>create</c>, <c>extends</c>/<c>implements</c> and so on</item>
+    /// <item>function libraries: <c>Declare Function X PeopleCode REC.FIELD Event</c></item>
+    /// <item><c>SQL.X</c>, <c>HTML.X</c>, <c>Record.X</c>, <c>Field.X</c>, <c>Operation.X</c>, <c>Message.X</c>, <c>Image.X</c></item>
+    /// <item>message catalog: <c>MsgGet</c>, <c>MsgGetText</c>, <c>MsgGetExplainText</c>, <c>MessageBox</c> with a literal set and number</item>
+    /// <item>in SQL text: <c>%SQL(X)</c>, <c>%Table(X)</c> and <c>PS_X</c> table names</item>
+    /// <item>in a synced record file: fields, subrecords, prompt tables, related records</item>
+    /// <item>roles: <c>IsUserInRole("X")</c>; permission lists: <c>IsUserInPermissionList("X")</c>, and a role file's lists</item>
+    /// <item>in a synced permission list file: the iScript programs it grants</item>
+    /// <item>App Engine: <c>CallAppEngine("X")</c>; from program files their state / temp records, from section files the programs they call (call_program)</item>
+    /// </list>
+    /// Names in strings (<c>CreateSQL("...")</c>, <c>CreateRecord(@("Record." | &amp;x))</c>) can't
+    /// be known statically and are not found.
+    /// </summary>
+    public static class ReferenceScanner
+    {
+        private static readonly Regex SqlMetaReference = new(
+            @"%(?<meta>SQL|Table)\s*\(\s*(?<name>[A-Za-z0-9_#@$]+)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>
+        /// A record's default table name, <c>PS_X</c> for record X, in plain SQL (views, SQL
+        /// objects). Records with a custom SQLTABLENAME and PeopleTools tables (<c>PSRECDEFN</c>) aren't found.
+        /// </summary>
+        private static readonly Regex SqlTableName = new(
+            @"(?<![A-Za-z0-9_#@$%])PS_(?<name>[A-Za-z0-9_#@$]+)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        public static ReferenceScan ScanPeopleCode(string text)
+        {
+            var scan = new ReferenceScan();
+            var lexer = new PeopleCodeLexer(text);
+            var parser = new PeopleCodeParser.SelfHosted.PeopleCodeParser(lexer.TokenizeAll());
+            var program = parser.ParseProgram();
+            scan.ParseErrors = parser.Errors.Count;
+
+            var visitor = new Visitor(scan);
+            program.Accept(visitor);
+            visitor.ResolveBareNames();
+            return scan;
+        }
+
+        public static ReferenceScan ScanSql(string text)
+        {
+            var scan = new ReferenceScan();
+            foreach (Match match in SqlMetaReference.Matches(text))
+            {
+                var kind = match.Groups["meta"].Value.Equals("SQL", StringComparison.OrdinalIgnoreCase)
+                    ? ReferenceKind.Sql
+                    : ReferenceKind.Record;
+                scan.References.Add(new DefinitionReference(kind, match.Groups["name"].Value.ToUpperInvariant()));
+            }
+            foreach (Match match in SqlTableName.Matches(text))
+                scan.References.Add(new DefinitionReference(ReferenceKind.Record, match.Groups["name"].Value.ToUpperInvariant()));
+            return scan;
+        }
+
+        /// <summary>
+        /// What a synced <c>records/&lt;REC&gt;/record.yaml</c> refers to: its fields, subrecords,
+        /// prompt tables, default-from records and related records (parent, language, query
+        /// security, audit). Names starting with % (e.g. <c>%EDITTABLE</c>) are dynamic and skipped.
+        /// </summary>
+        public static ReferenceScan ScanRecordDefinition(string yaml)
+        {
+            var scan = new ReferenceScan();
+            var document = SyncYaml.Deserializer.Deserialize<Handlers.RecordDocument>(yaml);
+            if (document == null) return scan;
+
+            void Add(ReferenceKind kind, string? name)
+            {
+                name = name?.Trim();
+                if (!string.IsNullOrEmpty(name) && !name.StartsWith('%'))
+                    scan.References.Add(new DefinitionReference(kind, name.ToUpperInvariant()));
+            }
+
+            Add(ReferenceKind.Record, document.ParentRecord);
+            Add(ReferenceKind.Record, document.RelatedLanguageRecord);
+            Add(ReferenceKind.Record, document.QuerySecurityRecord);
+            Add(ReferenceKind.Record, document.AuditRecord);
+            foreach (var field in document.Fields ?? new())
+            {
+                Add(field.Subrecord == true ? ReferenceKind.Record : ReferenceKind.Field, field.Name);
+                Add(ReferenceKind.Record, field.PromptTable);
+                if (field.DefaultFrom?.Split('.') is [var record, _]) Add(ReferenceKind.Record, record);
+            }
+            return scan;
+        }
+
+        /// <summary>A synced <c>roles/&lt;ROLE&gt;.yaml</c>: its permission lists.</summary>
+        public static ReferenceScan ScanRoleDefinition(string yaml)
+        {
+            var scan = new ReferenceScan();
+            var document = SyncYaml.Deserializer.Deserialize<Handlers.RoleDocument>(yaml);
+            foreach (string classId in document?.PermissionLists ?? new())
+                if (!string.IsNullOrWhiteSpace(classId))
+                    scan.References.Add(new DefinitionReference(ReferenceKind.PermissionList, classId.Trim().ToUpperInvariant()));
+            return scan;
+        }
+
+        /// <summary>
+        /// A synced <c>permission_lists/&lt;CLASSID&gt;.yaml</c>: the iScript programs its web
+        /// library grants point at (<c>WEBLIB_X.FIELD.Event</c>). Components, service operations
+        /// and component interfaces aren't synced yet, so they aren't followed.
+        /// </summary>
+        public static ReferenceScan ScanPermissionListDefinition(string yaml)
+        {
+            var scan = new ReferenceScan();
+            var document = SyncYaml.Deserializer.Deserialize<Handlers.PermissionListDocument>(yaml);
+            foreach (var weblib in document?.WebLibraries ?? new())
+            {
+                if (string.IsNullOrWhiteSpace(weblib.Weblib) || string.IsNullOrWhiteSpace(weblib.Field) || string.IsNullOrWhiteSpace(weblib.Event))
+                    continue;
+                scan.References.Add(new DefinitionReference(ReferenceKind.FunctionLibrary,
+                    $"{weblib.Weblib.Trim().ToUpperInvariant()}.{weblib.Field.Trim().ToUpperInvariant()}.{weblib.Event.Trim()}"));
+            }
+            return scan;
+        }
+
+        /// <summary>
+        /// A synced curated definition file (Integration Broker, process scheduler, portal
+        /// registry), read as a YAML tree. Edges come from the format's key names, wherever they
+        /// appear: app_class, message / uri_document (NAME.VERSION), operations, service,
+        /// permission_lists, roles, iscript (WEBLIB_X.FIELD.Event.IScript_Y), records[].record,
+        /// and a process of type Application Engine.
+        /// </summary>
+        public static ReferenceScan ScanCuratedDefinition(string yaml)
+        {
+            var scan = new ReferenceScan();
+            object? root = SyncYaml.Deserializer.Deserialize<object>(yaml);
+
+            void Add(ReferenceKind kind, string? name)
+            {
+                name = name?.Trim();
+                if (string.IsNullOrEmpty(name)) return;
+                bool keepCase = kind is ReferenceKind.AppClass or ReferenceKind.FunctionLibrary;
+                scan.References.Add(new DefinitionReference(kind, keepCase ? name : name.ToUpperInvariant()));
+            }
+            static string? Str(object? value) => value as string;
+            static IEnumerable<string> Strings(object? value) =>
+                value is IEnumerable<object> list ? list.OfType<string>() : Array.Empty<string>();
+
+            if (root is IDictionary<object, object> top)
+            {
+                if (top.TryGetValue("process", out var process) && top.TryGetValue("type", out var type)
+                    && string.Equals(Str(type), "Application Engine", StringComparison.OrdinalIgnoreCase))
+                    Add(ReferenceKind.AppEngine, Str(process));
+                if (top.ContainsKey("service_operation") && top.TryGetValue("service", out var service))
+                    Add(ReferenceKind.Service, Str(service));
+            }
+
+            void Walk(object? node)
+            {
+                switch (node)
+                {
+                    case IDictionary<object, object> map:
+                        foreach (var (key, value) in map)
+                        {
+                            switch (key as string)
+                            {
+                                case "app_class": Add(ReferenceKind.AppClass, Str(value)); break;
+                                case "message":
+                                case "uri_document":
+                                    Add(ReferenceKind.Message, Str(value)?.Split('.')[0]); break;
+                                case "operations": foreach (var o in Strings(value)) Add(ReferenceKind.ServiceOperation, o); break;
+                                case "permission_lists": foreach (var p in Strings(value)) Add(ReferenceKind.PermissionList, p); break;
+                                case "roles": foreach (var r in Strings(value)) Add(ReferenceKind.Role, r); break;
+                                case "record": Add(ReferenceKind.Record, Str(value)); break;
+                                case "call_program": Add(ReferenceKind.AppEngine, Str(value)); break;
+                                case "iscript" when Str(value) is string s && s.Split('.') is { Length: >= 3 } parts:
+                                    Add(ReferenceKind.FunctionLibrary, $"{parts[0].ToUpperInvariant()}.{parts[1].ToUpperInvariant()}.{parts[2]}");
+                                    break;
+                            }
+                            Walk(value);
+                        }
+                        break;
+                    case IEnumerable<object> list when node is not string:
+                        foreach (var item in list) Walk(item);
+                        break;
+                }
+            }
+            Walk(root);
+            return scan;
+        }
+
+        private sealed class Visitor : AstVisitorBase
+        {
+            private readonly ReferenceScan scan;
+            private readonly Dictionary<string, string> importedClasses = new(StringComparer.OrdinalIgnoreCase);
+            private readonly HashSet<string> bareNames = new(StringComparer.OrdinalIgnoreCase);
+
+            public Visitor(ReferenceScan scan) => this.scan = scan;
+
+            public override void VisitImport(ImportNode node)
+            {
+                if (node.ClassName != null)
+                    importedClasses[node.ClassName] = node.FullPath;
+                else if (node.PackagePath.Count > 0)
+                    scan.WildcardPackages.Add(string.Join(":", node.PackagePath));
+                base.VisitImport(node);
+            }
+
+            public override void VisitAppClassType(AppClassTypeNode node)
+            {
+                if (node.PackagePath.Count > 0)
+                    scan.References.Add(new DefinitionReference(ReferenceKind.AppClass, node.QualifiedName));
+                else if (node.ClassName.Length > 0)
+                    bareNames.Add(node.ClassName);
+                base.VisitAppClassType(node);
+            }
+
+            public override void VisitFunction(FunctionNode node)
+            {
+                if (node.FunctionType == FunctionType.PeopleCode
+                    && !string.IsNullOrWhiteSpace(node.RecordName)
+                    && !string.IsNullOrWhiteSpace(node.FieldName)
+                    && !string.IsNullOrWhiteSpace(node.RecordEvent))
+                {
+                    scan.References.Add(new DefinitionReference(ReferenceKind.FunctionLibrary,
+                        $"{node.RecordName!.ToUpperInvariant()}.{node.FieldName!.ToUpperInvariant()}.{node.RecordEvent}"));
+                }
+                base.VisitFunction(node);
+            }
+
+            public override void VisitMemberAccess(MemberAccessNode node)
+            {
+                if (!node.IsDynamic && node.Target is IdentifierNode target && node.MemberName.Length > 0)
+                {
+                    ReferenceKind? kind = target.Name.ToUpperInvariant() switch
+                    {
+                        "SQL" => ReferenceKind.Sql,
+                        "HTML" => ReferenceKind.Html,
+                        "RECORD" => ReferenceKind.Record,
+                        "FIELD" => ReferenceKind.Field,
+                        "IMAGE" => ReferenceKind.Image,
+                        "OPERATION" => ReferenceKind.ServiceOperation,
+                        "MESSAGE" => ReferenceKind.Message,
+                        _ => null,
+                    };
+                    if (kind != null)
+                        scan.References.Add(new DefinitionReference(kind.Value, node.MemberName.ToUpperInvariant()));
+                }
+                base.VisitMemberAccess(node);
+            }
+
+            /// <summary><c>IsUserInRole("X", ...)</c>, <c>IsUserInPermissionList("X", ...)</c> and <c>CallAppEngine("X", ...)</c> with literal names.</summary>
+            public override void VisitFunctionCall(FunctionCallNode node)
+            {
+                if (node.Function is IdentifierNode function)
+                {
+                    ReferenceKind? kind = function.Name.ToUpperInvariant() switch
+                    {
+                        "ISUSERINROLE" => ReferenceKind.Role,
+                        "ISUSERINPERMISSIONLIST" => ReferenceKind.PermissionList,
+                        "CALLAPPENGINE" => ReferenceKind.AppEngine,
+                        _ => null,
+                    };
+                    if (kind != null)
+                    {
+                        foreach (var argument in node.Arguments)
+                        {
+                            if (argument is LiteralNode { LiteralType: LiteralType.String, Value: string name } && name.Trim().Length > 0)
+                                scan.References.Add(new DefinitionReference(kind.Value, name.Trim().ToUpperInvariant()));
+                        }
+                    }
+
+                    // Message catalog: (set, number) as literal arguments at a known position.
+                    int? setArgument = function.Name.ToUpperInvariant() switch
+                    {
+                        "MSGGET" or "MSGGETTEXT" or "MSGGETEXPLAINTEXT" => 0,
+                        "MESSAGEBOX" => 2,
+                        _ => null,
+                    };
+                    if (setArgument is int at && node.Arguments.Count > at + 1
+                        && IntegerLiteral(node.Arguments[at]) is long set && IntegerLiteral(node.Arguments[at + 1]) is long number)
+                        scan.References.Add(new DefinitionReference(ReferenceKind.MessageCatalogEntry, $"{set}.{number}"));
+                }
+                base.VisitFunctionCall(node);
+            }
+
+            private static long? IntegerLiteral(ExpressionNode node) =>
+                node is LiteralNode { LiteralType: LiteralType.Integer, Value: not null } literal
+                    && long.TryParse(Convert.ToString(literal.Value, System.Globalization.CultureInfo.InvariantCulture), out long value)
+                    ? value
+                    : null;
+
+            /// <summary>Qualifies bare names through specific imports; the rest go to the loader.</summary>
+            public void ResolveBareNames()
+            {
+                foreach (string name in bareNames)
+                {
+                    if (importedClasses.TryGetValue(name, out string? qualified))
+                        scan.References.Add(new DefinitionReference(ReferenceKind.AppClass, qualified));
+                    else
+                        scan.BareClassNames.Add(name);
+                }
+            }
+        }
+    }
+}

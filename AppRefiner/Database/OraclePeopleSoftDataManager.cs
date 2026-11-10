@@ -133,6 +133,282 @@ namespace AppRefiner.Database
         /// </summary>
         /// <param name="objectName">Name of the SQL object</param>
         /// <returns>The SQL definition as a string</returns>
+        public List<SqlDefinitionVariant> GetSqlDefinitionVariants(string sqlId, string sqlType)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            string sql = @"
+                SELECT MARKET, DBTYPE, TO_CHAR(EFFDT, 'YYYY-MM-DD') AS EFFDT, SEQNUM, SQLTEXT
+                FROM PSSQLTEXTDEFN
+                WHERE SQLID = :sqlId
+                AND SQLTYPE = :sqlType
+                ORDER BY MARKET, DBTYPE, EFFDT DESC, SEQNUM";
+
+            Dictionary<string, object> parameters = new()
+            {
+                { ":sqlId", sqlId },
+                { ":sqlType", sqlType }
+            };
+
+            return SqlDefinitionVariant.Assemble(_connection.ExecuteQuery(sql, parameters));
+        }
+
+        public string? GetDefinitionLastUpdOprid(DefinitionOwnerType type, string name)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            string sql = type switch
+            {
+                DefinitionOwnerType.Sql => "SELECT LASTUPDOPRID FROM PSSQLDEFN WHERE SQLID = :name AND SQLTYPE = '0'",
+                DefinitionOwnerType.Html => "SELECT LASTUPDOPRID FROM PSCONTDEFN WHERE CONTNAME = :name AND CONTTYPE = 4",
+                DefinitionOwnerType.Record => "SELECT LASTUPDOPRID FROM PSRECDEFN WHERE RECNAME = :name",
+                DefinitionOwnerType.Field => "SELECT LASTUPDOPRID FROM PSDBFIELD WHERE FIELDNAME = :name",
+                DefinitionOwnerType.Role => "SELECT LASTUPDOPRID FROM PSROLEDEFN WHERE ROLENAME = :name",
+                DefinitionOwnerType.PermissionList => "SELECT LASTUPDOPRID FROM PSCLASSDEFN WHERE CLASSID = :name",
+                DefinitionOwnerType.AppEngine => "SELECT LASTUPDOPRID FROM PSAEAPPLDEFN WHERE AE_APPLID = :name",
+                _ => throw new ArgumentOutOfRangeException(nameof(type)),
+            };
+
+            DataTable result = _connection.ExecuteQuery(sql, new Dictionary<string, object> { { ":name", name } });
+            return result.Rows.Count == 0 ? null : result.Rows[0]["LASTUPDOPRID"]?.ToString()?.Trim();
+        }
+
+        public string? GetPeopleCodeLastUpdOprid(IReadOnlyList<Tuple<int, string>> programFields)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            string sql = @"
+                SELECT LASTUPDOPRID FROM PSPCMPROG
+                WHERE OBJECTID1 = :objId1 AND OBJECTVALUE1 = :objVal1
+                AND OBJECTID2 = :objId2 AND OBJECTVALUE2 = :objVal2
+                AND OBJECTID3 = :objId3 AND OBJECTVALUE3 = :objVal3
+                AND OBJECTID4 = :objId4 AND OBJECTVALUE4 = :objVal4
+                AND OBJECTID5 = :objId5 AND OBJECTVALUE5 = :objVal5
+                AND OBJECTID6 = :objId6 AND OBJECTVALUE6 = :objVal6
+                AND OBJECTID7 = :objId7 AND OBJECTVALUE7 = :objVal7
+                AND PROGSEQ = 0";
+
+            Dictionary<string, object> parameters = new();
+            for (int i = 0; i < 7; i++)
+            {
+                parameters[$":objId{i + 1}"] = i < programFields.Count ? programFields[i].Item1 : 0;
+                parameters[$":objVal{i + 1}"] = i < programFields.Count ? programFields[i].Item2 : " ";
+            }
+
+            DataTable result = _connection.ExecuteQuery(sql, parameters);
+            return result.Rows.Count == 0 ? null : result.Rows[0]["LASTUPDOPRID"]?.ToString()?.Trim();
+        }
+
+        public RecordDefinition? GetRecordDefinition(string recordName)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            DataTable Run(string sql) =>
+                _connection.ExecuteQuery(sql, new Dictionary<string, object> { { ":recName", recordName } });
+
+            DataTable defn = Run(@"
+                SELECT *
+                FROM PSRECDEFN
+                WHERE RECNAME = :recName");
+            if (defn.Rows.Count == 0) return null;
+
+            DataTable fields = Run(@"
+                SELECT R.*, F.FIELDTYPE, F.LENGTH, F.DECIMALPOS
+                FROM PSRECFIELD R
+                LEFT OUTER JOIN PSDBFIELD F ON F.FIELDNAME = R.FIELDNAME AND R.SUBRECORD = 'N'
+                WHERE R.RECNAME = :recName
+                ORDER BY R.FIELDNUM");
+            DataTable indexes = Run(@"
+                SELECT *
+                FROM PSINDEXDEFN
+                WHERE RECNAME = :recName
+                ORDER BY INDEXID");
+            DataTable keys = Run(@"
+                SELECT *
+                FROM PSKEYDEFN
+                WHERE RECNAME = :recName
+                ORDER BY INDEXID, KEYPOSN");
+            DataTable peopleCode = Run(@"
+                SELECT OBJECTVALUE2 AS FIELDNAME, OBJECTVALUE3 AS EVENT
+                FROM PSPCMPROG
+                WHERE OBJECTID1 = 1 AND OBJECTVALUE1 = :recName
+                AND OBJECTID2 = 2 AND OBJECTID3 = 12 AND PROGSEQ = 0
+                ORDER BY OBJECTVALUE2, OBJECTVALUE3");
+
+            return RecordDefinition.Assemble(defn, fields, indexes, keys, peopleCode);
+        }
+
+        public FieldDefinition? GetFieldDefinition(string fieldName)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            DataTable Run(string sql) =>
+                _connection.ExecuteQuery(sql, new Dictionary<string, object> { { ":fieldName", fieldName } });
+
+            DataTable defn = Run(@"
+                SELECT *
+                FROM PSDBFIELD
+                WHERE FIELDNAME = :fieldName");
+            if (defn.Rows.Count == 0) return null;
+
+            DataTable labels = Run(@"
+                SELECT *
+                FROM PSDBFLDLABL
+                WHERE FIELDNAME = :fieldName
+                ORDER BY LABEL_ID");
+            DataTable translates = Run(@"
+                SELECT X.*, TO_CHAR(X.EFFDT, 'YYYY-MM-DD') AS EFFDT_TEXT
+                FROM PSXLATITEM X
+                WHERE X.FIELDNAME = :fieldName
+                ORDER BY FIELDVALUE, EFFDT");
+
+            return FieldDefinition.Assemble(defn, labels, translates);
+        }
+
+        public RoleDefinition? GetRoleDefinition(string roleName)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            DataTable Run(string sql) =>
+                _connection.ExecuteQuery(sql, new Dictionary<string, object> { { ":roleName", roleName } });
+
+            DataTable defn = Run(@"
+                SELECT *
+                FROM PSROLEDEFN
+                WHERE ROLENAME = :roleName");
+            if (defn.Rows.Count == 0) return null;
+
+            DataTable classes = Run(@"
+                SELECT CLASSID
+                FROM PSROLECLASS
+                WHERE ROLENAME = :roleName
+                ORDER BY CLASSID");
+
+            return RoleDefinition.Assemble(defn, classes);
+        }
+
+        public PermissionListDefinition? GetPermissionListDefinition(string classId)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            DataTable Run(string sql) =>
+                _connection.ExecuteQuery(sql, new Dictionary<string, object> { { ":classId", classId } });
+
+            DataTable defn = Run(@"
+                SELECT *
+                FROM PSCLASSDEFN
+                WHERE CLASSID = :classId");
+            if (defn.Rows.Count == 0) return null;
+
+            DataTable items = Run(@"
+                SELECT *
+                FROM PSAUTHITEM
+                WHERE CLASSID = :classId
+                ORDER BY MENUNAME, BARNAME, BARITEMNAME, PNLITEMNAME");
+            DataTable serviceOperations = Run(@"
+                SELECT *
+                FROM PSAUTHWS
+                WHERE CLASSID = :classId
+                ORDER BY IB_OPERATIONNAME");
+            DataTable componentInterfaces = Run(@"
+                SELECT *
+                FROM PSAUTHBUSCOMP
+                WHERE CLASSID = :classId
+                ORDER BY BCNAME, BCMETHOD");
+
+            return PermissionListDefinition.Assemble(defn, items, serviceOperations, componentInterfaces);
+        }
+
+        public AppEngineDefinition? GetAppEngineDefinition(string aeId)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            DataTable Run(string sql) =>
+                _connection.ExecuteQuery(sql, new Dictionary<string, object> { { ":aeId", aeId } });
+
+            DataTable defn = Run("SELECT * FROM PSAEAPPLDEFN WHERE AE_APPLID = :aeId");
+            if (defn.Rows.Count == 0) return null;
+
+            DataTable state = Run("SELECT * FROM PSAEAPPLSTATE WHERE AE_APPLID = :aeId");
+            DataTable tempTables = Run("SELECT * FROM PSAEAPPLTEMPTBL WHERE AE_APPLID = :aeId");
+            DataTable sections = Run("SELECT * FROM PSAESECTDEFN WHERE AE_APPLID = :aeId");
+            // Section market / platform / date detail, where the release has the table.
+            DataTable sectionDetails = GetRecordsWithField("AE_APPLID").Any(r => r.RecName.Equals("PSAESECTDTLDEFN", StringComparison.OrdinalIgnoreCase))
+                ? Run("SELECT * FROM PSAESECTDTLDEFN WHERE AE_APPLID = :aeId")
+                : new DataTable();
+            DataTable steps = Run("SELECT * FROM PSAESTEPDEFN WHERE AE_APPLID = :aeId");
+            DataTable actions = Run("SELECT * FROM PSAESTMTDEFN WHERE AE_APPLID = :aeId");
+            DataTable peopleCode = Run(@"
+                SELECT OBJECTID1, OBJECTVALUE1, OBJECTID2, OBJECTVALUE2, OBJECTID3, OBJECTVALUE3, OBJECTID4, OBJECTVALUE4,
+                       OBJECTID5, OBJECTVALUE5, OBJECTID6, OBJECTVALUE6, OBJECTID7, OBJECTVALUE7
+                FROM PSPCMPROG
+                WHERE OBJECTID1 = 66 AND OBJECTVALUE1 = :aeId AND PROGSEQ = 0
+                ORDER BY OBJECTVALUE2, OBJECTVALUE3, OBJECTVALUE4, OBJECTVALUE5, OBJECTVALUE6");
+
+            return AppEngineDefinition.Assemble(defn, state, tempTables, sections, sectionDetails, steps, actions, peopleCode);
+        }
+
+        public List<(string RecName, string SqlTableName)> GetRecordsWithField(string fieldName)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            DataTable result = _connection.ExecuteQuery(@"
+                SELECT D.RECNAME, D.SQLTABLENAME
+                FROM PSRECFIELDDB R, PSRECDEFN D
+                WHERE R.FIELDNAME = :fieldName AND D.RECNAME = R.RECNAME AND D.RECTYPE = 0
+                ORDER BY D.RECNAME", new Dictionary<string, object> { { ":fieldName", fieldName } });
+            return result.Rows.Cast<DataRow>()
+                .Select(r => (r["RECNAME"]?.ToString()?.Trim() ?? string.Empty, r["SQLTABLENAME"]?.ToString()?.Trim() ?? string.Empty))
+                .ToList();
+        }
+
+        public DataTable QueryRecordRows(string recName, string sqlTableName, IReadOnlyList<string> keyColumns, IReadOnlyList<string> keyValues, int maxRows)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            string table = GenericDefinitionReader.TableName(recName, sqlTableName);
+            GenericDefinitionReader.RequireSafe(keyColumns.Append(table).ToArray());
+            var parameters = new Dictionary<string, object>();
+            var where = new List<string>();
+            for (int i = 0; i < keyColumns.Count; i++)
+            {
+                where.Add($"{keyColumns[i]} = :k{i}");
+                parameters[$":k{i}"] = keyValues[i];
+            }
+            return _connection.ExecuteQuery(
+                $"SELECT * FROM {table} WHERE {string.Join(" AND ", where)} FETCH FIRST {maxRows} ROWS ONLY", parameters);
+        }
+
         public string GetSqlDefinition(string objectName)
         {
             if (!IsConnected)

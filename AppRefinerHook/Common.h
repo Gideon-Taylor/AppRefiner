@@ -42,6 +42,27 @@
 // Live project state: snapshot the open project into a hook-owned region (see ProjectState.h).
 // SendMessage to the main window; wParam reserved (0). Returns the region address, or 0.
 #define WM_AR_GET_PROJECT_STATE (WM_USER + 1015)
+// Project operations (insert item / open project); see ProjectState.h for the protocol.
+// WM_AR_PROJECT_OP: SendMessage, wParam = request address, lParam = size -> op id (>0) or <0 rejected
+#define WM_AR_PROJECT_OP (WM_USER + 1016)
+// WM_AR_PROJECT_OP_RUN: posted by the hook to itself; runs the queued operation
+#define WM_AR_PROJECT_OP_RUN (WM_USER + 1017)
+// WM_AR_PROJECT_OP_RESULT: SendMessage, wParam = op id -> 0 unknown, 1 pending, else result address
+#define WM_AR_PROJECT_OP_RESULT (WM_USER + 1018)
+// WM_AR_PROJECT_WATCH: SendMessage, wParam = 1 start / 0 stop, lParam = AppRefiner window to notify
+//   -> ArProjectState::Status (0 = Ok). See ProjectState.h.
+#define WM_AR_PROJECT_WATCH (WM_USER + 1019)
+// WM_AR_PROJECT_CHANGED_INTERNAL: posted to the main window by the project-change hook
+#define WM_AR_PROJECT_CHANGED_INTERNAL (WM_USER + 1020)
+// WM_AR_GET_OPEN_DEFINITIONS: SendMessage, wParam = 1 to include the project window itself
+//   -> address of the open-definitions block (see ProjectState.h), or 0
+#define WM_AR_GET_OPEN_DEFINITIONS (WM_USER + 1021)
+// WM_AR_GET_OPRID: SendMessage to the main window, wParam/lParam reserved (0)
+//   -> address of a hook-owned, NUL-terminated wchar_t[OPRID_BUFFER_CHARS] holding the
+//      signed-in operator ID, or 0 when unknown (no session yet, or pssys export missing).
+//   The buffer is reused by the next request: read it immediately.
+#define WM_AR_GET_OPRID (WM_USER + 1022)
+#define OPRID_BUFFER_CHARS 32
 
 /* TODO define messages with a mask to indicate "this is a scintilla event message" */
 #define WM_SCN_EVENT_MASK 0x7000
@@ -111,6 +132,7 @@
 // next hook message doesn't collide)
 #define WM_AR_DEFINITION_SUGGEST 2525       // Definition-name suggestions when an identifier char is typed after <keyword>. (Field.X, SQL.X, ...)
 #define WM_AR_ANNOTATION_SUGGEST 2526       // Annotation-type suggestions when a space is typed after "/* as"
+#define WM_AR_PROJECT_CHANGED 2527          // Open project changed (posted, coalesced; wParam=modified flag, lParam=App Designer main window)
 
 // Status flags for WM_AR_SUBCLASS_ACK (low 32 bits of wParam)
 #define AR_SUB_ACK_PARENT_SUBCLASSED   0x0001  // SetWindowSubclass on the parent succeeded

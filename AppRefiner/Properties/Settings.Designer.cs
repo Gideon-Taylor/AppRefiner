@@ -572,5 +572,41 @@ namespace AppRefiner.Properties {
                 this["MessageCatalogInsertFunction"] = value;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string ProjectSyncDirectory {
+            get {
+                return ((string)(this["ProjectSyncDirectory"]));
+            }
+            set {
+                this["ProjectSyncDirectory"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string ProjectSyncPrefix {
+            get {
+                return ((string)(this["ProjectSyncPrefix"]));
+            }
+            set {
+                this["ProjectSyncPrefix"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool ProjectSyncIncludePeopleTools {
+            get {
+                return ((bool)(this["ProjectSyncIncludePeopleTools"]));
+            }
+            set {
+                this["ProjectSyncIncludePeopleTools"] = value;
+            }
+        }
     }
 }

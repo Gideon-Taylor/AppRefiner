@@ -983,6 +983,52 @@ LRESULT CALLBACK ScintillaSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
 }
 
 // Main window subclass procedure for handling keyboard shortcuts
+// Signed-in operator ID, copied out of pssys for WM_AR_GET_OPRID. Hook-owned so AppRefiner can
+// read it with ReadProcessMemory after SendMessage returns.
+static wchar_t g_opridBuffer[OPRID_BUFFER_CHARS];
+
+// pssys.dll's UpmGetUserId (exported by name in 8.60-8.62): returns the current session's user
+// ID from a static buffer inside pssys (overwritten on every call), or "" with no session.
+// Must run on App Designer's UI thread.
+using PFN_UpmGetUserId = wchar_t* (*)();
+
+// Kept free of C++ objects so the SEH guard is allowed here.
+static const wchar_t* CallUpmGetUserId(PFN_UpmGetUserId fn) {
+    __try {
+        return fn();
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+static LRESULT HandleGetOprid() {
+    g_opridBuffer[0] = L'\0';
+
+    HMODULE sys = GetModuleHandleW(L"pssys.dll");
+    if (!sys) {
+        OutputDebugStringA("GetOprid: pssys.dll not loaded\n");
+        return 0;
+    }
+    auto fn = reinterpret_cast<PFN_UpmGetUserId>(GetProcAddress(sys, "?UpmGetUserId@@YAPEA_WXZ"));
+    if (!fn) {
+        OutputDebugStringA("GetOprid: UpmGetUserId export not found\n");
+        return 0;
+    }
+
+    const wchar_t* id = CallUpmGetUserId(fn);
+    if (!id) {
+        OutputDebugStringA("GetOprid: UpmGetUserId returned null or faulted\n");
+        return 0;
+    }
+    // Copy straight away: the pssys buffer is shared. Truncates safely past 31 chars.
+    wcsncpy_s(g_opridBuffer, id, _TRUNCATE);
+    if (g_opridBuffer[0] == L'\0') {
+        return 0; // no signed-in session yet
+    }
+    return reinterpret_cast<LRESULT>(g_opridBuffer);
+}
+
 LRESULT CALLBACK MainWindowSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData) {
     try {
         // Handle WM_NCDESTROY message to remove subclassing
@@ -995,6 +1041,12 @@ LRESULT CALLBACK MainWindowSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
         // Handle detach/unload request from AppRefiner (sent on AppRefiner close)
         if (uMsg == WM_AR_DETACH) {
             OutputDebugStringA("MainWindowSubclassProc: WM_AR_DETACH received\n");
+            if (ArProjectState::IsOperationRunning()) {
+                // An Insert/Open call is further up this stack (its dialog is pumping
+                // messages); unloading now would return into freed code. Stay loaded.
+                OutputDebugStringA("MainWindowSubclassProc: detach refused, project operation running\n");
+                return 0;
+            }
             TearDownAndUnload();
             return 1; // handled; do not call DefSubclassProc (this proc was just removed)
         }
@@ -1014,6 +1066,32 @@ LRESULT CALLBACK MainWindowSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
         // document isn't synchronized and the MFC module-state lookup is per-thread.
         if (uMsg == WM_AR_GET_PROJECT_STATE) {
             return ArProjectState::HandleRequest(wParam);
+        }
+        if (uMsg == WM_AR_GET_OPEN_DEFINITIONS) {
+            return ArProjectState::HandleOpenDefinitions(wParam);
+        }
+        // Signed-in OPRID: pssys keeps it in a shared static buffer, so this must run here.
+        if (uMsg == WM_AR_GET_OPRID) {
+            return HandleGetOprid();
+        }
+        // Project operations: the request is queued and run from a posted message, because
+        // Insert/Open can show App Designer dialogs (see ProjectState.h).
+        if (uMsg == WM_AR_PROJECT_OP) {
+            return ArProjectState::HandleOpRequest(hWnd, wParam, lParam);
+        }
+        if (uMsg == WM_AR_PROJECT_OP_RUN) {
+            return ArProjectState::HandleOpRun();
+        }
+        if (uMsg == WM_AR_PROJECT_OP_RESULT) {
+            return ArProjectState::HandleOpResult(wParam);
+        }
+        // Project change notification: install/remove the hook, and forward its
+        // (internal, posted) notifications to AppRefiner.
+        if (uMsg == WM_AR_PROJECT_WATCH) {
+            return ArProjectState::HandleWatch(hWnd, wParam, lParam);
+        }
+        if (uMsg == WM_AR_PROJECT_CHANGED_INTERNAL) {
+            return ArProjectState::HandleChangeNotification(hWnd, wParam);
         }
 
         // Get the callback window from dwRefData

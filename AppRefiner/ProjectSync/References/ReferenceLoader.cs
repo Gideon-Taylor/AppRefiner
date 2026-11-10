@@ -1,0 +1,588 @@
+using AppRefiner.Database;
+using AppRefiner.Database.Models;
+using AppRefiner.LiveProject;
+using AppRefiner.ProjectSync.Handlers;
+using System.Diagnostics;
+using System.Text;
+using YamlDotNet.Serialization;
+using YamlDotNet.Serialization.NamingConventions;
+
+namespace AppRefiner.ProjectSync.References
+{
+    public enum ReferenceStatus
+    {
+        /// <summary>Read from the database; written to <c>references/</c> when the plan is applied.</summary>
+        Loaded,
+        /// <summary>Already in the project; its project file is scanned instead.</summary>
+        InProject,
+        NotFound,
+        /// <summary>Found, but that kind of definition can't be synced yet.</summary>
+        NotSupported,
+        Failed,
+        /// <summary>Skipped by <see cref="SyncFilter"/> (prefix or PeopleTools); not read or followed.</summary>
+        Filtered,
+    }
+
+    /// <summary>One referenced definition and how the walk got to it.</summary>
+    public sealed class ReferenceNode
+    {
+        public ReferenceNode(DefinitionReference reference, int depth)
+        {
+            Reference = reference;
+            Depth = depth;
+        }
+
+        public DefinitionReference Reference { get; }
+
+        /// <summary>1 = referenced by a project file, 2 = by a depth-1 definition, and so on.</summary>
+        public int Depth { get; }
+
+        /// <summary>Project file paths (depth 1) or definition labels that refer to it.</summary>
+        public List<string> ReferencedBy { get; } = new();
+
+        public ReferenceStatus Status { get; set; }
+        public string? Note { get; set; }
+        public IReadOnlyList<SyncFile> Files { get; set; } = Array.Empty<SyncFile>();
+    }
+
+    /// <summary>The dependency tree of a synced project, read but not yet written.</summary>
+    public sealed class ReferencePlan
+    {
+        public string Root { get; init; } = string.Empty;
+        public string Filter { get; init; } = string.Empty;
+        public List<ReferenceNode> Nodes { get; } = new();
+        public int ProjectFilesScanned { get; set; }
+        public int DefinitionsScanned { get; set; }
+        public List<string> ParseWarnings { get; } = new();
+        public TimeSpan Elapsed { get; set; }
+
+        public IEnumerable<ReferenceNode> ToLoad => Nodes.Where(n => n.Status == ReferenceStatus.Loaded);
+
+        public string Summary()
+        {
+            var sb = new StringBuilder();
+            var load = ToLoad.ToList();
+            if (Filter.Length > 0) sb.AppendLine($"Filter: {Filter}");
+            sb.AppendLine($"Scanned {ProjectFilesScanned} project files and {DefinitionsScanned} referenced definitions in {Elapsed.TotalMilliseconds:F0} ms.");
+            sb.AppendLine();
+            sb.AppendLine($"To load into {SyncPaths.ReferencesDir}/: {load.Count} definitions ({load.Sum(n => n.Files.Count)} files)");
+            foreach (var group in load.GroupBy(n => n.Reference.Kind).OrderBy(g => g.Key))
+                sb.AppendLine($"  {DefinitionReference.KindName(group.Key)}: {group.Count()}");
+            foreach (var group in load.GroupBy(n => n.Depth).OrderBy(g => g.Key))
+                sb.AppendLine($"  depth {group.Key}: {group.Count()}{(group.Key == 1 ? " (used directly by the project)" : "")}");
+
+            void Count(ReferenceStatus status, string label)
+            {
+                int n = Nodes.Count(x => x.Status == status);
+                if (n > 0) sb.AppendLine($"{label}: {n}");
+            }
+            Count(ReferenceStatus.InProject, "Already in the project");
+            Count(ReferenceStatus.Filtered, "Skipped by filter");
+            Count(ReferenceStatus.NotSupported, "Referenced, but can't be synced yet");
+            Count(ReferenceStatus.NotFound, "Not found in the database");
+            Count(ReferenceStatus.Failed, "Failed to read");
+
+            foreach (var depth in load.GroupBy(n => n.Depth).OrderBy(g => g.Key))
+            {
+                sb.AppendLine();
+                sb.AppendLine(depth.Key == 1 ? "== Used by the project ==" : $"== Depth {depth.Key} ==");
+                foreach (var node in depth.OrderBy(n => n.Reference.Kind).ThenBy(n => n.Reference.Name, StringComparer.OrdinalIgnoreCase))
+                    sb.AppendLine($"  {node.Reference.Label}  <- {DescribeReferrers(node)}");
+            }
+
+            AppendList(sb, "Referenced, can't be synced yet", ReferenceStatus.NotSupported);
+            AppendList(sb, "Not found", ReferenceStatus.NotFound);
+            AppendList(sb, "Failed", ReferenceStatus.Failed);
+            AppendList(sb, "Skipped by filter", ReferenceStatus.Filtered);
+
+            if (ParseWarnings.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("== Parse warnings (references may be incomplete) ==");
+                foreach (var warning in ParseWarnings) sb.AppendLine($"  {warning}");
+            }
+            return sb.ToString();
+        }
+
+        private void AppendList(StringBuilder sb, string title, ReferenceStatus status)
+        {
+            var nodes = Nodes.Where(n => n.Status == status).ToList();
+            if (nodes.Count == 0) return;
+            sb.AppendLine();
+            sb.AppendLine($"== {title} ==");
+            foreach (var node in nodes.OrderBy(n => n.Reference.Kind).ThenBy(n => n.Reference.Name, StringComparer.OrdinalIgnoreCase))
+                sb.AppendLine($"  {node.Reference.Label}{(node.Note != null ? $" ({node.Note})" : "")}  <- {DescribeReferrers(node)}");
+        }
+
+        private static string DescribeReferrers(ReferenceNode node) =>
+            node.ReferencedBy.Count <= 2
+                ? string.Join(", ", node.ReferencedBy)
+                : $"{node.ReferencedBy[0]}, {node.ReferencedBy[1]} +{node.ReferencedBy.Count - 2} more";
+    }
+
+    /// <summary>
+    /// Walks what a synced project's PeopleCode and SQL refer to (see <see cref="ReferenceScanner"/>),
+    /// following each loaded definition's own references, and writes the result under
+    /// <c>references/</c> with the same layout as the project. <see cref="Discover"/> only reads,
+    /// so the caller can show the plan before <see cref="Apply"/> writes it.
+    /// <para>
+    /// The project's files are scanned from disk, so references an agent has added count.
+    /// <c>references/</c> is read-only context and sync-owned: applying overwrites what's there.
+    /// </para>
+    /// </summary>
+    public sealed class ReferenceLoader
+    {
+        public const string ReferencesIndexFile = SyncPaths.MetaDir + "/references.yaml";
+
+        private static readonly UTF8Encoding Utf8NoBom = new(false);
+
+        private readonly IDataManager dataManager;
+        private readonly SyncFilter filter;
+        private readonly Dictionary<string, List<string>> packageClasses = new(StringComparer.OrdinalIgnoreCase);
+
+        public ReferenceLoader(IDataManager dataManager, SyncFilter filter)
+        {
+            this.dataManager = dataManager;
+            this.filter = filter;
+        }
+
+        /// <param name="maxDepth">1 = only what the project uses directly.</param>
+        public ReferencePlan Discover(string root, LiveProjectState state, int maxDepth = int.MaxValue)
+        {
+            var stopwatch = Stopwatch.StartNew();
+            var manifest = SyncManifest.Load(root, out string? problem);
+            if (manifest == null)
+                throw new InvalidOperationException(problem ?? $"No sync in {root} yet. Run \"Debug: Sync Project to Folder\" first.");
+
+            var plan = new ReferencePlan { Root = root, Filter = filter.Describe() };
+            var projectPaths = new HashSet<string>(
+                manifest.Definitions.SelectMany(d => d.Files).Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
+            var projectRecords = ProjectKeyValues(state, ProjectObjectType.Record, PSCLASSID.RECORD);
+            var projectFields = ProjectKeyValues(state, ProjectObjectType.Field, PSCLASSID.FIELD);
+
+            var nodes = new Dictionary<string, ReferenceNode>();
+            // (who, text, how to scan it, depth of who)
+            var queue = new Queue<(string Source, string Text, ScanKind Kind, int Depth)>();
+
+            foreach (string path in projectPaths.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            {
+                if (KindOf(path) is not ScanKind kind) continue;
+                string absolute = SyncPaths.Absolute(root, path);
+                if (!File.Exists(absolute)) continue;
+                queue.Enqueue((path, File.ReadAllText(absolute), kind, 0));
+                plan.ProjectFilesScanned++;
+            }
+
+            while (queue.Count > 0)
+            {
+                var (source, text, scanKind, depth) = queue.Dequeue();
+                if (depth > 0) plan.DefinitionsScanned++;
+
+                ReferenceScan scan;
+                try
+                {
+                    scan = scanKind switch
+                    {
+                        ScanKind.PeopleCode => ReferenceScanner.ScanPeopleCode(text),
+                        ScanKind.Sql => ReferenceScanner.ScanSql(text),
+                        ScanKind.RoleDefinition => ReferenceScanner.ScanRoleDefinition(text),
+                        ScanKind.PermissionListDefinition => ReferenceScanner.ScanPermissionListDefinition(text),
+                        ScanKind.AppEngineProgram => ReferenceScanner.ScanCuratedDefinition(text),
+                        ScanKind.AppEngineSection => ReferenceScanner.ScanCuratedDefinition(text),
+                        ScanKind.GenericDefinition => ReferenceScanner.ScanCuratedDefinition(text),
+                        _ => ReferenceScanner.ScanRecordDefinition(text),
+                    };
+                }
+                catch (Exception ex)
+                {
+                    Debug.Log($"ProjectSync references: scan of {source} failed: {ex}");
+                    plan.ParseWarnings.Add($"{source}: scan failed ({ex.Message})");
+                    continue;
+                }
+                if (scan.ParseErrors > 0) plan.ParseWarnings.Add($"{source}: {scan.ParseErrors} parse errors");
+
+                foreach (var reference in scan.References.Concat(ResolveBareNames(scan)))
+                {
+                    if (nodes.TryGetValue(reference.Key, out var existing))
+                    {
+                        if (!existing.ReferencedBy.Contains(source)) existing.ReferencedBy.Add(source);
+                        continue;
+                    }
+
+                    var node = new ReferenceNode(reference, depth + 1);
+                    node.ReferencedBy.Add(source);
+                    nodes.Add(reference.Key, node);
+                    plan.Nodes.Add(node);
+
+                    Resolve(node, projectPaths, projectRecords, projectFields);
+                    if (node.Status != ReferenceStatus.Loaded || node.Depth >= maxDepth) continue;
+
+                    foreach (var file in node.Files)
+                    {
+                        if (KindOf(file.RelativePath) is ScanKind fileKind)
+                            queue.Enqueue((reference.Label, file.Content, fileKind, node.Depth));
+                    }
+                }
+            }
+
+            stopwatch.Stop();
+            plan.Elapsed = stopwatch.Elapsed;
+            return plan;
+        }
+
+        private void Resolve(ReferenceNode node, HashSet<string> projectPaths,
+            HashSet<string> projectRecords, HashSet<string> projectFields)
+        {
+            var reference = node.Reference;
+            bool inProject = reference.Kind switch
+            {
+                ReferenceKind.Record => projectRecords.Contains(reference.Name),
+                ReferenceKind.Field => projectFields.Contains(reference.Name),
+                _ => IsInProject(reference, projectPaths),
+            };
+            if (inProject)
+            {
+                node.Status = ReferenceStatus.InProject;
+                return;
+            }
+
+            string? skipReason = filter.Reject(SubjectFor(reference), dataManager);
+            if (skipReason != null)
+            {
+                node.Status = ReferenceStatus.Filtered;
+                node.Note = skipReason;
+                return;
+            }
+
+            try
+            {
+                node.Files = Fetch(reference);
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"ProjectSync references: reading {reference.Label} failed: {ex}");
+                node.Status = ReferenceStatus.Failed;
+                node.Note = ex.Message;
+                return;
+            }
+            node.Status = node.Files.Count > 0 ? ReferenceStatus.Loaded : ReferenceStatus.NotFound;
+        }
+
+        /// <summary>A reference as <see cref="SyncFilter"/> sees it.</summary>
+        private static SyncSubject SubjectFor(DefinitionReference reference)
+        {
+            switch (reference.Kind)
+            {
+                case ReferenceKind.AppClass:
+                    return PeopleCodeSyncHandler.SubjectFor(PeopleCodeSyncHandler.AppClassFields(reference.Name));
+                case ReferenceKind.FunctionLibrary:
+                {
+                    string[] parts = reference.Name.Split('.');
+                    if (parts.Length == 3)
+                        return PeopleCodeSyncHandler.SubjectFor(PeopleCodeSyncHandler.RecordFieldFields(parts[0], parts[1], parts[2]));
+                    return SyncSubject.Definition(DefinitionOwnerType.Record, parts[0], PrefixRule.Record);
+                }
+                case ReferenceKind.Sql:
+                    return SyncSubject.Definition(DefinitionOwnerType.Sql, reference.Name);
+                case ReferenceKind.Html:
+                    return SyncSubject.Definition(DefinitionOwnerType.Html, reference.Name);
+                case ReferenceKind.Record:
+                    return SyncSubject.Definition(DefinitionOwnerType.Record, reference.Name, PrefixRule.Record);
+                case ReferenceKind.Role:
+                    return SyncSubject.Definition(DefinitionOwnerType.Role, reference.Name);
+                case ReferenceKind.PermissionList:
+                    return SyncSubject.Definition(DefinitionOwnerType.PermissionList, reference.Name);
+                case ReferenceKind.AppEngine:
+                    return AppEngineLayout.Subject(reference.Name);
+                case ReferenceKind.Service or ReferenceKind.ServiceOperation or ReferenceKind.Message:
+                    return GenericHandler(reference.Kind).SubjectFor(new[] { reference.Name });
+                case ReferenceKind.MessageCatalogEntry:
+                    return GenericDefinitions.MessageCatalog.SubjectFor(reference.Name.Split('.'));
+                case ReferenceKind.Image:
+                    return ContentSyncHandler.Image.SubjectFor(reference.Name);
+                default:
+                    return SyncSubject.Definition(DefinitionOwnerType.Field, reference.Name);
+            }
+        }
+
+        private IReadOnlyList<SyncFile> Fetch(DefinitionReference reference)
+        {
+            switch (reference.Kind)
+            {
+                case ReferenceKind.AppClass:
+                    return PeopleCodeSyncHandler.ExportProgram(PeopleCodeSyncHandler.AppClassFields(reference.Name), dataManager);
+                case ReferenceKind.FunctionLibrary:
+                {
+                    string[] parts = reference.Name.Split('.');
+                    if (parts.Length != 3) return Array.Empty<SyncFile>();
+                    return PeopleCodeSyncHandler.ExportProgram(
+                        PeopleCodeSyncHandler.RecordFieldFields(parts[0], parts[1], parts[2]), dataManager);
+                }
+                case ReferenceKind.Sql:
+                    return SqlSyncHandler.ExportSql(reference.Name, dataManager);
+                case ReferenceKind.Html:
+                    return HtmlSyncHandler.ExportHtml(reference.Name, dataManager);
+                case ReferenceKind.Record:
+                    return RecordSyncHandler.ExportRecord(reference.Name, dataManager);
+                case ReferenceKind.Field:
+                    return FieldSyncHandler.ExportField(reference.Name, dataManager);
+                case ReferenceKind.Role:
+                    return RoleSyncHandler.ExportRole(reference.Name, dataManager);
+                case ReferenceKind.PermissionList:
+                    return PermissionListSyncHandler.ExportPermissionList(reference.Name, dataManager);
+                case ReferenceKind.AppEngine:
+                    return AppEngineLayout.ExportAll(reference.Name, dataManager);
+                case ReferenceKind.Service or ReferenceKind.ServiceOperation or ReferenceKind.Message:
+                    return GenericHandler(reference.Kind).Export(new[] { reference.Name }, dataManager);
+                case ReferenceKind.MessageCatalogEntry:
+                    return GenericDefinitions.MessageCatalog.Export(reference.Name.Split('.'), dataManager);
+                case ReferenceKind.Image:
+                    return ContentSyncHandler.Image.ExportByName(reference.Name, dataManager);
+                default:
+                    return Array.Empty<SyncFile>();
+            }
+        }
+
+        private static GenericDefinitionSyncHandler GenericHandler(ReferenceKind kind) => kind switch
+        {
+            ReferenceKind.Service => GenericDefinitions.Service,
+            ReferenceKind.ServiceOperation => GenericDefinitions.ServiceOperation,
+            _ => GenericDefinitions.Message,
+        };
+
+        private enum ScanKind { PeopleCode, Sql, RecordDefinition, RoleDefinition, PermissionListDefinition, AppEngineProgram, AppEngineSection, GenericDefinition }
+
+        /// <summary>How a synced file is scanned for references, or null if it isn't.</summary>
+        private static ScanKind? KindOf(string relativePath)
+        {
+            if (relativePath.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase)) return ScanKind.PeopleCode;
+            if (relativePath.EndsWith(".sql", StringComparison.OrdinalIgnoreCase)) return ScanKind.Sql;
+            if (relativePath.StartsWith("records/", StringComparison.OrdinalIgnoreCase)
+                && relativePath.EndsWith("/" + RecordSyncHandler.RecordFileName, StringComparison.OrdinalIgnoreCase))
+                return ScanKind.RecordDefinition;
+            if (relativePath.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase))
+            {
+                if (relativePath.StartsWith("roles/", StringComparison.OrdinalIgnoreCase)) return ScanKind.RoleDefinition;
+                if (relativePath.StartsWith("permission_lists/", StringComparison.OrdinalIgnoreCase)) return ScanKind.PermissionListDefinition;
+                if (relativePath.StartsWith("integration_broker/", StringComparison.OrdinalIgnoreCase)
+                    || relativePath.StartsWith("process_definitions/", StringComparison.OrdinalIgnoreCase)
+                    || relativePath.StartsWith("recurrences/", StringComparison.OrdinalIgnoreCase)
+                    || relativePath.StartsWith(PortalRegistryLayout.RootDir + "/", StringComparison.OrdinalIgnoreCase))
+                    return ScanKind.GenericDefinition;
+                if (relativePath.StartsWith("app_engines/", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (relativePath.EndsWith("/" + AppEngineLayout.ProgramFileName, StringComparison.OrdinalIgnoreCase)) return ScanKind.AppEngineProgram;
+                    if (relativePath.EndsWith(".section.yaml", StringComparison.OrdinalIgnoreCase)) return ScanKind.AppEngineSection;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>Whether the project already has the file(s) this reference would be written as.</summary>
+        private static bool IsInProject(DefinitionReference reference, HashSet<string> projectPaths)
+        {
+            switch (reference.Kind)
+            {
+                case ReferenceKind.AppClass:
+                    return projectPaths.Contains(PeopleCodeSyncHandler.PathFor(PeopleCodeSyncHandler.AppClassFields(reference.Name)));
+                case ReferenceKind.FunctionLibrary:
+                {
+                    string[] parts = reference.Name.Split('.');
+                    return parts.Length == 3 && projectPaths.Contains(
+                        PeopleCodeSyncHandler.PathFor(PeopleCodeSyncHandler.RecordFieldFields(parts[0], parts[1], parts[2])));
+                }
+                case ReferenceKind.Sql:
+                {
+                    // sql/NAME.sql, or only market/platform variants (sql/NAME.<suffix>.sql); SQL IDs have no dots.
+                    string plain = SyncPaths.Relative("sql", reference.Name + ".sql");
+                    string variantPrefix = SyncPaths.Relative("sql", reference.Name) + ".";
+                    return projectPaths.Any(p => p.Equals(plain, StringComparison.OrdinalIgnoreCase)
+                        || p.StartsWith(variantPrefix, StringComparison.OrdinalIgnoreCase));
+                }
+                case ReferenceKind.Html:
+                    return projectPaths.Contains(SyncPaths.Relative("html", reference.Name + ".html"));
+                case ReferenceKind.Role:
+                    return projectPaths.Contains(RoleSyncHandler.PathFor(reference.Name));
+                case ReferenceKind.PermissionList:
+                    return projectPaths.Contains(PermissionListSyncHandler.PathFor(reference.Name));
+                case ReferenceKind.AppEngine:
+                    return projectPaths.Contains(AppEngineLayout.ProgramPath(reference.Name));
+                case ReferenceKind.Service or ReferenceKind.ServiceOperation or ReferenceKind.Message:
+                    return projectPaths.Contains(GenericHandler(reference.Kind).PathFor(new[] { reference.Name }));
+                case ReferenceKind.MessageCatalogEntry:
+                    return projectPaths.Contains(GenericDefinitions.MessageCatalog.PathFor(reference.Name.Split('.')));
+                case ReferenceKind.Image:
+                {
+                    // The extension depends on the image format.
+                    string prefix = SyncPaths.Relative("images", reference.Name) + ".";
+                    return projectPaths.Any(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+                }
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>Bare class names qualified through the program's wildcard imports (first package that has the class).</summary>
+        private IEnumerable<DefinitionReference> ResolveBareNames(ReferenceScan scan)
+        {
+            if (scan.BareClassNames.Count == 0 || scan.WildcardPackages.Count == 0) yield break;
+            foreach (string name in scan.BareClassNames)
+            {
+                foreach (string package in scan.WildcardPackages)
+                {
+                    if (!packageClasses.TryGetValue(package, out var classes))
+                    {
+                        try
+                        {
+                            classes = dataManager.GetAllClassesForPackage(package);
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.Log($"ProjectSync references: listing {package} failed: {ex.Message}");
+                            classes = new List<string>();
+                        }
+                        packageClasses[package] = classes;
+                    }
+                    string? match = classes.FirstOrDefault(c => c.Equals(name, StringComparison.OrdinalIgnoreCase));
+                    if (match != null)
+                    {
+                        yield return new DefinitionReference(ReferenceKind.AppClass, $"{package}:{match}");
+                        break;
+                    }
+                }
+            }
+        }
+
+        private static HashSet<string> ProjectKeyValues(LiveProjectState state, int objectType, PSCLASSID keyClass)
+        {
+            var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in state.Items.Where(i => i.ObjectType == objectType && i.Keys.Count > 0))
+            {
+                var key = item.Keys.FirstOrDefault(k => k.ClassId == (int)keyClass);
+                if (key.ClassId == 0) key = item.Keys[0];
+                if (!string.IsNullOrWhiteSpace(key.Value)) values.Add(key.Value.Trim());
+            }
+            return values;
+        }
+
+        /// <summary>Writes the plan's loaded definitions under <c>references/</c> and indexes them.</summary>
+        public SyncReport Apply(ReferencePlan plan)
+        {
+            var stopwatch = Stopwatch.StartNew();
+            var report = new SyncReport { Root = plan.Root };
+
+            foreach (var node in plan.ToLoad)
+            {
+                foreach (var file in node.Files)
+                {
+                    string relative = SyncPaths.ReferencesDir + "/" + file.RelativePath;
+                    string path = SyncPaths.Absolute(plan.Root, relative);
+                    byte[] bytes = file.ToBytes();
+                    try
+                    {
+                        if (File.Exists(path))
+                        {
+                            if (SyncManifest.Hash(File.ReadAllBytes(path)) == SyncManifest.Hash(bytes))
+                            {
+                                report.Add(SyncFileAction.Unchanged, relative);
+                                continue;
+                            }
+                            File.WriteAllBytes(path, bytes);
+                            report.Add(SyncFileAction.Updated, relative);
+                        }
+                        else
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                            File.WriteAllBytes(path, bytes);
+                            report.Add(SyncFileAction.Created, relative);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        report.Errors.Add($"{relative}: {ex.Message}");
+                    }
+                }
+                report.DefinitionsSynced++;
+            }
+
+            WriteIndex(plan);
+            stopwatch.Stop();
+            report.Elapsed = stopwatch.Elapsed;
+            return report;
+        }
+
+        private static void WriteIndex(ReferencePlan plan)
+        {
+            static string KindKey(ReferenceKind kind) => kind switch
+            {
+                ReferenceKind.AppClass => "app_class",
+                ReferenceKind.FunctionLibrary => "function_library",
+                ReferenceKind.PermissionList => "permission_list",
+                ReferenceKind.AppEngine => "app_engine",
+                ReferenceKind.ServiceOperation => "service_operation",
+                ReferenceKind.MessageCatalogEntry => "message_catalog_entry",
+                _ => kind.ToString().ToLowerInvariant(),
+            };
+
+            var document = new ReferencesDocument
+            {
+                LoadedAtUtc = DateTime.UtcNow.ToString("u"),
+                References = plan.ToLoad
+                    .OrderBy(n => n.Depth).ThenBy(n => n.Reference.Kind).ThenBy(n => n.Reference.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(n => new ReferenceRow
+                    {
+                        Kind = KindKey(n.Reference.Kind),
+                        Name = n.Reference.Name,
+                        Depth = n.Depth,
+                        Files = n.Files.Select(f => SyncPaths.ReferencesDir + "/" + f.RelativePath).ToList(),
+                        ReferencedBy = n.ReferencedBy,
+                    }).ToList(),
+                NotLoaded = plan.Nodes
+                    .Where(n => n.Status is not (ReferenceStatus.Loaded or ReferenceStatus.InProject))
+                    .OrderBy(n => n.Reference.Kind).ThenBy(n => n.Reference.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(n => new ReferenceRow
+                    {
+                        Kind = KindKey(n.Reference.Kind),
+                        Name = n.Reference.Name,
+                        Depth = n.Depth,
+                        Reason = n.Note ?? n.Status switch
+                        {
+                            ReferenceStatus.NotFound => "not found in the database",
+                            _ => n.Status.ToString(),
+                        },
+                        ReferencedBy = n.ReferencedBy,
+                    }).ToList(),
+            };
+
+            var serializer = new SerializerBuilder()
+                .WithNamingConvention(UnderscoredNamingConvention.Instance)
+                .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull)
+                .Build();
+            string content =
+                "# Generated by AppRefiner \"load references\". Definitions the project's code refers to,\n" +
+                "# with who refers to them. Depth 1 = used directly by a project file. Rewritten on every load.\n" +
+                serializer.Serialize(document);
+
+            string path = SyncPaths.Absolute(plan.Root, ReferencesIndexFile);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, Utf8NoBom.GetBytes(SyncPaths.NormalizeLineEndings(content)));
+        }
+
+        private sealed class ReferencesDocument
+        {
+            public string LoadedAtUtc { get; set; } = string.Empty;
+            public List<ReferenceRow> References { get; set; } = new();
+            public List<ReferenceRow> NotLoaded { get; set; } = new();
+        }
+
+        private sealed class ReferenceRow
+        {
+            public string Kind { get; set; } = string.Empty;
+            public string Name { get; set; } = string.Empty;
+            public int Depth { get; set; }
+            public List<string>? Files { get; set; }
+            public string? Reason { get; set; }
+            public List<string> ReferencedBy { get; set; } = new();
+        }
+    }
+}

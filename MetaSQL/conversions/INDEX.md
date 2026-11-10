@@ -4,6 +4,15 @@ Track extraction and conversion status for each SqlProxyDataManager query.
 
 | Method | Query id | Oracle file | Meta file | Status |
 |--------|----------|-------------|-----------|--------|
+| GetSqlDefinitionVariants | main | — | meta/GetSqlDefinitionVariants__main.sql.md | integrated |
+| GetDefinitionLastUpdOprid | byType | — | meta/GetDefinitionLastUpdOprid__byType.sql.md | integrated |
+| GetPeopleCodeLastUpdOprid | main | — | meta/GetPeopleCodeLastUpdOprid__main.sql.md | integrated |
+| GetRecordDefinition | parts | — | meta/GetRecordDefinition__parts.sql.md | integrated |
+| GetFieldDefinition | parts | — | meta/GetFieldDefinition__parts.sql.md | integrated |
+| GetRoleDefinition | parts | — | meta/GetRoleDefinition__parts.sql.md | integrated |
+| GetPermissionListDefinition | parts | — | meta/GetPermissionListDefinition__parts.sql.md | integrated |
+| GetAppEngineDefinition | parts | — | meta/GetAppEngineDefinition__parts.sql.md | integrated |
+| GetRecordsWithField / QueryRecordRows | tables | — | meta/GenericDefinition__tables.sql.md | integrated |
 | GetSqlDefinition | main | oracle/GetSqlDefinition__main.sql.md | meta/GetSqlDefinition__main.sql.md | integrated |
 | GetAllSqlDefinitions | names | oracle/GetAllSqlDefinitions__names.sql.md | meta/GetAllSqlDefinitions__names.sql.md | integrated |
 | GetHtmlDefinition | main | oracle/GetHtmlDefinition__main.sql.md | meta/GetHtmlDefinition__main.sql.md | integrated |

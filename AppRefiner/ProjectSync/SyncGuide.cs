@@ -1,0 +1,77 @@
+namespace AppRefiner.ProjectSync
+{
+    /// <summary>Text of the generated <c>.apprefiner/README.md</c> and the one-time <c>notes/README.md</c>.</summary>
+    internal static class SyncGuide
+    {
+        public const string Text = """
+# AppRefiner project sync
+
+This folder mirrors one PeopleSoft App Designer project. AppRefiner writes it from the
+database and rewrites it on every sync. This file is generated; edit nothing in `.apprefiner/`.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `app_packages/<PKG>/<SUB...>/<Class>.pcode` | Application class PeopleCode |
+| `records/<REC>/<FIELD>.<Event>.pcode` | Record field PeopleCode (FieldFormula on WEBLIB_/FUNCLIB_ records holds iScripts and function libraries) |
+| `pages/<PAGE>/<Event>.pcode` | Page PeopleCode |
+| `components/<COMP>.<MARKET>/[<REC>/][<FIELD>.]<Event>.pcode` | Component, component record and component record field PeopleCode |
+| `menus/<MENU>/<BAR>.<ITEM>.<Event>.pcode` | Menu PeopleCode |
+| `component_interfaces/<CI>/<Method>.pcode` | Component interface PeopleCode |
+| `messages/<MSG>/...` | Message and subscription PeopleCode |
+| `sql/<NAME>[.<MARKET>][.<PLATFORM>].sql` | SQL definitions; a suffix marks a market or database-specific variant |
+| `html/<NAME>.html` | HTML definitions |
+| `style_sheets/<NAME>.css` | Free-form style sheets |
+| `images/<NAME>.<ext>` | Images, exactly as stored (png, gif, jpg, svg...) |
+| `file_layouts/<NAME>.yaml` | File layout: format, segments and their fields |
+| `message_catalog/<SET>/<NUMBER>.yaml` | Message catalog entry: severity, text, explanation |
+| `records/<REC>/record.yaml` | Record definition: type, fields with their record settings (keys, required, prompt tables, defaults), indexes, and which field PeopleCode exists |
+| `records/<REC>/view[.<MARKET>][.<PLATFORM>].sql` | View text of a view record |
+| `fields/<FIELD>.yaml` | Field definition: type, length, labels, translate values |
+| `roles/<ROLE>.yaml` | Role: description, options and its permission lists (members aren't included) |
+| `permission_lists/<CLASSID>.yaml` | Permission list: options, page access, web library (iScript) functions, service operations, component interface methods |
+| `app_engines/<AE>/program.yaml` | App Engine program: properties, state records, temp tables, section list |
+| `app_engines/<AE>/<SECTION>[.<MKT>][.<PLATFORM>].section.yaml` | One App Engine section: steps in run order, each with its actions |
+| `app_engines/<AE>/<SECTION>[...].<STEP>.<Action>[.<PLATFORM>].sql` | SQL of a SQL, Do Select, Do When, Do While or Do Until action |
+| `app_engines/<AE>/<SECTION>[...].<STEP>.pcode` | PeopleCode action |
+| `integration_broker/services/<SERVICE>.yaml` | Integration Broker service |
+| `integration_broker/service_operations/<OPERATION>.yaml` | Service operation with its versions, handlers, routings and security |
+| `integration_broker/messages/<MESSAGE>.yaml` | Message definition |
+| `integration_broker/documents/<PACKAGE>/<DOCUMENT>.<VERSION>.yaml` | Document: elements, formats, messages; its generated XML / JSON schema beside it as `.xsd` / `.schema.json` |
+| `process_definitions/<TYPE>/<NAME>.yaml` | Process scheduler process definition |
+| `recurrences/<NAME>.yaml` | Process scheduler recurrence |
+| `portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml` | Portal registry folder, nested under its parent folders |
+| `portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml` | Content reference, in its folder, with its security and attributes |
+| `references/` | Definitions that are **not** in the project: items removed from it, and related definitions fetched for reading. Same layout as above. |
+| `notes/` | Yours. Documentation, design notes, comments. Sync never touches it. |
+| `.apprefiner/project-items.yaml` | Every item in the project, including types not synced yet |
+| `.apprefiner/manifest.json` | What sync wrote, with content hashes |
+| `.apprefiner/last-sync.txt` | The last sync's report, including warnings about stored values a file format doesn't cover |
+| `.apprefiner/references.yaml` | What the last "load references" put in `references/`, and which files refer to each definition; also lists what was skipped by the filter or not found |
+
+Each file belongs to exactly one App Designer definition, and its path identifies that definition. A record is its `record.yaml` plus any view SQL next to it.
+
+## Changing things
+
+- Edit files in place. A file that differs from what sync last wrote counts as a proposed change,
+  and sync will not overwrite it.
+- To propose a new definition, create a file at the path it would have.
+- To propose deleting a definition, delete its file.
+- Any other file outside `notes/` reads as a proposed new definition, so put documentation,
+  scratch files and anything else that isn't a definition in `notes/`.
+- Files under `references/` are read-only context; changes there are never applied.
+- Comments belong inside PeopleCode, SQL and HTML, where they survive the round trip. The YAML
+  files are regenerated whole from the definition, so comments added to them are lost.
+- In `record.yaml`, the flags under a field are decoded from `use_edit`; change the flags, not the number.
+- Values named `*_code` are stored codes not decoded yet; leave them as numbers.
+""";
+
+        public const string NotesReadme = """
+# Notes
+
+AppRefiner project sync never reads, writes or deletes anything in this folder. Keep
+documentation, design notes and anything else about the project here.
+""";
+    }
+}
