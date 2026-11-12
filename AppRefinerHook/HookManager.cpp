@@ -1031,6 +1031,15 @@ static LRESULT HandleGetOprid() {
 
 LRESULT CALLBACK MainWindowSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData) {
     try {
+        // App Designer is closing normally - a crash or a kill never destroys the window through
+        // its procedure. Tell AppRefiner, so project recovery doesn't take the exit for a crash
+        // (pside's exit code can't tell: it returns 3 from a normal close, hook or not - verified on 8.61).
+        if (uMsg == WM_DESTROY) {
+            HWND callback = reinterpret_cast<HWND>(dwRefData);
+            if (callback && IsWindow(callback))
+                PostMessage(callback, WM_AR_APP_CLOSED, static_cast<WPARAM>(GetCurrentProcessId()), reinterpret_cast<LPARAM>(hWnd));
+        }
+
         // Handle WM_NCDESTROY message to remove subclassing
         if (uMsg == WM_NCDESTROY) {
             UnregisterSubclass(hWnd, MAIN_WINDOW_SUBCLASS_ID);

@@ -41,6 +41,7 @@ namespace AppRefiner.LiveProject
         public const uint OpInsertItem = 1;
         public const uint OpOpenProject = 2;
         public const uint OpRestoreItem = 3;
+        public const uint OpRemoveItem = 4;
 
         public static byte[] BuildRequest(uint op, int flag, int objectType, LiveProjectItemAttrs attrs,
             string name, IReadOnlyList<LiveProjectKey> keys)

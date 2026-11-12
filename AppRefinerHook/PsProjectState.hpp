@@ -5,6 +5,8 @@
 //   * InsertItem()  - add a definition to the open project (also un-removes a
 //                     pending-removal item: App Designer flips status 1 -> 2)
 //   * OpenProject() - open a saved project by name
+//   * RemoveItem()  - remove an item from the open project (unsaved), as App
+//                     Designer's "Remove from Project" does
 //
 // See docs/Project-State-Research.md for the reverse-engineering behind this.
 //
@@ -153,7 +155,8 @@ constexpr size_t   kDocMgr_GetFirstTemplate  = 6;     // CDocManager::GetFirstDo
 constexpr size_t   kDocMgr_GetNextTemplate   = 7;     // CDocManager::GetNextDocTemplate(POSITION&) (#5970)
 constexpr size_t   kTmpl_GetFirstDoc         = 23;    // CMultiDocTemplate::GetFirstDocPosition     (#5398)
 constexpr size_t   kTmpl_GetNextDoc          = 24;    // CMultiDocTemplate::GetNextDoc(POSITION&)   (#5968)
-constexpr size_t   kDoc_IsModified           = 26;    // CDocument::IsModified (27 = SetModifiedFlag)
+constexpr size_t   kDoc_IsModified           = 26;    // CDocument::IsModified
+constexpr size_t   kDoc_SetModifiedFlag      = 27;    // CDocument::SetModifiedFlag(BOOL); MFC 14, same on 8.60-8.62
 constexpr uint32_t kOrd_DocMgrFirstTemplate  = 5400;
 constexpr uint32_t kOrd_DocMgrNextTemplate   = 5970;
 constexpr uint32_t kOrd_TmplFirstDoc         = 5398;
@@ -538,12 +541,37 @@ public:
         return Status::Ok;
     }
 
-    // Ask App Designer to redraw its project views (tree + Upgrade grid):
-    // CDocument::UpdateAllViews(NULL, 0, &CPrjHint{2, 0x83}) - the same call its
-    // own "set upgrade values" commands make. Use after writing item attributes.
-    Status RefreshViews() {
+    // Remove an item from the open project (unsaved) the way App Designer's own
+    // "Remove from Project" does (psprj tree view, menu ids 0x9C0B / 0xCF16): the tree
+    // item's status becomes RemovedUnsaved, the document's per-object-type item count
+    // drops by one, the document is marked modified and the views are refreshed with
+    // CPrjHint{1, 0x83}. Saving then deletes the item's PSPROJECTITEM row. Only the
+    // exact item is removed (the menu also removes items under a selected tree folder).
+    //   Ok         - the item is now RemovedUnsaved (or already was)
+    //   NotApplied - no such item in the project, or it didn't end up removed
+    Status RemoveItem(const ProjectItem& item) {
         if (!Init()) return state_;
-        auto fn = [&]() { return RefreshViewsImpl(); };
+        bool changed = false;
+        auto fn = [&]() { return RemoveImpl(item, changed); };
+        Status st = Guarded(fn);
+        if (st != Status::Ok) return st;
+        if (changed) RefreshViews(1);   // best effort, as in RestoreItem
+
+        ProjectSnapshot after;
+        st = Snapshot(after);
+        if (st != Status::Ok) return st;
+        for (auto& a : after.items)
+            if (SameItem(a, item) && a.status == RemovedUnsaved) return Status::Ok;
+        return Fail(Status::NotApplied, "RemoveItem: item isn't marked removed afterwards");
+    }
+
+    // Ask App Designer to redraw its project views (tree + Upgrade grid):
+    // CDocument::UpdateAllViews(NULL, 0, &CPrjHint{code, 0x83}). Code 2 is what its
+    // "set upgrade values" commands send (use after writing item attributes); code 1
+    // is what "Remove from Project" sends.
+    Status RefreshViews(int32_t code = 2) {
+        if (!Init()) return state_;
+        auto fn = [&]() { return RefreshViewsImpl(code); };
         return Guarded(fn);
     }
 
@@ -982,7 +1010,6 @@ private:
 
     Status InstallHookImpl(HWND wnd, UINT msg) {
         using namespace detail;
-        constexpr size_t kDoc_SetModifiedFlag = 27;   // MFC 14 CDocument vtable; same on 8.60-8.62
         if (hookSlot_) { hookWnd_ = wnd; hookMsg_ = msg; return Status::Ok; }   // already installed
         void* proj = nullptr;
         Status st = GetProject(proj);
@@ -1010,7 +1037,7 @@ private:
         return Status::Ok;
     }
 
-    Status RefreshViewsImpl() {
+    Status RefreshViewsImpl(int32_t code) {
         using namespace detail;
         void* proj = nullptr;
         Status st = GetProject(proj);
@@ -1026,7 +1053,7 @@ private:
             prjHintVtbl_ = FindVftable(psprj_, ".?AVCPrjHint@@");
         }
         if (!updateAllViews_ || !prjHintVtbl_) return Fail(Status::NotApplied, "RefreshViews: UpdateAllViews/CPrjHint not found");
-        struct PrjHint { void** vtbl; int32_t code; int32_t objectType; } hint{prjHintVtbl_, 2, 0x83};
+        struct PrjHint { void** vtbl; int32_t code; int32_t objectType; } hint{prjHintVtbl_, code, 0x83};
         void* doc = static_cast<uint8_t*>(proj) - ColOf(proj)->offset;   // CPSPrjDoc (complete object)
         updateAllViews_(doc, nullptr, 0, &hint);
         return Status::Ok;
@@ -1063,6 +1090,129 @@ private:
             return Status::Ok;
         }
         return Fail(Status::NotApplied, "RestoreItem: inserted item not found to restore attributes");
+    }
+
+    // Mark the live tree item matching `want` RemovedUnsaved, as App Designer's remove does
+    // (see RemoveItem). `changed` is false when it already was.
+    Status RemoveImpl(const ProjectItem& want, bool& changed) {
+        using namespace detail;
+        changed = false;
+        void* proj = nullptr;
+        Status st = GetProject(proj);
+        if (st != Status::Ok) return st;
+        if (!ValidateWritePath(proj)) return Status::Unsupported;
+        if (!ResolveRemove()) return Status::Unsupported;
+        if (want.objectType < 0 || want.objectType >= objTypeCount_)
+            return Fail(Status::InvalidArgument, "RemoveItem: object type out of range");
+
+        auto base = static_cast<uint8_t*>(proj) + treeOffset_;
+        TreeNode* head = *reinterpret_cast<TreeNode**>(base);
+        size_t    size = *reinterpret_cast<size_t*>(base + sizeof(void*));
+        size_t walked = 0;
+        for (TreeNode* n = head->left; n != head; n = TreeNext(n)) {
+            if (++walked > size) return Fail(Status::Unsupported, "item tree walk exceeded size");
+            auto item = static_cast<uint8_t*>(n->value);
+            if (!item || *reinterpret_cast<int*>(item) != want.objectType) continue;
+            if (Vtbl(item + kItemObjectIdOffset) != oidVtbl_) continue;
+            ProjectItem cur;
+            ReadItem(item, cur, false);
+            if (!SameItem(cur, want)) continue;
+            if (cur.status == RemovedUnsaved) return Status::Ok;
+
+            // psprj: MarkRemoved(node) sets item->status = 1; then the per-type count
+            // (doc + typeCountOffset_)[objectType] is decremented; then SetModifiedFlag(TRUE).
+            *reinterpret_cast<int32_t*>(item + statusOffset_) = RemovedUnsaved;
+            void* doc = static_cast<uint8_t*>(proj) - ColOf(proj)->offset;   // CPSPrjDoc
+            auto counts = reinterpret_cast<int32_t*>(static_cast<uint8_t*>(doc) + typeCountOffset_);
+            --counts[want.objectType];
+            changed = true;
+            reinterpret_cast<PfnSetModifiedFlag>(Vtbl(doc)[kDoc_SetModifiedFlag])(doc, 1);
+            return Status::Ok;
+        }
+        return Fail(Status::NotApplied, "RemoveItem: item not in the project");
+    }
+
+    // The document's per-object-type item count array, derived once from App Designer's
+    // own remove code:
+    //   1. the "mark removed" helper - "mov rax,[rcx+8]; mov dword [rax+status],1;
+    //      mov dword [rcx+1Ch],0; ret" - unique in psprj, its status displacement equal to
+    //      the status offset already derived;
+    //   2. its only caller, the tree view's remove, which next calls the count update;
+    //   3. that function's shape gives the offset:
+    //        8.60/8.61: movsxd rax,edx; lea rdx,[rcx+rax*4]; mov eax,[rdx+X]; dec eax; mov [rdx+X],eax; ret
+    //        8.62:      movsxd rax,edx; dec dword [rcx+rax*4+X]; mov eax,[rcx+rax*4+X]; ret
+    // (statically checked: 0xF28 on 8.60.09, 0xF3C on 8.61.06, 0x10DC on 8.62.03).
+    bool ResolveRemove() {
+        if (!removeResolved_) {
+            removeResolved_ = true;
+            removeError_ = DeriveTypeCountOffset();
+        }
+        // Not FailWrite: an unknown remove shape mustn't disable insert/restore.
+        if (removeError_) { Fail(Status::Unsupported, removeError_); return false; }
+        return true;
+    }
+
+    const char* DeriveTypeCountOffset() {
+        using namespace detail;
+        auto base = reinterpret_cast<const uint8_t*>(psprj_);
+        auto nt   = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+        auto sec  = IMAGE_FIRST_SECTION(nt);
+        static const uint8_t markHead[] = {0x48, 0x8B, 0x41, 0x08, 0xC7, 0x80};
+        static const uint8_t markTail[] = {0x01, 0x00, 0x00, 0x00, 0xC7, 0x41, 0x1C, 0x00, 0x00, 0x00, 0x00, 0xC3};
+
+        for (int si = 0; si < nt->FileHeader.NumberOfSections; ++si) {
+            if (!(sec[si].Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+            const uint8_t* t = base + sec[si].VirtualAddress;
+            const size_t   n = sec[si].Misc.VirtualSize;
+            if (n < 64) continue;
+
+            const uint8_t* mark = nullptr;
+            int marks = 0;
+            for (size_t i = 0; i + 22 <= n; ++i) {
+                if (std::memcmp(t + i, markHead, sizeof(markHead)) != 0) continue;
+                if (std::memcmp(t + i + 10, markTail, sizeof(markTail)) != 0) continue;
+                mark = t + i;
+                ++marks;
+            }
+            if (marks == 0) continue;
+            if (marks != 1) return "remove: mark-removed helper isn't unique";
+            if (*reinterpret_cast<const int32_t*>(mark + 6) != statusOffset_)
+                return "remove: mark-removed helper uses a different status offset";
+
+            for (size_t i = 0; i + 5 <= n; ++i) {
+                if (t[i] != 0xE8 || t + i + 5 + *reinterpret_cast<const int32_t*>(t + i + 1) != mark) continue;
+                for (size_t j = i + 5; j < i + 40 && j + 5 <= n; ++j) {
+                    if (t[j] != 0xE8) continue;
+                    const uint8_t* fn = t + j + 5 + *reinterpret_cast<const int32_t*>(t + j + 1);
+                    if (fn < t || fn + 24 > t + n) continue;
+                    int32_t off = 0;
+                    if (DecodeTypeCountUpdate(fn, off) && off > 0 && off < 0x10000) {
+                        typeCountOffset_ = off;
+                        return nullptr;
+                    }
+                }
+            }
+            return "remove: per-type item count update not found";
+        }
+        return "remove: mark-removed helper not found";
+    }
+
+    static bool DecodeTypeCountUpdate(const uint8_t* f, int32_t& off) {
+        static const uint8_t a0[] = {0x48, 0x63, 0xC2, 0x48, 0x8D, 0x14, 0x81, 0x8B, 0x82};
+        static const uint8_t a1[] = {0xFF, 0xC8, 0x89, 0x82};
+        static const uint8_t b0[] = {0x48, 0x63, 0xC2, 0xFF, 0x8C, 0x81};
+        static const uint8_t b1[] = {0x8B, 0x84, 0x81};
+        if (std::memcmp(f, a0, sizeof(a0)) == 0 && std::memcmp(f + 13, a1, sizeof(a1)) == 0 && f[21] == 0xC3 &&
+            std::memcmp(f + 9, f + 17, 4) == 0) {
+            off = *reinterpret_cast<const int32_t*>(f + 9);
+            return true;
+        }
+        if (std::memcmp(f, b0, sizeof(b0)) == 0 && std::memcmp(f + 10, b1, sizeof(b1)) == 0 && f[17] == 0xC3 &&
+            std::memcmp(f + 6, f + 13, 4) == 0) {
+            off = *reinterpret_cast<const int32_t*>(f + 6);
+            return true;
+        }
+        return false;
     }
 
     Status InsertImpl(const std::vector<ProjectKey>& keys, int flag, int* appResult) {
@@ -1125,6 +1275,9 @@ private:
     int32_t     nameOffset_ = 0;
     int         objTypeCount_ = 0;
     int         projectClassId_ = 0;
+    bool        removeResolved_ = false;
+    const char* removeError_ = nullptr;
+    int32_t     typeCountOffset_ = 0;
 
     PfnAfxGetModuleState    afxGetModuleState_ = nullptr;
     PfnPjmGetCurrentProject pjmGetCurrentProject_ = nullptr;

@@ -76,10 +76,10 @@
 //   +4  uint32 version      3
 //   +8  uint32 op           ArProjectState::Op
 //   +12 int32  flag         InsertItem flag (0 = just this definition)
-//   +16 int32  objectType   RestoreItem: the item's object type from a snapshot
+//   +16 int32  objectType   RestoreItem / RemoveItem: the item's object type from a snapshot
 //   +20 Attrs  attrs        RestoreItem: Upgrade-tab values to put back (valid = 0 to skip)
 //   +56 uint32 nameChars    project name (OpenProject)
-//   +60 uint32 keyCount     item keys (InsertItem / RestoreItem), 1..7
+//   +60 uint32 keyCount     item keys (InsertItem / RestoreItem / RemoveItem), 1..7
 //   wchar_t name[nameChars]
 //   Key[keyCount]           same layout as in the snapshot
 //
@@ -91,6 +91,12 @@
 // and checks they stuck. Inserting a view record also makes App Designer re-insert its
 // SQL definition or query ("collateral"); RestoreItem puts those items' Upgrade-tab values
 // back too, and the result lists them so AppRefiner can tell the user.
+//
+// RemoveItem takes an item as a snapshot reports it (keys exactly as reported) and
+// removes it from the project, unsaved, as App Designer's "Remove from Project" does: the
+// item stays in the tree as RemovedUnsaved and the next save deletes its PSPROJECTITEM
+// row. Ok means a fresh snapshot shows it RemovedUnsaved (also when it already was);
+// NotApplied means it isn't in the project.
 //
 // OpResult block (variable size):
 //   +0  uint32 magic          'ARPR' (0x52505241)
@@ -179,6 +185,7 @@ enum Op : uint32_t {
     OpInsertItem  = 1,
     OpOpenProject = 2,
     OpRestoreItem = 3,
+    OpRemoveItem  = 4,
 };
 
 // WM_AR_GET_PROJECT_STATE. Must run on App Designer's UI thread.

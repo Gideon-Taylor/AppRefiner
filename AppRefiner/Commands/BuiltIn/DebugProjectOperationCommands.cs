@@ -324,6 +324,173 @@ namespace AppRefiner.Commands.BuiltIn
     }
 
     /// <summary>
+    /// Debug-only: remove an item from the open project (unsaved) through the hook's RemoveItem,
+    /// as project recovery does for removals that weren't saved.
+    /// </summary>
+    public class DebugRemoveProjectItemCommand : BaseCommand
+    {
+        public override string CommandName => "Debug: Project - Remove Item...";
+
+        public override string CommandDescription => "Remove an item from App Designer's open project by its keys (tests RemoveItem)";
+
+        public override bool RequiresActiveEditor => false;
+
+        public override bool IsEnabled(CommandContext context) => context.ActiveAppDesigner != null;
+
+        public override void Execute(CommandContext context)
+        {
+            var appDesigner = context.ActiveAppDesigner;
+            if (appDesigner == null) return;
+
+            const string title = "Remove Project Item";
+            DebugProjectUi.Run(appDesigner, title, async () =>
+            {
+                var report = new StringBuilder();
+                var before = DebugProjectUi.Snapshot(appDesigner, report, "Before");
+                if (before == null) return report.ToString();
+
+                // Default to the first saved item, so the common test is one click.
+                var saved = before.Items.FirstOrDefault(i => i.Status == LiveProjectItemStatus.Saved);
+                string initial = saved == null ? "" : $"{LiveProjectKeyText.Format(saved.Keys)}; type={saved.ObjectType}";
+                string? input = DebugProjectUi.Prompt(appDesigner, title,
+                    "Keys as CLASS=value; ... (copy a line from \"List Project Items\") plus \"type=N\".", initial);
+                if (input == null) return null;
+
+                int? objectType = null;
+                var keyParts = new List<string>();
+                foreach (var part in input.Split(';'))
+                {
+                    var trimmed = part.Trim();
+                    if (trimmed.StartsWith("type=", StringComparison.OrdinalIgnoreCase) && int.TryParse(trimmed[5..], out int t))
+                        objectType = t;
+                    else
+                        keyParts.Add(trimmed);
+                }
+                if (objectType is not int type) return "Add \"type=N\" (the item's object type).";
+                if (!LiveProjectKeyText.TryParse(string.Join(";", keyParts), out var keys, out string? parseError))
+                    return $"Couldn't parse the keys: {parseError}";
+
+                report.AppendLine();
+                report.AppendLine($"Remove: {LiveProjectKeyText.Format(keys)}   type={type}");
+                report.AppendLine($"  item before: {DebugProjectUi.DescribeItem(before, keys)}");
+
+                var sw = Stopwatch.StartNew();
+                var result = await appDesigner.RemoveProjectItemAsync(type, keys);
+                sw.Stop();
+                report.AppendLine(DebugProjectUi.DescribeResult(result, sw.Elapsed));
+
+                var after = DebugProjectUi.Snapshot(appDesigner, report, "After ");
+                report.AppendLine($"  item after: {DebugProjectUi.DescribeItem(after, keys)}");
+                if (after != null)
+                {
+                    var changed = after.Items
+                        .Where(a => !a.HasKeys(keys))
+                        .Where(a => before.Items.FirstOrDefault(b => b.HasKeys(a.Keys)) is not { } b || b.Status != a.Status)
+                        .ToList();
+                    foreach (var c in changed)
+                        report.AppendLine($"  also changed: {c.ObjectTypeName} {LiveProjectKeyText.Format(c.Keys)} -> {LiveProjectItemStatus.Describe(c.Status)}");
+                }
+
+                report.AppendLine();
+                report.AppendLine("Check in App Designer: is the item gone from the tree, and the project marked modified?");
+                report.AppendLine("Then: \"Restore Removed Items\" should bring it back; saving instead should drop its PSPROJECTITEM row.");
+                return report.ToString();
+            });
+        }
+    }
+
+    /// <summary>
+    /// Debug-only: for project recovery, can a Delete-action item be put back after its definition
+    /// is gone? App Designer adds a deleted definition to the project as a Delete item; if it
+    /// crashes before the project is saved, the definition no longer exists to delete again.
+    /// This restores keys that need not exist, with Delete upgrade values copied from a
+    /// Delete item already in the project (same object type preferred) or made up when there is none.
+    /// </summary>
+    public class DebugRestoreAsDeleteCommand : BaseCommand
+    {
+        private const string MissingName = "ZZ_AR_NO_SUCH_FLD";
+        private const int DeleteAction = 1;
+
+        public override string CommandName => "Debug: Project - Restore Missing Item As Delete...";
+
+        public override string CommandDescription => "Restore a definition that doesn't exist into the open project as a Delete item (tests recovery of deletes)";
+
+        public override bool RequiresActiveEditor => false;
+
+        public override bool IsEnabled(CommandContext context) => context.ActiveAppDesigner != null;
+
+        public override void Execute(CommandContext context)
+        {
+            var appDesigner = context.ActiveAppDesigner;
+            if (appDesigner == null) return;
+
+            const string title = "Restore Missing Item As Delete";
+            DebugProjectUi.Run(appDesigner, title, async () =>
+            {
+                var report = new StringBuilder();
+                var before = DebugProjectUi.Snapshot(appDesigner, report, "Before");
+                if (before == null) return report.ToString();
+
+                // Default to a field's key layout as the project reports it, with a made-up name.
+                var fieldItem = before.Items.FirstOrDefault(i => i.ObjectType == 2 && i.Keys.Count > 0);
+                string initial = fieldItem == null
+                    ? $"FIELD={MissingName}; type=2"
+                    : LiveProjectKeyText.Format(fieldItem.Keys.Take(fieldItem.Keys.Count - 1)
+                          .Append(new LiveProjectKey(fieldItem.Keys[^1].ClassId, MissingName))) + "; type=2";
+
+                string? input = DebugProjectUi.Prompt(appDesigner, title,
+                    "Keys of a definition that does NOT exist, as CLASS=value; ... plus \"type=N\" (2 = field).", initial);
+                if (input == null) return null;
+
+                int? objectType = null;
+                var keyParts = new List<string>();
+                foreach (var part in input.Split(';'))
+                {
+                    var trimmed = part.Trim();
+                    if (trimmed.StartsWith("type=", StringComparison.OrdinalIgnoreCase) && int.TryParse(trimmed[5..], out int t))
+                        objectType = t;
+                    else
+                        keyParts.Add(trimmed);
+                }
+                if (objectType is not int type) return "Add \"type=N\" (the item's object type, 2 for a field).";
+                if (!LiveProjectKeyText.TryParse(string.Join(";", keyParts), out var keys, out string? parseError))
+                    return $"Couldn't parse the keys: {parseError}";
+
+                var template = before.Items.FirstOrDefault(i => i.ObjectType == type && i.Attrs.Valid && i.Attrs.UpgradeAction == DeleteAction)
+                               ?? before.Items.FirstOrDefault(i => i.Attrs.Valid && i.Attrs.UpgradeAction == DeleteAction);
+                var attrs = template?.Attrs ?? new LiveProjectItemAttrs(
+                    Valid: true, SourceStatus: 0, TargetStatus: 0, UpgradeAction: DeleteAction, TakeAction: 1,
+                    CopyDone: 0, Attr5: 0, Flag0: 0, Flag1: 0, Flag2: 0, Flag3: 0);
+
+                report.AppendLine();
+                report.AppendLine($"Restore: {LiveProjectKeyText.Format(keys)}   type={type}");
+                report.AppendLine(template == null
+                    ? "  upgrade values: made up (no Delete item in the project to copy) - "
+                    : $"  upgrade values: copied from {template.ObjectTypeName} {LiveProjectKeyText.Format(template.Keys)} - ");
+                report.AppendLine($"    {attrs.DescribeAll()}");
+                report.AppendLine($"  item before: {DebugProjectUi.DescribeItem(before, keys)}");
+
+                var sw = Stopwatch.StartNew();
+                var result = await appDesigner.RestoreProjectItemAsync(type, keys, attrs);
+                sw.Stop();
+                report.AppendLine(DebugProjectUi.DescribeResult(result, sw.Elapsed));
+                DebugProjectUi.AppendCollateral(report, result);
+
+                var after = DebugProjectUi.Snapshot(appDesigner, report, "After ");
+                report.AppendLine($"  item after: {DebugProjectUi.DescribeItem(after, keys)}");
+                var restored = after?.Items.FirstOrDefault(i => i.HasKeys(keys));
+                if (restored != null)
+                    report.AppendLine($"    {restored.Attrs.DescribeAll()}");
+
+                report.AppendLine();
+                report.AppendLine("Check in App Designer: is the item in the project tree with Action = Delete?");
+                report.AppendLine("If so, save the project and check its PSPROJECTITEM row (UPGRADEACTION 1).");
+                return report.ToString();
+            });
+        }
+    }
+
+    /// <summary>
     /// Debug-only: toggles the hook's project change notifications and logs each one, with a
     /// fresh snapshot summary, to the Debug Console. Tests the change hook (one notification per
     /// insert, remove, Upgrade edit, save and open; coalescing; clean uninstall).

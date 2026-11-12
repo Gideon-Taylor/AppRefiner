@@ -608,5 +608,29 @@ namespace AppRefiner.Properties {
                 this["ProjectSyncIncludePeopleTools"] = value;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool ProjectRecoveryEnabled {
+            get {
+                return ((bool)(this["ProjectRecoveryEnabled"]));
+            }
+            set {
+                this["ProjectRecoveryEnabled"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("7")]
+        public int ProjectRecoveryRetentionDays {
+            get {
+                return ((int)(this["ProjectRecoveryRetentionDays"]));
+            }
+            set {
+                this["ProjectRecoveryRetentionDays"] = value;
+            }
+        }
     }
 }

@@ -6,6 +6,7 @@ using AppRefiner.Database.SqlProxy;
 using AppRefiner.Dialogs;
 using AppRefiner.Events;
 using AppRefiner.LanguageExtensions;
+using AppRefiner.LiveProject.Recovery;
 using AppRefiner.Linters;
 using AppRefiner.Plugins;
 using AppRefiner.Properties;
@@ -84,6 +85,11 @@ namespace AppRefiner
         private ScintillaEditor? activeEditor = null;
         private AppDesignerProcess? activeAppDesigner = null;
         private Dictionary<uint, AppDesignerProcess> AppDesignerProcesses = [];
+        private readonly ProjectRecoveryService projectRecovery = new(
+            Settings.Default.ProjectRecoveryEnabled, Settings.Default.ProjectRecoveryRetentionDays);
+
+        /// <summary>Project recovery, for commands that recover on request.</summary>
+        internal ProjectRecoveryService ProjectRecovery => projectRecovery;
         private Dictionary<string, (int FirstLine, int CursorPosition)> lastKnownPositions = new();
 
         // Current shortcut flags state - tracks which shortcuts are enabled
@@ -142,6 +148,7 @@ namespace AppRefiner
         private const int AR_SUBCLASS_ACK = 2522; // Subclass request result (wParam=PACK(scintillaHwnd, SubclassAckFlags), lParam=parentHwnd)
         private const int AR_EDITOR_DESTROYED = 2523; // Subclassed editor received WM_NCDESTROY (posted; wParam=PACK(hwnd, 0)) - evicts tracked editor state
         private const int AR_PROJECT_CHANGED = 2527; // Open project changed (posted, coalesced; wParam=modified flag, lParam=App Designer main window)
+        private const int AR_APP_CLOSED = 2528; // App Designer's main window is being destroyed: a normal close (posted; wParam=process id, lParam=main window)
         private const int AR_FUNCTION_SUGGEST = 2524; // Function name suggestions (Ctrl+Space on a plain identifier; C#-only, no hook producer)
         private const int AR_DEFINITION_SUGGEST = 2525; // Definition name suggestions after <keyword>.<ident> (wParam=position, lParam=PACK(hwnd, 0))
         private const int AR_ANNOTATION_SUGGEST = 2526; // Annotation type suggestions inside "/* as " (wParam=position, lParam=PACK(hwnd, 0))
@@ -243,6 +250,9 @@ namespace AppRefiner
             chkAutoDark.Checked = generalSettings.AutoDark;
             chkAutoPairing.Checked = generalSettings.AutoPair; // Assuming chkAutoPairing corresponds to AutoPair
             chkPromptForDB.Checked = generalSettings.PromptForDB;
+            chkProjectRecovery.Checked = Settings.Default.ProjectRecoveryEnabled;
+            numProjectRecoveryDays.Value = Math.Clamp(Settings.Default.ProjectRecoveryRetentionDays,
+                (int)numProjectRecoveryDays.Minimum, (int)numProjectRecoveryDays.Maximum);
             lintReportPath = generalSettings.LintReportPath;
             TNS_ADMIN = generalSettings.TNS_ADMIN;
             chkEventMapping.Checked = generalSettings.CheckEventMapping;
@@ -566,6 +576,8 @@ namespace AppRefiner
             chkAutoDark.CheckedChanged += GeneralSetting_Changed;
             chkAutoPairing.CheckedChanged += GeneralSetting_Changed;
             chkPromptForDB.CheckedChanged += GeneralSetting_Changed;
+            chkProjectRecovery.CheckedChanged += ProjectRecovery_CheckedChanged;
+            numProjectRecoveryDays.ValueChanged += ProjectRecoveryDays_ValueChanged;
             chkEventMapping.CheckedChanged += GeneralSetting_Changed;
             chkEventMapXrefs.CheckedChanged += GeneralSetting_Changed;
             optClassPath.CheckedChanged += GeneralSetting_Changed;
@@ -1234,6 +1246,10 @@ namespace AppRefiner
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            // Stop project recovery's watches while the hooks can still remove their patch.
+            // Snapshots stay on disk for running sessions.
+            projectRecovery.Dispose();
+
             // Ask the hook DLL in each attached App Designer process to tear itself down
             // (remove subclasses/child windows, release its self-reference) BEFORE we
             // unhook. This lets the DLL be unloaded from those processes so AppRefiner
@@ -2063,7 +2079,7 @@ namespace AppRefiner
                         // so calling on every activation is safe — this cannot be gated on the
                         // active App Designer *changing*, because startup enumeration sets
                         // activeAppDesigner without any real focus having happened.
-                        MaybePromptForDbConnection(activeAppDesigner);
+                        OnAppDesignerForeground(activeAppDesigner);
                         return;
                     }
                     else
@@ -2094,7 +2110,7 @@ namespace AppRefiner
                         stylerManager.StylerRules.Where(s => s is FunctionParameterNames).First().Active = activeEditor.ParameterNamesEnabled;
                         RefreshInstancesGrid(); // New instance + active dot
 
-                        MaybePromptForDbConnection(newProcess);
+                        OnAppDesignerForeground(newProcess);
                         return;
                     }
                 }
@@ -3185,6 +3201,19 @@ namespace AppRefiner
                 var source = AppDesignerProcesses.Values.FirstOrDefault(p => p.MainWindowHandle == mainWindow);
                 source?.OnProjectChanged(m.WParam != IntPtr.Zero);
             }
+            else if (m.Msg == AR_APP_CLOSED)
+            {
+                // A normal close (the user answered App Designer's save prompt); a crash never
+                // sends this. Its exit code follows separately and can't tell the two apart.
+                try
+                {
+                    projectRecovery.OnClosedNormally((uint)m.WParam.ToInt64());
+                }
+                catch (Exception ex)
+                {
+                    Debug.Log($"ProjectRecovery: close handling failed: {ex.Message}");
+                }
+            }
             else if (m.Msg == AR_EDITOR_DESTROYED)
             {
                 // In-process destroy signal from the hook's editor subclass — the WinEvent
@@ -4136,6 +4165,53 @@ namespace AppRefiner
         /// AppRefiner's UI thread while they do.
         /// </summary>
         /// <param name="process">The App Designer process to offer a connection for</param>
+        /// <summary>
+        /// An App Designer may have come to the foreground: offer the DB connection prompt, then
+        /// let project recovery start watching it and offer any recoverable changes.
+        /// </summary>
+        private void OnAppDesignerForeground(AppDesignerProcess? process)
+        {
+            if (process == null) return;
+            MaybePromptForDbConnection(process);
+            MaybeRunProjectRecovery(process);
+        }
+
+        private void MaybeRunProjectRecovery(AppDesignerProcess process)
+        {
+            if (!projectRecovery.Enabled) return;
+            if (string.IsNullOrEmpty(process.DBName)) RefreshDbNameFromCaption(process);
+
+            // Recovery offers are dialogs owned by App Designer: only while it's in front.
+            WinApi.GetWindowThreadProcessId(WinApi.GetForegroundWindow(), out uint foregroundPid);
+            if (foregroundPid != process.ProcessId) return;
+
+            try
+            {
+                projectRecovery.OnActivated(process);
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"ProjectRecovery: activation failed for process {process.ProcessId}: {ex.Message}");
+            }
+        }
+
+        private void ProjectRecovery_CheckedChanged(object? sender, EventArgs e)
+        {
+            Settings.Default.ProjectRecoveryEnabled = chkProjectRecovery.Checked;
+            Settings.Default.Save();
+            projectRecovery.SetEnabled(chkProjectRecovery.Checked);
+            if (chkProjectRecovery.Checked && activeAppDesigner != null) MaybeRunProjectRecovery(activeAppDesigner);
+        }
+
+        private void ProjectRecoveryDays_ValueChanged(object? sender, EventArgs e)
+        {
+            int days = (int)numProjectRecoveryDays.Value;
+            if (days == Settings.Default.ProjectRecoveryRetentionDays) return;
+            Settings.Default.ProjectRecoveryRetentionDays = days;
+            Settings.Default.Save();
+            projectRecovery.SetRetentionDays(days);
+        }
+
         private void MaybePromptForDbConnection(AppDesignerProcess process)
         {
             if (process == null || process.DataManager != null || process.HasAutoPromptedForDB) return;
@@ -4354,6 +4430,7 @@ namespace AppRefiner
             btnInstanceConnect.Enabled = hasSelection && !connected;
             btnInstanceDisconnect.Enabled = hasSelection && connected;
             btnInstanceBringToFront.Enabled = hasSelection;
+            btnInstanceRecover.Enabled = hasSelection && !string.IsNullOrEmpty(selected?.DBName);
         }
 
         private void dgvInstances_SelectionChanged(object? sender, EventArgs e)
@@ -4388,6 +4465,15 @@ namespace AppRefiner
             var process = GetSelectedInstance();
             if (process == null || process.DataManager == null) return;
             DisconnectDatabase(process);
+        }
+
+        private void btnInstanceRecover_Click(object? sender, EventArgs e)
+        {
+            var process = GetSelectedInstance();
+            if (process == null || process.MainWindowHandle == IntPtr.Zero) return;
+            // The recovery dialogs and the project changes happen in that App Designer.
+            WinApi.SetForegroundWindow(process.MainWindowHandle);
+            projectRecovery.RecoverOnRequest(process);
         }
 
         private void btnInstanceBringToFront_Click(object? sender, EventArgs e)
@@ -4902,7 +4988,7 @@ namespace AppRefiner
                         // Not gated on the active App Designer changing: startup enumeration sets
                         // activeAppDesigner without real focus, and the method self-guards against
                         // re-prompting (connected / declined / not foreground).
-                        MaybePromptForDbConnection(appDesignerProcess);
+                        OnAppDesignerForeground(appDesignerProcess);
                     }
                     else
                     {
@@ -5207,12 +5293,18 @@ namespace AppRefiner
             try
             {
                 var process = Process.GetProcessById((int)processId);
+                // Read the start time while the process is alive (project recovery keys its
+                // snapshot by id + start time); the exit code is read when it exits.
+                DateTime? startUtc = null;
+                try { startUtc = process.StartTime.ToUniversalTime(); } catch (Exception) { }
                 process.EnableRaisingEvents = true;
                 process.Exited += (_, _) =>
                 {
+                    int? exitCode = null;
+                    try { exitCode = process.ExitCode; } catch (Exception) { }
                     try
                     {
-                        BeginInvoke(() => HandleAppDesignerProcessExit(processId));
+                        BeginInvoke(() => HandleAppDesignerProcessExit(processId, startUtc, exitCode));
                     }
                     catch (InvalidOperationException)
                     {
@@ -5237,8 +5329,17 @@ namespace AppRefiner
             }
         }
 
-        private void HandleAppDesignerProcessExit(uint processId)
+        private void HandleAppDesignerProcessExit(uint processId, DateTime? startUtc = null, int? exitCode = null)
         {
+            try
+            {
+                projectRecovery.OnExited(processId, startUtc, exitCode);
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"ProjectRecovery: exit handling failed for process {processId}: {ex.Message}");
+            }
+
             if (!AppDesignerProcesses.TryGetValue(processId, out var process))
             {
                 trackedProcessIds.Remove(processId);
@@ -5490,7 +5591,7 @@ namespace AppRefiner
                         // MaybePromptForDbConnection only prompts if this App Designer is the
                         // foreground app right now; otherwise the prompt happens on its first
                         // activation (focus) instead.
-                        MaybePromptForDbConnection(newProcess);
+                        OnAppDesignerForeground(newProcess);
                     });
                 });
                 return true;
