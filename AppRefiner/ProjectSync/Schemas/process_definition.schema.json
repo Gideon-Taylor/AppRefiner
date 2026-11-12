@@ -4,47 +4,170 @@
   "description": "process_definitions/<TYPE>/<NAME>.yaml (PRCSDEFN and its child tables). Values named *_code are stored codes not decoded yet; keep them as numbers.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["process", "type"],
+  "required": [
+    "process",
+    "type"
+  ],
   "properties": {
-    "process": { "type": "string", "description": "PRCSNAME; for an App Engine process, the program name." },
-    "type": { "type": "string", "description": "PRCSTYPE.", "examples": ["Application Engine", "SQR Report", "SQR Process", "COBOL SQL", "XML Publisher"] },
-    "description": { "type": "string" },
-    "long_description": { "type": "string" },
-    "category": { "type": "string", "examples": ["Default"] },
-    "priority": { "type": "integer" },
-    "run_location_code": { "type": "integer" },
-    "api_aware": { "const": true },
-    "restart_enabled": { "const": true },
-    "log_request": { "const": true },
-    "read_only": { "const": true },
-    "retry_count": { "type": "integer" },
-    "max_concurrent": { "type": "integer" },
-    "timeout_minutes": { "type": "integer" },
-    "retention_days": { "type": "integer" },
+    "process": {
+      "type": "string",
+      "description": "PRCSNAME; for an App Engine process, the program name."
+    },
+    "type": {
+      "type": "string",
+      "description": "PRCSTYPE.",
+      "examples": [
+        "Application Engine",
+        "SQR Report",
+        "SQR Process",
+        "COBOL SQL",
+        "XML Publisher"
+      ]
+    },
+    "description": {
+      "type": "string"
+    },
+    "long_description": {
+      "type": "string"
+    },
+    "category": {
+      "type": "string",
+      "examples": [
+        "Default"
+      ]
+    },
+    "priority": {
+      "type": "integer"
+    },
+    "run_location_code": {
+      "type": "integer"
+    },
+    "api_aware": {
+      "const": true
+    },
+    "restart_enabled": {
+      "const": true
+    },
+    "log_request": {
+      "const": true
+    },
+    "read_only": {
+      "const": true
+    },
+    "retry_count": {
+      "type": "integer"
+    },
+    "max_concurrent": {
+      "type": "integer"
+    },
+    "timeout_minutes": {
+      "type": "integer"
+    },
+    "retention_days": {
+      "type": "integer"
+    },
     "output": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "destination_type_code": { "type": "integer" },
-        "destination_source_code": { "type": "integer" },
-        "format_code": { "type": "integer" }
+        "destination_type_code": {
+          "type": "integer"
+        },
+        "destination_source_code": {
+          "type": "integer"
+        },
+        "format_code": {
+          "type": "integer"
+        }
       }
     },
-    "ib_message_log_level": { "type": "string" },
-    "owner_id": { "type": "string" },
-    "components": { "type": "array", "description": "Components (run control pages) the process can be run from.", "items": { "type": "string" } },
-    "process_groups": { "type": "array", "description": "Process security groups.", "items": { "type": "string" } },
-    "recurrence": { "type": "string", "description": "Default recurrence (see recurrences/)." },
+    "ib_message_log_level": {
+      "type": "string"
+    },
+    "owner_id": {
+      "type": "string"
+    },
+    "components": {
+      "type": "array",
+      "description": "Components (run control pages) the process can be run from.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "process_groups": {
+      "type": "array",
+      "description": "Process security groups.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "recurrence": {
+      "type": "string",
+      "description": "Default recurrence (see recurrences/)."
+    },
     "event_messages": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "event_code": { "type": "string" },
-          "message_set": { "type": "integer" },
-          "message_number": { "type": "integer" },
-          "text": { "type": "string" }
+          "event_code": {
+            "type": "string"
+          },
+          "message_set": {
+            "type": "integer"
+          },
+          "message_number": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "notify": {
+      "type": "array",
+      "description": "Who is notified, and on which outcomes.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "User or role id."
+          },
+          "id_type_code": {
+            "type": "integer",
+            "description": "Raw DISTIDTYPE (user / role)."
+          },
+          "on_error": {
+            "const": true
+          },
+          "on_warning": {
+            "const": true
+          },
+          "on_success": {
+            "const": true
+          }
+        }
+      }
+    },
+    "distribute_to": {
+      "type": "array",
+      "description": "Who the output is distributed to.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "User or role id."
+          },
+          "id_type_code": {
+            "type": "integer",
+            "description": "Raw DISTIDTYPE (user / role)."
+          }
         }
       }
     }

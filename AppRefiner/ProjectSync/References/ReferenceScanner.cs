@@ -36,6 +36,8 @@ namespace AppRefiner.ProjectSync.References
     /// <item>roles: <c>IsUserInRole("X")</c>; permission lists: <c>IsUserInPermissionList("X")</c>, and a role file's lists</item>
     /// <item>in a synced permission list file: the iScript programs it grants</item>
     /// <item>App Engine: <c>CallAppEngine("X")</c>; from program files their state / temp records, from section files the programs they call (call_program)</item>
+    /// <item>pages: <c>Page.X</c>, and from a synced page file its subpages, secondary pages, the records its controls are bound to and
+    ///   the components it's used in</item>
     /// <item>menus: <c>MenuName.X</c>, content reference targets, permission list pages; job definitions: a job step of type PSJob;
     ///   IB queues: <c>queue</c> in service operation versions</item>
     /// <item>components: <c>Component.X</c> and <c>ItemName.X</c> (a menu item, usually named for its component), content reference
@@ -46,6 +48,9 @@ namespace AppRefiner.ProjectSync.References
     /// </summary>
     public static class ReferenceScanner
     {
+        /// <summary>REC.FIELD as a page control's value (a label could be anything).</summary>
+        private static readonly Regex BoundField = new(@"^[A-Z0-9_#@$]+\.[A-Z0-9_#@$]+$", RegexOptions.Compiled);
+
         private static readonly Regex SqlMetaReference = new(
             @"%(?<meta>SQL|Table)\s*\(\s*(?<name>[A-Za-z0-9_#@$]+)",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -109,6 +114,8 @@ namespace AppRefiner.ProjectSync.References
             Add(ReferenceKind.Record, document.RelatedLanguageRecord);
             Add(ReferenceKind.Record, document.QuerySecurityRecord);
             Add(ReferenceKind.Record, document.AuditRecord);
+            if (document.Query is { Length: > 0 } query)
+                Add(ReferenceKind.Query, Path.GetFileNameWithoutExtension(query));
             foreach (var field in document.Fields ?? new())
             {
                 Add(field.Subrecord == true ? ReferenceKind.Record : ReferenceKind.Field, field.Name);
@@ -204,8 +211,9 @@ namespace AppRefiner.ProjectSync.References
                         if (map.TryGetValue("message_set", out var set) && map.TryGetValue("message_number", out var number)
                             && Str(set) is string s1 && Str(number) is string n1 && int.TryParse(s1, out int setNumber) && int.TryParse(n1, out int messageNumber))
                             Add(ReferenceKind.MessageCatalogEntry, $"{setNumber}.{messageNumber}");
-                        // A content reference target (menu + component) or a menu item (item + component).
-                        if ((map.ContainsKey("menu") || map.ContainsKey("item")) && map.TryGetValue("component", out var targetComponent))
+                        // A content reference target (menu + component), a menu item (item + component) or a
+                        // page's used_by entry (component + placements).
+                        if ((map.ContainsKey("menu") || map.ContainsKey("item") || map.ContainsKey("placements")) && map.TryGetValue("component", out var targetComponent))
                             Add(ReferenceKind.Component, ComponentName(Str(targetComponent), map.TryGetValue("market", out var m) ? Str(m) : null));
                         if (map.ContainsKey("component") && map.TryGetValue("menu", out var targetMenu))
                             Add(ReferenceKind.Menu, Str(targetMenu));
@@ -231,10 +239,21 @@ namespace AppRefiner.ProjectSync.References
                                 case "record":
                                 case "search_record":
                                 case "add_search_record":
+                                case "prompt_table":
+                                case "defines_record":
                                     Add(ReferenceKind.Record, Str(value)); break;
                                 case "components": foreach (var c in Strings(value)) Add(ReferenceKind.Component, ComponentName(c, null)); break;
                                 case "call_program": Add(ReferenceKind.AppEngine, Str(value)); break;
                                 case "queue": Add(ReferenceKind.Queue, Str(value)); break;
+                                // Page files: embedded pages, and the records of field-bound controls (REC.FIELD).
+                                case "subpage":
+                                case "secondary_page":
+                                case "opens":
+                                    Add(ReferenceKind.Page, Str(value)); break;
+                                case "edit_box" or "drop_down" or "long_edit" or "check_box" or "radio_button" or "image"
+                                    or "push_button" or "html_area" or "group_box" or "chart" or "tree"
+                                    when Str(value) is string bound && BoundField.IsMatch(bound):
+                                    Add(ReferenceKind.Record, bound.Split('.')[0]); break;
                                 case "iscript" when Str(value) is string s && s.Split('.') is { Length: >= 3 } parts:
                                     Add(ReferenceKind.FunctionLibrary, $"{parts[0].ToUpperInvariant()}.{parts[1].ToUpperInvariant()}.{parts[2]}");
                                     break;
@@ -305,6 +324,7 @@ namespace AppRefiner.ProjectSync.References
                         "MESSAGE" => ReferenceKind.Message,
                         "COMPONENT" or "ITEMNAME" => ReferenceKind.Component,
                         "MENUNAME" => ReferenceKind.Menu,
+                        "PAGE" or "PANEL" => ReferenceKind.Page,
                         _ => null,
                     };
                     if (kind == ReferenceKind.Component)

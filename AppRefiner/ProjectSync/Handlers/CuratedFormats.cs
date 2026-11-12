@@ -318,7 +318,7 @@ namespace AppRefiner.ProjectSync.Handlers
         }
 
         /// <summary>Y/1 as true, N/0/blank left out, anything else kept as stored (so an unexpected code isn't lost).</summary>
-        private static object? FlagOrCode(RowView row, string column) => row.Flag(column) switch
+        private static object? FlagOrCode(RowView? row, string column) => row == null ? null : row.Flag(column) switch
         {
             true => true,
             false => null,
@@ -502,7 +502,9 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("text", m.Text("msgtext") ?? m.Text("descrlong"))).ToList());
             p?.Skip("cmdlinetype", "parmlisttype", "filedepend", "prcsshowurl", "sqrrtflag", "timestenmode", "workingdirtype",
                 "timeoutmaxmins", "pt_retentiondays", "pt_prcs_runcntlsec", "pt_prcs_en_gen_run");
-            foreach (var table in new[] { "PRCSDEFNNOTIFY", "PRCSDEFNCNTDIST", "PRCSDEFNURL", "PRCSDEFNXFER", "PRCSDEFNOVRD" })
+            doc.Set("notify", Notify(rows.Rows("PRCSDEFNNOTIFY")))
+               .Set("distribute_to", Distribution(rows.Rows("PRCSDEFNCNTDIST")));
+            foreach (var table in new[] { "PRCSDEFNURL", "PRCSDEFNXFER", "PRCSDEFNOVRD" })
                 rows.Rows(table); // reported if they have rows
             return new FormatResult(doc, Array.Empty<SyncFile>());
         }
@@ -591,11 +593,24 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("message_set", m.Int("message_set_nbr") is > 0 and var ms ? ms : null)
                     .Set("message_number", m.Int("message_nbr") is > 0 and var mn ? mn : null)
                     .Set("text", m.Text("msgtext") ?? m.Text("descrlong"))).ToList());
+            doc.Set("notify", Notify(rows.Rows("PRCSJOBNOTIFY")))
+               .Set("distribute_to", Distribution(rows.Rows("PRCSJOBCNTDIST")));
             j?.Skip("pt_retentiondays");
-            foreach (var table in new[] { "PRCSJOBNOTIFY", "PRCSJOBCNTDIST" })
-                rows.Rows(table); // reported if they have rows
             return new FormatResult(doc, Array.Empty<SyncFile>());
         }
+
+        /// <summary>Process / job notification recipients (PRCS*NOTIFY): who, and on which outcomes.</summary>
+        private static List<YamlMap> Notify(IReadOnlyList<RowView> rows) => rows.Select(n => new YamlMap()
+            .Set("id", n.Text("distid"))
+            .Set("id_type_code", n.Int("distidtype"))
+            .Set("on_error", n.FlagIfSet("notifyonerror"))
+            .Set("on_warning", n.FlagIfSet("notifyonwarning"))
+            .Set("on_success", n.FlagIfSet("notifyonsuccess"))).ToList();
+
+        /// <summary>Output distribution (PRCS*CNTDIST): user or role ids the output goes to.</summary>
+        private static List<YamlMap> Distribution(IReadOnlyList<RowView> rows) => rows.Select(d => new YamlMap()
+            .Set("id", d.Text("distid"))
+            .Set("id_type_code", d.Int("distidtype"))).ToList();
 
         /// <summary>JOBRUNMODE: 0 serial, 1 parallel.</summary>
         private static string? JobRunMode(string? code) => code?.Trim() switch
@@ -718,7 +733,8 @@ namespace AppRefiner.ProjectSync.Handlers
         {
             var l = rows.Row("PSFLDDEFN");
             var fields = rows.Rows("PSFLDFIELDDEFN");
-            var segments = rows.Rows("PSFLDSEGDEFN")
+            var segmentRows = rows.Rows("PSFLDSEGDEFN"); // one set of row views: a second Rows() call would track reads separately
+            var segments = segmentRows
                 .OrderBy(s => s.Int("fldseqno") ?? s.Int("seqno") ?? 0)
                 .Select(s =>
                 {
@@ -727,7 +743,9 @@ namespace AppRefiner.ProjectSync.Handlers
                         .Set("segment", name)
                         .Set("record", s.Text("fldrecname"))
                         .Set("parent", s.Text("fldparsegname") ?? s.Text("fldparentname"))
-                        .Set("tag", s.Text("fldtagname") ?? s.Text("fldrecid"))
+                        .Set("tag", s.Text("fldtag") ?? s.Text("fldrecid"))
+                        .Set("delimiter", s.Text("flddelimiter"))
+                        .Set("max_length", s.Int("fldmaxseglen") is > 0 and var maxLength ? maxLength : null)
                         .Set("description", s.Text("descr"))
                         .Set("fields", fields
                             .Where(f => (f.Text("fldsegname") ?? f.Text("fldrecname")) == name)
@@ -737,14 +755,20 @@ namespace AppRefiner.ProjectSync.Handlers
                                 .Set("type_code", f.Int("fldfieldtype"))
                                 .Set("start", f.Int("fldstart"))
                                 .Set("length", f.Int("fldlength"))
-                                .Set("decimals", f.Int("flddecimal") is > 0 and var d ? d : null)
-                                .Set("format", f.Text("flddateformat") ?? f.Text("fldformat"))
-                                .Set("tag", f.Text("fldtagname"))
+                                .Set("decimals", f.Int("decimal_pos") is > 0 and var d ? d : null)
+                                .Set("format", f.Text("fldformat"))
+                                .Set("date_format_code", f.Int("flddatefmt") is int dateFormat ? (object)dateFormat : f.Text("flddatefmt"))
+                                .Set("date_separator", f.Text("flddateseparator"))
+                                .Set("qualifier", f.Text("fldqualifier"))
+                                .Set("strip_characters", f.Text("fldstripchar"))
+                                .Set("tag", f.Text("fldtag"))
                                 .Set("default", f.Text("flddefault"))
                                 .Set("description", f.Text("descr")))
                             .ToList());
                 })
                 .ToList();
+            foreach (var segment in segmentRows) segment.Skip("fldfieldcount"); // derived: the count of its fields
+            l?.Skip("fldsegcount");
 
             var doc = new YamlMap()
                 .Set("file_layout", keys[0])
@@ -753,6 +777,11 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("format_code", l?.Int("fldformat"))
                 .Set("delimiter", l?.Text("flddelimiter"))
                 .Set("qualifier", l?.Text("fldqualifier"))
+                .Set("qualifier_option_code", l?.Int("fldqualifieropt") is > 0 and var qo ? qo : null)
+                .Set("convert_tabs", FlagOrCode(l, "fldconverttabs"))
+                .Set("excel_format", FlagOrCode(l, "fldexcelformat"))
+                .Set("interpret_backslash", FlagOrCode(l, "fldintrpbackslash"))
+                .Set("strip_spaces", FlagOrCode(l, "fldstripspace"))
                 .Set("owner_id", l?.Text("objectownerid"))
                 .Set("segments", segments);
             return new FormatResult(doc, Array.Empty<SyncFile>());

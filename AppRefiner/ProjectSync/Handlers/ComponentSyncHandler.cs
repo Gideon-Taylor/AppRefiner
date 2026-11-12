@@ -163,6 +163,40 @@ namespace AppRefiner.ProjectSync.Handlers
             return (name, market.Length > 0 ? market : "GBL");
         }
 
+        // ------------------------------------------------------------------ structure for pages
+
+        private static readonly object StructureCacheLock = new();
+        private static readonly Dictionary<string, (IDataManager DataManager, DateTime At, StructureBuilder Builder)> StructureCache = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Where <paramref name="page"/> sits in a component's buffer (level, scroll primary record,
+        /// rowset path), once per place it's walked. The component's structure is built once and
+        /// kept for 30 seconds, since syncing a project exports many pages of the same component.
+        /// </summary>
+        internal static List<(int Level, string? Scroll, string Rowset)> PagePlacements(string component, string market, string page, IDataManager dataManager)
+        {
+            string key = component + "." + market;
+            StructureBuilder? builder = null;
+            lock (StructureCacheLock)
+            {
+                foreach (var stale in StructureCache.Where(kv => DateTime.UtcNow - kv.Value.At > TimeSpan.FromSeconds(30)).Select(kv => kv.Key).ToList())
+                    StructureCache.Remove(stale);
+                if (StructureCache.TryGetValue(key, out var cached) && ReferenceEquals(cached.DataManager, dataManager))
+                    builder = cached.Builder;
+            }
+            if (builder == null)
+            {
+                builder = new StructureBuilder(dataManager, new List<string>());
+                var pages = dataManager.QueryRecordRows("PSPNLGROUP", string.Empty, new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market },
+                    GenericDefinitionReader.MaxRowsPerTable);
+                foreach (var row in pages.Rows.Cast<DataRow>().OrderBy(r => DbValue.Int(r, "SUBITEMNUM")))
+                    if (DbValue.Text(row, "PNLNAME") is { Length: > 0 } pageName) builder.WalkPage(pageName);
+                builder.Finish();
+                lock (StructureCacheLock) StructureCache[key] = (dataManager, DateTime.UtcNow, builder);
+            }
+            return builder.PlacementsOf(page);
+        }
+
         // ------------------------------------------------------------------ structure
 
         /// <summary>One scroll of the buffer (level 0 is the component itself).</summary>
@@ -171,6 +205,8 @@ namespace AppRefiner.ProjectSync.Handlers
             public int Level { get; init; }
             public string? PrimaryRecord { get; set; }
             public Scroll? Parent { get; set; }
+            /// <summary>Set when this scroll was merged into another (see AddField); follow it.</summary>
+            public Scroll? ReplacedBy { get; set; }
             /// <summary>Records in order of first appearance, with the page fields seen on each.</summary>
             public List<(string Record, List<string> Fields)> Records { get; } = new();
             public List<Scroll> Children { get; } = new();
@@ -221,6 +257,47 @@ namespace AppRefiner.ProjectSync.Handlers
 
             public List<string> Subpages { get; } = new();
             public List<string> SecondaryPages { get; } = new();
+
+            /// <summary>Every place a page was walked: the page and the scroll its level 0 landed in.</summary>
+            public List<(string Page, Scroll Scroll)> Placements { get; } = new();
+
+            /// <summary>Where <paramref name="page"/> sits in the buffer: its level, scroll primary record and rowset path, once per place.</summary>
+            public List<(int Level, string? Scroll, string Rowset)> PlacementsOf(string page)
+            {
+                Finish();
+                return Placements
+                    .Where(p => p.Page.Equals(page, StringComparison.OrdinalIgnoreCase))
+                    .Select(p => Current(p.Scroll))
+                    .Distinct()
+                    .Select(s => (s.Level, s.Level == 0 ? null : s.PrimaryRecord, RowsetOf(s)))
+                    .Where(x => x.Item3 != null)
+                    .Select(x => (x.Level, x.Item2, x.Item3!))
+                    .ToList();
+            }
+
+            private static Scroll Current(Scroll scroll)
+            {
+                while (scroll.ReplacedBy != null) scroll = scroll.ReplacedBy;
+                return scroll;
+            }
+
+            /// <summary>GetLevel0() for level 0, else the parent's path, the parent row and GetRowset(Scroll.PRIMARY); null if a primary isn't known.</summary>
+            private static string? RowsetOf(Scroll scroll)
+            {
+                if (scroll.Level == 0 || scroll.Parent == null) return "GetLevel0()";
+                if (scroll.PrimaryRecord == null || RowsetOf(scroll.Parent) is not string parent) return null;
+                return $"{parent}({RowVariable(scroll.Level - 1)}).GetRowset(Scroll.{scroll.PrimaryRecord})";
+            }
+
+            private bool finished;
+
+            /// <summary>Fills in primary records; done once, before anything reads the structure.</summary>
+            public void Finish()
+            {
+                if (finished) return;
+                finished = true;
+                FillPrimaries(level0);
+            }
 
             public void WalkPage(string page) => Walk(page, level0, substitute: null, new Stack<string>());
 
@@ -283,6 +360,7 @@ namespace AppRefiner.ProjectSync.Handlers
                     }
                 }
                 path.Pop();
+                Placements.Add((page, open[0]));
                 return open[0];
             }
 
@@ -304,6 +382,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 if (twin == null) return target;
                 parent.Children.Remove(target);
                 MergeInto(twin, target);
+                target.ReplacedBy = twin;
                 return twin;
             }
 
@@ -319,7 +398,11 @@ namespace AppRefiner.ProjectSync.Handlers
                     string? primary = child.PrimaryRecord;
                     var twin = primary == null ? null
                         : into.Children.FirstOrDefault(c => primary.Equals(c.PrimaryRecord, StringComparison.OrdinalIgnoreCase));
-                    if (twin != null) MergeInto(twin, child);
+                    if (twin != null)
+                    {
+                        MergeInto(twin, child);
+                        child.ReplacedBy = twin;
+                    }
                     else
                     {
                         child.Parent = into;
@@ -362,7 +445,7 @@ namespace AppRefiner.ProjectSync.Handlers
 
             public YamlMap ToYaml()
             {
-                FillPrimaries(level0);
+                Finish();
                 return ScrollYaml(level0, null);
             }
 

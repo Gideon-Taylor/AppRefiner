@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Tree",
+  "description": "trees/[<SETID>/][<SETCNTRLVALUE>/]<TREE>.<EFFDT>.yaml (PSTREEDEFN, PSTREENODE, PSTREELEAF, PSTREELEVEL; PS_SCRTY_ACC_GRP for access group trees). Query access group trees (structure ACCESS_GROUP) have groups; other trees have nodes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tree"],
+  "definitions": {
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["access_group"],
+      "properties": {
+        "access_group": { "type": "string" },
+        "description": { "type": "string" },
+        "granted_to": { "type": "array", "items": { "type": "string" }, "description": "Permission lists that can query this group's records (and its sub-groups')." },
+        "records": { "type": "array", "items": { "type": "string" } },
+        "groups": { "type": "array", "items": { "$ref": "#/definitions/group" } }
+      }
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node"],
+      "properties": {
+        "node": { "type": "string" },
+        "level": { "type": "integer" },
+        "leaves": { "type": "array", "items": { "type": "string" }, "description": "Detail values: a value, or FROM - TO for a range." },
+        "nodes": { "type": "array", "items": { "$ref": "#/definitions/node" } }
+      }
+    }
+  },
+  "properties": {
+    "tree": { "type": "string" },
+    "setid": { "type": "string" },
+    "set_control_value": { "type": "string" },
+    "effective_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "status": { "type": "string", "enum": ["active", "inactive"] },
+    "description": { "type": "string" },
+    "structure": { "type": "string", "description": "Tree structure (see tree_structures/)." },
+    "category": { "type": "string" },
+    "valid": { "type": "boolean", "description": "false for a draft tree." },
+    "use_levels": { "type": "string", "enum": ["strict", "loose"] },
+    "all_values": { "type": "boolean" },
+    "allow_duplicate_leaves": { "type": "boolean" },
+    "has_ranges": { "type": "boolean" },
+    "levels": { "type": "array", "items": { "type": "string" } },
+    "groups": { "type": "array", "items": { "$ref": "#/definitions/group" } },
+    "nodes": { "type": "array", "items": { "$ref": "#/definitions/node" } }
+  }
+}
