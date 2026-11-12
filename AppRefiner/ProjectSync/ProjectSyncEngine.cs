@@ -48,6 +48,10 @@ namespace AppRefiner.ProjectSync
             new TreeSyncHandler(),
             new AccessGroupSyncHandler(),
             new TreeStructureSyncHandler(),
+            new BipReportSyncHandler(),
+            new BipTemplateSyncHandler(),
+            new BipFileSyncHandler(),
+            new BipDataSourceSyncHandler(),
             ContentSyncHandler.StyleSheet,
             ContentSyncHandler.Image,
         }.Concat(GenericDefinitions.All).ToArray();

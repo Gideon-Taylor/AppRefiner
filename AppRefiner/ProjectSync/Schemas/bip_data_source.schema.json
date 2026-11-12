@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BI Publisher data source",
+  "description": "bi_publisher/data_sources/<DATA_SOURCE>/data_source.yaml (PSXPDATASRC), with the schema and sample data files (PSXPSCHEMAFLMN, PSXPSMPLDTMN) beside it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["data_source", "type"],
+  "properties": {
+    "data_source": { "type": "string" },
+    "type": { "type": "string", "enum": ["query", "connected_query", "xml_file", "rowset", "xml_doc"] },
+    "owner": { "type": "string", "description": "OPRID of a private data source." },
+    "description": { "type": "string" },
+    "active": { "type": "boolean", "description": "false when the data source is inactive." },
+    "query": { "type": "string", "description": "Query data sources: the PS Query (queries/<QUERY>.yaml)." },
+    "connected_query": { "type": "string" },
+    "owner_id": { "type": "string" },
+    "schema_file": { "type": "string", "description": "The XML schema of the data (project-relative path)." },
+    "sample_data_file": { "type": "string", "description": "Sample XML data for designing templates." }
+  }
+}

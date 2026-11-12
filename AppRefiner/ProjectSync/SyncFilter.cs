@@ -13,6 +13,11 @@ namespace AppRefiner.ProjectSync
         /// prefix (function library and iScript records carry the prefix after those).
         /// </summary>
         Record,
+        /// <summary>
+        /// An HTML definition: the name starts with a prefix, or with <c>PT_RTE_CFG_</c> plus a
+        /// prefix (rich text editor configurations carry the prefix after it).
+        /// </summary>
+        Html,
         /// <summary>No name to test (message catalog entries are numbered): always passes the prefix.</summary>
         Any,
     }
@@ -24,6 +29,9 @@ namespace AppRefiner.ProjectSync
     /// </summary>
     public sealed record SyncSubject(string Name, PrefixRule Rule, Func<IDataManager, string?> LastUpdOprid)
     {
+        /// <summary>Other names that also pass the prefix for it (a document's package as well as its own name).</summary>
+        public IReadOnlyList<string> OtherNames { get; init; } = Array.Empty<string>();
+
         public static SyncSubject Definition(DefinitionOwnerType type, string name, PrefixRule rule = PrefixRule.Name) =>
             new(name, rule, dm => dm.GetDefinitionLastUpdOprid(type, name));
 
@@ -42,6 +50,7 @@ namespace AppRefiner.ProjectSync
         public const string PeopleToolsOprid = "PPLTOOLS";
 
         private static readonly string[] RecordPrefixWrappers = { "FUNCLIB_", "WEBLIB_" };
+        private static readonly string[] HtmlPrefixWrappers = { "PT_RTE_CFG_" };
 
         public static SyncFilter None { get; } = new(Array.Empty<string>(), includePeopleTools: true);
 
@@ -76,7 +85,13 @@ namespace AppRefiner.ProjectSync
             foreach (string prefix in Prefixes)
             {
                 if (StartsWithPrefix(name, prefix)) return true;
-                if (rule == PrefixRule.Record && RecordPrefixWrappers.Any(w => StartsWithPrefix(name, w + prefix)))
+                string[] wrappers = rule switch
+                {
+                    PrefixRule.Record => RecordPrefixWrappers,
+                    PrefixRule.Html => HtmlPrefixWrappers,
+                    _ => Array.Empty<string>(),
+                };
+                if (wrappers.Any(w => StartsWithPrefix(name, w + prefix)))
                     return true;
             }
             return false;
@@ -101,7 +116,7 @@ namespace AppRefiner.ProjectSync
         /// </summary>
         public string? Reject(SyncSubject subject, IDataManager dataManager)
         {
-            if (!Matches(subject.Name, subject.Rule))
+            if (!Matches(subject.Name, subject.Rule) && !subject.OtherNames.Any(n => Matches(n, subject.Rule)))
                 return $"outside prefix {string.Join("/", Prefixes)}";
             if (IncludePeopleTools) return null;
 

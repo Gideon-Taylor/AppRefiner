@@ -1,0 +1,48 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BI Publisher template definition",
+  "description": "bi_publisher/templates/<TEMPLATE>/template.yaml (PSXPTMPLDEFN, PSXPTMPLFILEDEF, PSXPTMPLTRINFO). The template files themselves are beside it, exactly as stored.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["template"],
+  "properties": {
+    "template": { "type": "string" },
+    "description": { "type": "string" },
+    "type": { "type": "string", "examples": ["RTF", "PDF", "XSL", "XLS", "ETX"] },
+    "language": { "type": "string" },
+    "subtemplate": { "type": "boolean" },
+    "category": { "type": "string" },
+    "channel": { "type": "string" },
+    "owner_id": { "type": "string" },
+    "versions": {
+      "type": "array",
+      "description": "Effective-dated versions; the active one with the latest effective date is used.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "effective_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "status": { "type": "string", "enum": ["active", "inactive"] },
+          "file": { "type": "string", "description": "The template file (project-relative path)." },
+          "map_file": { "type": "string", "description": "PDF templates: the field mapping file." },
+          "xsd_file": { "type": "string" },
+          "xslt_file": { "type": "string" },
+          "transform": { "type": "boolean" }
+        }
+      }
+    },
+    "translations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "effective_date": { "type": "string" },
+          "language": { "type": "string" },
+          "status": { "type": "string", "enum": ["active", "inactive"] },
+          "file": { "type": "string", "description": "The XLIFF translation file." }
+        }
+      }
+    }
+  }
+}

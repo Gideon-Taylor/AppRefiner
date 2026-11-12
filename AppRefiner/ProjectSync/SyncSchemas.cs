@@ -40,6 +40,7 @@ namespace AppRefiner.ProjectSync
             (Pattern(@"portal_registry/.+\.yaml"), "portal_content_reference"),
             (Pattern(@"message_catalog/[^/]+/[^/]+\.yaml"), "message_catalog_entry"),
             (Pattern(@"file_layouts/[^/]+\.yaml"), "file_layout"),
+            (Pattern(@"style_sheets/[^/]+\.yaml"), "style_sheet"),
             (Pattern(@"menus/[^/]+/menu\.yaml"), "menu"),
             (Pattern(@"job_definitions/[^/]+\.yaml"), "job_definition"),
             (Pattern(@"integration_broker/queues/[^/]+\.yaml"), "ib_queue"),
@@ -47,6 +48,9 @@ namespace AppRefiner.ProjectSync
             (Pattern(@"trees/.+\.yaml"), "tree"),
             (Pattern(@"access_groups/[^/]+\.yaml"), "access_group"),
             (Pattern(@"tree_structures/[^/]+\.yaml"), "tree_structure"),
+            (Pattern(@"bi_publisher/reports/[^/]+\.yaml"), "bip_report"),
+            (Pattern(@"bi_publisher/templates/[^/]+/template\.yaml"), "bip_template"),
+            (Pattern(@"bi_publisher/data_sources/[^/]+/data_source\.yaml"), "bip_data_source"),
         };
 
         private static Regex Pattern(string path) => new("^" + path + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

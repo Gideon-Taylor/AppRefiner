@@ -51,6 +51,10 @@ namespace AppRefiner.ProjectSync
         public const int ServiceOperationVersion = 82;
         public const int ServiceOperationRouting = 83;
         public const int IbQueue = 84;
+        public const int BipTemplate = 85;
+        public const int BipReport = 86;
+        public const int BipFile = 87;
+        public const int BipDataSource = 88;
         public const int MessageSchema = 90;
         public const int Document = 92;
         public const int XmlDocument = 93;

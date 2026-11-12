@@ -17,12 +17,14 @@ namespace AppRefiner.ProjectSync.Handlers
         private readonly Func<IReadOnlyList<string>, DefinitionRows, string, FormatResult> format;
         private readonly int? subjectKey;
         private readonly PrefixRule prefixRule;
+        private readonly int[] alsoMatchKeys;
         private readonly Func<IReadOnlyList<string>, IDataManager, GenericDefinition, string>? resolvePath;
         private readonly List<string> warnings = new();
 
         /// <param name="pathFor">The file path from the keys alone.</param>
         /// <param name="format">Turns the rows into the file (given the keys and the path without .yaml).</param>
         /// <param name="subjectKey">Which key the prefix filter checks; default the last (the definition's own name).</param>
+        /// <param name="alsoMatchKeys">Other keys that also pass the prefix filter for the definition.</param>
         /// <param name="resolvePath">
         /// When set, the path written on export, worked out from the definition and the database
         /// (the portal registry's folder chain); <paramref name="pathFor"/> stays the fallback.
@@ -30,9 +32,10 @@ namespace AppRefiner.ProjectSync.Handlers
         internal GenericDefinitionSyncHandler(string kind, int objectType, GenericDefinitionSpec spec, Func<IReadOnlyList<string>, string> pathFor,
             Func<IReadOnlyList<string>, DefinitionRows, string, FormatResult> format,
             int? subjectKey = null, Func<IReadOnlyList<string>, IDataManager, GenericDefinition, string>? resolvePath = null,
-            PrefixRule prefixRule = PrefixRule.Name)
+            PrefixRule prefixRule = PrefixRule.Name, int[]? alsoMatchKeys = null)
         {
             this.prefixRule = prefixRule;
+            this.alsoMatchKeys = alsoMatchKeys ?? Array.Empty<int>();
             Kind = kind;
             this.objectType = objectType;
             Spec = spec;
@@ -53,7 +56,10 @@ namespace AppRefiner.ProjectSync.Handlers
         public SyncSubject Subject(LiveProjectItem item) => SubjectFor(KeyValues(item)!);
 
         internal SyncSubject SubjectFor(IReadOnlyList<string> keys) =>
-            new(keys[subjectKey ?? keys.Count - 1], prefixRule, dm => GenericDefinitionReader.Read(dm, Spec, keys)?.LastUpdOprid);
+            new(keys[subjectKey ?? keys.Count - 1], prefixRule, dm => GenericDefinitionReader.Read(dm, Spec, keys)?.LastUpdOprid)
+            {
+                OtherNames = alsoMatchKeys.Where(i => i < keys.Count).Select(i => keys[i]).ToList(),
+            };
 
         public IReadOnlyList<SyncFile> Export(LiveProjectItem item, IDataManager dataManager) =>
             Export(KeyValues(item)!, dataManager);
@@ -159,7 +165,8 @@ namespace AppRefiner.ProjectSync.Handlers
                 }),
             keys => SyncPaths.Relative("integration_broker", "documents", keys[0], $"{keys[1]}.{keys[2]}.yaml"),
             CuratedFormats.Document,
-            subjectKey: 1); // the document name, not its version
+            subjectKey: 1, // the document name, not its version
+            alsoMatchKeys: new[] { 0 }); // or its package (documents named generically, e.g. INBOUND_URI, live in a prefixed package)
 
         /// <summary>Portal registry content references (C) and folders (F), nested like the portal.</summary>
         public static readonly GenericDefinitionSyncHandler PortalRegistry = new("Portal Registry Entry", ProjectObjectType.PortalRegistry,
