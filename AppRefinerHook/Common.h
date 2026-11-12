@@ -135,6 +135,7 @@
 #define WM_AR_DEFINITION_SUGGEST 2525       // Definition-name suggestions when an identifier char is typed after <keyword>. (Field.X, SQL.X, ...)
 #define WM_AR_ANNOTATION_SUGGEST 2526       // Annotation-type suggestions when a space is typed after "/* as"
 #define WM_AR_PROJECT_CHANGED 2527          // Open project changed (posted, coalesced; wParam=modified flag, lParam=App Designer main window)
+#define WM_AR_APP_CLOSED 2528               // App Designer's main window is being destroyed: a normal close, never a crash/kill (posted; wParam=process id, lParam=main window)
 
 // "AppRefiner" menu on App Designer's menu bar (AppMenu.cpp, AppDesignerMenu.cs).
 // 2540-2549 are reserved for it.

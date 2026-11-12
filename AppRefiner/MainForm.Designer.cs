@@ -54,6 +54,15 @@ namespace AppRefiner
             btnInstanceBringToFront = new Button();
             lblNoInstances = new Label();
             tabPage1 = new TabPage();
+            tabPageProjectTools = new TabPage();
+            grpProjectRecovery = new GroupBox();
+            chkProjectRecovery = new CheckBox();
+            lblProjectRecoveryHelp = new Label();
+            lblProjectRecoveryKeep = new Label();
+            numProjectRecoveryDays = new NumericUpDown();
+            lblProjectRecoveryDays = new Label();
+            lblProjectRecoveryManual = new Label();
+            btnInstanceRecover = new Button();
             grpCodeFolding = new GroupBox();
             chkCodeFolding = new CheckBox();
             chkInitCollapsed = new CheckBox();
@@ -144,6 +153,9 @@ namespace AppRefiner
             ((System.ComponentModel.ISupportInitialize)dgvInstances).BeginInit();
             pnlInstanceButtons.SuspendLayout();
             tabPage1.SuspendLayout();
+            tabPageProjectTools.SuspendLayout();
+            grpProjectRecovery.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).BeginInit();
             grpCodeFolding.SuspendLayout();
             grpEditorFeatures.SuspendLayout();
             grpMargins.SuspendLayout();
@@ -197,6 +209,7 @@ namespace AppRefiner
             // 
             tabControl1.Controls.Add(tabPageInstances);
             tabControl1.Controls.Add(tabPage1);
+            tabControl1.Controls.Add(tabPageProjectTools);
             tabControl1.Controls.Add(tabPage4);
             tabControl1.Controls.Add(tabPage3);
             tabControl1.Controls.Add(tabPageTooltips);
@@ -209,6 +222,7 @@ namespace AppRefiner
             // Instances is first in the tab order but the startup-selected tab is unchanged
             // (Editor Tweaks, now at index 1)
             tabControl1.SelectedIndex = 1;
+            tabControl1.ShowToolTips = true;
             tabControl1.Size = new Size(570, 591);
             tabControl1.TabIndex = 3;
             tabControl1.SelectedIndexChanged += tabControl1_SelectedIndexChanged;
@@ -304,6 +318,7 @@ namespace AppRefiner
             //
             // pnlInstanceButtons
             //
+            pnlInstanceButtons.Controls.Add(btnInstanceRecover);
             pnlInstanceButtons.Controls.Add(btnInstanceBringToFront);
             pnlInstanceButtons.Controls.Add(btnInstanceDisconnect);
             pnlInstanceButtons.Controls.Add(btnInstanceConnect);
@@ -346,6 +361,17 @@ namespace AppRefiner
             btnInstanceBringToFront.UseVisualStyleBackColor = true;
             btnInstanceBringToFront.Click += btnInstanceBringToFront_Click;
             //
+            // btnInstanceRecover
+            //
+            btnInstanceRecover.Enabled = false;
+            btnInstanceRecover.Location = new Point(386, 12);
+            btnInstanceRecover.Name = "btnInstanceRecover";
+            btnInstanceRecover.Size = new Size(130, 30);
+            btnInstanceRecover.TabIndex = 3;
+            btnInstanceRecover.Text = "Recover Project...";
+            btnInstanceRecover.UseVisualStyleBackColor = true;
+            btnInstanceRecover.Click += btnInstanceRecover_Click;
+            //
             // tabPage1
             //
             tabPage1.Controls.Add(grpCodeFolding);
@@ -366,6 +392,88 @@ namespace AppRefiner
             tabPage1.TabIndex = 0;
             tabPage1.Text = "Editor Tweaks";
             tabPage1.UseVisualStyleBackColor = true;
+            // 
+            // tabPageProjectTools
+            // 
+            tabPageProjectTools.Controls.Add(grpProjectRecovery);
+            tabPageProjectTools.Location = new Point(4, 24);
+            tabPageProjectTools.Name = "tabPageProjectTools";
+            tabPageProjectTools.Padding = new Padding(3);
+            tabPageProjectTools.Size = new Size(562, 563);
+            tabPageProjectTools.TabIndex = 8;
+            tabPageProjectTools.Text = "Project Tools";
+            tabPageProjectTools.ToolTipText = "Project recovery and other tools for the project open in App Designer";
+            tabPageProjectTools.UseVisualStyleBackColor = true;
+            // 
+            // grpProjectRecovery
+            // 
+            grpProjectRecovery.Controls.Add(chkProjectRecovery);
+            grpProjectRecovery.Controls.Add(lblProjectRecoveryHelp);
+            grpProjectRecovery.Controls.Add(lblProjectRecoveryKeep);
+            grpProjectRecovery.Controls.Add(numProjectRecoveryDays);
+            grpProjectRecovery.Controls.Add(lblProjectRecoveryDays);
+            grpProjectRecovery.Controls.Add(lblProjectRecoveryManual);
+            grpProjectRecovery.Location = new Point(8, 6);
+            grpProjectRecovery.Name = "grpProjectRecovery";
+            grpProjectRecovery.Size = new Size(546, 170);
+            grpProjectRecovery.TabIndex = 0;
+            grpProjectRecovery.TabStop = false;
+            grpProjectRecovery.Text = "Project Recovery";
+            // 
+            // chkProjectRecovery
+            // 
+            chkProjectRecovery.AutoSize = true;
+            chkProjectRecovery.Location = new Point(10, 22);
+            chkProjectRecovery.Name = "chkProjectRecovery";
+            chkProjectRecovery.Size = new Size(165, 19);
+            chkProjectRecovery.TabIndex = 0;
+            chkProjectRecovery.Text = "Enable project recovery";
+            chkProjectRecovery.UseVisualStyleBackColor = true;
+            // 
+            // lblProjectRecoveryHelp
+            // 
+            lblProjectRecoveryHelp.ForeColor = SystemColors.GrayText;
+            lblProjectRecoveryHelp.Location = new Point(28, 46);
+            lblProjectRecoveryHelp.Name = "lblProjectRecoveryHelp";
+            lblProjectRecoveryHelp.Size = new Size(508, 58);
+            lblProjectRecoveryHelp.TabIndex = 1;
+            lblProjectRecoveryHelp.Text = "Keeps a copy of the project's unsaved changes (items added or removed). If App Designer crashes or the machine restarts before the project is saved, AppRefiner offers to put them back the next time you sign in to the same database.";
+            // 
+            // lblProjectRecoveryKeep
+            // 
+            lblProjectRecoveryKeep.AutoSize = true;
+            lblProjectRecoveryKeep.Location = new Point(28, 112);
+            lblProjectRecoveryKeep.Name = "lblProjectRecoveryKeep";
+            lblProjectRecoveryKeep.Size = new Size(240, 15);
+            lblProjectRecoveryKeep.TabIndex = 2;
+            lblProjectRecoveryKeep.Text = "Keep changes from normal closes for";
+            // 
+            // numProjectRecoveryDays
+            // 
+            numProjectRecoveryDays.Location = new Point(240, 109);
+            numProjectRecoveryDays.Maximum = new decimal(new int[] { 365, 0, 0, 0 });
+            numProjectRecoveryDays.Name = "numProjectRecoveryDays";
+            numProjectRecoveryDays.Size = new Size(55, 23);
+            numProjectRecoveryDays.TabIndex = 3;
+            numProjectRecoveryDays.Value = new decimal(new int[] { 7, 0, 0, 0 });
+            // 
+            // lblProjectRecoveryDays
+            // 
+            lblProjectRecoveryDays.AutoSize = true;
+            lblProjectRecoveryDays.Location = new Point(300, 112);
+            lblProjectRecoveryDays.Name = "lblProjectRecoveryDays";
+            lblProjectRecoveryDays.Size = new Size(31, 15);
+            lblProjectRecoveryDays.TabIndex = 4;
+            lblProjectRecoveryDays.Text = "days";
+            // 
+            // lblProjectRecoveryManual
+            // 
+            lblProjectRecoveryManual.ForeColor = SystemColors.GrayText;
+            lblProjectRecoveryManual.Location = new Point(28, 136);
+            lblProjectRecoveryManual.Name = "lblProjectRecoveryManual";
+            lblProjectRecoveryManual.Size = new Size(508, 28);
+            lblProjectRecoveryManual.TabIndex = 5;
+            lblProjectRecoveryManual.Text = "Those aren't offered automatically; recover them with Recover Project... on the Instances tab or \"Project: Recover Unsaved Changes\" in the command palette.";
             // 
             // grpCodeFolding
             // 
@@ -1235,6 +1343,10 @@ namespace AppRefiner
             pnlInstanceButtons.ResumeLayout(false);
             tabPage1.ResumeLayout(false);
             tabPage1.PerformLayout();
+            tabPageProjectTools.ResumeLayout(false);
+            grpProjectRecovery.ResumeLayout(false);
+            grpProjectRecovery.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).EndInit();
             grpCodeFolding.ResumeLayout(false);
             grpCodeFolding.PerformLayout();
             grpEditorFeatures.ResumeLayout(false);
@@ -1285,6 +1397,15 @@ namespace AppRefiner
         private SplitContainer splitContainer1;
         private TabControl tabControl1;
         private TabPage tabPage1;
+        private TabPage tabPageProjectTools;
+        private GroupBox grpProjectRecovery;
+        private CheckBox chkProjectRecovery;
+        private Label lblProjectRecoveryHelp;
+        private Label lblProjectRecoveryKeep;
+        private NumericUpDown numProjectRecoveryDays;
+        private Label lblProjectRecoveryDays;
+        private Label lblProjectRecoveryManual;
+        private Button btnInstanceRecover;
         private Button btnDebugLog;
         // New GroupBoxes for reorganized Editor Tweaks tab
         private GroupBox grpCodeFolding;

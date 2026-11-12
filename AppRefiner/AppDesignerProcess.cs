@@ -580,6 +580,28 @@ namespace AppRefiner
         }
 
         /// <summary>
+        /// Removes an item from the open project, unsaved, the way App Designer's "Remove from
+        /// Project" does: it stays in the tree as removed-but-unsaved and the next save deletes its
+        /// PSPROJECTITEM row. Pass the keys exactly as a snapshot reports them. Ok when a fresh
+        /// snapshot shows it removed (also if it already was); NotApplied if it isn't in the project.
+        /// Needs a hook DLL that knows the operation (older ones reject the request).
+        /// </summary>
+        public Task<LiveProject.ProjectOperationResult> RemoveProjectItemAsync(
+            int objectType, IReadOnlyList<LiveProject.LiveProjectKey> keys, CancellationToken cancellationToken = default)
+        {
+            if (keys.Count == 0 || keys.Count > LiveProject.ProjectOperationWire.MaxKeys)
+            {
+                Debug.Log($"Project op RemoveItem rejected: {keys.Count} keys ({LiveProject.LiveProjectKeyText.Format(keys)})");
+                return Task.FromResult(new LiveProject.ProjectOperationResult(
+                    LiveProject.LiveProjectStatus.InvalidArgument, 0, $"Need 1 to 7 keys, got {keys.Count}"));
+            }
+            byte[] request = LiveProject.ProjectOperationWire.BuildRequest(
+                LiveProject.ProjectOperationWire.OpRemoveItem, 0, objectType, default, string.Empty, keys);
+            return RunProjectOperationAsync(request,
+                $"RemoveItem objectType={objectType} keys=[{LiveProject.LiveProjectKeyText.Format(keys)}]", cancellationToken);
+        }
+
+        /// <summary>
         /// Opens a saved project in App Designer. App Designer may first ask whether to save the
         /// current project; this waits for that prompt.
         /// </summary>
