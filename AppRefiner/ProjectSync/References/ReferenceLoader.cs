@@ -289,7 +289,7 @@ namespace AppRefiner.ProjectSync.References
                 case ReferenceKind.Sql:
                     return SyncSubject.Definition(DefinitionOwnerType.Sql, reference.Name);
                 case ReferenceKind.Html:
-                    return SyncSubject.Definition(DefinitionOwnerType.Html, reference.Name);
+                    return SyncSubject.Definition(DefinitionOwnerType.Html, reference.Name, PrefixRule.Html);
                 case ReferenceKind.Record:
                     return SyncSubject.Definition(DefinitionOwnerType.Record, reference.Name, PrefixRule.Record);
                 case ReferenceKind.Role:
@@ -467,6 +467,7 @@ namespace AppRefiner.ProjectSync.References
                     || relativePath.StartsWith("job_definitions/", StringComparison.OrdinalIgnoreCase)
                     || relativePath.StartsWith("queries/", StringComparison.OrdinalIgnoreCase)
                     || relativePath.StartsWith("tree_structures/", StringComparison.OrdinalIgnoreCase)
+                    || relativePath.StartsWith(BipLayout.Root + "/", StringComparison.OrdinalIgnoreCase)
                     || (relativePath.StartsWith("menus/", StringComparison.OrdinalIgnoreCase) && relativePath.EndsWith("/menu.yaml", StringComparison.OrdinalIgnoreCase))
                     || (relativePath.StartsWith("pages/", StringComparison.OrdinalIgnoreCase) && relativePath.EndsWith("/" + PageSyncHandler.PageFileName, StringComparison.OrdinalIgnoreCase))
                     || relativePath.StartsWith(PortalRegistryLayout.RootDir + "/", StringComparison.OrdinalIgnoreCase)

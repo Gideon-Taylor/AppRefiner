@@ -236,7 +236,8 @@ namespace AppRefiner.ProjectSync.Handlers
         private static readonly Regex BarePrompt = new(@"^:\d+$", RegexOptions.CultureInvariant);
         private static readonly Regex FieldToken = new(@":%(\d+)\.(\d+)", RegexOptions.CultureInvariant);
         private static readonly Regex StartsWithAggregate = new(@"^\s*(COUNT|SUM|MIN|MAX|AVG)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        private static readonly Regex Number = new(@"^-?\d+(\.\d+)?$", RegexOptions.CultureInvariant);
+        private static readonly Regex DrillingUrl = new(@"^'(.*?)(?::([A-Z][A-Z0-9_]?\.\w+))?'$", RegexOptions.CultureInvariant | RegexOptions.Singleline);
+        private static readonly Regex Number =new(@"^-?\d+(\.\d+)?$", RegexOptions.CultureInvariant);
         private static readonly Regex FieldEquality = new(@"^\(*\s*(\w+\.\w+) = (\w+\.\w+)\s*\)*$", RegexOptions.CultureInvariant);
 
         // ------------------------------------------------------------------ model
@@ -659,10 +660,18 @@ namespace AppRefiner.ProjectSync.Handlers
             private YamlMap ExpressionYaml(int number, DataRow e)
             {
                 bool aggregate = fields.Values.Any(f => DbValue.Int(f, "FLDEXPNUM") == number && DbValue.Text(f, "AGGREGATEFUNC") == "Y");
+                string text = ExpressionText(number) is { Length: > 0 } t ? t : DbValue.Raw(e, "EXPRESSIONTEXT");
+                int type = DbValue.Int(e, "FIELDTYPE");
+                // Drilling URL: 'URL' or 'URL:ALIAS.FIELD', the field being the column whose values link to the URL
+                // (%ALIAS.FIELD% in the URL takes the row's value). Unless the expression is itself a column, it's
+                // applied to the results, not selected, so it isn't in the SQL.
+                var drill = type == 11 ? DrillingUrl.Match(text.Trim()) : Match.Empty;
                 return new YamlMap()
                     .Set("expression", number)
-                    .Set("text", ExpressionText(number) is { Length: > 0 } text ? text : DbValue.Raw(e, "EXPRESSIONTEXT"))
-                    .Set("type", FieldType(DbValue.Int(e, "FIELDTYPE")))
+                    .Set("text", text)
+                    .Set("type", type == 11 ? "drilling_url" : FieldType(type))
+                    .Set("url", drill.Success ? drill.Groups[1].Value : null)
+                    .Set("links_field", drill.Success && drill.Groups[2].Success ? drill.Groups[2].Value : null)
                     .Set("length", Positive(DbValue.Int(e, "LENGTH")))
                     .Set("decimals", Positive(DbValue.Int(e, "DECIMALPOS")))
                     .Set("aggregate", aggregate ? true : null);

@@ -245,6 +245,9 @@ namespace AppRefiner.ProjectSync.References
                                 case "components": foreach (var c in Strings(value)) Add(ReferenceKind.Component, ComponentName(c, null)); break;
                                 case "call_program": Add(ReferenceKind.AppEngine, Str(value)); break;
                                 case "queue": Add(ReferenceKind.Queue, Str(value)); break;
+                                // A BI Publisher data source (or a report's) built on a query.
+                                case "query" when map.ContainsKey("data_source") || map.ContainsKey("type"):
+                                    Add(ReferenceKind.Query, Str(value)); break;
                                 // Page files: embedded pages, and the records of field-bound controls (REC.FIELD).
                                 case "subpage":
                                 case "secondary_page":

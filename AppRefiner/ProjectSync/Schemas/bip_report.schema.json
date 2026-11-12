@@ -1,0 +1,97 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BI Publisher report definition",
+  "description": "bi_publisher/reports/<REPORT>.yaml (PSXPRPTDEFN, PSXPRPTOUTFMT, PSXPRPTTMPL, PSXPRPTTMPLCTRL, PSXPRPTVIEWER, PSXPRPTPROP, PSXPRPTSRCHKEYS, PSXPRPTSCOPEFLD). Values named *_code are stored codes not decoded yet; keep them as stored.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["report"],
+  "properties": {
+    "report": { "type": "string" },
+    "description": { "type": "string" },
+    "status": { "type": "string", "enum": ["active", "inactive"] },
+    "category": { "type": "string", "description": "Report category (security for editing the report)." },
+    "owner_id": { "type": "string" },
+    "data_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["query", "connected_query", "xml_file", "rowset", "xml_doc"] },
+        "id": { "type": "string" },
+        "owner": { "type": "string" },
+        "file": { "type": "string", "description": "The data source's file under bi_publisher/data_sources/." },
+        "query": { "type": "string", "description": "The PS Query a query data source runs (queries/<QUERY>.yaml)." }
+      }
+    },
+    "template_type": { "type": "string", "examples": ["RTF", "PDF", "XSL", "XLS", "ETX"] },
+    "templates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["template"],
+        "properties": {
+          "template": { "type": "string", "description": "bi_publisher/templates/<TEMPLATE>/template.yaml" },
+          "default": { "type": "boolean" }
+        }
+      }
+    },
+    "template_control_field": { "type": "string", "description": "Data field whose value picks the template (see template_control)." },
+    "template_control": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": { "type": "string" },
+          "template": { "type": "string" },
+          "language": { "type": "string" }
+        }
+      }
+    },
+    "output_formats": { "type": "array", "items": { "type": "string" }, "description": "Formats the report can run to (PDF, HTM, RTF, XLS...)." },
+    "default_format": { "type": "string" },
+    "burst_field": { "type": "string" },
+    "unique_burst_value": { "type": "boolean" },
+    "search_keys": { "type": "array", "items": { "type": "string" } },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "join_table": { "type": "string" },
+        "field": { "type": "string" },
+        "id_type_code": { "type": "string" },
+        "scope_fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "field": { "type": "string" }, "join_field": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "viewers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "roles": { "type": "array", "items": { "type": "string" }, "description": "Roles that can view the report's output." },
+        "other": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "id_type_code": { "type": "string" }, "id": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "output_destination_type_code": { "type": "string" },
+    "output_destination": { "type": "string" },
+    "folder": { "type": "string", "description": "Report Manager folder." },
+    "file_name": { "type": "string" },
+    "printer": { "type": "string" },
+    "email_option": { "type": "string" },
+    "editable": { "type": "boolean" },
+    "properties": { "type": "object", "description": "Report properties (BI Publisher / XDO property name: value).", "additionalProperties": { "type": "string" } }
+  }
+}

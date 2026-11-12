@@ -27,6 +27,7 @@ database and rewrites it on every sync. This file is generated; edit nothing in 
 | `sql/<NAME>[.<MARKET>][.<PLATFORM>].sql` | SQL definitions; a suffix marks a market or database-specific variant |
 | `html/<NAME>.html` | HTML definitions |
 | `style_sheets/<NAME>.css` | Free-form style sheets |
+| `style_sheets/<NAME>.yaml` | Standard and sub style sheets: parent, the sub style sheets included in order, and its own classes (stored settings, not decoded to CSS) |
 | `images/<NAME>.<ext>` | Images, exactly as stored (png, gif, jpg, svg...) |
 | `file_layouts/<NAME>.yaml` | File layout: format, segments and their fields |
 | `message_catalog/<SET>/<NUMBER>.yaml` | Message catalog entry: severity, text, explanation |
@@ -53,6 +54,9 @@ database and rewrites it on every sync. This file is generated; edit nothing in 
 | `trees/[<SETID>/]<TREE>.<EFFDT>.yaml` | Tree: settings and nodes nested under their parents. Query access group trees list each access group's records and the permission lists granted it |
 | `access_groups/<GROUP>.yaml` | Query access group: description, and where it sits in each access group tree with its records |
 | `tree_structures/<STRUCTURE>.yaml` | Tree structure: the records and pages for its levels, nodes and details |
+| `bi_publisher/reports/<REPORT>.yaml` | BI Publisher report definition: data source, templates, output formats, bursting, viewers |
+| `bi_publisher/templates/<TEMPLATE>/template.yaml` | BI Publisher template: settings and its effective-dated versions; each version's file (`.rtf`, `.xsl`, `.pdf`...) is beside it, exactly as stored |
+| `bi_publisher/data_sources/<DATA_SOURCE>/data_source.yaml` | BI Publisher data source (a query, connected query or XML file) with its schema and sample data files beside it |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml` | Portal registry folder, nested under its parent folders |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml` | Content reference, in its folder, with its security and attributes |
 | `references/` | Definitions that are **not** in the project: items removed from it, and related definitions fetched for reading. Same layout as above. |

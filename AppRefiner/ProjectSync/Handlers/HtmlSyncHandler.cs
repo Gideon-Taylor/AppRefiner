@@ -12,7 +12,7 @@ namespace AppRefiner.ProjectSync.Handlers
         public bool CanHandle(LiveProjectItem item) => item.ObjectType == ProjectObjectType.Html && Name(item).Length > 0;
 
         public SyncSubject Subject(LiveProjectItem item) =>
-            SyncSubject.Definition(DefinitionOwnerType.Html, Name(item));
+            SyncSubject.Definition(DefinitionOwnerType.Html, Name(item), PrefixRule.Html);
 
         public IReadOnlyList<SyncFile> Export(LiveProjectItem item, IDataManager dataManager) =>
             ExportHtml(Name(item), dataManager);

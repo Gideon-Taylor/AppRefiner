@@ -91,7 +91,9 @@
         "properties": {
           "expression": { "type": "integer" },
           "text": { "type": "string", "description": "SQL text; :%S.F stands for field F of select S, :N for prompt N." },
-          "type": { "type": ["string", "integer"] },
+          "type": { "type": ["string", "integer"], "description": "Result type (character, number, date...), or drilling_url." },
+          "url": { "type": "string", "description": "Drilling URLs: the target; %ALIAS.FIELD% takes the row's value." },
+          "links_field": { "type": "string", "description": "Drilling URLs: the column (ALIAS.FIELD) whose values link to url. Applied to the results; not in the SQL unless the expression is itself a column." },
           "length": { "type": "integer" },
           "decimals": { "type": "integer" },
           "aggregate": { "type": "boolean", "description": "The expression is an aggregate (kept out of the GROUP BY)." }

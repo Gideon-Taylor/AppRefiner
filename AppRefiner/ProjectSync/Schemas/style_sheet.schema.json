@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Standard style sheet",
+  "description": "style_sheets/<NAME>.yaml (PSSTYLSHEETDEFN, PSSTYLECLASS, PSSTYLECLASSFNT): a standard or sub style sheet. Free-form style sheets are style_sheets/<NAME>.css instead.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["style_sheet"],
+  "properties": {
+    "style_sheet": { "type": "string" },
+    "type": { "type": ["string", "integer"], "enum": ["standard", "sub_style_sheet", "free_form"] },
+    "description": { "type": "string" },
+    "parent": { "type": "string", "description": "Style sheet this one inherits from." },
+    "owner_id": { "type": "string" },
+    "includes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Sub style sheets included, in order; later ones override earlier ones. A free-form one is style_sheets/<NAME>.css."
+    },
+    "classes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["class"],
+        "properties": {
+          "class": { "type": "string" },
+          "css": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "The class's settings as CSS declarations (property: value), for the settings whose storage is decoded: fonts, font size / weight / style, colors, text alignment and decoration, margins, padding, width, height, borders."
+          },
+          "settings": {
+            "type": "object",
+            "description": "PSSTYLECLASS columns not decoded into css yet, as stored (lowercased): keyword codes, lengths with their *len (thousandths) / *units codes, pseudo-class and WSRP class names. Unset values (0, -1) are left out.",
+            "additionalProperties": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}
