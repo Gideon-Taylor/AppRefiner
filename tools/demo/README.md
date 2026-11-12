@@ -46,6 +46,22 @@ add the bubbles in a video editor instead, for example over a `--no-overlay` tak
 7. Definition name suggestions
 8. Java objects and Ctrl+Space
 
+## Highlight reel
+
+`highlights.py` is a one-minute cut for social posts, announcing 1.4.0. It uses the same setup and
+the same F12 stop. It builds one program without clearing between features, and its bubbles are
+larger so they read on a phone:
+
+1. Type checking: an error appears, then a type extension fixes it (`&greeting.Len` becomes
+   `Len(&greeting)`)
+2. Suggestions: record names, members, signature help
+3. Quick fix, then rename
+4. Better Find: a tour of its options, then a regular expression, Find All and jumping to a result
+5. Declare Function: Ctrl+. on a call to an undeclared FUNCLIB function writes its declaration
+   (set `DECLARE_NAME` and `DECLARE_CALL` at the top of the script)
+
+It opens and closes on a title card. Its cue sheet goes to `out/highlights/`.
+
 ## Adding a scene
 
 A scene is a function taking the `Demo` object, registered in `SCENES`. The building blocks:

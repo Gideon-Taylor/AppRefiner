@@ -44,6 +44,11 @@ user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
 user32.GetWindow.restype = wintypes.HWND
 user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
 GW_OWNER = 4
+GW_HWNDPREV = 3
+HWND_TOPMOST = wintypes.HWND(-1)
+SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, wintypes.UINT]
 
 # --- Scintilla messages ------------------------------------------------------------------------
 SCI_CLEARALL = 2004
@@ -393,7 +398,25 @@ class Overlay:
             if dirty or animating:
                 self._paint(now)
                 dirty = False
+            if self.items:
+                self._stay_on_top()
             time.sleep(1 / 60)
+
+    def _stay_on_top(self):
+        """Other always-on-top windows (Better Find re-raises itself every second) would cover
+        the bubbles, so step back in front of any visible window that has got above us."""
+        x0, y0, x1, y1 = self.rect
+        r = wintypes.RECT()
+        above = user32.GetWindow(self.hwnd, GW_HWNDPREV)
+        while above:
+            # the shell keeps some invisible or empty helper windows above everything; ignore them
+            if user32.IsWindowVisible(above) and user32.GetWindowRect(above, ctypes.byref(r)) and \
+                    r.left < x1 and r.right > x0 and r.top < y1 and r.bottom > y0 and \
+                    r.right > r.left and r.bottom > r.top:
+                user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+                return
+            above = user32.GetWindow(above, GW_HWNDPREV)
 
     def _paint(self, now):
         x, y, r, b = self.rect
@@ -759,16 +782,19 @@ class Demo:
     # ---------------------------------------------------------------- bubbles
     def say(self, text: str, at: str | None = None, nth: int = 1, title: str | None = None,
             side: str = "above", after: str | None = None, hold: float | None = None,
-            every: bool = False, center: bool = False, scale: float = 1.0):
+            every: bool = False, center: bool = False, scale: float = 1.0,
+            rect: tuple | None = None, rects: list | None = None):
         """Shows a bubble pointing at the first (or nth) occurrence of `at`, or a caption along the
         bottom of the editor when `at` is None (or its middle, with center). With every, every occurrence of `at` is outlined
         (the bubble still points at the first). It replaces the previous bubble. With hold, waits
         that long (scaled by --speed) before returning; the bubble stays up until the next say()
-        or unsay()."""
+        or unsay(). rect points it at a screen rectangle instead (a dialog control), and rects
+        outlines several."""
         self.unsay()
-        img, tip = render_bubble(text, title, None if at is None else ("down" if side == "above" else "up"), scale)
+        img, tip = render_bubble(text, title, None if at is None and rect is None
+                                 else ("down" if side == "above" else "up"), scale)
         hilite = None
-        hilites = None
+        hilites = rects
         if at is not None and every:
             t, n, found = self.text(), len(at.encode("utf-8")), []
             i = t.find(at)
@@ -777,18 +803,28 @@ class Demo:
                 i = t.find(at, i + 1)
             hilites = found
         self._anchor = None
-        if at is None:
+        if at is None and rect is None:
             r = wintypes.RECT()
             user32.GetWindowRect(self.sci, ctypes.byref(r))
             pos = ((r.left + r.right) // 2 - img.width // 2,
                    (r.top + r.bottom) // 2 - img.height // 2 if center else r.bottom - img.height - 40)
         else:
-            p = self.find(at, nth, after)
-            hilite = self.span_rect(p, len(at.encode("utf-8")))
-            self._anchor = p
+            if rect is not None:
+                hilite = rect
+            else:
+                p = self.find(at, nth, after)
+                hilite = self.span_rect(p, len(at.encode("utf-8")))
+                self._anchor = p
             cx = (hilite[0] + hilite[2]) // 2
             ty = hilite[1] - 4 if side == "above" else hilite[3] + 4
             pos = (cx - tip[0], ty - tip[1])
+            r = wintypes.RECT()
+            user32.GetWindowRect(self.sci, ctypes.byref(r))
+            if side == "above" and pos[1] < r.top:
+                # No room above code this near the top: it would cover the code (and run off the
+                # editor), so caption it along the bottom instead and keep the outline
+                img, _ = render_bubble(text, title, None, scale)
+                pos = ((r.left + r.right) // 2 - img.width // 2, r.bottom - img.height - 40)
             # keep it inside App Designer horizontally (the pointer then leans, which is fine)
             wl, _, wr, _ = self._window_rect(self.top)
             pos = (min(max(pos[0], wl + 8), wr - img.width - 8), pos[1])
