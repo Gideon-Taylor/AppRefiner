@@ -101,6 +101,8 @@ namespace AppRefiner.ProjectSync.Handlers
             SetControlField = SyncYaml.NullIfEmpty(record.SetControlField),
             OwnerId = SyncYaml.NullIfEmpty(record.ObjectOwnerId),
             ViewSql = viewFiles,
+            // A query view is defined by the (view-type) public query of the same name.
+            Query = record.RecType == 6 ? QuerySyncHandler.PathFor(record.RecName, string.Empty, ".yaml") : null,
             Fields = record.Fields.Select(ToDocument).ToList(),
             Indexes = record.Indexes.Select(i => new RecordIndexDocument
             {
@@ -194,6 +196,8 @@ namespace AppRefiner.ProjectSync.Handlers
         public string? SetControlField { get; set; }
         public string? OwnerId { get; set; }
         public List<string> ViewSql { get; set; } = new();
+        /// <summary>Query views: the query that defines the view (project-relative path).</summary>
+        public string? Query { get; set; }
         public List<RecordFieldDocument> Fields { get; set; } = new();
         public List<RecordIndexDocument> Indexes { get; set; } = new();
         public List<RecordPeopleCodeDocument> Peoplecode { get; set; } = new();

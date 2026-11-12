@@ -1,0 +1,393 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PeopleSoft page",
+  "description": "pages/<PAGE>/page.yaml (PSPNLDEFN, PSPNLFIELD). The page's controls as a tree, in tab order: grids, scroll areas and scroll bars hold the controls at the level below them; frames and group boxes hold the controls inside them. Each control is a map whose first key is its type, with the field it's bound to (REC.FIELD) or its name as the value. Layout (positions, fonts, styles) isn't included: describe layout changes in words. used_by says where the page sits in each component's buffer, which is the context its PeopleCode runs in.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "page"
+  ],
+  "properties": {
+    "page": {
+      "type": "string"
+    },
+    "type": {
+      "anyOf": [
+        {
+          "enum": [
+            "standard",
+            "subpage",
+            "secondary"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^code_"
+        }
+      ]
+    },
+    "description": {
+      "type": "string"
+    },
+    "long_description": {
+      "type": "string"
+    },
+    "style_sheet": {
+      "type": "string"
+    },
+    "deferred_processing": {
+      "const": true
+    },
+    "size": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        }
+      }
+    },
+    "owner_id": {
+      "type": "string"
+    },
+    "used_by": {
+      "type": "array",
+      "description": "Components that use this page, directly or through the pages that embed it.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "component",
+          "market"
+        ],
+        "properties": {
+          "component": {
+            "type": "string"
+          },
+          "market": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string",
+            "description": "The component's file, with its full buffer structure."
+          },
+          "placements": {
+            "type": "array",
+            "description": "Where this page's level 0 lands in the component's buffer, once per place the page is used.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "level": {
+                  "type": "integer",
+                  "description": "Component scroll level of this page's level 0."
+                },
+                "scroll": {
+                  "type": "string",
+                  "description": "Primary record of that scroll (absent at level 0)."
+                },
+                "rowset": {
+                  "type": "string",
+                  "description": "PeopleCode path to that scroll's rowset; &r1, &r2... are row numbers at levels 1, 2..."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "embedded_in": {
+      "type": "array",
+      "description": "Pages that place this page directly, as a subpage or secondary page, and the level of that control on them.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "type": "string"
+          },
+          "as": {
+            "enum": [
+              "subpage",
+              "secondary_page"
+            ]
+          },
+          "level": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "controls": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/control"
+      }
+    }
+  },
+  "definitions": {
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "static_text": {
+          "type": "string",
+          "description": "The text shown (from the message catalog when message_set / message_number are given)."
+        },
+        "frame": {
+          "type": "string"
+        },
+        "group_box": {
+          "type": "string",
+          "description": "REC.FIELD its label comes from, or its label."
+        },
+        "static_image": {
+          "type": "string",
+          "description": "Image definition name."
+        },
+        "edit_box": {
+          "type": "string",
+          "description": "REC.FIELD."
+        },
+        "drop_down": {
+          "type": "string",
+          "description": "REC.FIELD (drop-down list box)."
+        },
+        "long_edit": {
+          "type": "string",
+          "description": "REC.FIELD (long edit box)."
+        },
+        "check_box": {
+          "type": "string",
+          "description": "REC.FIELD."
+        },
+        "radio_button": {
+          "type": "string",
+          "description": "REC.FIELD; value is the value this button sets."
+        },
+        "image": {
+          "type": "string",
+          "description": "REC.FIELD of an image field."
+        },
+        "scroll_bar": {
+          "type": "string",
+          "description": "Name of an old-style scroll (a page field name or its record)."
+        },
+        "subpage": {
+          "type": "string",
+          "description": "Subpage name (see pages/<SUBPAGE>/page.yaml)."
+        },
+        "push_button": {
+          "type": "string",
+          "description": "REC.FIELD it's bound to (its FieldChange PeopleCode runs on click), or its label."
+        },
+        "secondary_page": {
+          "type": "string",
+          "description": "Secondary page reached by DoModal (an invisible control)."
+        },
+        "grid": {
+          "type": "string",
+          "description": "Grid name, as GetGrid(%Page, \"NAME\") uses it (the page field name, else its record)."
+        },
+        "tree": {
+          "type": "string"
+        },
+        "horizontal_rule": {
+          "type": "string"
+        },
+        "tab_separator": {
+          "type": "string",
+          "description": "Grid tab separator."
+        },
+        "html_area": {
+          "type": "string",
+          "description": "REC.FIELD whose value is the HTML, or its label."
+        },
+        "scroll_area": {
+          "type": "string",
+          "description": "Scroll area name (the page field name, else its record)."
+        },
+        "chart": {
+          "type": "string"
+        },
+        "analytic_grid": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "Page field name (GetPageField, GetGrid, GetColumn), when it differs from the value above."
+        },
+        "label": {
+          "type": "string"
+        },
+        "level": {
+          "type": "integer",
+          "description": "Scroll level of a grid / scroll area / scroll bar on this page."
+        },
+        "record": {
+          "type": "string",
+          "description": "A scroll's primary record, or a subpage's substitution record."
+        },
+        "display_only": {
+          "const": true
+        },
+        "invisible": {
+          "const": true
+        },
+        "display_control": {
+          "const": true,
+          "description": "Controls related display fields."
+        },
+        "related_to": {
+          "type": "string",
+          "description": "Related display: the control field (REC.FIELD) whose value it describes."
+        },
+        "field_use_code": {
+          "type": "integer",
+          "description": "FIELDUSE bits not decoded yet."
+        },
+        "on_value": {
+          "type": "string"
+        },
+        "off_value": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "button_image": {
+          "type": "string",
+          "description": "Image definition shown on a push button."
+        },
+        "action": {
+          "description": "What a push button or hyperlink does.",
+          "anyOf": [
+            {
+              "enum": [
+                "peoplecode",
+                "scroll_action",
+                "toolbar_action",
+                "external_link",
+                "internal_link",
+                "process",
+                "secondary_page",
+                "page_anchor",
+                "instant_message"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^code_"
+            }
+          ]
+        },
+        "scroll_action": {
+          "anyOf": [
+            {
+              "enum": [
+                "delete_row",
+                "insert_row"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^code_"
+            }
+          ]
+        },
+        "scroll": {
+          "type": "string",
+          "description": "The scroll a scroll action works on."
+        },
+        "toolbar_action": {
+          "anyOf": [
+            {
+              "enum": [
+                "save",
+                "next_in_list",
+                "previous_in_list"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^code_"
+            }
+          ]
+        },
+        "url_id": {
+          "type": "string",
+          "description": "URL definition of an external link."
+        },
+        "dynamic_url": {
+          "const": true,
+          "description": "The URL comes from the bound field's value."
+        },
+        "to": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Internal link destination.",
+          "properties": {
+            "portal": {
+              "type": "string"
+            },
+            "node": {
+              "type": "string"
+            },
+            "menu": {
+              "type": "string"
+            },
+            "component": {
+              "type": "string"
+            },
+            "market": {
+              "type": "string"
+            },
+            "page": {
+              "type": "string"
+            },
+            "action_code": {
+              "type": "integer"
+            }
+          }
+        },
+        "process_type": {
+          "type": "string"
+        },
+        "process": {
+          "type": "string"
+        },
+        "opens": {
+          "type": "string",
+          "description": "Secondary page the button opens."
+        },
+        "anchor": {
+          "type": "string",
+          "description": "Control a page anchor link jumps to."
+        },
+        "columns": {
+          "type": "array",
+          "description": "A grid's columns, in order.",
+          "items": {
+            "$ref": "#/definitions/control"
+          }
+        },
+        "controls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/control"
+          }
+        },
+        "message_set": {
+          "type": "integer",
+          "description": "Message catalog set the text / label comes from."
+        },
+        "message_number": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

@@ -16,6 +16,10 @@ namespace AppRefiner.ProjectSync
         public const int Component = 7;
         public const int RecordPeopleCode = 8;
         public const int MenuPeopleCode = 9;
+        public const int Query = 10;
+        public const int TreeStructure = 11;
+        public const int Tree = 12;
+        public const int AccessGroup = 13;
         public const int ProcessDefinition = 20;
         public const int JobDefinition = 23;
         public const int Recurrence = 24;

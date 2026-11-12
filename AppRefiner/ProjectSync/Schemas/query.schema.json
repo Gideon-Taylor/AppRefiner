@@ -1,0 +1,156 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PS Query",
+  "description": "queries/<QUERY>.yaml (PSQRYDEFN, PSQRYSELECT, PSQRYRECORD, PSQRYFIELD, PSQRYCRITERIA, PSQRYEXPR, PSQRYBIND). The .sql beside it is the SQL rebuilt from this file, for reading only. Fields are written ALIAS.FIELD, the alias being a record's alias in its select. Values named *_code are stored codes not decoded yet; keep them as numbers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["query"],
+  "definitions": {
+    "operand": {
+      "type": "object",
+      "description": "The right-hand side of a criterion: exactly one key saying what it is.",
+      "additionalProperties": false,
+      "properties": {
+        "value": { "type": "string", "description": "A constant, as stored (dates as YYYY-MM-DD)." },
+        "field": { "type": "string", "description": "ALIAS.FIELD, or 'expression N'." },
+        "expression": { "type": "integer", "description": "An expression number (see expressions)." },
+        "prompt": { "type": "string", "pattern": "^:\\d+$", "description": "A prompt, e.g. :1 (see prompts)." },
+        "list": { "type": "string", "description": "An IN list as stored, e.g. ('A','B')." },
+        "subquery": { "type": "integer", "description": "The select number of a subquery." },
+        "current_date": { "type": "boolean" },
+        "type_code": { "type": "integer" }
+      }
+    },
+    "criterion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["condition"],
+      "properties": {
+        "logic": { "enum": ["and", "or"], "description": "How it joins the criterion before it (absent on the first)." },
+        "open": { "type": "integer", "description": "Opening parentheses before it." },
+        "not": { "type": "boolean" },
+        "left": { "type": "string", "description": "ALIAS.FIELD, or 'expression N'; absent for exists / does_not_exist." },
+        "condition": {
+          "type": "string",
+          "enum": ["equal_to", "not_equal_to", "greater_than", "not_greater_than", "less_than", "not_less_than", "in_list", "not_in_list",
+                   "between", "not_between", "exists", "does_not_exist", "like", "not_like", "is_null", "is_not_null",
+                   "eff_date_not_greater_than", "eff_date_not_less_than", "eff_date_less_than", "eff_date_greater_than",
+                   "first_effective_date", "last_effective_date"],
+          "description": "Query Manager's condition. Effective-date conditions compare left (an EFFDT) with the MAX/MIN effective date for the same keys, up to right when there is one. Codes not decoded yet appear as code_N."
+        },
+        "right": { "$ref": "#/definitions/operand" },
+        "right_2": { "$ref": "#/definitions/operand", "description": "Upper bound of between / not_between." },
+        "close": { "type": "integer", "description": "Closing parentheses after it." },
+        "join_of": { "type": "string", "description": "This criterion is the ON condition of the left outer join of this alias." }
+      }
+    }
+  },
+  "properties": {
+    "query": { "type": "string" },
+    "owner": { "type": "string", "description": "OPRID of a private query; absent for public queries." },
+    "description": { "type": "string" },
+    "long_description": { "type": "string" },
+    "type": {
+      "type": ["string", "integer"],
+      "enum": ["user", "role", "database_agent", "archive", "view"],
+      "description": "Query type. A view query defines the Query View record of the same name (see records/<NAME>/record.yaml). Codes not decoded yet appear as numbers."
+    },
+    "defines_record": { "type": "string", "description": "View queries: the Query View record this query defines (records/<REC>/record.yaml)." },
+    "folder": { "type": "string" },
+    "disabled": { "type": "boolean" },
+    "sql": { "type": "string", "description": "The rebuilt SQL file (project-relative path)." },
+    "prompts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["prompt"],
+        "properties": {
+          "prompt": { "type": "string", "pattern": "^:\\d+$", "description": "The bind as it appears in criteria and expressions." },
+          "name": { "type": "string", "description": "Stored prompt name (usually BINDn)." },
+          "field": { "type": "string", "description": "The field the prompt is like (type, length, labels)." },
+          "heading": { "type": "string" },
+          "heading_type": { "type": ["string", "integer"], "enum": ["none", "text", "rft_short", "rft_long"] },
+          "type": { "type": ["string", "integer"], "enum": ["character", "long_character", "number", "signed_number", "date", "time", "datetime"] },
+          "length": { "type": "integer" },
+          "decimals": { "type": "integer" },
+          "format_code": { "type": "integer" },
+          "edit": { "enum": ["none", "prompt_table", "translate_table", "yes_no"] },
+          "prompt_table": { "type": "string", "description": "Record the value is picked from (edit: prompt_table)." },
+          "required": { "type": "boolean" },
+          "default": { "type": "string" }
+        }
+      }
+    },
+    "expressions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expression"],
+        "properties": {
+          "expression": { "type": "integer" },
+          "text": { "type": "string", "description": "SQL text; :%S.F stands for field F of select S, :N for prompt N." },
+          "type": { "type": ["string", "integer"] },
+          "length": { "type": "integer" },
+          "decimals": { "type": "integer" },
+          "aggregate": { "type": "boolean", "description": "The expression is an aggregate (kept out of the GROUP BY)." }
+        }
+      }
+    },
+    "selects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["select", "kind"],
+        "properties": {
+          "select": { "type": "integer", "description": "1 is the main select." },
+          "kind": { "type": "string", "enum": ["main", "subquery", "union"] },
+          "parent": { "type": "integer", "description": "The select a subquery or union belongs to." },
+          "distinct": { "type": "boolean" },
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["alias", "record"],
+              "properties": {
+                "alias": { "type": "string" },
+                "record": { "type": "string" },
+                "join": {
+                  "type": "string",
+                  "enum": ["standard", "hierarchy", "related", "left_outer", "left_outer_related"],
+                  "description": "How it was joined: standard (criteria hold the join), hierarchy (on the keys both share), related (a field's prompt table, via_field), left_outer (ON criteria have join_of), left_outer_related."
+                },
+                "joined_to": { "type": "string", "description": "Alias of the record it joins." },
+                "via_field": { "type": "string", "description": "Field whose prompt table this record is (related joins)." }
+              }
+            }
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field": { "type": "string", "description": "ALIAS.FIELD." },
+                "expression": { "type": "integer", "description": "An expression used as a field." },
+                "column": { "type": "integer", "description": "Output column; absent when the field is only used in criteria." },
+                "heading": { "type": "string" },
+                "heading_type": { "type": ["string", "integer"], "enum": ["none", "text", "rft_short", "rft_long"] },
+                "aggregate": { "enum": ["sum", "count", "min", "max", "avg"] },
+                "translate": { "enum": ["short", "long"], "description": "Shows the translate value's short or long name." },
+                "group_by": { "type": "integer" },
+                "order_by": { "type": "integer" },
+                "descending": { "type": "boolean" }
+              }
+            }
+          },
+          "criteria": { "type": "array", "items": { "$ref": "#/definitions/criterion" } },
+          "having": { "type": "array", "items": { "$ref": "#/definitions/criterion" } }
+        }
+      }
+    }
+  }
+}

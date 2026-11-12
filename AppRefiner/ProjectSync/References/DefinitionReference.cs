@@ -33,6 +33,10 @@ namespace AppRefiner.ProjectSync.References
         JobDefinition,
         /// <summary>Integration Broker queue, by QUEUENAME.</summary>
         Queue,
+        /// <summary>Page, by PNLNAME.</summary>
+        Page,
+        /// <summary>Public PS Query, by QRYNAME.</summary>
+        Query,
     }
 
     /// <summary>
@@ -67,6 +71,8 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.Menu => "Menu",
             ReferenceKind.JobDefinition => "Job definition",
             ReferenceKind.Queue => "IB queue",
+            ReferenceKind.Page => "Page",
+            ReferenceKind.Query => "Query",
             _ => kind.ToString(),
         };
 

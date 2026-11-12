@@ -16,6 +16,8 @@ database and rewrites it on every sync. This file is generated; edit nothing in 
 | `app_packages/<PKG>/<SUB...>/<Class>.pcode` | Application class PeopleCode |
 | `records/<REC>/<FIELD>.<Event>.pcode` | Record field PeopleCode (FieldFormula on WEBLIB_/FUNCLIB_ records holds iScripts and function libraries) |
 | `pages/<PAGE>/<Event>.pcode` | Page PeopleCode |
+| `pages/<PAGE>/page.yaml` | Page: its controls as a tree (fields, grids and columns, buttons and where they go, names for GetGrid / GetPageField), and the components that use it with where it sits in each one's buffer. Layout isn't included |
+| `pages/<PAGE>/layout.txt` | Approximate ASCII sketch of the page as a user sees it (group boxes, grids by tab, labels, buttons), drawn from App Designer positions. For orientation only; generated, never applied |
 | `components/<COMP>.<MARKET>/[<REC>/][<FIELD>.]<Event>.pcode` | Component, component record and component record field PeopleCode |
 | `components/<COMP>.<MARKET>/component.yaml` | Component: properties, pages, and its structure (the component buffer: records and fields at each scroll level, with the PeopleCode path to each scroll's rowset) |
 | `menus/<MENU>/<BAR>.<ITEM>.<Event>.pcode` | Menu PeopleCode |
@@ -46,6 +48,11 @@ database and rewrites it on every sync. This file is generated; edit nothing in 
 | `recurrences/<NAME>.yaml` | Process scheduler recurrence |
 | `job_definitions/<NAME>.yaml` | Process scheduler job: settings and its steps (processes or nested jobs) in run order |
 | `integration_broker/queues/<QUEUE>.yaml` | Integration Broker queue |
+| `queries/<QUERY>.yaml` | PS Query: prompts, expressions, and each select (main, subqueries, unions) with its records and joins, fields and criteria. Private queries are under `queries/private/<OPRID>/` |
+| `queries/<QUERY>.sql` | The query's SQL, rebuilt from the definition as Query's View SQL shows it (meta-SQL such as `%DateIn(:1)` and `%OperatorId` kept). For reading; change the `.yaml` |
+| `trees/[<SETID>/]<TREE>.<EFFDT>.yaml` | Tree: settings and nodes nested under their parents. Query access group trees list each access group's records and the permission lists granted it |
+| `access_groups/<GROUP>.yaml` | Query access group: description, and where it sits in each access group tree with its records |
+| `tree_structures/<STRUCTURE>.yaml` | Tree structure: the records and pages for its levels, nodes and details |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml` | Portal registry folder, nested under its parent folders |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml` | Content reference, in its folder, with its security and attributes |
 | `references/` | Definitions that are **not** in the project: items removed from it, and related definitions fetched for reading. Same layout as above. |
@@ -69,6 +76,9 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - Files under `references/` are read-only context; changes there are never applied.
 - Comments belong inside PeopleCode, SQL and HTML, where they survive the round trip. The YAML
   files are regenerated whole from the definition, so comments added to them are lost.
+- File paths inside the files (`file:`, `view_sql`, `schema:`, `peoplecode`...) are relative to the
+  project root, the folder this guide's `.apprefiner/` is in, never to the file they appear in. The one
+  exception is the schema line below, which editors resolve relative to the file.
 - Every YAML file starts with a `# yaml-language-server: $schema=...` line naming its schema in
   `.apprefiner/schemas/`. Read the schema before editing or creating a YAML file: it lists the
   keys a file may have and the values each accepts. Keys not in the schema aren't applied. A new

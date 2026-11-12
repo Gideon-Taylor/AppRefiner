@@ -310,6 +310,10 @@ namespace AppRefiner.ProjectSync.References
                     var (name, market) = SplitComponent(reference.Name);
                     return ComponentSyncHandler.SubjectFor(name, market);
                 }
+                case ReferenceKind.Page:
+                    return PageSyncHandler.SubjectFor(reference.Name);
+                case ReferenceKind.Query:
+                    return QuerySyncHandler.SubjectFor(reference.Name);
                 default:
                     return SyncSubject.Definition(DefinitionOwnerType.Field, reference.Name);
             }
@@ -351,6 +355,10 @@ namespace AppRefiner.ProjectSync.References
                     return ContentSyncHandler.Image.ExportByName(reference.Name, dataManager);
                 case ReferenceKind.Component:
                     return FetchComponent(reference.Name);
+                case ReferenceKind.Page:
+                    return new PageSyncHandler().Export(reference.Name, dataManager);
+                case ReferenceKind.Query:
+                    return new QuerySyncHandler().Export(reference.Name, string.Empty, dataManager);
                 default:
                     return Array.Empty<SyncFile>();
             }
@@ -457,7 +465,10 @@ namespace AppRefiner.ProjectSync.References
                     || relativePath.StartsWith("process_definitions/", StringComparison.OrdinalIgnoreCase)
                     || relativePath.StartsWith("recurrences/", StringComparison.OrdinalIgnoreCase)
                     || relativePath.StartsWith("job_definitions/", StringComparison.OrdinalIgnoreCase)
+                    || relativePath.StartsWith("queries/", StringComparison.OrdinalIgnoreCase)
+                    || relativePath.StartsWith("tree_structures/", StringComparison.OrdinalIgnoreCase)
                     || (relativePath.StartsWith("menus/", StringComparison.OrdinalIgnoreCase) && relativePath.EndsWith("/menu.yaml", StringComparison.OrdinalIgnoreCase))
+                    || (relativePath.StartsWith("pages/", StringComparison.OrdinalIgnoreCase) && relativePath.EndsWith("/" + PageSyncHandler.PageFileName, StringComparison.OrdinalIgnoreCase))
                     || relativePath.StartsWith(PortalRegistryLayout.RootDir + "/", StringComparison.OrdinalIgnoreCase)
                     || (relativePath.StartsWith("components/", StringComparison.OrdinalIgnoreCase)
                         && relativePath.EndsWith("/" + ComponentSyncHandler.ComponentFileName, StringComparison.OrdinalIgnoreCase)))
@@ -510,6 +521,10 @@ namespace AppRefiner.ProjectSync.References
                     var (name, market) = SplitComponent(reference.Name);
                     return projectPaths.Contains(ComponentSyncHandler.PathFor(name, market));
                 }
+                case ReferenceKind.Page:
+                    return projectPaths.Contains(PageSyncHandler.PathFor(reference.Name));
+                case ReferenceKind.Query:
+                    return projectPaths.Contains(QuerySyncHandler.PathFor(reference.Name, string.Empty, ".yaml"));
                 case ReferenceKind.Image:
                 {
                     // The extension depends on the image format.

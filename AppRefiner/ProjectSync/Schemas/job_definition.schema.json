@@ -4,46 +4,113 @@
   "description": "job_definitions/<NAME>.yaml (PRCSJOBDEFN, PRCSJOBITEM and child tables). A job runs its steps (process definitions, or other jobs of type PSJob) in order (serial) or together (parallel). Values named *_code are stored codes not decoded yet; keep them as numbers.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["job"],
+  "required": [
+    "job"
+  ],
   "properties": {
-    "job": { "type": "string", "description": "PRCSJOBNAME." },
-    "type": { "type": "string", "description": "PRCSTYPE of the job.", "examples": ["PSJob"] },
-    "description": { "type": "string" },
-    "long_description": { "type": "string" },
-    "category": { "type": "string", "examples": ["Default"] },
-    "priority": { "type": "integer" },
-    "run_mode": {
-      "anyOf": [
-        { "enum": ["serial", "parallel"] },
-        { "type": "string", "pattern": "^code_" }
+    "job": {
+      "type": "string",
+      "description": "PRCSJOBNAME."
+    },
+    "type": {
+      "type": "string",
+      "description": "PRCSTYPE of the job.",
+      "examples": [
+        "PSJob"
       ]
     },
-    "server": { "type": "string" },
-    "recurrence": { "type": "string", "description": "Default recurrence (see recurrences/)." },
-    "retry_count": { "type": "integer" },
-    "max_concurrent": { "type": "integer" },
-    "timeout_minutes": { "type": "integer" },
-    "retention_days": { "type": "integer", "description": "Only when the job overrides the processes' retention days." },
-    "file_name": { "type": "string" },
+    "description": {
+      "type": "string"
+    },
+    "long_description": {
+      "type": "string"
+    },
+    "category": {
+      "type": "string",
+      "examples": [
+        "Default"
+      ]
+    },
+    "priority": {
+      "type": "integer"
+    },
+    "run_mode": {
+      "anyOf": [
+        {
+          "enum": [
+            "serial",
+            "parallel"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^code_"
+        }
+      ]
+    },
+    "server": {
+      "type": "string"
+    },
+    "recurrence": {
+      "type": "string",
+      "description": "Default recurrence (see recurrences/)."
+    },
+    "retry_count": {
+      "type": "integer"
+    },
+    "max_concurrent": {
+      "type": "integer"
+    },
+    "timeout_minutes": {
+      "type": "integer"
+    },
+    "retention_days": {
+      "type": "integer",
+      "description": "Only when the job overrides the processes' retention days."
+    },
+    "file_name": {
+      "type": "string"
+    },
     "recovery_process": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "type": { "type": "string" },
-        "process": { "type": "string" }
+        "type": {
+          "type": "string"
+        },
+        "process": {
+          "type": "string"
+        }
       }
     },
-    "job_notification_overrides_processes": { "const": true },
-    "job_distribution_overrides_processes": { "const": true },
-    "override_default_values": { "const": true, "description": "Raw OVERRIDEDFLTVALUE." },
-    "generic_run_control": { "const": true, "description": "Raw PT_PRCS_EN_GEN_RUN." },
-    "run_control_security": { "const": true, "description": "Raw PT_PRCS_RUNCNTLSEC." },
+    "job_notification_overrides_processes": {
+      "const": true
+    },
+    "job_distribution_overrides_processes": {
+      "const": true
+    },
+    "override_default_values": {
+      "const": true,
+      "description": "Raw OVERRIDEDFLTVALUE."
+    },
+    "generic_run_control": {
+      "const": true,
+      "description": "Raw PT_PRCS_EN_GEN_RUN."
+    },
+    "run_control_security": {
+      "const": true,
+      "description": "Raw PT_PRCS_RUNCNTLSEC."
+    },
     "email": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "to": { "type": "string" },
-        "from_override": { "type": "string" }
+        "to": {
+          "type": "string"
+        },
+        "from_override": {
+          "type": "string"
+        }
       }
     },
     "steps": {
@@ -52,27 +119,111 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["process"],
+        "required": [
+          "process"
+        ],
         "properties": {
-          "step": { "type": "integer", "description": "PRCSJOBSEQ." },
-          "type": { "type": "string", "description": "Process type, or PSJob for a nested job.", "examples": ["Application Engine", "SQR Report", "PSJob"] },
-          "process": { "type": "string", "description": "Process definition (process_definitions/<TYPE>/<NAME>.yaml) or job name." },
-          "run_always": { "const": true, "description": "Run even if an earlier step failed." }
+          "step": {
+            "type": "integer",
+            "description": "PRCSJOBSEQ."
+          },
+          "type": {
+            "type": "string",
+            "description": "Process type, or PSJob for a nested job.",
+            "examples": [
+              "Application Engine",
+              "SQR Report",
+              "PSJob"
+            ]
+          },
+          "process": {
+            "type": "string",
+            "description": "Process definition (process_definitions/<TYPE>/<NAME>.yaml) or job name."
+          },
+          "run_always": {
+            "const": true,
+            "description": "Run even if an earlier step failed."
+          }
         }
       }
     },
-    "components": { "type": "array", "description": "Components (run control pages) the job can be run from.", "items": { "type": "string" } },
-    "process_groups": { "type": "array", "description": "Process security groups.", "items": { "type": "string" } },
+    "components": {
+      "type": "array",
+      "description": "Components (run control pages) the job can be run from.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "process_groups": {
+      "type": "array",
+      "description": "Process security groups.",
+      "items": {
+        "type": "string"
+      }
+    },
     "event_messages": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "event_code": { "type": "string" },
-          "message_set": { "type": "integer" },
-          "message_number": { "type": "integer" },
-          "text": { "type": "string" }
+          "event_code": {
+            "type": "string"
+          },
+          "message_set": {
+            "type": "integer"
+          },
+          "message_number": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "notify": {
+      "type": "array",
+      "description": "Who is notified, and on which outcomes.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "User or role id."
+          },
+          "id_type_code": {
+            "type": "integer",
+            "description": "Raw DISTIDTYPE (user / role)."
+          },
+          "on_error": {
+            "const": true
+          },
+          "on_warning": {
+            "const": true
+          },
+          "on_success": {
+            "const": true
+          }
+        }
+      }
+    },
+    "distribute_to": {
+      "type": "array",
+      "description": "Who the output is distributed to.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "User or role id."
+          },
+          "id_type_code": {
+            "type": "integer",
+            "description": "Raw DISTIDTYPE (user / role)."
+          }
         }
       }
     }

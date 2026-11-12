@@ -24,6 +24,7 @@ namespace AppRefiner.ProjectSync
         {
             (Pattern(@"records/[^/]+/record\.yaml"), "record"),
             (Pattern(@"components/[^/]+/component\.yaml"), "component"),
+            (Pattern(@"pages/[^/]+/page\.yaml"), "page"),
             (Pattern(@"fields/[^/]+\.yaml"), "field"),
             (Pattern(@"roles/[^/]+\.yaml"), "role"),
             (Pattern(@"permission_lists/[^/]+\.yaml"), "permission_list"),
@@ -42,6 +43,10 @@ namespace AppRefiner.ProjectSync
             (Pattern(@"menus/[^/]+/menu\.yaml"), "menu"),
             (Pattern(@"job_definitions/[^/]+\.yaml"), "job_definition"),
             (Pattern(@"integration_broker/queues/[^/]+\.yaml"), "ib_queue"),
+            (Pattern(@"queries/(private/[^/]+/)?[^/]+\.yaml"), "query"),
+            (Pattern(@"trees/.+\.yaml"), "tree"),
+            (Pattern(@"access_groups/[^/]+\.yaml"), "access_group"),
+            (Pattern(@"tree_structures/[^/]+\.yaml"), "tree_structure"),
         };
 
         private static Regex Pattern(string path) => new("^" + path + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

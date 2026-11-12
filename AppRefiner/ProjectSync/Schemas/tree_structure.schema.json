@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Tree structure",
+  "description": "tree_structures/<STRUCTURE>.yaml (PSTREESTRCT): the records behind the levels, nodes and details of trees built on the structure, and the pages that maintain them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tree_structure"],
+  "definitions": {
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "record": { "type": "string" },
+        "field": { "type": "string" },
+        "component": { "type": "string" },
+        "page": { "type": "string" },
+        "menu": { "type": "string" },
+        "bar": { "type": "string" },
+        "item": { "type": "string" }
+      }
+    }
+  },
+  "properties": {
+    "tree_structure": { "type": "string" },
+    "description": { "type": "string" },
+    "type": { "type": "string", "enum": ["detail", "summary"] },
+    "set_control": { "type": "string", "enum": ["business_unit", "setid_indirection", "user_defined"] },
+    "set_control_field": { "type": "string" },
+    "dynamic_ranges": { "type": "boolean" },
+    "levels": { "$ref": "#/definitions/part" },
+    "nodes": { "$ref": "#/definitions/part" },
+    "details": { "$ref": "#/definitions/part" },
+    "summary_of": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "setid": { "type": "string" },
+        "tree": { "type": "string" },
+        "level": { "type": "integer" }
+      }
+    }
+  }
+}

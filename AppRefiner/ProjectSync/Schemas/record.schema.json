@@ -28,6 +28,10 @@
       "description": "View text files next to this file (views only): records/<REC>/view[.<MARKET>][.<PLATFORM>].sql. Edit the SQL in those files.",
       "items": { "type": "string" }
     },
+    "query": {
+      "type": "string",
+      "description": "Query views only: the query that defines the view, queries/<REC>.yaml (with its rebuilt SQL beside it). Change the view by changing that query."
+    },
     "fields": {
       "type": "array",
       "description": "Fields and subrecords in record order.",
