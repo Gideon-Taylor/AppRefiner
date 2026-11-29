@@ -127,6 +127,13 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - PeopleCode for a definition that doesn't exist yet (an event on a record that hasn't been created,
   a method of a class not created in its package yet) waits until the developer creates that
   definition, so list it in `.docs/changes.md` too.
+- This folder isn't the whole system. It holds the project and what its code refers to; code
+  elsewhere in the database may use the project's classes, functions, records and fields, and a
+  search here won't find it. When you change something other code can call or read (a public or
+  protected method's name, parameters or return type, a property, a function in a function
+  library, a record's fields), list it in `.docs/changes.md` under "Signature changes", with the
+  old and new form, so the developer can check for callers outside this folder. Prefer a change
+  that keeps existing callers working (a new method, an optional trailing parameter) where one fits.
 - Comments belong inside PeopleCode, SQL and HTML, where they survive the round trip. The YAML
   files are regenerated whole from the definition, so comments added to them are lost.
 - File paths inside the files (`file:`, `view_sql`, `schema:`, `peoplecode`...) are relative to the
