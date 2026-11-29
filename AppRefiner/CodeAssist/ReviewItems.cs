@@ -1,0 +1,338 @@
+using AppRefiner.Database;
+using AppRefiner.ProjectSync;
+using AppRefiner.ProjectSync.References;
+using System.Text;
+
+namespace AppRefiner.CodeAssist
+{
+    /// <summary>How a changed file is reviewed.</summary>
+    public enum ReviewCategory
+    {
+        /// <summary>Editor-backed code (PeopleCode): accepted into an App Designer editor, unsaved.</summary>
+        Code,
+        /// <summary>Definition YAML: reference only, the change is made in App Designer by hand.</summary>
+        Definition,
+        /// <summary>Notes and anything else the agent wrote.</summary>
+        Other,
+    }
+
+    /// <summary>Whether a code change can be accepted into App Designer now.</summary>
+    public enum Readiness
+    {
+        Ready,
+        /// <summary>Can be accepted, but something looks off (syntax errors, refers to definitions that don't exist yet).</summary>
+        ReadyWithWarnings,
+        /// <summary>What it goes into doesn't exist yet (record, field, class...): create that first, then check again.</summary>
+        Waiting,
+        /// <summary>Can't be applied automatically (deleted program, App Engine PeopleCode): do it by hand, then mark it done.</summary>
+        Manual,
+        /// <summary>Not code: look at it, make the change by hand if it calls for one, then mark it done.</summary>
+        Review,
+    }
+
+    public sealed class ReviewItem
+    {
+        public ReviewItem(ChangedFile file, ReviewCategory category)
+        {
+            File = file;
+            Category = category;
+        }
+
+        public ChangedFile File { get; }
+
+        public string Path => File.Path;
+
+        public ReviewCategory Category { get; }
+
+        public ProgramKeys? Program { get; init; }
+
+        /// <summary>From .refs/: a definition that isn't in the project.</summary>
+        public bool IsReference { get; init; }
+
+        public Readiness Readiness { get; set; } = Readiness.Review;
+
+        /// <summary>Pending, applied into App Designer, or done (see <see cref="ReviewState"/>).</summary>
+        public ReviewStatus Status { get; set; }
+
+        /// <summary>Why it's waiting or manual.</summary>
+        public string? Reason { get; set; }
+
+        public List<string> Warnings { get; } = new();
+
+        /// <summary>Notes that aren't problems ("new program: ...").</summary>
+        public List<string> Notes { get; } = new();
+
+        /// <summary>Can be put into App Designer (again, if already applied).</summary>
+        public bool CanApply => Category == ReviewCategory.Code && Status != ReviewStatus.Done &&
+                                (Readiness == Readiness.Ready || Readiness == Readiness.ReadyWithWarnings);
+
+        /// <summary>Finish Review re-reads it from the database (code and definitions) or keeps it as is (notes).</summary>
+        public bool IsHandled => Status != ReviewStatus.Pending;
+
+        public string StatusText => Status switch
+        {
+            ReviewStatus.Applied => "Applied",
+            ReviewStatus.Done => "Done",
+            _ => ReadinessText,
+        };
+
+        public string ReadinessText => Readiness switch
+        {
+            Readiness.Ready => "Ready",
+            Readiness.ReadyWithWarnings => $"Ready, {Warnings.Count} warning{(Warnings.Count == 1 ? "" : "s")}",
+            Readiness.Waiting => "Waiting",
+            Readiness.Manual => "By hand",
+            _ => "Review",
+        };
+
+        public string Details()
+        {
+            var sb = new StringBuilder();
+            if (Program != null) sb.AppendLine($"Program: {Program.Display}{(IsReference ? " (not in the project)" : "")}");
+            if (Reason != null) sb.AppendLine(Reason);
+            foreach (var w in Warnings) sb.AppendLine("Warning: " + w);
+            foreach (var n in Notes) sb.AppendLine(n);
+            return sb.ToString().TrimEnd();
+        }
+    }
+
+    /// <summary>
+    /// Turns the files the agent changed into review items and works out, from the database, whether
+    /// each code change can go into App Designer now. Recomputed every time review opens or refreshes,
+    /// so creating the record a waiting change needs and checking again moves it to ready.
+    /// </summary>
+    public static class ReviewPlanner
+    {
+        private const int MaxReferenceChecks = 25;
+
+        public static List<ReviewItem> Plan(CodeAssistSession session, IReadOnlyList<ChangedFile> changes)
+        {
+            var paths = new ProgramPaths(session.Root);
+            var dataManager = session.AppDesigner.DataManager;
+            var state = ReviewState.Load(session.Root);
+            var items = new List<ReviewItem>();
+            foreach (var change in changes)
+            {
+                ReviewItem item;
+                try
+                {
+                    item = PlanOne(session, paths, dataManager, change);
+                }
+                catch (Exception ex)
+                {
+                    Debug.Log($"CodeAssist: planning {change.Path} failed: {ex}");
+                    item = new ReviewItem(change, ReviewCategory.Other) { Reason = $"Couldn't check this change: {ex.Message}" };
+                }
+                item.Status = state.StatusOf(session.Root, change.Path);
+                items.Add(item);
+            }
+            int marks = state.Marks.Count;
+            state.Prune(changes.Select(c => c.Path));
+            if (state.Marks.Count != marks) state.Save(session.Root);
+            return items
+                .OrderBy(i => i.Category)
+                .ThenBy(i => i.Path, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        private static ReviewItem PlanOne(CodeAssistSession session, ProgramPaths paths, IDataManager? dataManager, ChangedFile change)
+        {
+            var program = paths.Find(change.Path, out bool isReference);
+            if (program == null)
+            {
+                var category = change.Path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) && !change.Path.StartsWith(SyncPaths.NotesDir + "/", StringComparison.OrdinalIgnoreCase)
+                    ? ReviewCategory.Definition
+                    : ReviewCategory.Other;
+                var other = new ReviewItem(change, category);
+                if (change.Path.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase))
+                    other.Reason = "Not a PeopleCode location sync uses, so AppRefiner can't tell which program it is. Copy it by hand.";
+                else if (category == ReviewCategory.Definition)
+                    other.Reason = "Definition files are for reference: make this change in App Designer, then mark it done.";
+                if (DefinitionNameProblem(change.Path) is string problem)
+                    other.Warnings.Add(problem + " App Designer can't create it: ask the agent for a shorter name.");
+                return other;
+            }
+
+            var item = new ReviewItem(change, ReviewCategory.Code) { Program = program, IsReference = isReference };
+            if (isReference)
+            {
+                // The agent guide says .refs/ is read-only context that's never applied.
+                item.Readiness = Readiness.Manual;
+                item.Reason = "This is in .refs/ (not in the project), which is never applied. Reject it, or add the " +
+                              "definition to the project and make the change there.";
+                return item;
+            }
+            if (change.Change == FileChange.Deleted)
+            {
+                item.Readiness = Readiness.Manual;
+                item.Reason = "The agent deleted this program. Delete it in App Designer by hand and mark it done, or reject to keep it.";
+                return item;
+            }
+            if (program.Root == Database.PSCLASSID.AEAPPLICATIONID)
+            {
+                item.Readiness = Readiness.Manual;
+                item.Reason = "App Engine PeopleCode can't be applied automatically yet. Copy it into App Designer by hand, then mark it done.";
+                return item;
+            }
+
+            // A name PeopleTools can't hold means the container can never be created: say so instead of "create it".
+            var tooLong = program.Pairs.Select(p => NameLimits.TooLong(p.Id, p.Value)).FirstOrDefault(p => p != null);
+            if (tooLong != null)
+            {
+                item.Readiness = Readiness.Manual;
+                item.Reason = tooLong + " App Designer can't create it, so this can't be applied. Ask the agent to use a " +
+                              "shorter name (in this file's path, the code that refers to it and .docs/changes.md), then reject this one.";
+                return item;
+            }
+
+            if (change.Change == FileChange.Added) item.Notes.Add("New program: it opens as an empty event, and App Designer creates it when you save.");
+
+            if (dataManager == null)
+            {
+                item.Readiness = Readiness.Waiting;
+                item.Reason = "No database connection, so AppRefiner can't check what this goes into.";
+                return item;
+            }
+
+            string? missing = MissingContainer(dataManager, program);
+            if (missing != null)
+            {
+                item.Readiness = Readiness.Waiting;
+                item.Reason = missing;
+                return item;
+            }
+
+            string text = ReadText(session, change.Path);
+            CheckCode(dataManager, session, change, text, item);
+            item.Readiness = item.Warnings.Count > 0 ? Readiness.ReadyWithWarnings : Readiness.Ready;
+            return item;
+        }
+
+        /// <summary>A too-long name in a definition file's path (records/REC/, fields/FIELD.yaml, pages/PAGE/, components/COMP.MKT/), or null.</summary>
+        private static string? DefinitionNameProblem(string path)
+        {
+            var parts = path.Split('/');
+            if (parts.Length < 2) return null;
+            string name = parts[1];
+            return parts[0] switch
+            {
+                "records" => NameLimits.TooLong(Database.PSCLASSID.RECORD, name),
+                "fields" when name.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) => NameLimits.TooLong(Database.PSCLASSID.FIELD, name[..^5]),
+                "pages" => NameLimits.TooLong(Database.PSCLASSID.PAGE, name),
+                "components" => NameLimits.TooLong(Database.PSCLASSID.COMPONENT, name.Split('.')[0]),
+                _ => null,
+            };
+        }
+
+        /// <summary>What the program needs that doesn't exist yet, or null. Opening a missing container shows a blocking App Designer error.</summary>
+        private static string? MissingContainer(IDataManager dm, ProgramKeys program)
+        {
+            bool Row(string table, string[] columns, params string[] key) => DefinitionVersions.RowExists(dm, table, columns, key);
+            string V(Database.PSCLASSID id) => program.Value(id);
+
+            switch (program.Root)
+            {
+                case Database.PSCLASSID.APPLICATION_PACKAGE:
+                {
+                    var classKey = program.Pairs.Where(p => p.Id != Database.PSCLASSID.METHOD).Select(p => p.Value).ToArray();
+                    var columns = Enumerable.Range(1, 7).Select(i => $"OBJECTVALUE{i}").ToArray();
+                    if (Row("PSPCMPROG", columns, classKey)) return null;
+                    string package = string.Join(":", classKey.SkipLast(1));
+                    return $"Application class {program.Display} doesn't exist yet. Create class {classKey[^1]} in package {package} in App Designer, then check again.";
+                }
+                case Database.PSCLASSID.RECORD:
+                    if (!Row("PSRECDEFN", new[] { "RECNAME" }, V(Database.PSCLASSID.RECORD)))
+                        return $"Record {V(Database.PSCLASSID.RECORD)} doesn't exist yet. Create it in App Designer, then check again.";
+                    if (!Row("PSRECFIELD", new[] { "RECNAME", "FIELDNAME" }, V(Database.PSCLASSID.RECORD), V(Database.PSCLASSID.FIELD)))
+                        return $"Record {V(Database.PSCLASSID.RECORD)} has no field {V(Database.PSCLASSID.FIELD)}. Add it to the record (and save), then check again.";
+                    return null;
+
+                case Database.PSCLASSID.PAGE:
+                    return Row("PSPNLDEFN", new[] { "PNLNAME" }, V(Database.PSCLASSID.PAGE))
+                        ? null : $"Page {V(Database.PSCLASSID.PAGE)} doesn't exist yet. Create it, then check again.";
+
+                case Database.PSCLASSID.COMPONENT:
+                    if (!Row("PSPNLGRPDEFN", new[] { "PNLGRPNAME", "MARKET" }, V(Database.PSCLASSID.COMPONENT), V(Database.PSCLASSID.MARKET)))
+                        return $"Component {V(Database.PSCLASSID.COMPONENT)}.{V(Database.PSCLASSID.MARKET)} doesn't exist yet. Create it, then check again.";
+                    string record = V(Database.PSCLASSID.RECORD);
+                    if (record.Length > 0 && !Row("PSRECDEFN", new[] { "RECNAME" }, record))
+                        return $"Record {record} doesn't exist yet. Create it and add it to the component, then check again.";
+                    return null;
+
+                case Database.PSCLASSID.MENU:
+                    return Row("PSMENUDEFN", new[] { "MENUNAME" }, V(Database.PSCLASSID.MENU))
+                        ? null : $"Menu {V(Database.PSCLASSID.MENU)} doesn't exist yet. Create it, then check again.";
+
+                case Database.PSCLASSID.COMPONENTINTERFACE:
+                    return Row("PSBCDEFN", new[] { "BCNAME" }, V(Database.PSCLASSID.COMPONENTINTERFACE))
+                        ? null : $"Component interface {V(Database.PSCLASSID.COMPONENTINTERFACE)} doesn't exist yet. Create it, then check again.";
+
+                case Database.PSCLASSID.MESSAGE:
+                    return Row("PSMSGDEFN", new[] { "MSGNAME" }, V(Database.PSCLASSID.MESSAGE))
+                        ? null : $"Message {V(Database.PSCLASSID.MESSAGE)} doesn't exist yet. Create it, then check again.";
+
+                default:
+                    return $"AppRefiner doesn't know what {program.Display} goes into, so it won't open it.";
+            }
+        }
+
+        /// <summary>Syntax errors, and definitions the agent's version refers to (that the baseline didn't) which don't exist.</summary>
+        private static void CheckCode(IDataManager dm, CodeAssistSession session, ChangedFile change, string text, ReviewItem item)
+        {
+            ReferenceScan scan;
+            try
+            {
+                scan = ReferenceScanner.ScanPeopleCode(text);
+            }
+            catch (Exception ex)
+            {
+                item.Warnings.Add($"AppRefiner's parser couldn't read it: {ex.Message}");
+                return;
+            }
+            if (scan.ParseErrors > 0)
+                item.Warnings.Add($"{scan.ParseErrors} syntax error{(scan.ParseErrors == 1 ? "" : "s")} (AppRefiner's parser). App Designer won't save it until they're fixed.");
+
+            var before = new HashSet<DefinitionReference>();
+            byte[]? baseline = session.Repository.BaselineContent(change.Path);
+            if (baseline != null)
+            {
+                try { before = ReferenceScanner.ScanPeopleCode(Decode(baseline)).References; }
+                catch (Exception) { /* compare against nothing */ }
+            }
+
+            var missing = new List<string>();
+            var impossible = new List<string>();
+            foreach (var reference in scan.References.Where(r => !before.Contains(r)))
+            {
+                if (NameLimits.TooLong(reference) is string problem) impossible.Add(problem);
+            }
+            if (impossible.Count > 0)
+                item.Warnings.Add($"Refers to names too long to ever exist: {string.Join("; ", impossible)}. App Designer may save it, but it can't work until the names are shortened.");
+            foreach (var reference in scan.References.Where(r => !before.Contains(r) && NameLimits.TooLong(r) == null).Take(MaxReferenceChecks))
+            {
+                if (DefinitionVersions.Exists(dm, reference) == false) missing.Add(reference.Label);
+            }
+            if (missing.Count > 0)
+                item.Warnings.Add($"Refers to definitions that don't exist yet: {string.Join(", ", missing)}. It can go in now; create them before you run it.");
+        }
+
+        public static string ReadText(CodeAssistSession session, string relativePath)
+        {
+            string full = SyncPaths.Absolute(session.Root, relativePath);
+            return System.IO.File.Exists(full) ? Decode(System.IO.File.ReadAllBytes(full)) : string.Empty;
+        }
+
+        public static string BaselineText(CodeAssistSession session, string relativePath)
+        {
+            var bytes = session.Repository.BaselineContent(relativePath);
+            return bytes == null ? string.Empty : Decode(bytes);
+        }
+
+        /// <summary>UTF-8 (BOM dropped).</summary>
+        public static string Decode(byte[] bytes)
+        {
+            string text = Encoding.UTF8.GetString(bytes);
+            return text.Length > 0 && text[0] == '﻿' ? text[1..] : text;
+        }
+    }
+}

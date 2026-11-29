@@ -244,6 +244,25 @@ namespace AppRefiner.Database
         DataTable QueryRecordRows(string recName, string sqlTableName, IReadOnlyList<string> keyColumns, IReadOnlyList<string> keyValues, int maxRows);
 
         /// <summary>
+        /// For incremental project sync: the highest VERSION in a PeopleTools definition record's table
+        /// (PSPCMPROG, PSRECDEFN, PRCSDEFN = PS_PRCSDEFN, ...; every save stamps the row from the
+        /// PSVERSION counter), and the
+        /// key columns of the rows saved after <paramref name="afterVersion"/> (VERSION greater than it),
+        /// at most <paramref name="maxRows"/>. With afterVersion = int.MaxValue only the maximum is read.
+        /// Names must be plain identifiers (checked).
+        /// </summary>
+        (int MaxVersion, DataTable Changed) GetDefinitionVersionChanges(string table, IReadOnlyList<string> keyColumns, int afterVersion, int maxRows);
+
+        /// <summary>
+        /// <see cref="GetDefinitionVersionChanges"/> for a definition record without VERSION (message
+        /// catalog): its <paramref name="updateColumn"/> date-time (LAST_UPDATE_DTTM, LASTUPDDTTM) as whole
+        /// seconds since 2000-01-01, the highest now, and the key columns of rows updated in a later
+        /// second than <paramref name="afterSecond"/>. int.MaxValue reads only the highest. Same units on
+        /// every platform (the SQL proxy's meta-SQL only counts minutes, so it reports minutes x 60).
+        /// </summary>
+        (int MaxSecond, DataTable Changed) GetDefinitionUpdateChanges(string table, IReadOnlyList<string> keyColumns, string updateColumn, int afterSecond, int maxRows);
+
+        /// <summary>
         /// Retrieves the SQL definition for a given object name
         /// </summary>
         /// <param name="objectName">Name of the SQL object</param>

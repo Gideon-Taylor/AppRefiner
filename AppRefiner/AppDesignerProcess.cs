@@ -1022,9 +1022,11 @@ namespace AppRefiner
                     const int MK_LBUTTON = 0x0001;
                     IntPtr lParam = IntPtr.Zero; // MAKELONG(0, 0) - coordinates (0,0)
                     Debug.Log("SetOpenTarget Sending Double Click.");
-                    bool doubleClickSuccess = SendMessage(ResultsListView, WM_LBUTTONDBLCLK, MK_LBUTTON, lParam) != IntPtr.Zero;
-                    Debug.Log($"SetOpenTarget Double Click Success: {doubleClickSuccess}");
-                    return doubleClickSuccess;
+                    // The reply is the list view's WM_LBUTTONDBLCLK result, which is 0 when handled,
+                    // so it says nothing about success. App Designer opens the target synchronously
+                    // inside this call.
+                    SendMessage(ResultsListView, WM_LBUTTONDBLCLK, MK_LBUTTON, lParam);
+                    return true;
                 }
                 return false;
 

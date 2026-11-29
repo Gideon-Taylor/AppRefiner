@@ -14,18 +14,26 @@ namespace AppRefiner.ProjectSync
         public const string MetaDir = ".apprefiner";
 
         /// <summary>Never read or written by sync, apart from creating it with a README once.</summary>
-        public const string NotesDir = "notes";
+        public const string NotesDir = ".docs";
 
         /// <summary>
         /// Definitions that aren't in the project: items removed from it (moved here with the same
         /// relative path) and, later, definitions fetched for the agent to read.
         /// </summary>
-        public const string ReferencesDir = "references";
+        public const string ReferencesDir = ".refs";
 
         public const string ManifestFile = MetaDir + "/manifest.json";
         public const string ProjectItemsFile = MetaDir + "/project-items.yaml";
+        /// <summary>The guide for coding agents, at the root where they look for it. Rewritten on every sync.</summary>
+        public const string AgentsFile = "AGENTS.md";
+
+        /// <summary>Claude Code reads this, not AGENTS.md; written once (importing AGENTS.md) when missing.</summary>
+        public const string ClaudeFile = "CLAUDE.md";
+
+        /// <summary>Where the guide used to be; now a pointer to <see cref="AgentsFile"/>.</summary>
         public const string GuideFile = MetaDir + "/README.md";
         public const string LastSyncReportFile = MetaDir + "/last-sync.txt";
+        public const string LastReferencesReportFile = MetaDir + "/last-references.txt";
 
         /// <summary>&lt;base&gt;/&lt;DBNAME&gt;/&lt;OPRID&gt;/&lt;project&gt;</summary>
         public static string ProjectRoot(string baseDirectory, string dbName, string oprid, string projectName) =>

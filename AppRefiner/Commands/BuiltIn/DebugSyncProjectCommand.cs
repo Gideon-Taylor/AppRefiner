@@ -108,7 +108,7 @@ namespace AppRefiner.Commands.BuiltIn
     /// <summary>
     /// Debug-only: finds what the synced project's code refers to (app classes, function
     /// libraries, SQL, HTML, records, fields, roles, permission lists, App Engine), shows the dependency tree,
-    /// and on approval writes it under <c>references/</c> (see <see cref="ReferenceLoader"/>).
+    /// and on approval writes it under <c>.refs/</c> (see <see cref="ReferenceLoader"/>).
     /// </summary>
     public class DebugLoadReferencesCommand : BaseCommand
     {

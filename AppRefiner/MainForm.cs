@@ -251,6 +251,7 @@ namespace AppRefiner
             chkAutoPairing.Checked = generalSettings.AutoPair; // Assuming chkAutoPairing corresponds to AutoPair
             chkPromptForDB.Checked = generalSettings.PromptForDB;
             chkProjectRecovery.Checked = Settings.Default.ProjectRecoveryEnabled;
+            LoadCodeAssistSettings();
             numProjectRecoveryDays.Value = Math.Clamp(Settings.Default.ProjectRecoveryRetentionDays,
                 (int)numProjectRecoveryDays.Minimum, (int)numProjectRecoveryDays.Maximum);
             lintReportPath = generalSettings.LintReportPath;
@@ -578,6 +579,8 @@ namespace AppRefiner
             chkPromptForDB.CheckedChanged += GeneralSetting_Changed;
             chkProjectRecovery.CheckedChanged += ProjectRecovery_CheckedChanged;
             numProjectRecoveryDays.ValueChanged += ProjectRecoveryDays_ValueChanged;
+            cboCodeAssistAgent.SelectedIndexChanged += CodeAssistAgent_SelectedIndexChanged;
+            txtCodeAssistCommand.Leave += CodeAssistCommand_Leave;
             chkEventMapping.CheckedChanged += GeneralSetting_Changed;
             chkEventMapXrefs.CheckedChanged += GeneralSetting_Changed;
             optClassPath.CheckedChanged += GeneralSetting_Changed;
@@ -4203,6 +4206,36 @@ namespace AppRefiner
             if (chkProjectRecovery.Checked && activeAppDesigner != null) MaybeRunProjectRecovery(activeAppDesigner);
         }
 
+        private void LoadCodeAssistSettings()
+        {
+            cboCodeAssistAgent.Items.Clear();
+            foreach (var (_, name) in AppRefiner.CodeAssist.AgentLauncher.Choices) cboCodeAssistAgent.Items.Add(name);
+            var agent = AppRefiner.CodeAssist.AgentLauncher.FromSettings();
+            int index = AppRefiner.CodeAssist.AgentLauncher.Choices.ToList().FindIndex(c => c.Agent == agent);
+            cboCodeAssistAgent.SelectedIndex = Math.Max(0, index);
+            txtCodeAssistCommand.Text = Settings.Default.CodeAssistCustomCommand;
+            txtCodeAssistCommand.Enabled = agent == AppRefiner.CodeAssist.CodingAgent.Custom;
+        }
+
+        private void CodeAssistAgent_SelectedIndexChanged(object? sender, EventArgs e)
+        {
+            int index = cboCodeAssistAgent.SelectedIndex;
+            if (index < 0 || index >= AppRefiner.CodeAssist.AgentLauncher.Choices.Count) return;
+            var agent = AppRefiner.CodeAssist.AgentLauncher.Choices[index].Agent;
+            txtCodeAssistCommand.Enabled = agent == AppRefiner.CodeAssist.CodingAgent.Custom;
+            if (Settings.Default.CodeAssistAgent == agent.ToString()) return;
+            Settings.Default.CodeAssistAgent = agent.ToString();
+            Settings.Default.Save();
+        }
+
+        private void CodeAssistCommand_Leave(object? sender, EventArgs e)
+        {
+            string command = txtCodeAssistCommand.Text.Trim();
+            if (Settings.Default.CodeAssistCustomCommand == command) return;
+            Settings.Default.CodeAssistCustomCommand = command;
+            Settings.Default.Save();
+        }
+
         private void ProjectRecoveryDays_ValueChanged(object? sender, EventArgs e)
         {
             int days = (int)numProjectRecoveryDays.Value;
@@ -5339,6 +5372,10 @@ namespace AppRefiner
             {
                 Debug.Log($"ProjectRecovery: exit handling failed for process {processId}: {ex.Message}");
             }
+
+            // Code assist sessions of that App Designer have nothing to apply changes into any more.
+            foreach (var codeAssistSession in AppRefiner.CodeAssist.CodeAssistSession.ForProcess(processId))
+                codeAssistSession.Window?.Close();
 
             if (!AppDesignerProcesses.TryGetValue(processId, out var process))
             {

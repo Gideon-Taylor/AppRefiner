@@ -49,6 +49,40 @@ namespace AppRefiner.Commands.BuiltIn
             new TextViewDialog(text, title, mainHandle).ShowDialog(handleWrapper);
         }
 
+        /// <summary>
+        /// An Open File dialog owned by App Designer; the chosen path, or null if cancelled. File dialogs
+        /// need an STA thread, which the thread-pool threads commands run on aren't, so it gets its own.
+        /// </summary>
+        public static string? PickFile(AppDesignerProcess appDesigner, string title, string filter, string? initialDirectory)
+        {
+            var mainHandle = System.Diagnostics.Process.GetProcessById((int)appDesigner.ProcessId).MainWindowHandle;
+            string? chosen = null;
+            Exception? failure = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    using var dialog = new OpenFileDialog
+                    {
+                        Title = title,
+                        Filter = filter,
+                        CheckFileExists = true,
+                        InitialDirectory = initialDirectory != null && Directory.Exists(initialDirectory) ? initialDirectory : "",
+                    };
+                    if (dialog.ShowDialog(new WindowWrapper(mainHandle)) == DialogResult.OK) chosen = dialog.FileName;
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (failure != null) throw failure;
+            return chosen;
+        }
+
         /// <summary>Shows <paramref name="text"/> with an accept button; true if accepted.</summary>
         public static bool Confirm(AppDesignerProcess appDesigner, string title, string text, string acceptText)
         {
@@ -320,6 +354,241 @@ namespace AppRefiner.Commands.BuiltIn
                 report.AppendLine("Expected: each item is back in the project tree, with its original Upgrade-tab values.");
                 return report.ToString();
             });
+        }
+    }
+
+    /// <summary>
+    /// Debug-only probe for code assist: open a definition (PeopleCode at a given event) through the
+    /// Results-list navigation Go To Definition uses, then report which window App Designer opened
+    /// or switched, the keys it reports, and the Scintilla editor AppRefiner picked up for it.
+    /// Questions: does it open an event that has no program yet, and can we find the editor after?
+    /// </summary>
+    public class DebugOpenDefinitionCommand : BaseCommand
+    {
+        private const int ClassMethod = 12;
+
+        public override string CommandName => "Debug: Project - Open Definition At Event...";
+
+        public override string CommandDescription => "Open a definition by open-target string (RECORD.X.FIELD.Y.METHOD.Z) and report the window and editor (tests opening for code assist)";
+
+        public override bool RequiresActiveEditor => false;
+
+        public override bool IsEnabled(CommandContext context) => context.ActiveAppDesigner != null;
+
+        public override void Execute(CommandContext context)
+        {
+            var appDesigner = context.ActiveAppDesigner;
+            if (appDesigner == null) return;
+
+            const string title = "Open Definition At Event";
+            DebugProjectUi.Run(appDesigner, title, async () =>
+            {
+                // Default: the first PeopleCode item in the project (any item with a METHOD key).
+                string initial = "RECORD.MYREC.FIELD.MYFIELD.METHOD.FieldChange";
+                var project = appDesigner.GetLiveProjectState(out _);
+                var pcItem = project?.Items.FirstOrDefault(i => i.Keys.Any(k => k.ClassId == ClassMethod));
+                if (pcItem != null) initial = ToTarget(pcItem.Keys);
+
+                string? target = DebugProjectUi.Prompt(appDesigner, title,
+                    "Open-target string: CLASS.value pairs joined with dots, e.g. RECORD.X.FIELD.Y.METHOD.FieldFormula. " +
+                    "Try an existing event, another event of an open program, and an event with no code yet.", initial);
+                if (target == null) return null;
+
+                var report = new StringBuilder();
+                report.AppendLine($"Target: {target}");
+                report.AppendLine();
+
+                var before = appDesigner.GetOpenDefinitions(false, out string? beforeFailure);
+                var beforeEditors = SnapshotEditors(appDesigner);
+                if (before == null) report.AppendLine($"Before: open definitions failed - {beforeFailure}");
+                else
+                {
+                    report.AppendLine($"Before: {before.Definitions.Count} open definition(s), {beforeEditors.Count} tracked editor(s)");
+                    foreach (var d in before.Definitions) report.AppendLine($"  {Describe(d)}");
+                }
+                report.AppendLine();
+
+                var sw = Stopwatch.StartNew();
+                bool sent = appDesigner.SetOpenTarget(target);
+                report.AppendLine($"SetOpenTarget: {(sent ? "sent" : "FAILED (no hook, no Results list, or target too long)")}, {sw.ElapsedMilliseconds} ms");
+
+                // Poll: App Designer opens synchronously, but AppRefiner registers editors from
+                // window events, which arrive a little later.
+                OpenDefinitions? after = null;
+                List<(IntPtr Hwnd, string Caption)> newEditors = new();
+                for (int i = 0; i < 20; i++)
+                {
+                    await Task.Delay(250);
+                    after = appDesigner.GetOpenDefinitions(false, out _);
+                    newEditors = SnapshotEditors(appDesigner).Where(e => !beforeEditors.Any(b => b.Hwnd == e.Hwnd)).ToList();
+                    bool changed = after != null && before != null &&
+                        (after.Definitions.Count != before.Definitions.Count ||
+                         after.Definitions.Any(a => !before.Definitions.Any(b => SameDoc(a, b))));
+                    if (changed && newEditors.Count > 0) break;
+                    if (changed && i >= 8) break;   // switched an existing window: no new editor expected
+                }
+                report.AppendLine($"Waited {sw.ElapsedMilliseconds} ms");
+                report.AppendLine();
+
+                if (after == null) report.AppendLine("After: open definitions failed");
+                else
+                {
+                    report.AppendLine($"After: {after.Definitions.Count} open definition(s)");
+                    foreach (var d in after.Definitions)
+                    {
+                        string mark = before == null ? "" :
+                            before.Definitions.Any(b => SameDoc(d, b)) ? "   " :
+                            before.Definitions.Any(b => b.Title == d.Title) ? " * " : " + ";
+                        report.AppendLine($"{mark}{Describe(d)}");
+                    }
+                    report.AppendLine("  (+ new window, * same window now reporting different keys)");
+                }
+                report.AppendLine();
+                report.AppendLine(newEditors.Count == 0 ? "New Scintilla editors: none" : "New Scintilla editors:");
+                foreach (var (hwnd, caption) in newEditors)
+                {
+                    report.AppendLine($"  0x{hwnd.ToInt64():X} \"{caption}\"");
+                    if (appDesigner.Editors.TryGetValue(hwnd, out var editor))
+                    {
+                        string text = ScintillaManager.GetScintillaText(editor) ?? "";
+                        report.AppendLine($"    {text.Length} chars: {Preview(text)}");
+                    }
+                }
+
+                report.AppendLine();
+                report.AppendLine("Check in App Designer: which window and event are showing? For an event with no code, " +
+                                  "is it an empty editor on that event, an error, or something else?");
+                return report.ToString();
+            });
+        }
+
+        private static string ToTarget(IReadOnlyList<LiveProjectKey> keys) =>
+            string.Join(".", keys.Select(k => $"{LiveProjectKeyText.ClassName(k.ClassId)}.{k.Value}"));
+
+        private static List<(IntPtr Hwnd, string Caption)> SnapshotEditors(AppDesignerProcess appDesigner)
+        {
+            try
+            {
+                return appDesigner.Editors.Values.Select(e => (e.hWnd, e.Caption ?? "")).ToList();
+            }
+            catch (InvalidOperationException)
+            {
+                return new();   // changed while copying (UI thread registering an editor); next poll retries
+            }
+        }
+
+        private static bool SameDoc(OpenDefinition a, OpenDefinition b) =>
+            a.Title == b.Title && a.Keys.SequenceEqual(b.Keys);
+
+        private static string Describe(OpenDefinition d) =>
+            $"{d.DocClassName,-22} \"{d.Title}\"  [{LiveProjectKeyText.Format(d.Keys)}]{(d.Modified ? " (modified)" : "")}";
+
+        private static string Preview(string text)
+        {
+            string flat = text.Replace("\r", "").Replace("\n", " | ");
+            return flat.Length <= 80 ? flat : flat[..80] + "...";
+        }
+    }
+
+    /// <summary>
+    /// Debug-only probe for code assist's apply step: open a PeopleCode event (Results-list route),
+    /// find its editor the way apply will (open definition with those keys, then the tracked editor
+    /// with that caption; a record field's PeopleCode window is reused across events), and put a
+    /// probe comment at the top of its text. Then check by hand that App Designer treats it as an
+    /// edit and keeps it when the window is switched to another event and back.
+    /// </summary>
+    public class DebugWriteCodeAtEventCommand : BaseCommand
+    {
+        public override string CommandName => "Debug: Project - Write Code At Event...";
+
+        public override string CommandDescription => "Open a PeopleCode event and write a probe comment into its editor (tests code assist apply)";
+
+        public override bool RequiresActiveEditor => false;
+
+        public override bool IsEnabled(CommandContext context) => context.ActiveAppDesigner != null;
+
+        public override void Execute(CommandContext context)
+        {
+            var appDesigner = context.ActiveAppDesigner;
+            if (appDesigner == null) return;
+
+            const string title = "Write Code At Event";
+            DebugProjectUi.Run(appDesigner, title, async () =>
+            {
+                string? target = DebugProjectUi.Prompt(appDesigner, title,
+                    "Open-target string of the event to write into (RECORD.X.FIELD.Y.METHOD.Z). " +
+                    "A probe comment goes at the top; nothing is saved.",
+                    "RECORD.WEBLIB_IS_CV_UC.FIELD.ISCRIPT1.METHOD.FieldChange");
+                if (target == null) return null;
+                var keys = ParseTarget(target);
+                if (keys == null) return "Couldn't read the target: expected CLASS.value pairs, e.g. RECORD.X.FIELD.Y.METHOD.Z.";
+
+                var report = new StringBuilder();
+                report.AppendLine($"Target: {target}");
+                report.AppendLine($"Keys:   {LiveProjectKeyText.Format(keys)}");
+                report.AppendLine();
+
+                appDesigner.SetOpenTarget(target);
+
+                // Find the document with these keys, then the editor showing its caption.
+                OpenDefinition? doc = null;
+                ScintillaEditor? editor = null;
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < 5000 && editor == null)
+                {
+                    await Task.Delay(200);
+                    var open = appDesigner.GetOpenDefinitions(false, out _);
+                    doc = open?.Definitions.FirstOrDefault(d => d.Keys.SequenceEqual(keys));
+                    if (doc == null) continue;
+                    try
+                    {
+                        editor = appDesigner.Editors.Values.FirstOrDefault(e => e.Caption == doc.Title);
+                    }
+                    catch (InvalidOperationException) { }
+                }
+                report.AppendLine(doc == null
+                    ? $"Document: NOT FOUND after {sw.ElapsedMilliseconds} ms"
+                    : $"Document: {doc.DocClassName} \"{doc.Title}\"{(doc.Modified ? " (modified)" : "")}, found after {sw.ElapsedMilliseconds} ms");
+                if (editor == null)
+                {
+                    report.AppendLine("Editor: NOT FOUND (no tracked Scintilla editor with that caption)");
+                    return report.ToString();
+                }
+                report.AppendLine($"Editor: 0x{editor.hWnd.ToInt64():X} \"{editor.Caption}\"");
+
+                string before = ScintillaManager.GetScintillaText(editor) ?? "";
+                string probe = $"/* AppRefiner code assist probe {DateTime.Now:HH:mm:ss} */";
+                string updated = before.Length == 0 ? probe : probe + "\r\n" + before;
+                bool written = ScintillaManager.SetScintillaText(editor, updated);
+                await Task.Delay(300);
+                string after = ScintillaManager.GetScintillaText(editor) ?? "";
+                report.AppendLine($"Write: {(written ? "sent" : "FAILED")}; text {before.Length} -> {after.Length} chars; " +
+                                  $"starts with probe: {after.StartsWith(probe, StringComparison.Ordinal)}");
+
+                var reopened = appDesigner.GetOpenDefinitions(false, out _)?.Definitions.FirstOrDefault(d => d.Keys.SequenceEqual(keys));
+                report.AppendLine($"Document modified afterwards: {(reopened == null ? "unknown (not found)" : reopened.Modified ? "yes" : "NO")}");
+
+                report.AppendLine();
+                report.AppendLine("Now check in App Designer, without saving:");
+                report.AppendLine("  1. Is the window title marked modified (*), and the probe comment visible?");
+                report.AppendLine("  2. Switch the event drop-down to another event and back: is the comment still there?");
+                report.AppendLine("  3. Close the window: does App Designer ask to save? (Answer No.)");
+                return report.ToString();
+            });
+        }
+
+        /// <summary>"RECORD.X.FIELD.Y.METHOD.Z" -> keys; null if it isn't CLASS.value pairs.</summary>
+        private static List<LiveProjectKey>? ParseTarget(string target)
+        {
+            var parts = target.Split('.');
+            if (parts.Length == 0 || parts.Length % 2 != 0) return null;
+            var keys = new List<LiveProjectKey>();
+            for (int i = 0; i < parts.Length; i += 2)
+            {
+                if (!Enum.TryParse(parts[i], true, out AppRefiner.Database.PSCLASSID cls) || cls == AppRefiner.Database.PSCLASSID.NONE) return null;
+                keys.Add(new LiveProjectKey((int)cls, parts[i + 1]));
+            }
+            return keys;
         }
     }
 

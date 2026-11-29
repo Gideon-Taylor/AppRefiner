@@ -421,6 +421,45 @@ namespace AppRefiner.Database
                 $"SELECT TOP {maxRows} * FROM {table} WHERE {string.Join(" AND ", where)}", parameters);
         }
 
+        public (int MaxVersion, DataTable Changed) GetDefinitionVersionChanges(string table, IReadOnlyList<string> keyColumns, int afterVersion, int maxRows)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            // ODBC: positional ? binds.
+            string sqlTable = GenericDefinitionReader.TableName(table, string.Empty);
+            GenericDefinitionReader.RequireSafe(keyColumns.Append(sqlTable).ToArray());
+            var max = _connection.ExecuteQuery($"SELECT MAX(VERSION) AS MAXVER FROM {sqlTable}");
+            int maxVersion = max.Rows.Count > 0 && int.TryParse(max.Rows[0][0]?.ToString(), out int m) ? m : 0;
+            if (afterVersion == int.MaxValue || maxVersion <= afterVersion)
+                return (maxVersion, new DataTable());
+            var changed = _connection.ExecuteQuery(
+                $"SELECT TOP {maxRows} {string.Join(", ", keyColumns)} FROM {sqlTable} WHERE VERSION > ?",
+                new Dictionary<string, object> { ["v"] = afterVersion });
+            return (maxVersion, changed);
+        }
+
+        public (int MaxSecond, DataTable Changed) GetDefinitionUpdateChanges(string table, IReadOnlyList<string> keyColumns, string updateColumn, int afterSecond, int maxRows)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            string sqlTable = GenericDefinitionReader.TableName(table, string.Empty);
+            GenericDefinitionReader.RequireSafe(keyColumns.Append(sqlTable).Append(updateColumn).ToArray());
+            var max = _connection.ExecuteQuery($"SELECT DATEDIFF(second, '2000-01-01', MAX({updateColumn})) AS MAXSEC FROM {sqlTable}");
+            int maxSecond = max.Rows.Count > 0 && int.TryParse(max.Rows[0][0]?.ToString(), out int m) ? m : 0;
+            if (afterSecond == int.MaxValue || maxSecond <= afterSecond)
+                return (maxSecond, new DataTable());
+            var changed = _connection.ExecuteQuery(
+                $"SELECT TOP {maxRows} {string.Join(", ", keyColumns)} FROM {sqlTable} WHERE {updateColumn} >= DATEADD(second, ?, '2000-01-01')",
+                new Dictionary<string, object> { ["v"] = afterSecond + 1 });
+            return (maxSecond, changed);
+        }
+
         public string GetSqlDefinition(string objectName)
         {
             if (!IsConnected)

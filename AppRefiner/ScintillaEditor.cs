@@ -252,6 +252,17 @@ namespace AppRefiner
         public string? ContentString = null;
 
         /// <summary>
+        /// Code assist: what each program shown in this editor held before an agent's change was
+        /// applied, keyed by <see cref="CodeAssistKey"/> of the caption (a record's PeopleCode window
+        /// shows one event at a time). CodeAssistAppliedStyler highlights what differs from it.
+        /// Cleared when the session's review is finished.
+        /// </summary>
+        public System.Collections.Concurrent.ConcurrentDictionary<string, string> CodeAssistBaselines { get; } = new();
+
+        /// <summary>The caption without App Designer's modified marker.</summary>
+        public static string CodeAssistKey(string? caption) => (caption ?? string.Empty).Trim().TrimEnd('*').TrimEnd();
+
+        /// <summary>
         /// True when the document may have changed since <see cref="ContentString"/> was last
         /// read. Set by the WM_AR_DOC_MODIFIED handler (the hook posts it on every text
         /// change, including AppRefiner's own remote edits); cleared when content is re-read.

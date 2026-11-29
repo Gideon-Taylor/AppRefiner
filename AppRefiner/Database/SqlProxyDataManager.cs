@@ -288,6 +288,35 @@ namespace AppRefiner.Database
             return Query(sql, keyValues.Select(S).ToList(), maxRows);
         }
 
+        public (int MaxVersion, DataTable Changed) GetDefinitionVersionChanges(string table, IReadOnlyList<string> keyColumns, int afterVersion, int maxRows)
+        {
+            // %Table resolves the record's table, as in QueryRecordRows. The proxy returns NULL as "".
+            GenericDefinitionReader.RequireSafe(keyColumns.Append(table).ToArray());
+            var max = Query($"SELECT MAX(VERSION) AS MAXVER FROM %Table({table})", null, 1);
+            int maxVersion = max.Rows.Count > 0 && int.TryParse(max.Rows[0][0]?.ToString(), out int m) ? m : 0;
+            if (afterVersion == int.MaxValue || maxVersion <= afterVersion)
+                return (maxVersion, new DataTable());
+            var changed = Query($"SELECT {string.Join(", ", keyColumns)} FROM %Table({table}) WHERE VERSION > :1",
+                new[] { I(afterVersion) }, maxRows);
+            return (maxVersion, changed);
+        }
+
+        public (int MaxSecond, DataTable Changed) GetDefinitionUpdateChanges(string table, IReadOnlyList<string> keyColumns, string updateColumn, int afterSecond, int maxRows)
+        {
+            // Platform-neutral meta-SQL: %DateTimeDiff gives the minutes between two date-times; x 60
+            // keeps the units the same as the direct connections (seconds), just coarser.
+            GenericDefinitionReader.RequireSafe(keyColumns.Append(table).Append(updateColumn).ToArray());
+            const string epoch = "%DateTimeIn('2000-01-01-00.00.00.000000')";
+            var max = Query($"SELECT %DateTimeDiff({epoch}, MAX({updateColumn})) AS MAXMIN FROM %Table({table})", null, 1);
+            int maxSecond = max.Rows.Count > 0 && double.TryParse(max.Rows[0][0]?.ToString(),
+                System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double m) ? (int)Math.Floor(m) * 60 : 0;
+            if (afterSecond == int.MaxValue || maxSecond <= afterSecond)
+                return (maxSecond, new DataTable());
+            var changed = Query($"SELECT {string.Join(", ", keyColumns)} FROM %Table({table}) WHERE %DateTimeDiff({epoch}, {updateColumn}) * 60 > :1",
+                new[] { I(afterSecond) }, maxRows);
+            return (maxSecond, changed);
+        }
+
         public string GetSqlDefinition(string objectName)
         {
             DataTable result = Query(

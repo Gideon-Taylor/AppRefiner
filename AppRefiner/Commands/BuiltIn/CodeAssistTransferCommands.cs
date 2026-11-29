@@ -1,0 +1,192 @@
+using AppRefiner.CodeAssist;
+using AppRefiner.ProjectSync;
+using System.Text;
+
+namespace AppRefiner.Commands.BuiltIn
+{
+    /// <summary>
+    /// Starts a code assist session for a coding agent on another machine: syncs and commits the
+    /// baseline like <see cref="StartCodeAssistSessionCommand"/>, then zips the folder next to itself
+    /// instead of opening an agent. <see cref="ImportCodeAssistChangesCommand"/> brings the agent's work back.
+    /// </summary>
+    public class ExportCodeAssistSessionCommand : StartCodeAssistSessionCommand
+    {
+        protected override string Title => "Export Code Assist Session";
+
+        public override string CommandName => "Code Assist: Export Session to Zip";
+
+        public override string CommandDescription =>
+            "Sync the open project for a coding agent on another machine and zip the folder; import the agent's changes back afterwards";
+
+        protected override string? OpenSessionBlocks =>
+            "A code assist session is open for this project. End it first (its changes stay in the folder), then export.";
+
+        private protected override string? AfterBaseline(SyncTarget target, SessionRepository repository, string projectName,
+            IProgress<SyncProgress> progress)
+        {
+            var marker = new ExportMarker
+            {
+                Project = target.State.Name,
+                Database = target.Context.DbName,
+                Oprid = target.Context.Oprid,
+                Baseline = repository.BaselineId ?? throw new InvalidOperationException("The baseline wasn't committed."),
+                ExportedUtc = DateTime.UtcNow,
+            };
+            return SessionTransfer.Export(target.Root, marker, progress);
+        }
+
+        private protected override void Ready(AppDesignerProcess appDesigner, MainForm mainForm, SyncTarget target,
+            string projectName, string note, string? zipPath)
+        {
+            if (zipPath == null) return;
+            string text =
+                $"Exported {projectName} for a coding agent on another machine:\r\n\r\n" +
+                $"  {zipPath}\r\n\r\n" +
+                $"{note}\r\n\r\n" +
+                "1. Copy the zip there and unzip it anywhere.\r\n" +
+                "2. Run the agent on the unzipped folder (it reads AGENTS.md / CLAUDE.md there).\r\n" +
+                "3. Zip the folder again, including the folders whose names start with a dot, and copy it back.\r\n" +
+                "4. Here, run \"Code Assist: Import Changes from Zip\" with this project open, and review.\r\n\r\n" +
+                "Until then, starting a session here re-syncs the folder; that's fine (the import knows what was exported), " +
+                "but anything the database changes in the meantime wins over the agent's version of that file.";
+            if (DebugProjectUi.Confirm(appDesigner, Title, text, "Show in Explorer"))
+            {
+                try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{zipPath}\""); }
+                catch (Exception ex) { Debug.Log($"CodeAssist: couldn't open Explorer: {ex.Message}"); }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Takes a coding agent's work back from a zip made by <see cref="ExportCodeAssistSessionCommand"/>:
+    /// puts the files it changed (relative to the exported baseline) into the sync folder, then opens
+    /// the session and review on them. A file that changed here since the export isn't imported.
+    /// </summary>
+    public class ImportCodeAssistChangesCommand : BaseCommand
+    {
+        private const string Title = "Import Code Assist Changes";
+        private const int ListLimit = 40;
+
+        public override string CommandName => "Code Assist: Import Changes from Zip...";
+
+        public override string CommandDescription =>
+            "Bring a coding agent's changes back from a zip made by Export Session to Zip, and review them";
+
+        public override bool RequiresActiveEditor => false;
+
+        public override bool IsEnabled(CommandContext context) => context.ActiveAppDesigner != null;
+
+        public override void Execute(CommandContext context)
+        {
+            var appDesigner = context.ActiveAppDesigner;
+            var mainForm = context.MainForm;
+            if (appDesigner == null || mainForm == null) return;
+
+            Task.Delay(100).ContinueWith(_ =>
+            {
+                try
+                {
+                    Run(appDesigner, mainForm);
+                }
+                catch (Exception ex)
+                {
+                    Debug.Log($"CodeAssist: import failed - {ex}");
+                    DebugProjectUi.ShowText(appDesigner, Title, $"Couldn't import: {ex.Message}");
+                }
+            });
+        }
+
+        private static void Run(AppDesignerProcess appDesigner, MainForm mainForm)
+        {
+            var target = SyncTarget.Resolve(appDesigner, out string? problem);
+            if (target == null)
+            {
+                if (problem != null) DebugProjectUi.ShowText(appDesigner, Title, problem);
+                return;
+            }
+            string root = target.Root;
+            string projectName = target.State.Name.Length > 0 ? target.State.Name : "(new project)";
+
+            string? zipPath = DebugProjectUi.PickFile(appDesigner, $"Import the agent's changes for {projectName}",
+                "Zip files (*.zip)|*.zip|All files (*.*)|*.*", Path.GetDirectoryName(root));
+            if (zipPath == null) return;
+
+            ImportPlan plan;
+            try
+            {
+                plan = SessionTransfer.Plan(root, zipPath, target.State.Name, target.Context.DbName, target.Context.Oprid);
+            }
+            catch (InvalidDataException ex)
+            {
+                DebugProjectUi.ShowText(appDesigner, Title, ex.Message);
+                return;
+            }
+
+            var toImport = plan.ToImport.ToList();
+            var conflicts = plan.Conflicts.ToList();
+            string report = Describe(plan, toImport, conflicts, zipPath, projectName);
+
+            if (toImport.Count == 0)
+            {
+                // Nothing new; if an earlier import is still waiting, that's what they want to look at.
+                if (plan.AlreadyThere > 0 && DebugProjectUi.Confirm(appDesigner, Title, report, "Review"))
+                    StartCodeAssistSessionCommand.ShowWindow(appDesigner, mainForm, root, projectName,
+                        $"Changes from {Path.GetFileName(zipPath)}.", openReview: true);
+                else if (plan.AlreadyThere == 0)
+                    DebugProjectUi.ShowText(appDesigner, Title, report);
+                return;
+            }
+
+            if (!DebugProjectUi.Confirm(appDesigner, Title, report, "Import and Review")) return;
+            int imported = SessionTransfer.Apply(root, plan);
+            string note = $"Imported {imported} change(s) from {Path.GetFileName(zipPath)}." +
+                          (conflicts.Count > 0 ? $" {conflicts.Count} not imported (changed here since the export)." : "");
+            StartCodeAssistSessionCommand.ShowWindow(appDesigner, mainForm, root, projectName, note, openReview: true);
+        }
+
+        private static string Describe(ImportPlan plan, List<ImportedFile> toImport, List<ImportedFile> conflicts,
+            string zipPath, string projectName)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine($"{Path.GetFileName(zipPath)}: {projectName}, exported {plan.Marker.ExportedUtc.ToLocalTime():yyyy-MM-dd HH:mm}" +
+                          $" (baseline {SessionTransfer.Short(plan.Marker.Baseline)}).");
+            if (plan.BaselineMoved)
+                sb.AppendLine("The folder has been synced again since then; files the database changed in the meantime aren't imported.");
+            sb.AppendLine();
+
+            if (toImport.Count == 0)
+            {
+                sb.AppendLine(plan.AlreadyThere > 0
+                    ? $"All {plan.AlreadyThere} of the agent's changes are already in the folder (imported before)."
+                    : "The agent didn't change anything: every file is as it was exported.");
+            }
+            else
+            {
+                sb.AppendLine($"{toImport.Count} change(s) to import " +
+                              $"({toImport.Count(f => f.Change == FileChange.Modified)} modified, " +
+                              $"{toImport.Count(f => f.Change == FileChange.Added)} added, " +
+                              $"{toImport.Count(f => f.Change == FileChange.Deleted)} deleted):");
+                foreach (var file in toImport.Take(ListLimit)) sb.AppendLine($"  {file.Change,-9} {file.Path}");
+                if (toImport.Count > ListLimit) sb.AppendLine($"  ... and {toImport.Count - ListLimit} more");
+                if (plan.AlreadyThere > 0) sb.AppendLine($"{plan.AlreadyThere} more are already in the folder.");
+            }
+
+            if (conflicts.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"{conflicts.Count} change(s) NOT imported, because the file changed here since the export " +
+                              "(compare the zip's copy by hand if you still want the agent's version):");
+                foreach (var file in conflicts.Take(ListLimit)) sb.AppendLine($"  {file.Change,-9} {file.Path}: {file.Conflict}");
+                if (conflicts.Count > ListLimit) sb.AppendLine($"  ... and {conflicts.Count - ListLimit} more");
+            }
+
+            if (toImport.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("Importing writes these into the sync folder as unreviewed changes and opens review. " +
+                              "Nothing goes into App Designer until you apply it there.");
+            }
+            return sb.ToString();
+        }
+    }
+}
