@@ -1,0 +1,317 @@
+using AppRefiner.LiveProject;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace AppRefiner.CodeAssist
+{
+    /// <summary>The outcome of putting one change into App Designer.</summary>
+    public sealed record ApplyResult(bool Applied, string Message)
+    {
+        public static ApplyResult Ok(string message) => new(true, message);
+        public static ApplyResult Failed(string message) => new(false, message);
+    }
+
+    /// <summary>
+    /// Puts an agent's version of a PeopleCode program into App Designer, unsaved: opens the program
+    /// at its event (Results-list route; App Designer opens just the PeopleCode window), finds the
+    /// editor, waits for App Designer to finish loading it, and writes the text and checks it stayed. The editor is left showing the applied event; the user reviews and saves as usual.
+    /// Runs on AppRefiner's UI thread (editors register there), awaiting everything that talks to
+    /// App Designer, so the UI stays responsive.
+    /// </summary>
+    public static class EditorApplier
+    {
+        private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(10);
+        private static readonly TimeSpan FindTimeout = TimeSpan.FromSeconds(6);
+        private static readonly TimeSpan QuickFindTimeout = TimeSpan.FromMilliseconds(1500);
+        private static readonly TimeSpan SettleTimeout = TimeSpan.FromSeconds(3);
+        private static readonly TimeSpan MinimumSettle = TimeSpan.FromMilliseconds(500);
+        private static readonly TimeSpan VerifyDelay = TimeSpan.FromMilliseconds(600);
+
+        /// <param name="confirmReplace">Asked when the editor holds something other than what the agent started from; true to replace it.</param>
+        public static async Task<ApplyResult> ApplyAsync(CodeAssistSession session, ReviewItem item, Func<string, bool> confirmReplace)
+        {
+            var program = item.Program;
+            if (program == null || !item.CanApply) return ApplyResult.Failed("This change can't be put into App Designer.");
+            var appDesigner = session.AppDesigner;
+
+            string agentText = ProjectSync.SyncPaths.NormalizeLineEndings(ReviewPlanner.ReadText(session, item.Path));
+            string baselineText = ReviewPlanner.BaselineText(session, item.Path);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            void Step(string what) => Debug.Log($"CodeAssist: apply {program.OpenTarget}: {clock.ElapsedMilliseconds,6} ms {what}");
+
+            // Let App Designer finish what the last apply set off (loading, AppRefiner's restyle, SQL through the proxy)
+            // before asking for more: requests pile up on its one thread otherwise, and window titles lag behind.
+            Step($"start; App Designer busy for {await WaitForAppDesignerIdleAsync(appDesigner)} ms before it");
+
+            var (editor, openError) = await OpenEditorAsync(appDesigner, program, Step);
+            if (editor == null) return ApplyResult.Failed(openError + " Nothing was written.");
+
+            // App Designer may still be loading the event's text into the editor: wait until it stops changing.
+            string current = await SettledTextAsync(editor);
+            Step("text settled");
+            if (SwitchedAway(editor, program) is string away) return ApplyResult.Failed(away);
+            Debug.Log($"CodeAssist: apply {program.OpenTarget}: editor 0x{editor.hWnd.ToInt64():X} \"{editor.Caption}\" has {current.Length} chars " +
+                      $"(baseline {baselineText.Length}, agent {agentText.Length})");
+            if (Same(current, agentText))
+                return ApplyResult.Ok("App Designer already has this version.");
+            if (!Same(current, baselineText))
+            {
+                string question =
+                    $"{program.Display} in App Designer isn't what the agent started from: it was edited there, or saved by " +
+                    "someone since the sync. Replace it with the agent's version? (Nothing is saved either way.)";
+                if (!confirmReplace(question)) return ApplyResult.Failed("Skipped: App Designer's version was kept.");
+            }
+
+            // What it held before, for the applied-lines highlight (CodeAssistAppliedStyler).
+            string key = ScintillaEditor.CodeAssistKey(editor.Caption);
+            if (!editor.CodeAssistBaselines.ContainsKey(key)) editor.CodeAssistBaselines[key] = current;
+
+            // Write, then check it's still there a moment later (once more if App Designer replaced it).
+            for (int attempt = 1; ; attempt++)
+            {
+                if (SwitchedAway(editor, program) is string notThere) return ApplyResult.Failed(notThere);
+                if (!ScintillaManager.SetScintillaText(editor, agentText))
+                    return ApplyResult.Failed("Writing into the editor failed.");
+                await Task.Delay(VerifyDelay);
+                // Never retry into a different event: a record's PeopleCode window is shared by all its fields and events.
+                if (SwitchedAway(editor, program) is string moved)
+                    return ApplyResult.Failed(moved + " The agent's version may have gone into the event it was showing before: check that event in App Designer.");
+                string written = ScintillaManager.GetScintillaText(editor) ?? string.Empty;
+                Step($"wrote (attempt {attempt}); App Designer busy for {await WaitForAppDesignerIdleAsync(appDesigner)} ms after");
+                Debug.Log($"CodeAssist: apply {program.OpenTarget}: write {attempt}, editor now has {written.Length} chars, caption \"{editor.Caption}\"");
+                if (Same(written, agentText)) break;
+                if (attempt == 2)
+                    return ApplyResult.Failed($"The editor doesn't keep the agent's version (it has {written.Length} characters after writing). Check it in App Designer.");
+            }
+
+            ScrollToFirstChange(editor, current, agentText);
+            Step("done");
+            return ApplyResult.Ok($"Put into App Designer, unsaved: {program.Display}");
+        }
+
+        /// <summary>
+        /// Shows an applied change in App Designer: opens the program at its event and scrolls to the first
+        /// line that differs from what the editor held before the apply (or from the sync's version).
+        /// </summary>
+        public static async Task<ApplyResult> ShowAsync(CodeAssistSession session, ReviewItem item)
+        {
+            var program = item.Program;
+            if (program == null) return ApplyResult.Failed("This change isn't a program App Designer can open.");
+            var appDesigner = session.AppDesigner;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            void Step(string what) => Debug.Log($"CodeAssist: show {program.OpenTarget}: {clock.ElapsedMilliseconds,6} ms {what}");
+
+            await WaitForAppDesignerIdleAsync(appDesigner);
+            var (editor, openError) = await OpenEditorAsync(appDesigner, program, Step);
+            if (editor == null) return ApplyResult.Failed(openError!);
+
+            string current = await SettledTextAsync(editor);
+            if (SwitchedAway(editor, program) is string away) return ApplyResult.Failed(away);
+            string before = editor.CodeAssistBaselines.TryGetValue(ScintillaEditor.CodeAssistKey(editor.Caption), out var held)
+                ? held
+                : ReviewPlanner.BaselineText(session, item.Path);
+            if (Same(current, before))
+                return ApplyResult.Ok($"{program.Display} is open, but doesn't have the change: it was closed without saving. Apply it again.");
+            ScrollToFirstChange(editor, before, current);
+            Step("done");
+            return ApplyResult.Ok($"Showing {program.Display} in App Designer.");
+        }
+
+        /// <summary>Opens the program at its event and finds its editor; (editor, null) or (null, why not).</summary>
+        private static async Task<(ScintillaEditor? Editor, string? Error)> OpenEditorAsync(AppDesignerProcess appDesigner, ProgramKeys program, Action<string> step)
+        {
+            if (await OpenAsync(appDesigner, program) is string openFailed) return (null, openFailed);
+            step("opened");
+            step($"App Designer busy for {await WaitForAppDesignerIdleAsync(appDesigner)} ms after opening");
+
+            var editor = await FindEditorAsync(appDesigner, program, QuickFindTimeout);
+            if (editor == null)
+            {
+                // After an editor in a record's PeopleCode window is written to, App Designer ignores the first open of
+                // another field at the same event (the window stays put); the same open sent again switches it.
+                // Seen with Debug: Project - Open Sequence; it isn't timing (a 2 s gap doesn't help) and doesn't happen without the write.
+                step("window didn't switch; opening again");
+                if (await OpenAsync(appDesigner, program) is string againFailed) return (null, againFailed);
+                step($"opened again; App Designer busy for {await WaitForAppDesignerIdleAsync(appDesigner)} ms");
+                editor = await FindEditorAsync(appDesigner, program, FindTimeout - QuickFindTimeout);
+            }
+            step(editor == null ? "no editor found" : $"found editor 0x{editor.hWnd.ToInt64():X}");
+            return editor == null ? (null, $"Opened {program.Display}, but couldn't find its editor.") : (editor, null);
+        }
+
+        private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(10);
+
+        /// <summary>
+        /// Waits (off the UI thread) until App Designer's main thread answers a WM_NULL promptly, and
+        /// returns how long it was busy in milliseconds. Gives up after <see cref="IdleTimeout"/>.
+        /// </summary>
+        private static Task<long> WaitForAppDesignerIdleAsync(AppDesignerProcess appDesigner) => Task.Run(() =>
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            IntPtr window = appDesigner.MainWindowHandle;
+            if (window == IntPtr.Zero) return 0L;
+            while (clock.Elapsed < IdleTimeout)
+            {
+                var ping = System.Diagnostics.Stopwatch.StartNew();
+                bool answered = SendMessageTimeout(window, WM_NULL, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 500, out _) != IntPtr.Zero;
+                if (answered && ping.ElapsedMilliseconds < 50) break;
+                Thread.Sleep(50);
+            }
+            return clock.ElapsedMilliseconds;
+        });
+
+        private const uint WM_NULL = 0x0000, SMTO_ABORTIFHUNG = 0x0002;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+
+        private const int SCI_GOTOLINE = 2024, SCI_LINESONSCREEN = 2370, SCI_VISIBLEFROMDOCLINE = 2220;
+
+        /// <summary>Caret to the first line that changed, scrolled to about a third of the way down the view.</summary>
+        private static void ScrollToFirstChange(ScintillaEditor editor, string before, string after)
+        {
+            try
+            {
+                var a = before.Replace("\r\n", "\n").Split('\n');
+                var b = after.Replace("\r\n", "\n").Split('\n');
+                int line = 0;
+                while (line < a.Length && line < b.Length && a[line].TrimEnd() == b[line].TrimEnd()) line++;
+                if (line >= b.Length) line = Math.Max(0, b.Length - 1);
+
+                editor.SendMessage(SCI_GOTOLINE, line, 0);
+                int onScreen = (int)editor.SendMessage(SCI_LINESONSCREEN, 0, 0);
+                int visible = (int)editor.SendMessage(SCI_VISIBLEFROMDOCLINE, line, 0);
+                ScintillaManager.SetFirstVisibleLine(editor, Math.Max(0, visible - Math.Max(1, onScreen / 3)));
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: scrolling to the change failed: {ex.Message}");
+            }
+        }
+
+        /// <summary>The editor's text once two reads in a row agree (App Designer has finished loading the event).</summary>
+        private static async Task<string> SettledTextAsync(ScintillaEditor editor)
+        {
+            string last = ScintillaManager.GetScintillaText(editor) ?? string.Empty;
+            var started = DateTime.UtcNow;
+            while (DateTime.UtcNow - started < SettleTimeout)
+            {
+                await Task.Delay(250);
+                string now = ScintillaManager.GetScintillaText(editor) ?? string.Empty;
+                if (now == last && DateTime.UtcNow - started >= MinimumSettle) return now;
+                last = now;
+            }
+            return last;
+        }
+
+        /// <summary>
+        /// The editor showing the program, by its window's caption as it is now, else by the open
+        /// definition's keys. Editor.Caption is only refreshed on focus and content events, so after
+        /// App Designer switches a shared window (one per record) to another field or event it still
+        /// names the previous program; the live caption is read instead and stored back.
+        /// </summary>
+        private static async Task<ScintillaEditor?> FindEditorAsync(AppDesignerProcess appDesigner, ProgramKeys program, TimeSpan timeout)
+        {
+            var started = DateTime.UtcNow;
+            while (DateTime.UtcNow - started < timeout)
+            {
+                var editors = appDesigner.Editors.Values.Where(e => e.IsValid()).Select(e => (Editor: e, Caption: LiveCaption(e))).ToList();
+                var byCaption = editors.FirstOrDefault(e => e.Caption != null && program.Matches(OpenTargetBuilder.CreateFromCaption(e.Caption)));
+                if (byCaption.Editor != null) return Refreshed(byCaption.Editor, byCaption.Caption!);
+
+                var open = await Task.Run(() => appDesigner.GetOpenDefinitions(false, out _));
+                var doc = open?.Definitions.FirstOrDefault(d => program.Matches(d.Keys));
+                if (doc != null)
+                {
+                    var byTitle = editors.FirstOrDefault(e => e.Caption != null && SameCaption(e.Caption, doc.Title));
+                    if (byTitle.Editor != null) return Refreshed(byTitle.Editor, byTitle.Caption!);
+                }
+
+                // AppRefiner tracks an editor once it has had focus; one App Designer just created may not be tracked yet.
+                var untracked = UntrackedEditorFor(appDesigner, program, doc?.Title);
+                if (untracked != null) return untracked;
+                await Task.Delay(250);
+            }
+            Debug.Log($"CodeAssist: no editor for {program.OpenTarget}; captions now: " +
+                      string.Join(" | ", appDesigner.Editors.Values.Select(e => $"\"{LiveCaption(e)}\" (cached \"{e.Caption}\")")));
+            return null;
+        }
+
+        /// <summary>Asks App Designer to open the program at its event; null, or why it couldn't.</summary>
+        private static async Task<string?> OpenAsync(AppDesignerProcess appDesigner, ProgramKeys program)
+        {
+            // Opening blocks while App Designer shows an error (readiness should have ruled that out).
+            var open = Task.Run(() => appDesigner.SetOpenTarget(program.OpenTarget));
+            if (await Task.WhenAny(open, Task.Delay(OpenTimeout)) != open)
+                return "App Designer didn't finish opening it. Check App Designer for an error message.";
+            if (!open.Result)
+                return "Couldn't ask App Designer to open it (no Results window hook). Is AppRefiner attached to this App Designer?";
+            return null;
+        }
+
+        /// <summary>A Scintilla window in App Designer that AppRefiner isn't tracking yet and that shows the program; registered on the way.</summary>
+        private static ScintillaEditor? UntrackedEditorFor(AppDesignerProcess appDesigner, ProgramKeys program, string? docTitle)
+        {
+            var found = new List<IntPtr>();
+            WinApi.EnumChildWindows(appDesigner.MainWindowHandle, (hwnd, _) =>
+            {
+                var className = new StringBuilder(256);
+                WinApi.GetClassName(hwnd, className, className.Capacity);
+                if (className.ToString().StartsWith("Scintilla", StringComparison.Ordinal) && !appDesigner.Editors.ContainsKey(hwnd))
+                    found.Add(hwnd);
+                return true;
+            }, IntPtr.Zero);
+
+            foreach (var hwnd in found)
+            {
+                string caption = WindowHelper.GetGrandparentWindowCaption(hwnd);
+                if (caption.Length == 0 || caption == "Suppress") continue;
+                bool matches = program.Matches(OpenTargetBuilder.CreateFromCaption(caption)) ||
+                               (docTitle != null && SameCaption(caption, docTitle));
+                if (!matches) continue;
+                Debug.Log($"CodeAssist: editor 0x{hwnd.ToInt64():X} \"{caption}\" wasn't tracked yet; registering it");
+                return appDesigner.GetOrInitEditor(hwnd);
+            }
+            return null;
+        }
+
+        /// <summary>Brings the cached caption up to date (raising CaptionChanged as a focus would), so later steps key on the right program.</summary>
+        private static ScintillaEditor Refreshed(ScintillaEditor editor, string liveCaption)
+        {
+            if (editor.Caption != liveCaption)
+            {
+                Debug.Log($"CodeAssist: editor 0x{editor.hWnd.ToInt64():X} caption \"{editor.Caption}\" is now \"{liveCaption}\"");
+                editor.Caption = liveCaption;
+            }
+            return editor;
+        }
+
+        /// <summary>The editor window's caption right now, or null while App Designer shows none.</summary>
+        private static string? LiveCaption(ScintillaEditor editor)
+        {
+            string caption = WindowHelper.GetGrandparentWindowCaption(editor.hWnd);
+            return caption.Length == 0 || caption == "Suppress" ? null : caption;
+        }
+
+        private static bool SameCaption(string a, string b) => ScintillaEditor.CodeAssistKey(a) == ScintillaEditor.CodeAssistKey(b);
+
+        /// <summary>Why the editor no longer shows the program (App Designer switched its window to another event), or null.</summary>
+        private static string? SwitchedAway(ScintillaEditor editor, ProgramKeys program)
+        {
+            string? caption = LiveCaption(editor);
+            if (caption == null || program.Matches(OpenTargetBuilder.CreateFromCaption(caption))) return null;
+            Debug.Log($"CodeAssist: apply {program.OpenTarget}: editor switched to \"{caption}\"");
+            return $"App Designer switched the editor to {ScintillaEditor.CodeAssistKey(caption)} before {program.Display} was written.";
+        }
+
+        /// <summary>Line endings and trailing whitespace don't count.</summary>
+        private static bool Same(string a, string b) => Canonical(a) == Canonical(b);
+
+        private static string Canonical(string text)
+        {
+            var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(l => l.TrimEnd());
+            return string.Join("\n", lines).TrimEnd();
+        }
+
+    }
+}

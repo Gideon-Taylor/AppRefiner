@@ -632,5 +632,53 @@ namespace AppRefiner.Properties {
                 this["ProjectRecoveryRetentionDays"] = value;
             }
         }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("ClaudeCode")]
+        public string CodeAssistAgent {
+            get {
+                return ((string)(this["CodeAssistAgent"]));
+            }
+            set {
+                this["CodeAssistAgent"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string CodeAssistCustomCommand {
+            get {
+                return ((string)(this["CodeAssistCustomCommand"]));
+            }
+            set {
+                this["CodeAssistCustomCommand"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool CodeAssistDiffFullFile {
+            get {
+                return ((bool)(this["CodeAssistDiffFullFile"]));
+            }
+            set {
+                this["CodeAssistDiffFullFile"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("10")]
+        public int CodeAssistDiffContext {
+            get {
+                return ((int)(this["CodeAssistDiffContext"]));
+            }
+            set {
+                this["CodeAssistDiffContext"] = value;
+            }
+        }
     }
 }

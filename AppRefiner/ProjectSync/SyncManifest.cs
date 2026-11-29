@@ -23,6 +23,21 @@ namespace AppRefiner.ProjectSync
         public DateTime SyncedAtUtc { get; set; }
         public List<SyncedDefinition> Definitions { get; set; } = new();
 
+        /// <summary>
+        /// Each definition table's highest VERSION when this sync started (see
+        /// <see cref="DefinitionVersions"/>): the next sync re-reads only definitions saved after it.
+        /// </summary>
+        public Dictionary<string, int>? TableVersions { get; set; }
+
+        /// <summary>The filter this sync used; a different filter next time means a full sync.</summary>
+        public string? Filter { get; set; }
+
+        /// <summary>The AppRefiner build that wrote the files; another build means a full sync (file formats may differ).</summary>
+        public string? WrittenBy { get; set; }
+
+        /// <summary>Identifies this AppRefiner build (changes with every build).</summary>
+        public static string CurrentBuild { get; } = typeof(SyncManifest).Assembly.ManifestModule.ModuleVersionId.ToString("N");
+
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
             WriteIndented = true,

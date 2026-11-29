@@ -149,5 +149,17 @@
     <Setting Name="ProjectRecoveryRetentionDays" Type="System.Int32" Scope="User">
       <Value Profile="(Default)">7</Value>
     </Setting>
+    <Setting Name="CodeAssistAgent" Type="System.String" Scope="User">
+      <Value Profile="(Default)">ClaudeCode</Value>
+    </Setting>
+    <Setting Name="CodeAssistCustomCommand" Type="System.String" Scope="User">
+      <Value Profile="(Default)" />
+    </Setting>
+    <Setting Name="CodeAssistDiffFullFile" Type="System.Boolean" Scope="User">
+      <Value Profile="(Default)">False</Value>
+    </Setting>
+    <Setting Name="CodeAssistDiffContext" Type="System.Int32" Scope="User">
+      <Value Profile="(Default)">10</Value>
+    </Setting>
   </Settings>
 </SettingsFile>

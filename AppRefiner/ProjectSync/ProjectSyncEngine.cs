@@ -18,8 +18,8 @@ namespace AppRefiner.ProjectSync
     /// Ownership rules: sync only writes files it wrote before and that are unchanged since
     /// (tracked by hash in the manifest), or files that don't exist yet. A changed, deleted or
     /// foreign file is left alone and reported. A definition that left the project (removal
-    /// saved) has its files moved under <c>references/</c>; one removed but not yet saved stays.
-    /// <c>notes/</c> is never touched.
+    /// saved) has its files moved under <c>.refs/</c>; one removed but not yet saved stays.
+    /// <c>.docs/</c> is never touched.
     /// </para>
     /// <para>
     /// Written as one routine over a project snapshot so a project-changed event can drive it
@@ -111,7 +111,18 @@ namespace AppRefiner.ProjectSync
             this.handlers = handlers ?? DefaultHandlers;
         }
 
-        public SyncReport Sync(LiveProjectState state, IDataManager dataManager, SyncContext context)
+        /// <param name="progress">Reported before each project item.</param>
+        /// <param name="cancellationToken">
+        /// Stops after the item in hand. The manifest is still written, keeping what the last sync
+        /// recorded for the items not reached, so a later sync treats their files as before.
+        /// </param>
+        /// <param name="fullSync">
+        /// Re-read every definition. Otherwise only definitions saved since the last sync (by their
+        /// tables' VERSION, see <see cref="DefinitionVersions"/>) or new to the project are read; the
+        /// rest keep their files. A sync by another AppRefiner build or with another filter is full.
+        /// </param>
+        public SyncReport Sync(LiveProjectState state, IDataManager dataManager, SyncContext context,
+            IProgress<SyncProgress>? progress = null, CancellationToken cancellationToken = default, bool fullSync = false)
         {
             var stopwatch = Stopwatch.StartNew();
             string root = SyncPaths.ProjectRoot(context.BaseDirectory, context.DbName, context.Oprid, state.Name);
@@ -131,6 +142,28 @@ namespace AppRefiner.ProjectSync
                 foreach (var file in def.Files) ownedHashes[file.Path] = file.Sha256;
             }
 
+            // Incremental unless asked for a full sync or the last sync can't be trusted to match.
+            string filterText = context.Filter.Describe();
+            string? fullReason =
+                fullSync ? "full sync requested"
+                : previous == null ? "first sync"
+                : previous.TableVersions == null ? "last sync didn't record versions"
+                : previous.WrittenBy != SyncManifest.CurrentBuild ? "AppRefiner was updated since the last sync"
+                : previous.Filter != filterText ? "the filter changed since the last sync"
+                : null;
+            progress?.Report(new SyncProgress("Checking for changes", 0, 0, fullReason ?? "reading definition versions"));
+            VersionChanges? changes = null;
+            Dictionary<string, int> versionsNow;
+            if (fullReason == null)
+            {
+                changes = DefinitionVersions.Since(previous!.TableVersions!, dataManager, report.Warnings);
+                versionsNow = changes.Current;
+            }
+            else
+            {
+                versionsNow = DefinitionVersions.Current(dataManager, report.Warnings);
+            }
+
             var manifest = new SyncManifest
             {
                 Database = context.DbName,
@@ -138,14 +171,27 @@ namespace AppRefiner.ProjectSync
                 Project = state.Name.Length == 0 ? SyncPaths.UnsavedProjectName : state.Name,
                 ToolsRelease = context.ToolsRelease,
                 SyncedAtUtc = DateTime.UtcNow,
+                TableVersions = versionsNow,
+                Filter = filterText,
+                WrittenBy = SyncManifest.CurrentBuild,
             };
             var itemRows = new List<ProjectItemRow>();
             var inProject = new HashSet<string>();
 
+            int done = 0;
             foreach (var item in state.Items)
             {
                 string identity = SyncedDefinition.IdentityOf(item.ObjectType, item.Keys);
+                if (cancellationToken.IsCancellationRequested) report.Cancelled = true;
+                if (report.Cancelled)
+                {
+                    // Not reached: keep the last sync's record of it (and don't treat it as gone).
+                    if (inProject.Add(identity) && previousDefs.TryGetValue(identity, out var notReached))
+                        manifest.Definitions.Add(notReached);
+                    continue;
+                }
                 string label = $"{TypeLabel(item)}: {LiveProjectKeyText.Format(item.Keys)}";
+                progress?.Report(new SyncProgress("Syncing project", done++, state.Items.Count, label));
                 var handler = handlers.FirstOrDefault(h => h.CanHandle(item));
                 var row = new ProjectItemRow
                 {
@@ -171,6 +217,17 @@ namespace AppRefiner.ProjectSync
                 if (!inProject.Add(identity)) continue;
                 previousDefs.TryGetValue(identity, out var previousDef);
 
+                // Not saved since the last sync: keep what it wrote (no export, no filter query).
+                if (changes != null && previousDef != null && item.Status != LiveProjectItemStatus.RemovedUnsaved &&
+                    changes.Unchanged(DefinitionVersions.ForItem(item)))
+                {
+                    manifest.Definitions.Add(previousDef);
+                    row.Files = previousDef.Files.Select(f => f.Path).ToList();
+                    row.Note = "unchanged since the last sync";
+                    report.DefinitionsUnchanged++;
+                    continue;
+                }
+
                 if (item.Status == LiveProjectItemStatus.RemovedUnsaved)
                 {
                     // Still in the project until the removal is saved: keep what's there.
@@ -183,7 +240,7 @@ namespace AppRefiner.ProjectSync
                 string? skipReason = context.Filter.Reject(handler.Subject(item), dataManager);
                 if (skipReason != null)
                 {
-                    // Filtered out: leave any files an earlier sync wrote as they are (not moved to references/).
+                    // Filtered out: leave any files an earlier sync wrote as they are (not moved to .refs/).
                     report.Filtered.Add($"{label} ({skipReason})");
                     if (previousDef != null) manifest.Definitions.Add(previousDef);
                     row.Files = previousDef?.Files.Select(f => f.Path).ToList();
@@ -244,13 +301,20 @@ namespace AppRefiner.ProjectSync
                 report.DefinitionsSynced++;
             }
 
-            // Definitions that left the project (removal saved): move them to references/.
+            // Definitions that left the project (removal saved): move them to .refs/.
             foreach (var (identity, def) in previousDefs)
             {
                 if (inProject.Contains(identity)) continue;
                 foreach (var file in def.Files) MoveToReferences(root, file, report);
             }
 
+            // Cancelled: items not reached weren't checked, so keep the last sync's versions for
+            // the next one to compare against.
+            if (report.Cancelled) manifest.TableVersions = previous?.TableVersions;
+            report.Mode = fullReason != null
+                ? $"full ({fullReason})"
+                : $"incremental: {report.DefinitionsSynced} re-read ({changes!.ChangedRows} definition rows saved since the last sync" +
+                  (changes.Untracked.Count > 0 ? $"; always re-read: {string.Join(", ", changes.Untracked)}" : "") + ")";
             WriteMetaFiles(root, manifest, itemRows);
             stopwatch.Stop();
             report.Elapsed = stopwatch.Elapsed;
@@ -268,7 +332,7 @@ namespace AppRefiner.ProjectSync
             string path = SyncPaths.Absolute(root, file.RelativePath);
             bool owned = ownedHashes.TryGetValue(file.RelativePath, out string? ownedHash);
 
-            // Back in the project: the references/ copy is superseded.
+            // Back in the project: the .refs/ copy is superseded.
             DeleteIfExists(SyncPaths.Absolute(root, SyncPaths.ReferencesDir + "/" + file.RelativePath), root);
 
             if (File.Exists(path))
@@ -386,7 +450,10 @@ namespace AppRefiner.ProjectSync
                 "# including types that aren't synced yet. Rewritten on every sync.\n" +
                 serializer.Serialize(itemsDoc));
 
-            WriteText(root, SyncPaths.GuideFile, SyncGuide.Text);
+            WriteText(root, SyncPaths.AgentsFile, SyncGuide.Text);
+            WriteText(root, SyncPaths.GuideFile, SyncGuide.OldGuidePointer);
+            if (!File.Exists(SyncPaths.Absolute(root, SyncPaths.ClaudeFile)))
+                WriteText(root, SyncPaths.ClaudeFile, SyncGuide.ClaudeFile);
             SyncSchemas.WriteAll(root);
 
             string notes = SyncPaths.Absolute(root, SyncPaths.NotesDir);

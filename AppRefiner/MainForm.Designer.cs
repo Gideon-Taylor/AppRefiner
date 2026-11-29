@@ -58,6 +58,12 @@ namespace AppRefiner
             grpProjectRecovery = new GroupBox();
             chkProjectRecovery = new CheckBox();
             lblProjectRecoveryHelp = new Label();
+            grpCodeAssist = new GroupBox();
+            lblCodeAssistAgent = new Label();
+            cboCodeAssistAgent = new ComboBox();
+            lblCodeAssistCommand = new Label();
+            txtCodeAssistCommand = new TextBox();
+            lblCodeAssistHelp = new Label();
             lblProjectRecoveryKeep = new Label();
             numProjectRecoveryDays = new NumericUpDown();
             lblProjectRecoveryDays = new Label();
@@ -155,6 +161,7 @@ namespace AppRefiner
             tabPage1.SuspendLayout();
             tabPageProjectTools.SuspendLayout();
             grpProjectRecovery.SuspendLayout();
+            grpCodeAssist.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).BeginInit();
             grpCodeFolding.SuspendLayout();
             grpEditorFeatures.SuspendLayout();
@@ -396,13 +403,70 @@ namespace AppRefiner
             // tabPageProjectTools
             // 
             tabPageProjectTools.Controls.Add(grpProjectRecovery);
+            tabPageProjectTools.Controls.Add(grpCodeAssist);
             tabPageProjectTools.Location = new Point(4, 24);
             tabPageProjectTools.Name = "tabPageProjectTools";
             tabPageProjectTools.Padding = new Padding(3);
             tabPageProjectTools.Size = new Size(562, 563);
             tabPageProjectTools.TabIndex = 8;
             tabPageProjectTools.Text = "Project Tools";
-            tabPageProjectTools.ToolTipText = "Project recovery and other tools for the project open in App Designer";
+            tabPageProjectTools.ToolTipText = "Project recovery, code assist and other tools for the project open in App Designer";
+            // 
+            // grpCodeAssist
+            // 
+            grpCodeAssist.Controls.Add(lblCodeAssistAgent);
+            grpCodeAssist.Controls.Add(cboCodeAssistAgent);
+            grpCodeAssist.Controls.Add(lblCodeAssistCommand);
+            grpCodeAssist.Controls.Add(txtCodeAssistCommand);
+            grpCodeAssist.Controls.Add(lblCodeAssistHelp);
+            grpCodeAssist.Location = new Point(8, 182);
+            grpCodeAssist.Name = "grpCodeAssist";
+            grpCodeAssist.Size = new Size(546, 116);
+            grpCodeAssist.TabIndex = 1;
+            grpCodeAssist.TabStop = false;
+            grpCodeAssist.Text = "Code Assist";
+            // 
+            // lblCodeAssistAgent
+            // 
+            lblCodeAssistAgent.AutoSize = true;
+            lblCodeAssistAgent.Location = new Point(10, 26);
+            lblCodeAssistAgent.Name = "lblCodeAssistAgent";
+            lblCodeAssistAgent.Size = new Size(84, 15);
+            lblCodeAssistAgent.TabIndex = 0;
+            lblCodeAssistAgent.Text = "Coding agent:";
+            // 
+            // cboCodeAssistAgent
+            // 
+            cboCodeAssistAgent.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboCodeAssistAgent.Location = new Point(120, 22);
+            cboCodeAssistAgent.Name = "cboCodeAssistAgent";
+            cboCodeAssistAgent.Size = new Size(240, 23);
+            cboCodeAssistAgent.TabIndex = 1;
+            // 
+            // lblCodeAssistCommand
+            // 
+            lblCodeAssistCommand.AutoSize = true;
+            lblCodeAssistCommand.Location = new Point(10, 56);
+            lblCodeAssistCommand.Name = "lblCodeAssistCommand";
+            lblCodeAssistCommand.Size = new Size(104, 15);
+            lblCodeAssistCommand.TabIndex = 2;
+            lblCodeAssistCommand.Text = "Custom command:";
+            // 
+            // txtCodeAssistCommand
+            // 
+            txtCodeAssistCommand.Location = new Point(120, 52);
+            txtCodeAssistCommand.Name = "txtCodeAssistCommand";
+            txtCodeAssistCommand.Size = new Size(416, 23);
+            txtCodeAssistCommand.TabIndex = 3;
+            // 
+            // lblCodeAssistHelp
+            // 
+            lblCodeAssistHelp.ForeColor = SystemColors.GrayText;
+            lblCodeAssistHelp.Location = new Point(120, 80);
+            lblCodeAssistHelp.Name = "lblCodeAssistHelp";
+            lblCodeAssistHelp.Size = new Size(416, 30);
+            lblCodeAssistHelp.TabIndex = 4;
+            lblCodeAssistHelp.Text = "Opened on the session folder by \"Code Assist: Start Session\". A custom command runs in a command prompt in that folder; {folder} is replaced with its path.";
             tabPageProjectTools.UseVisualStyleBackColor = true;
             // 
             // grpProjectRecovery
@@ -1346,6 +1410,8 @@ namespace AppRefiner
             tabPageProjectTools.ResumeLayout(false);
             grpProjectRecovery.ResumeLayout(false);
             grpProjectRecovery.PerformLayout();
+            grpCodeAssist.ResumeLayout(false);
+            grpCodeAssist.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).EndInit();
             grpCodeFolding.ResumeLayout(false);
             grpCodeFolding.PerformLayout();
@@ -1401,6 +1467,12 @@ namespace AppRefiner
         private GroupBox grpProjectRecovery;
         private CheckBox chkProjectRecovery;
         private Label lblProjectRecoveryHelp;
+        private GroupBox grpCodeAssist;
+        private Label lblCodeAssistAgent;
+        private ComboBox cboCodeAssistAgent;
+        private Label lblCodeAssistCommand;
+        private TextBox txtCodeAssistCommand;
+        private Label lblCodeAssistHelp;
         private Label lblProjectRecoveryKeep;
         private NumericUpDown numProjectRecoveryDays;
         private Label lblProjectRecoveryDays;

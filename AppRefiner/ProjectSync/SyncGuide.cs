@@ -1,13 +1,48 @@
 namespace AppRefiner.ProjectSync
 {
-    /// <summary>Text of the generated <c>.apprefiner/README.md</c> and the one-time <c>notes/README.md</c>.</summary>
+    /// <summary>
+    /// Text of the generated <c>AGENTS.md</c> (the guide for coding agents, at the project root), the
+    /// one-time <c>CLAUDE.md</c> that points Claude Code at it, and the one-time <c>.docs/README.md</c>.
+    /// </summary>
     internal static class SyncGuide
     {
-        public const string Text = """
+        public static string Text => Intro + NamesSection + Layout;
+
+        private const string Intro = """
 # AppRefiner project sync
 
 This folder mirrors one PeopleSoft App Designer project. AppRefiner writes it from the
-database and rewrites it on every sync. This file is generated; edit nothing in `.apprefiner/`.
+database and rewrites it on every sync. This file (`AGENTS.md`) is generated and rewritten on
+every sync too, so don't edit it; edit nothing in `.apprefiner/` either. If `.docs/AGENTS.md`
+exists, read it as well: it holds the developer's own instructions for this project.
+
+Before writing code, read the sections below on names and on changing things: the developer
+creates every new definition by hand in App Designer, so a change that needs a definition
+PeopleTools can't create (a name that's too long, for one) can't be applied at all.
+
+""";
+
+        private static string NamesSection => """
+
+## Names
+
+PeopleTools limits how long definition names can be. Check every new name against this before
+using it in code, YAML or `.docs/changes.md`: App Designer won't create a definition with a
+longer name, so code that refers to one has to be rewritten.
+
+
+""" + NameLimits.MarkdownTable() + """
+
+- Definition names are upper case letters, digits and `_`, starting with a letter. Application
+  class names (not packages) may be mixed case.
+- Keep the site's prefix (the one the existing definitions here use) and count it in the limit.
+  For a record that's 15 characters in all, so `XX_ABC_` leaves 8.
+- Message catalog: set and message numbers have up to 5 digits; sets below 20000 are PeopleSoft's,
+  so new sets are 20000 and up.
+
+""";
+
+        private const string Layout = """
 
 ## Layout
 
@@ -59,13 +94,14 @@ database and rewrites it on every sync. This file is generated; edit nothing in 
 | `bi_publisher/data_sources/<DATA_SOURCE>/data_source.yaml` | BI Publisher data source (a query, connected query or XML file) with its schema and sample data files beside it |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml` | Portal registry folder, nested under its parent folders |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml` | Content reference, in its folder, with its security and attributes |
-| `references/` | Definitions that are **not** in the project: items removed from it, and related definitions fetched for reading. Same layout as above. |
-| `notes/` | Yours. Documentation, design notes, comments. Sync never touches it. |
+| `.refs/` | Definitions that are **not** in the project: items removed from it, and related definitions fetched for reading. Same layout as above. |
+| `.docs/` | Yours. Documentation, design notes, comments. Sync never touches it. |
+| `AGENTS.md` | This guide. `CLAUDE.md` points Claude Code at it |
 | `.apprefiner/project-items.yaml` | Every item in the project, including types not synced yet |
 | `.apprefiner/manifest.json` | What sync wrote, with content hashes |
 | `.apprefiner/schemas/<kind>.schema.json` | JSON Schema for each kind of YAML file: the keys it may have, their types and allowed values, with descriptions |
 | `.apprefiner/last-sync.txt` | The last sync's report, including warnings about stored values a file format doesn't cover |
-| `.apprefiner/references.yaml` | What the last "load references" put in `references/`, and which files refer to each definition; also lists what was skipped by the filter or not found |
+| `.apprefiner/references.yaml` | What the last "load references" put in `.refs/`, and which files refer to each definition; also lists what was skipped by the filter or not found |
 
 Each file belongs to exactly one App Designer definition, and its path identifies that definition. A record is its `record.yaml` plus any view SQL next to it.
 
@@ -73,11 +109,24 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 
 - Edit files in place. A file that differs from what sync last wrote counts as a proposed change,
   and sync will not overwrite it.
+- Leave git alone: don't commit, stage, stash, reset or check out anything, and don't create a
+  repository. AppRefiner's commit in this folder is the baseline your changes are compared with;
+  committing would make them look like no change at all. Plain file edits are all it needs.
 - To propose a new definition, create a file at the path it would have.
 - To propose deleting a definition, delete its file.
-- Any other file outside `notes/` reads as a proposed new definition, so put documentation,
-  scratch files and anything else that isn't a definition in `notes/`.
-- Files under `references/` are read-only context; changes there are never applied.
+- Any other file outside `.docs/` reads as a proposed new definition (apart from `AGENTS.md`,
+  `CLAUDE.md` and `.gitignore` here at the root), so put documentation, scratch files and
+  anything else that isn't a definition in `.docs/`.
+- Files under `.refs/` are read-only context; changes there are never applied.
+- How changes get into App Designer: the developer reviews each changed file. PeopleCode (`.pcode`)
+  is put into the program's App Designer editor for them to check and save. Definition YAML is
+  applied by hand, so treat it mainly as reference: when the code needs a definition changed or
+  created (a new field on a record, a new record, page or class), describe it in `.docs/changes.md`,
+  in the order it has to be done, listing the code files that depend on each change.
+- New definitions in `.docs/changes.md` must have names within the limits under "Names" above.
+- PeopleCode for a definition that doesn't exist yet (an event on a record that hasn't been created,
+  a method of a class not created in its package yet) waits until the developer creates that
+  definition, so list it in `.docs/changes.md` too.
 - Comments belong inside PeopleCode, SQL and HTML, where they survive the round trip. The YAML
   files are regenerated whole from the definition, so comments added to them are lost.
 - File paths inside the files (`file:`, `view_sql`, `schema:`, `peoplecode`...) are relative to the
@@ -91,11 +140,26 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - Values named `*_code` are stored codes not decoded yet; leave them as numbers.
 """;
 
+        /// <summary>Written once if there's no CLAUDE.md; Claude Code reads CLAUDE.md, not AGENTS.md, and follows the import.</summary>
+        public const string ClaudeFile = """
+@AGENTS.md
+""";
+
+        /// <summary>The guide used to live in .apprefiner/README.md.</summary>
+        public const string OldGuidePointer = """
+# Moved
+
+The guide for this folder is `AGENTS.md` at the project root.
+""";
+
         public const string NotesReadme = """
 # Notes
 
 AppRefiner project sync never reads, writes or deletes anything in this folder. Keep
 documentation, design notes and anything else about the project here.
+
+`.docs/AGENTS.md`, if you create it, is read by coding agents along with the generated
+`AGENTS.md` at the project root: put your own instructions for this project there.
 """;
     }
 }

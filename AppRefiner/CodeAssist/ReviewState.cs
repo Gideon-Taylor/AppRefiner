@@ -1,0 +1,89 @@
+using AppRefiner.ProjectSync;
+using System.Text.Json;
+
+namespace AppRefiner.CodeAssist
+{
+    /// <summary>Where a change is in review.</summary>
+    public enum ReviewStatus
+    {
+        /// <summary>Not handled yet.</summary>
+        Pending,
+        /// <summary>Put into an App Designer editor (unsaved); Finish Review reads back what was saved.</summary>
+        Applied,
+        /// <summary>Handled by hand, or nothing to put into App Designer.</summary>
+        Done,
+    }
+
+    /// <summary>
+    /// Review progress kept in .apprefiner/review-state.json, so applied / done marks survive closing
+    /// the review window, ending the session, or a crash. Each mark records the hash of the agent's file
+    /// at the time: if the agent changes the file again, the mark no longer applies and it's pending.
+    /// Nothing is committed until Finish Review re-reads the handled files from the database.
+    /// </summary>
+    public sealed class ReviewState
+    {
+        public const string FileName = SyncPaths.MetaDir + "/review-state.json";
+
+        private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+        public Dictionary<string, ReviewMark> Marks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public static ReviewState Load(string root)
+        {
+            try
+            {
+                string path = SyncPaths.Absolute(root, FileName);
+                if (!File.Exists(path)) return new ReviewState();
+                var state = JsonSerializer.Deserialize<ReviewState>(File.ReadAllText(path), JsonOptions) ?? new ReviewState();
+                state.Marks = new Dictionary<string, ReviewMark>(state.Marks, StringComparer.OrdinalIgnoreCase);
+                return state;
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: couldn't read review state: {ex.Message}");
+                return new ReviewState();
+            }
+        }
+
+        public void Save(string root)
+        {
+            string path = SyncPaths.Absolute(root, FileName);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOptions));
+        }
+
+        /// <summary>The file's status: its mark, if the file is still what was marked.</summary>
+        public ReviewStatus StatusOf(string root, string relativePath)
+        {
+            if (!Marks.TryGetValue(relativePath, out var mark)) return ReviewStatus.Pending;
+            return mark.Sha256 == HashOf(root, relativePath) ? mark.Status : ReviewStatus.Pending;
+        }
+
+        public void Mark(string root, string relativePath, ReviewStatus status)
+        {
+            if (status == ReviewStatus.Pending) Marks.Remove(relativePath);
+            else Marks[relativePath] = new ReviewMark { Status = status, Sha256 = HashOf(root, relativePath), AtUtc = DateTime.UtcNow };
+        }
+
+        /// <summary>Drops marks for files that aren't changes any more.</summary>
+        public void Prune(IEnumerable<string> changedPaths)
+        {
+            var keep = new HashSet<string>(changedPaths, StringComparer.OrdinalIgnoreCase);
+            foreach (var path in Marks.Keys.Where(p => !keep.Contains(p)).ToList()) Marks.Remove(path);
+        }
+
+        /// <summary>Content hash, or "deleted" for a file that isn't there (the agent deleted it).</summary>
+        public static string HashOf(string root, string relativePath)
+        {
+            string full = SyncPaths.Absolute(root, relativePath);
+            return File.Exists(full) ? SyncManifest.Hash(File.ReadAllBytes(full)) : "deleted";
+        }
+    }
+
+    public sealed class ReviewMark
+    {
+        public ReviewStatus Status { get; set; }
+        public string Sha256 { get; set; } = string.Empty;
+        public DateTime AtUtc { get; set; }
+    }
+}

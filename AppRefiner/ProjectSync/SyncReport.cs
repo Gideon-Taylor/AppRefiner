@@ -13,7 +13,7 @@ namespace AppRefiner.ProjectSync
         KeptLocalDelete,
         /// <summary>A file sync didn't write is in the way; left as is.</summary>
         KeptUnownedFile,
-        /// <summary>The definition left the project; its file moved under references/.</summary>
+        /// <summary>The definition left the project; its file moved under .refs/.</summary>
         MovedToReferences,
         /// <summary>The definition no longer produces this file (e.g. a SQL variant was deleted).</summary>
         RemovedStale,
@@ -35,7 +35,16 @@ namespace AppRefiner.ProjectSync
         public List<string> Errors { get; } = new();
         public List<string> Warnings { get; } = new();
         public int DefinitionsSynced { get; set; }
+
+        /// <summary>Definitions not re-read because nothing about them was saved since the last sync.</summary>
+        public int DefinitionsUnchanged { get; set; }
+
+        /// <summary>How this sync decided what to read, e.g. "incremental: 3 definitions saved since the last sync".</summary>
+        public string Mode { get; set; } = string.Empty;
         public TimeSpan Elapsed { get; set; }
+
+        /// <summary>The user cancelled part way; what's listed is what was done.</summary>
+        public bool Cancelled { get; set; }
 
         public void Add(SyncFileAction action, string path, string? detail = null) =>
             Files.Add(new SyncFileResult(action, path, detail));
@@ -43,9 +52,11 @@ namespace AppRefiner.ProjectSync
         public string ToText()
         {
             var sb = new StringBuilder();
+            if (Cancelled) sb.AppendLine("CANCELLED   : stopped part way; the rest wasn't synced");
             sb.AppendLine($"Folder      : {Root}");
             if (Filter.Length > 0) sb.AppendLine($"Filter      : {Filter}");
-            sb.AppendLine($"Definitions : {DefinitionsSynced} synced, {Filtered.Count} skipped by filter, {Unsupported.Count} unsupported, " +
+            if (Mode.Length > 0) sb.AppendLine($"Mode        : {Mode}");
+            sb.AppendLine($"Definitions : {DefinitionsSynced} synced, {DefinitionsUnchanged} unchanged, {Filtered.Count} skipped by filter, {Unsupported.Count} unsupported, " +
                           $"{Missing.Count} not found, {Errors.Count} failed   ({Elapsed.TotalSeconds:F1} s)");
 
             var counts = Files.GroupBy(f => f.Action).OrderBy(g => g.Key)

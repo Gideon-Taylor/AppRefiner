@@ -11,7 +11,7 @@ namespace AppRefiner.ProjectSync.References
 {
     public enum ReferenceStatus
     {
-        /// <summary>Read from the database; written to <c>references/</c> when the plan is applied.</summary>
+        /// <summary>Read from the database; written to <c>.refs/</c> when the plan is applied.</summary>
         Loaded,
         /// <summary>Already in the project; its project file is scanned instead.</summary>
         InProject,
@@ -43,6 +43,9 @@ namespace AppRefiner.ProjectSync.References
         public ReferenceStatus Status { get; set; }
         public string? Note { get; set; }
         public IReadOnlyList<SyncFile> Files { get; set; } = Array.Empty<SyncFile>();
+
+        /// <summary>Taken from the last load's files (not saved since), not read from the database.</summary>
+        public bool Reused { get; set; }
     }
 
     /// <summary>The dependency tree of a synced project, read but not yet written.</summary>
@@ -54,7 +57,14 @@ namespace AppRefiner.ProjectSync.References
         public int ProjectFilesScanned { get; set; }
         public int DefinitionsScanned { get; set; }
         public List<string> ParseWarnings { get; } = new();
+        public List<string> Warnings { get; } = new();
         public TimeSpan Elapsed { get; set; }
+
+        /// <summary>How this load decided what to read, e.g. "incremental" or "full (first load)".</summary>
+        public string Mode { get; set; } = string.Empty;
+
+        /// <summary>Each definition table's highest VERSION when discovery started; saved with the cache by Apply.</summary>
+        internal Dictionary<string, int>? VersionsNow { get; set; }
 
         public IEnumerable<ReferenceNode> ToLoad => Nodes.Where(n => n.Status == ReferenceStatus.Loaded);
 
@@ -63,7 +73,10 @@ namespace AppRefiner.ProjectSync.References
             var sb = new StringBuilder();
             var load = ToLoad.ToList();
             if (Filter.Length > 0) sb.AppendLine($"Filter: {Filter}");
+            if (Mode.Length > 0) sb.AppendLine($"Mode: {Mode}");
             sb.AppendLine($"Scanned {ProjectFilesScanned} project files and {DefinitionsScanned} referenced definitions in {Elapsed.TotalMilliseconds:F0} ms.");
+            int reused = load.Count(n => n.Reused);
+            if (reused > 0) sb.AppendLine($"Reused {reused} definitions unchanged since the last load; read {load.Count - reused} from the database.");
             sb.AppendLine();
             sb.AppendLine($"To load into {SyncPaths.ReferencesDir}/: {load.Count} definitions ({load.Sum(n => n.Files.Count)} files)");
             foreach (var group in load.GroupBy(n => n.Reference.Kind).OrderBy(g => g.Key))
@@ -123,11 +136,11 @@ namespace AppRefiner.ProjectSync.References
     /// <summary>
     /// Walks what a synced project's PeopleCode and SQL refer to (see <see cref="ReferenceScanner"/>),
     /// following each loaded definition's own references, and writes the result under
-    /// <c>references/</c> with the same layout as the project. <see cref="Discover"/> only reads,
+    /// <c>.refs/</c> with the same layout as the project. <see cref="Discover"/> only reads,
     /// so the caller can show the plan before <see cref="Apply"/> writes it.
     /// <para>
     /// The project's files are scanned from disk, so references an agent has added count.
-    /// <c>references/</c> is read-only context and sync-owned: applying overwrites what's there.
+    /// <c>.refs/</c> is read-only context and sync-owned: applying overwrites what's there.
     /// </para>
     /// </summary>
     public sealed class ReferenceLoader
@@ -138,6 +151,11 @@ namespace AppRefiner.ProjectSync.References
 
         private readonly IDataManager dataManager;
         private readonly SyncFilter filter;
+
+        // Set by Discover for Resolve: the last load's cache and what changed since it (null = read everything).
+        private ReferenceCache? cache;
+        private VersionChanges? changes;
+        private string root = string.Empty;
         private readonly Dictionary<string, List<string>> packageClasses = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, List<string>> classPathsByRoot = new(StringComparer.OrdinalIgnoreCase);
         private string? lastFetchNote;
@@ -149,7 +167,14 @@ namespace AppRefiner.ProjectSync.References
         }
 
         /// <param name="maxDepth">1 = only what the project uses directly.</param>
-        public ReferencePlan Discover(string root, LiveProjectState state, int maxDepth = int.MaxValue)
+        /// <param name="progress">Reported per definition scanned; the total isn't known in advance.</param>
+        /// <param name="cancellationToken">Throws <see cref="OperationCanceledException"/>; nothing has been written yet.</param>
+        /// <param name="fullLoad">
+        /// Read every reference from the database. Otherwise a reference loaded last time and not saved
+        /// since (see <see cref="DefinitionVersions"/>) reuses its files, if they're unchanged on disk.
+        /// </param>
+        public ReferencePlan Discover(string root, LiveProjectState state, int maxDepth = int.MaxValue,
+            IProgress<SyncProgress>? progress = null, CancellationToken cancellationToken = default, bool fullLoad = false)
         {
             var stopwatch = Stopwatch.StartNew();
             var manifest = SyncManifest.Load(root, out string? problem);
@@ -157,6 +182,29 @@ namespace AppRefiner.ProjectSync.References
                 throw new InvalidOperationException(problem ?? $"No sync in {root} yet. Run \"Debug: Sync Project to Folder\" first.");
 
             var plan = new ReferencePlan { Root = root, Filter = filter.Describe() };
+            this.root = root;
+            cache = fullLoad ? null : ReferenceCache.Load(root);
+            string? fullReason =
+                fullLoad ? "full load requested"
+                : cache == null ? "first load"
+                : cache.TableVersions == null ? "last load didn't record versions"
+                : cache.WrittenBy != SyncManifest.CurrentBuild ? "AppRefiner was updated since the last load"
+                : cache.Filter != plan.Filter ? "the filter changed since the last load"
+                : null;
+            progress?.Report(new SyncProgress("Checking references for changes", 0, 0, fullReason ?? "reading definition versions"));
+            if (fullReason == null)
+            {
+                changes = DefinitionVersions.Since(cache!.TableVersions!, dataManager, plan.Warnings);
+                plan.VersionsNow = changes.Current;
+                plan.Mode = $"incremental ({changes.ChangedRows} definition rows saved since the last load)";
+            }
+            else
+            {
+                cache = null;
+                changes = null;
+                plan.VersionsNow = DefinitionVersions.Current(dataManager, plan.Warnings);
+                plan.Mode = $"full ({fullReason})";
+            }
             var projectPaths = new HashSet<string>(
                 manifest.Definitions.SelectMany(d => d.Files).Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
             var projectRecords = ProjectKeyValues(state, ProjectObjectType.Record, PSCLASSID.RECORD);
@@ -175,10 +223,14 @@ namespace AppRefiner.ProjectSync.References
                 plan.ProjectFilesScanned++;
             }
 
+            int scanned = 0;
             while (queue.Count > 0)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var (source, text, scanKind, depth) = queue.Dequeue();
                 if (depth > 0) plan.DefinitionsScanned++;
+                progress?.Report(new SyncProgress("Finding references", scanned++, 0,
+                    $"{source}  ({plan.Nodes.Count} references found, {queue.Count} queued)"));
 
                 ReferenceScan scan;
                 try
@@ -247,6 +299,7 @@ namespace AppRefiner.ProjectSync.References
                 node.Status = ReferenceStatus.InProject;
                 return;
             }
+            if (TryReuse(node)) return;
 
             string? skipReason = filter.Reject(SubjectFor(reference), dataManager);
             if (skipReason != null)
@@ -270,6 +323,32 @@ namespace AppRefiner.ProjectSync.References
                 return;
             }
             node.Status = node.Files.Count > 0 ? ReferenceStatus.Loaded : ReferenceStatus.NotFound;
+        }
+
+        /// <summary>
+        /// Uses the last load's files for a reference that wasn't saved since and whose files are as
+        /// that load wrote them; false to read it from the database instead.
+        /// </summary>
+        private bool TryReuse(ReferenceNode node)
+        {
+            if (cache == null || changes == null) return false;
+            if (!cache.Entries.TryGetValue(node.Reference.Key, out var entry) || entry.Files.Count == 0) return false;
+            if (!changes.Unchanged(DefinitionVersions.ForReference(node.Reference))) return false;
+
+            var files = new List<SyncFile>();
+            foreach (var cached in entry.Files)
+            {
+                string path = SyncPaths.Absolute(root, SyncPaths.ReferencesDir + "/" + cached.Path);
+                if (!File.Exists(path)) return false;
+                byte[] bytes = File.ReadAllBytes(path);
+                if (SyncManifest.Hash(bytes) != cached.Sha256) return false;
+                files.Add(cached.Binary ? SyncFile.Binary(cached.Path, bytes) : new SyncFile(cached.Path, Utf8NoBom.GetString(bytes)));
+            }
+            node.Files = files;
+            node.Note = entry.Note;
+            node.Status = ReferenceStatus.Loaded;
+            node.Reused = true;
+            return true;
         }
 
         /// <summary>A reference as <see cref="SyncFilter"/> sees it.</summary>
@@ -580,19 +659,31 @@ namespace AppRefiner.ProjectSync.References
             return values;
         }
 
-        /// <summary>Writes the plan's loaded definitions under <c>references/</c> and indexes them.</summary>
-        public SyncReport Apply(ReferencePlan plan)
+        /// <summary>Writes the plan's loaded definitions under <c>.refs/</c> and indexes them.</summary>
+        public SyncReport Apply(ReferencePlan plan, IProgress<SyncProgress>? progress = null)
         {
             var stopwatch = Stopwatch.StartNew();
             var report = new SyncReport { Root = plan.Root };
 
-            foreach (var node in plan.ToLoad)
+            var toLoad = plan.ToLoad.ToList();
+            var newCache = new ReferenceCache
             {
+                TableVersions = plan.VersionsNow,
+                Filter = plan.Filter,
+                WrittenBy = SyncManifest.CurrentBuild,
+            };
+            int written = 0;
+            foreach (var node in toLoad)
+            {
+                progress?.Report(new SyncProgress("Writing references", written++, toLoad.Count, node.Reference.Label));
+                var cachedReference = new CachedReference { Note = node.Note };
+                newCache.Entries[node.Reference.Key] = cachedReference;
                 foreach (var file in node.Files)
                 {
                     string relative = SyncPaths.ReferencesDir + "/" + file.RelativePath;
                     string path = SyncPaths.Absolute(plan.Root, relative);
                     byte[] bytes = SyncSchemas.Annotate(file, relative).ToBytes();
+                    cachedReference.Files.Add(new CachedFile { Path = file.RelativePath, Sha256 = SyncManifest.Hash(bytes), Binary = file.Bytes != null });
                     try
                     {
                         if (File.Exists(path))
@@ -621,10 +712,23 @@ namespace AppRefiner.ProjectSync.References
             }
 
             WriteIndex(plan);
+            newCache.Save(plan.Root, report.Errors);
             try { SyncSchemas.WriteAll(plan.Root); }
             catch (Exception ex) { report.Errors.Add($"{SyncSchemas.SchemaDir}: {ex.Message}"); }
             stopwatch.Stop();
             report.Elapsed = stopwatch.Elapsed;
+            report.Mode = plan.Mode;
+            // The full plan and report, kept beside last-sync.txt for reading after the dialog closes.
+            try
+            {
+                string reportPath = SyncPaths.Absolute(plan.Root, SyncPaths.LastReferencesReportFile);
+                Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
+                File.WriteAllBytes(reportPath, Utf8NoBom.GetBytes(SyncPaths.NormalizeLineEndings(plan.Summary() + report.ToText())));
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"ProjectSync references: couldn't write {SyncPaths.LastReferencesReportFile}: {ex.Message}");
+            }
             return report;
         }
 
@@ -705,5 +809,66 @@ namespace AppRefiner.ProjectSync.References
             public string? Note { get; set; }
             public List<string> ReferencedBy { get; set; } = new();
         }
+    }
+
+    /// <summary>
+    /// <c>.apprefiner/references-cache.json</c>: what the last load wrote for each reference (file
+    /// hashes) and the definition versions it was read at, so the next load reuses unchanged ones.
+    /// </summary>
+    internal sealed class ReferenceCache
+    {
+        public const string FileName = SyncPaths.MetaDir + "/references-cache.json";
+
+        private static readonly System.Text.Json.JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+        public Dictionary<string, int>? TableVersions { get; set; }
+        public string? Filter { get; set; }
+        public string? WrittenBy { get; set; }
+        public Dictionary<string, CachedReference> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public static ReferenceCache? Load(string root)
+        {
+            string path = SyncPaths.Absolute(root, FileName);
+            if (!File.Exists(path)) return null;
+            try
+            {
+                var cache = System.Text.Json.JsonSerializer.Deserialize<ReferenceCache>(File.ReadAllText(path), JsonOptions);
+                if (cache != null) cache.Entries = new Dictionary<string, CachedReference>(cache.Entries, StringComparer.OrdinalIgnoreCase);
+                return cache;
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"ProjectSync references: ignoring unreadable {FileName}: {ex.Message}");
+                return null;
+            }
+        }
+
+        public void Save(string root, List<string> errors)
+        {
+            string path = SyncPaths.Absolute(root, FileName);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(this, JsonOptions));
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{FileName}: {ex.Message}");
+            }
+        }
+    }
+
+    internal sealed class CachedReference
+    {
+        public string? Note { get; set; }
+        public List<CachedFile> Files { get; set; } = new();
+    }
+
+    internal sealed class CachedFile
+    {
+        /// <summary>Path under .refs/.</summary>
+        public string Path { get; set; } = string.Empty;
+        public string Sha256 { get; set; } = string.Empty;
+        public bool Binary { get; set; }
     }
 }

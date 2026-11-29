@@ -19,7 +19,7 @@ namespace AppRefiner.ProjectSync
         private const string ModelinePrefix = "# yaml-language-server: $schema=";
         private const string ResourcePrefix = "ProjectSyncSchemas.";
 
-        /// <summary>Schema name by path (relative to the project root, or to <c>references/</c>), most specific first.</summary>
+        /// <summary>Schema name by path (relative to the project root, or to <c>.refs/</c>), most specific first.</summary>
         private static readonly (Regex Path, string Schema)[] ByPath =
         {
             (Pattern(@"records/[^/]+/record\.yaml"), "record"),
@@ -77,7 +77,7 @@ namespace AppRefiner.ProjectSync
 
         /// <summary>
         /// The file with its schema line, for writing at <paramref name="writtenPath"/> (where it lands,
-        /// which differs from its own path under <c>references/</c>). Other files are returned as they are.
+        /// which differs from its own path under <c>.refs/</c>). Other files are returned as they are.
         /// </summary>
         public static SyncFile Annotate(SyncFile file, string writtenPath)
         {
@@ -114,7 +114,7 @@ namespace AppRefiner.ProjectSync
 
         /// <summary>
         /// Re-points the schema line of a YAML file that moved to <paramref name="writtenPath"/>
-        /// (into <c>references/</c>), so its relative schema path still resolves.
+        /// (into <c>.refs/</c>), so its relative schema path still resolves.
         /// </summary>
         public static void Repoint(string absolutePath, string writtenPath)
         {
