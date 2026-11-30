@@ -94,6 +94,14 @@ message names the resolved type ("should be string"), not `$element`. App Design
 but they fail or misbehave at run time, so they are errors by choice. Only `Array` uses
 `$element`/`$same` parameters.
 
+**Revised (2026-11):** the "one dimension down" rule was wrong for three methods, found by the
+database-wide DbCheck run over delivered code. `Find` takes a scalar on any array (a 2-D Find
+matches each subarray's first element). `Push` and `Unshift` accept a value of any dimension: a
+scalar pushed onto a 2-D array is promoted, an array pushed onto a 1-D array is flattened. For
+these three, `FunctionCallValidator.ArrayScalarSlot` checks only the scalar element type, so a
+number pushed into an `array of string` is still an error. `Substitute` and `Replace` keep the
+one-dimension-down rule.
+
 ## 6. Variable typing is flow-insensitive
 
 Refinement mutates the variable in traversal order. A refinement made inside one `If`

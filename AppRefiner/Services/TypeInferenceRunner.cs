@@ -22,7 +22,6 @@ namespace AppRefiner.Services
             ITypeMetadataResolver? typeResolver, TypeExtensionManager? typeExtensionManager)
         {
             string qualifiedName = DetermineQualifiedName(program, editor);
-            var programMetadata = TypeMetadataBuilder.ExtractMetadata(program, qualifiedName);
 
             string? defaultRecord = null;
             string? defaultField = null;
@@ -35,6 +34,19 @@ namespace AppRefiner.Services
                     defaultField = parts[1];
                 }
             }
+
+            Run(program, qualifiedName, defaultRecord, defaultField, typeResolver, typeExtensionManager);
+        }
+
+        /// <summary>
+        /// Runs inference on a program that isn't in an editor (a code assist file), given what the
+        /// editor overload derives from the caption: the qualified name, and the default record and
+        /// field for record PeopleCode (null otherwise).
+        /// </summary>
+        public static void Run(ProgramNode program, string qualifiedName, string? defaultRecord, string? defaultField,
+            ITypeMetadataResolver? typeResolver, TypeExtensionManager? typeExtensionManager)
+        {
+            var programMetadata = TypeMetadataBuilder.ExtractMetadata(program, qualifiedName);
 
             TypeInferenceVisitor.Run(
                 program,

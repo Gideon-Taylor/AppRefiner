@@ -51,13 +51,38 @@ public class ArrayMemberTypeTests
         Assert.Equal("Push(): Argument 2 should be string, found Number", error.Message);
     }
 
-    [Fact]
-    public void Push_of_element_into_two_dimensional_array_is_error()
+    // Push and Unshift promote a scalar onto a multi-dimensional array and flatten an array onto
+    // a lower-dimensional one; Find takes a scalar (a 2-D Find matches each subarray's first
+    // element). Only the scalar element type is checked.
+    [Theory]
+    [InlineData("Local array of array of string &a;\n&a.Push(\"x\");")]
+    [InlineData("Local array of array of string &a;\n&a.Unshift(\"x\");")]
+    [InlineData("Local array of string &a;\nLocal array of string &more;\n&a.Push(&more);")]
+    [InlineData("Local array of string &a;\nLocal array of array of string &rows;\n&a.Push(&rows);")]
+    [InlineData("Local array of array of string &a;\nLocal number &i = &a.Find(\"key\");")]
+    [InlineData("Local array of string &a;\nLocal array &untyped;\n&a.Push(&untyped);")]
+    public void Push_promotes_and_flattens_and_Find_takes_a_scalar(string source)
     {
-        var (_, errors) = TypeCheck("Local array of array of string &a;\n&a.Push(\"x\");");
+        var (_, errors) = TypeCheck(source);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public void Push_of_array_with_wrong_scalar_type_is_error()
+    {
+        var (_, errors) = TypeCheck("Local array of string &a;\nLocal array of number &nums;\n&a.Push(&nums);");
 
         var error = Assert.Single(errors);
-        Assert.Equal("Push(): Argument 1 should be array of string, found String", error.Message);
+        Assert.Equal("Push(): Argument 1 should be string, found &array of number", error.Message);
+    }
+
+    [Fact]
+    public void Find_on_two_dimensional_array_names_the_scalar_type()
+    {
+        var (_, errors) = TypeCheck("Local array of array of string &a;\nLocal array of string &row;\nLocal number &i = &a.Find(&row);");
+
+        var error = Assert.Single(errors);
+        Assert.Equal("Find(): Argument 1 should be string, found &array of string", error.Message);
     }
 
     [Theory]

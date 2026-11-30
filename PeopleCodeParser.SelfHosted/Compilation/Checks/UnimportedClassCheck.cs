@@ -1,4 +1,5 @@
 using PeopleCodeParser.SelfHosted.Nodes;
+using PeopleCodeParser.SelfHosted.Visitors;
 
 namespace PeopleCodeParser.SelfHosted.Compilation.Checks;
 
@@ -18,6 +19,8 @@ namespace PeopleCodeParser.SelfHosted.Compilation.Checks;
 /// - A qualified reference (<c>Local PKG:Foo:Bar &amp;x;</c>) needs that exact class
 ///   imported, or its own package by wildcard (<c>PKG:Foo:*</c>, which doesn't reach
 ///   sub-packages). Another package's Bar doesn't cover it. No resolver is needed.
+/// - App Designer tolerates <c>import PKG:Foo:Bar:*</c> for the class PKG:Foo:Bar (there is
+///   no package of that name); it counts as <c>import PKG:Foo:Bar;</c> as well as a wildcard.
 /// - A class may name itself, short or qualified, without an import.
 ///
 /// FixContext = the simple class name for a short reference — AppRefiner's deferred
@@ -69,6 +72,13 @@ public sealed class UnimportedClassCheck : CompileCheckBase
                 if (!string.IsNullOrEmpty(packagePath))
                 {
                     _importedPackages.Add(packagePath);
+
+                    // App Designer also accepts PKG:Class:* as an import of the class PKG:Class
+                    if (ImportResolution.CanNameClass(packagePath))
+                    {
+                        _importedClasses.Add(packagePath.Split(':')[^1]);
+                        _importedPaths.Add(packagePath);
+                    }
                 }
             }
             else
@@ -91,7 +101,9 @@ public sealed class UnimportedClassCheck : CompileCheckBase
             var classes = ctx.Resolver?.GetClassesInPackage(packagePath);
             if (classes == null || classes.Count == 0)
             {
-                _unexpandedWildcard = true;
+                // PKG:Class:* naming a class, not a package, is already covered above
+                if (!ImportResolution.IsClassWildcard(packagePath, ctx.Resolver))
+                    _unexpandedWildcard = true;
                 continue;
             }
 

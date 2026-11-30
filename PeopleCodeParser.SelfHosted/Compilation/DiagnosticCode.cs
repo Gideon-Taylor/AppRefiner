@@ -53,4 +53,10 @@ public enum DiagnosticCode
     /// CompIntfc.X names a component interface the database doesn't have.
     /// </summary>
     UnknownComponentInterface = 28,
+    /// <summary>
+    /// Non-class program uses a &amp;variable it never declares; PeopleCode auto-declares it.
+    /// Warning only, and reported only when
+    /// <see cref="CompileCheckContextInput.ReportAutoDeclaredVariables"/> is set.
+    /// </summary>
+    AutoDeclaredVariable = 29,
 }

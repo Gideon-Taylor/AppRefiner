@@ -29,6 +29,27 @@ namespace AppRefiner.CodeAssist
         /// <summary>The session window, once shown (UI thread).</summary>
         public Dialogs.CodeAssistSessionWindow? Window { get; set; }
 
+        /// <summary>One save read-back at a time (two quick saves of one window must not interleave commits).</summary>
+        internal SemaphoreSlim ResyncLock { get; } = new(1, 1);
+
+        /// <summary>
+        /// Files were re-read from the database after an App Designer save and their baselines moved.
+        /// Raised off the UI thread.
+        /// </summary>
+        public event Action<ResyncResult>? Resynced;
+
+        internal void OnResynced(ResyncResult result)
+        {
+            var window = Window;
+            if (window != null && !window.IsDisposed)
+            {
+                try { window.BeginInvoke(new Action(window.OnResynced)); }
+                catch (InvalidOperationException) { /* closing */ }
+            }
+            try { Resynced?.Invoke(result); }
+            catch (Exception ex) { Debug.LogException(ex, "CodeAssist: a Resynced handler failed"); }
+        }
+
         public static CodeAssistSession? Find(string root)
         {
             lock (Sync) return Open.TryGetValue(root, out var session) ? session : null;
@@ -45,6 +66,19 @@ namespace AppRefiner.CodeAssist
             {
                 if (Open.TryGetValue(session.Root, out var current) && current == session) Open.Remove(session.Root);
             }
+        }
+
+        public static bool AnyOpen
+        {
+            get { lock (Sync) return Open.Count > 0; }
+        }
+
+        /// <summary>The open sessions and the App Designer each is bound to, for logs.</summary>
+        public static string Describe()
+        {
+            lock (Sync)
+                return Open.Count == 0 ? "none open"
+                    : string.Join("; ", Open.Values.Select(s => $"{s.ProjectName} -> App Designer {s.AppDesigner.ProcessId}"));
         }
 
         /// <summary>Sessions of an App Designer that exited, to close their windows.</summary>

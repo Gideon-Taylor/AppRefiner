@@ -31,6 +31,9 @@ public static class ImportResolution
                 var packagePath = string.Join(":", import.PackagePath);
                 foreach (var className in resolver.GetClassesInPackage(packagePath))
                     map.TryAdd(className, string.Join(":", import.PackagePath.Append(className)));
+
+                if (IsClassWildcard(packagePath, resolver))
+                    map.TryAdd(import.PackagePath[^1], packagePath);
             }
             else
             {
@@ -78,16 +81,35 @@ public static class ImportResolution
                 if (import.ClassName!.Equals(type.ClassName, StringComparison.OrdinalIgnoreCase))
                     return import.FullPath;
             }
-            else if (resolver != null
-                && resolver.GetClassesInPackage(string.Join(":", import.PackagePath))
-                    .Any(c => c.Equals(type.ClassName, StringComparison.OrdinalIgnoreCase)))
+            else if (resolver != null)
             {
-                return string.Join(":", import.PackagePath.Append(type.ClassName));
+                var packagePath = string.Join(":", import.PackagePath);
+                if (resolver.GetClassesInPackage(packagePath)
+                        .Any(c => c.Equals(type.ClassName, StringComparison.OrdinalIgnoreCase)))
+                    return string.Join(":", import.PackagePath.Append(type.ClassName));
+
+                if (import.PackagePath[^1].Equals(type.ClassName, StringComparison.OrdinalIgnoreCase)
+                    && IsClassWildcard(packagePath, resolver))
+                    return packagePath;
             }
         }
 
         return type.QualifiedName;
     }
+
+    /// <summary>
+    /// Whether a wildcard's path (<c>PKG:Foo</c> of <c>import PKG:Foo:*</c>) has the shape of a
+    /// class name: a package and a class, so at least two segments.
+    /// </summary>
+    public static bool CanNameClass(string wildcardPath) => wildcardPath.Contains(':');
+
+    /// <summary>
+    /// Whether <c>import PATH:*</c> names the class PATH rather than (only) a package. App
+    /// Designer tolerates that form and treats it as an import of the class, even though no
+    /// package PATH exists. Needs a resolver to tell; without one the answer is no.
+    /// </summary>
+    public static bool IsClassWildcard(string wildcardPath, ITypeMetadataResolver? resolver) =>
+        CanNameClass(wildcardPath) && resolver?.GetTypeMetadata(wildcardPath) != null;
 
     /// <summary>
     /// Qualifies a bare class name through the import map. Qualified or unmapped names are

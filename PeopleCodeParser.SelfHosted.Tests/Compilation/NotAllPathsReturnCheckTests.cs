@@ -29,6 +29,21 @@ End-Function;
     }
 
     [Fact]
+    public void Reports_as_warning_not_error()
+    {
+        // App Designer compiles a routine whose paths don't all return; code assist must
+        // not reject a change for it. Covers the primary and the secondary locus.
+        var diags = Check(@"
+Function F() Returns number
+   Local number &x;
+   &x = 1;
+End-Function;
+");
+        Assert.NotEmpty(PathDiags(diags));
+        Assert.All(PathDiags(diags), d => Assert.Equal(DiagnosticSeverity.Warning, d.Severity));
+    }
+
+    [Fact]
     public void Function_all_paths_return_is_clean()
     {
         var diags = Check(@"

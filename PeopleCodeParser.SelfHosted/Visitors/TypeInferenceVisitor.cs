@@ -2654,8 +2654,14 @@ public class TypeInferenceVisitor : ScopedAstVisitor<object>
             // First hop alone (Record.REC / Field.FLD) stays ReferenceTypeInfo for APIs like CreateRecord.
             if (objectType is ReferenceTypeInfo refType)
             {
-                if (refType.ReferenceCategory == PeopleCodeType.Record ||
-                    refType.ReferenceCategory == PeopleCodeType.Scroll)
+                if (refType.ReferenceCategory == PeopleCodeType.Scroll)
+                {
+                    // Scroll.REC.<member> names the rowset: Scroll.REC.GetRow(1), .ActiveRowCount
+                    var promotedRowset = TypeInfo.FromPeopleCodeType(PeopleCodeType.Rowset);
+                    SetInferredType(node.Target, promotedRowset);
+                    objectType = promotedRowset;
+                }
+                else if (refType.ReferenceCategory == PeopleCodeType.Record)
                 {
                     var promotedRecord = new RecordTypeInfo(refType.ReferencedName, _typeResolver);
                     // Re-stamp target so hover on the middle of Record.REC.IsChanged shows record
@@ -2815,6 +2821,13 @@ public class TypeInferenceVisitor : ScopedAstVisitor<object>
                 ? ConvertTypeWithDimensionalityToTypeInfo(inherited)
                 : ConvertFunctionInfoToTypeInfo(functionInfo, objectType, parameterTypes, node.Arguments);
             SetInferredType(node, returnType);
+        }
+        else if (node.Function is MemberAccessNode { Target: var rowTarget }
+            && GetInferredType(rowTarget)?.PeopleCodeType == PeopleCodeType.Row)
+        {
+            // PeopleBooks, Row "scrollname method": &ROW.scrollname(n) acts as
+            // &ROW.GetRowset(SCROLL.scrollname).GetRow(n), so a non-Row method returns a Row
+            SetInferredType(node, TypeInfo.FromPeopleCodeType(PeopleCodeType.Row));
         }
         else
         {

@@ -185,6 +185,16 @@ namespace AppRefiner.Dialogs
         /// <summary>Recount the changes on the next tick (review committed or reverted files; .git isn't watched).</summary>
         public void RequestRefresh() => dirty = true;
 
+        /// <summary>
+        /// App Designer saved and files were re-read (UI thread): recount, and re-plan review if it's
+        /// open, so saved items drop out of it.
+        /// </summary>
+        public void OnResynced()
+        {
+            RequestRefresh();
+            if (review != null && !review.IsDisposed) _ = review.LoadAsync();
+        }
+
         /// <summary>Opens review (or brings it forward).</summary>
         public void OpenReview()
         {

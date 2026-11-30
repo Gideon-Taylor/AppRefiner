@@ -25,8 +25,25 @@ namespace AppRefiner.Database
         private readonly IDataManager _dataManager;
         /// <summary>
         /// Per-record field name sets. null value means "record metadata unavailable".
+        /// Concurrent: stylers, tooltips and code assist checks resolve from different threads.
         /// </summary>
-        private readonly Dictionary<string, HashSet<string>?> _recordFieldCache =
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, HashSet<string>?> _recordFieldCache =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Field types (PSDBFIELD.FIELDTYPE). Every bare REC.FIELD reference asks, on every
+        /// inference pass, and a field's type practically never changes; a reconnect builds a new
+        /// resolver. Only answers from the database are kept (not "not connected" or errors).
+        /// </summary>
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TypeInfo> _fieldTypeCache =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Classes per package, for wildcard imports (every inference pass of a program with
+        /// <c>import PKG:*</c>). Dropped for a package when one of its classes is saved, since that
+        /// save may have created the class (<see cref="InvalidatePackageClasses"/>).
+        /// </summary>
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<string>> _packageClassCache =
             new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
@@ -115,10 +132,15 @@ namespace AppRefiner.Database
                 // Future implementation should call something like:
                 // var fieldMetadata = _dataManager.GetFieldMetadata(recordName, fieldName);
                 // return ConvertFieldTypeToTypeInfo(fieldMetadata.DataType);
+                if (_fieldTypeCache.TryGetValue(fieldName, out var cached))
+                    return cached;
+
                 var fieldType = _dataManager.GetFieldType(fieldName);
                 if (fieldType == PeopleCodeType.Unknown) fieldType = PeopleCodeType.Any;
 
-                return TypeInfo.FromPeopleCodeType(fieldType).WithAssignable(true);
+                var typeInfo = TypeInfo.FromPeopleCodeType(fieldType).WithAssignable(true);
+                _fieldTypeCache[fieldName] = typeInfo;
+                return typeInfo;
             }
             catch (Exception ex)
             {
@@ -155,8 +177,13 @@ namespace AppRefiner.Database
 
             try
             {
+                if (_packageClassCache.TryGetValue(packagePath, out var cached))
+                    return new List<string>(cached);
+
                 // Query database for all classes in this package
-                return _dataManager.GetAllClassesForPackage(packagePath);
+                var classes = _dataManager.GetAllClassesForPackage(packagePath);
+                _packageClassCache[packagePath] = new List<string>(classes);
+                return classes;
             }
             catch (Exception ex)
             {
@@ -164,6 +191,12 @@ namespace AppRefiner.Database
                 return new List<string>();
             }
         }
+
+        /// <summary>
+        /// Forgets the class list of <paramref name="packagePath"/> ("PKG" or "PKG:SUB"), so the next
+        /// wildcard import of it re-reads the database. Call when one of its classes was saved.
+        /// </summary>
+        public void InvalidatePackageClasses(string packagePath) => _packageClassCache.TryRemove(packagePath, out _);
 
         /// <summary>
         /// Looks up a component interface definition. Caching is handled by the base class.

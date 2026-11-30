@@ -4603,6 +4603,56 @@ namespace AppRefiner
                         // here. Clear the styler debounce first so a save right after a
                         // typing pause isn't skipped.
                         lastStylerProcessingTime.Remove(editorToSave);
+
+                        // Code assist: the window's applied changes are in the database now. Drop
+                        // their highlight (the restyle below picks that up) and read the saved
+                        // programs back into each session folder of this App Designer.
+                        if (AppRefiner.CodeAssist.CodeAssistSession.AnyOpen && editorToSave.AppDesignerProcess == null)
+                        {
+                            Debug.Log($"CodeAssist: save of '{caption}' not read back - its App Designer instance isn't known");
+                        }
+                        if (editorToSave.Type != EditorType.PeopleCode && editorToSave.AppDesignerProcess != null)
+                        {
+                            var definitionSessions = AppRefiner.CodeAssist.CodeAssistSession.ForProcess(editorToSave.AppDesignerProcess.ProcessId);
+                            if (definitionSessions.Count == 0 && AppRefiner.CodeAssist.CodeAssistSession.AnyOpen)
+                            {
+                                Debug.Log($"CodeAssist: save in App Designer {editorToSave.AppDesignerProcess.ProcessId} not read back - " +
+                                          $"no session is bound to that instance ({AppRefiner.CodeAssist.CodeAssistSession.Describe()})");
+                            }
+                            string savedDefinitionCaption = caption;
+                            foreach (var codeAssistSession in definitionSessions)
+                            {
+                                Task.Run(async () =>
+                                {
+                                    try { await AppRefiner.CodeAssist.SaveResync.OnDefinitionSavedAsync(codeAssistSession, savedDefinitionCaption); }
+                                    catch (Exception ex) { Debug.LogException(ex, "CodeAssist: reading back a save failed"); }
+                                });
+                            }
+                        }
+                        if (editorToSave.Type == EditorType.PeopleCode && editorToSave.AppDesignerProcess != null)
+                        {
+                            var codeAssistSessions = AppRefiner.CodeAssist.CodeAssistSession.ForProcess(editorToSave.AppDesignerProcess.ProcessId);
+                            if (codeAssistSessions.Count == 0 && AppRefiner.CodeAssist.CodeAssistSession.AnyOpen)
+                            {
+                                Debug.Log($"CodeAssist: save in App Designer {editorToSave.AppDesignerProcess.ProcessId} not read back - " +
+                                          $"no session is bound to that instance ({AppRefiner.CodeAssist.CodeAssistSession.Describe()})");
+                            }
+                            if (codeAssistSessions.Count > 0)
+                            {
+                                Debug.Log($"CodeAssist: reading back save of '{caption}' into {codeAssistSessions.Count} session(s)");
+                                editorToSave.CodeAssistBaselines.Clear();
+                                string savedCaption = caption;
+                                foreach (var codeAssistSession in codeAssistSessions)
+                                {
+                                    Task.Run(async () =>
+                                    {
+                                        try { await AppRefiner.CodeAssist.SaveResync.OnSavedAsync(codeAssistSession, savedCaption); }
+                                        catch (Exception ex) { Debug.LogException(ex, "CodeAssist: reading back a save failed"); }
+                                    });
+                                }
+                            }
+                        }
+
                         CheckForContentChanges(editorToSave);
 
                         if (selfInflictedSave)
@@ -4772,6 +4822,11 @@ namespace AppRefiner
                 // are still valid after one save.
                 if (appDesignerProcess.TypeResolver != null)
                 {
+                    // A saved app class may be new: its package's class list (wildcard imports) is stale.
+                    int lastColon = qualifiedName.LastIndexOf(':');
+                    if (lastColon > 0 && appDesignerProcess.TypeResolver is DatabaseTypeMetadataResolver databaseResolver)
+                        databaseResolver.InvalidatePackageClasses(qualifiedName[..lastColon]);
+
                     bool removed = appDesignerProcess.TypeResolver.Cache.Remove(qualifiedName);
                     Debug.Log(removed
                         ? $"InvalidateTypeCacheForEditor: Removed '{qualifiedName}' from TypeCache"
