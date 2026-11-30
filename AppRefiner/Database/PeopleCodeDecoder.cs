@@ -39,6 +39,16 @@ namespace AppRefiner
         int lastByte;
         int nextByte;
 
+        /// <summary>
+        /// Byte codes the last <see cref="ParsePPC"/> didn't recognise (code, offset in the program
+        /// bytes). They're skipped, so the text is missing whatever they stood for: usually syntax
+        /// from a newer PeopleTools release.
+        /// </summary>
+        public List<(int Code, long Offset)> UnknownCodes { get; } = new();
+
+        /// <summary>The last <see cref="ParsePPC"/> ran out of bytes before the end-of-program code (7).</summary>
+        public bool Truncated { get; private set; }
+
         bool lBracket;
         int nIndent;
         bool afterClassDefn = false;
@@ -80,16 +90,24 @@ namespace AppRefiner
             OutputText.Append(s);
         }
 
+        /// <summary>
+        /// <paramref name="text"/> starts with the directive keyword, ending there or followed by
+        /// whitespace (so "#Elsewhere" isn't "#Else", and a bare "#Else" is).
+        /// </summary>
+        private static bool IsDirective(string text, string keyword) =>
+            text.StartsWith(keyword, StringComparison.Ordinal) &&
+            (text.Length == keyword.Length || char.IsWhiteSpace(text[keyword.Length]));
+
         private string ReadPureString()
         {
             MemoryStream bytesRead = new MemoryStream();
             byte[] currentChar = new byte[2];
 
-            ms.Read(currentChar, 0, 2);
-            while (currentChar[0] + currentChar[1] > 0)
+            // Out of bytes before the terminating 0x0000: stop (Read leaves the buffer as it was,
+            // which looped forever on a truncated program).
+            while (ms.Read(currentChar, 0, 2) == 2 && currentChar[0] + currentChar[1] > 0)
             {
                 bytesRead.Write(currentChar, 0, 2);
-                ms.Read(currentChar, 0, 2);
             }
 
             return Encoding.Unicode.GetString(bytesRead.ToArray());
@@ -294,7 +312,10 @@ namespace AppRefiner
             ms = new MemoryStream(ppcBytes);
             ms.Seek(37, SeekOrigin.Begin);
             nextByte = ms.ReadByte();
-            while (nextByte != 7)
+            UnknownCodes.Clear();
+            Truncated = false;
+            // -1: out of bytes without the end code; without this check the loop never ends.
+            while (nextByte != 7 && nextByte != -1)
             {
                 if (nextByte == 26 || nextByte == 63 || nextByte == 61 || nextByte == 62)
                 {
@@ -1156,13 +1177,14 @@ namespace AppRefiner
                         str = Encoding.Unicode.GetString(stringData).Replace("\n", "\n");
 
                         /* Special handling for #Else because it isn't a seperate "token" but lumped together with the commented out code */
-                        if (str.StartsWith("#Else") && char.IsWhiteSpace(str[5]))
+                        // A bare "#Else" (nothing after it in this chunk) is a directive too.
+                        if (IsDirective(str, "#Else"))
                         {
                             WriteNewLineBeforeBlockEnd();
                         }
 
                         /* Not sure by just in case the #If turns into one of these in the event that the "else" is the compiled side of the directive */
-                        if (str.StartsWith("#If") && char.IsWhiteSpace(str[3]))
+                        if (IsDirective(str, "#If"))
                         {
                             WriteNewLineBeforeBlockEnd();
                         }
@@ -1198,7 +1220,7 @@ namespace AppRefiner
                         Write(" ");
                         break;
                     default:
-                        //Debugger.Break();
+                        UnknownCodes.Add((nextByte, ms.Position - 1));
                         break;
                 }
 
@@ -1206,6 +1228,7 @@ namespace AppRefiner
                 nextByte = ms.ReadByte();
 
             }
+            Truncated = nextByte == -1;
 
 
             /*ProgramElement p = new ProgramElement();

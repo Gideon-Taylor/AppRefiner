@@ -109,6 +109,48 @@ Local Rowset &rs;
         Assert.DoesNotContain(diags, d => d.Code == DiagnosticCode.InvalidMemberAccess);
     }
 
+    // PeopleBooks, Row class "scrollname method": &ROW.scrollname(n) acts as
+    // &ROW.GetRowset(SCROLL.scrollname).GetRow(n)
+    [Fact]
+    public void Row_scrollname_call_selects_a_child_row()
+    {
+        var diags = Run(@"
+Local Row &row;
+Local number &j;
+Local Rowset &parms = &row.ARCH_FLT_OPT(&j).GetRowset(Scroll.ARCH_FLT_PARM);
+Local Rowset &more = GetLevel0()(1).ARCH_FLT_OPT(&j).GetRowset(Scroll.ARCH_FLT_PARM);");
+
+        Assert.DoesNotContain(diags, d => d.Code == DiagnosticCode.InvalidMemberAccess);
+    }
+
+    // Any non-Row method name on a Row is a scrollname, but the chain is still typed: the
+    // child row's rowset is checked as a Rowset
+    [Fact]
+    public void Still_checks_the_chain_after_a_scrollname_call()
+    {
+        var diags = Run(@"
+Local Row &row;
+&row.CHILD_REC(1).GetRowset(Scroll.GRANDCHILD).NoSuchRowsetMethod();");
+
+        Assert.Contains(diags, d => d.Code == DiagnosticCode.InvalidMemberAccess && d.Message.Contains("NoSuchRowsetMethod"));
+    }
+
+    // Scroll.REC used as a member-access target names the rowset, not a record
+    [Fact]
+    public void Scroll_reference_members_are_rowset_members()
+    {
+        var diags = Run(@"
+Local number &n = Scroll.CHILD_REC.ActiveRowCount;
+Local Row &r = Scroll.CHILD_REC.GetRow(1);
+Scroll.CHILD_REC.Refresh();
+Scroll.CHILD_REC.Sort(CHILD_REC.SEQ_NBR, ""A"");
+Scroll.CHILD_REC.NoSuchRowsetMethod();");
+
+        var bad = diags.Where(d => d.Code is DiagnosticCode.InvalidMemberAccess or DiagnosticCode.UnknownRecordField).ToList();
+        Assert.Single(bad);
+        Assert.Contains("NoSuchRowsetMethod", bad[0].Message);
+    }
+
     [Fact]
     public void Does_not_report_rowset_SelectNew()
     {

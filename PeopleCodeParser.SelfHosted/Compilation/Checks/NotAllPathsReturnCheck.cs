@@ -10,6 +10,9 @@ namespace PeopleCodeParser.SelfHosted.Compilation.Checks;
 /// Emits primary diagnostic(s) on the signature (declaration + implementation for methods)
 /// and one secondary on the fall-through locus: last live body statement, or (when that
 /// statement is a multi-way construct) its best incomplete arm.
+///
+/// Severity is Warning: App Designer compiles a routine whose paths don't all return
+/// (the caller just gets a default value), so this is a code smell, not a compile failure.
 /// </summary>
 public sealed class NotAllPathsReturnCheck : CompileCheckBase
 {
@@ -71,7 +74,7 @@ public sealed class NotAllPathsReturnCheck : CompileCheckBase
                 continue;
             sink.Report(new CompileDiagnostic(
                 DiagnosticCode.NotAllPathsReturn,
-                DiagnosticSeverity.Error,
+                DiagnosticSeverity.Warning,
                 span,
                 message));
         }
@@ -88,7 +91,7 @@ public sealed class NotAllPathsReturnCheck : CompileCheckBase
 
         sink.Report(new CompileDiagnostic(
             DiagnosticCode.NotAllPathsReturn,
-            DiagnosticSeverity.Error,
+            DiagnosticSeverity.Warning,
             secondarySpan.Value,
             "This path can complete without returning a value.",
             IsSecondary: true));

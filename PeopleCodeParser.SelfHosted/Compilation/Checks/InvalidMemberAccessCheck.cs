@@ -105,6 +105,12 @@ public sealed class InvalidMemberAccessCheck : CompileCheckBase
                 or PeopleCodeType.DataItem && !isMethodCall)
             return;
 
+        // On a Row, a call that isn't a Row method names a child scroll: &row.SCROLL(n) is
+        // &row.GetRowset(Scroll.SCROLL).GetRow(n), which inference types as a Row
+        if (targetType.PeopleCodeType == PeopleCodeType.Row && isMethodCall
+            && PeopleCodeTypeDatabase.GetMethod("Row", m.MemberName) == null)
+            return;
+
         var resolution = ResolveMember(targetType, m.MemberName, isMethodCall, ctx);
         switch (resolution.Kind)
         {

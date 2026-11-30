@@ -323,6 +323,82 @@ namespace AppRefiner.ProjectSync
             return report;
         }
 
+        /// <summary>
+        /// Reads one definition as the full sync would (same handler, same schema annotation),
+        /// without writing anything. Empty if the database doesn't have it; null if no handler
+        /// syncs this type. Throws on query failures.
+        /// </summary>
+        public IReadOnlyList<SyncFile>? ExportDefinition(LiveProjectItem item, IDataManager dataManager, List<string>? warnings = null)
+        {
+            var handler = handlers.FirstOrDefault(h => h.CanHandle(item));
+            if (handler == null) return null;
+            var files = handler.Export(item, dataManager).Select(f => SyncSchemas.Annotate(f, f.RelativePath)).ToList();
+            foreach (string warning in handler.TakeWarnings()) warnings?.Add(warning);
+            return files;
+        }
+
+        /// <summary>
+        /// Writes one definition's files as the database has them, replacing local changes, and
+        /// records them in the manifest as sync's own. Files the definition produced last time but
+        /// not now are removed. Other definitions and the recorded table versions are untouched, so
+        /// the next incremental sync re-reads this definition once and finds its files current.
+        /// For a definition the caller knows is saved (code assist after an App Designer save);
+        /// a full or incremental sync keeps local changes instead.
+        /// </summary>
+        /// <returns>The paths written (relative, forward slashes).</returns>
+        /// <param name="keepLocal">
+        /// Paths of <paramref name="files"/> whose local file is left as it is (the save didn't change
+        /// them, so a pending local edit survives); the manifest still records the database's content.
+        /// </param>
+        public static IReadOnlyList<string> RecordDefinition(string root, LiveProjectItem item, IReadOnlyList<SyncFile> files,
+            IReadOnlySet<string>? keepLocal = null)
+        {
+            var manifest = SyncManifest.Load(root, out string? problem)
+                           ?? throw new InvalidOperationException(problem ?? "The folder has no sync manifest: sync the project first.");
+            string identity = SyncedDefinition.IdentityOf(item.ObjectType, item.Keys);
+            var previous = manifest.Definitions.FirstOrDefault(d => d.Identity == identity);
+
+            var def = new SyncedDefinition
+            {
+                ObjectType = item.ObjectType,
+                TypeName = item.ObjectTypeName.Length > 0 ? item.ObjectTypeName : previous?.TypeName ?? string.Empty,
+                Keys = item.Keys.Select(k => new SyncedKey { ClassId = k.ClassId, Value = k.Value }).ToList(),
+            };
+            var written = new List<string>();
+            foreach (var file in files)
+            {
+                byte[] bytes = file.ToBytes();
+                string path = SyncPaths.Absolute(root, file.RelativePath);
+                if (keepLocal != null && keepLocal.Contains(file.RelativePath) && File.Exists(path))
+                {
+                    def.Files.Add(Entry(file.RelativePath, SyncManifest.Hash(bytes)));
+                    written.Add(file.RelativePath);
+                    continue;
+                }
+                if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.WriteAllBytes(path, bytes);
+                }
+                DeleteIfExists(SyncPaths.Absolute(root, SyncPaths.ReferencesDir + "/" + file.RelativePath), root);
+                def.Files.Add(Entry(file.RelativePath, SyncManifest.Hash(bytes)));
+                written.Add(file.RelativePath);
+            }
+            if (previous != null)
+            {
+                var current = new HashSet<string>(written, StringComparer.OrdinalIgnoreCase);
+                foreach (var stale in previous.Files.Where(f => !current.Contains(f.Path)))
+                    DeleteIfExists(SyncPaths.Absolute(root, stale.Path), root);
+                manifest.Definitions[manifest.Definitions.IndexOf(previous)] = def;
+            }
+            else
+            {
+                manifest.Definitions.Add(def);
+            }
+            WriteText(root, SyncPaths.ManifestFile, manifest.Serialize());
+            return written;
+        }
+
         /// <summary>Writes one file if sync owns it; returns the manifest entry, or null if not owned.</summary>
         private static SyncedFileEntry? WriteFile(string root, SyncFile file, Dictionary<string, string> ownedHashes,
             SyncedDefinition? previousDef, SyncReport report)

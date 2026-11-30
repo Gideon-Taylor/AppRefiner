@@ -715,6 +715,19 @@ public class PeopleCodeLexer
 
         rawText.Append(Advance()); // Opening quote
 
+        // App Designer accepts (and saves) a line break directly after the opening quote:
+        //   %Response.Write("
+        //   text" | &x);
+        // The string then starts with a line feed (Char(10) only, verified in App Designer, though
+        // the editor's text has CRLF). Anywhere else a line break still ends the literal below.
+        if (CurrentChar is '\n' or '\r')
+        {
+            if (CurrentChar == '\r' && PeekChar() == '\n')
+                rawText.Append(Advance());
+            rawText.Append(Advance());
+            value.Append('\n');
+        }
+
         var terminated = false;
         while (!IsAtEnd)
         {

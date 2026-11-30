@@ -755,13 +755,14 @@ public class FunctionCallValidatorTests
     }
 
     /// <summary>
-    /// Tests that $element polymorphic parameter type works with multi-dimensional arrays.
+    /// Find on a multi-dimensional array takes a scalar: a 2-D Find returns the first subarray
+    /// whose first element equals the value (PeopleBooks).
     /// Signature: Find(value: $element) -> number
-    /// Test case: Called on 2D array of number with 1D array of number argument
-    /// Expected: Valid - $element should resolve to array of number (one dimension less)
+    /// Test case: Called on 2D array of number with a number, then with a 1D array of number
+    /// Expected: the number is valid, the array is not
     /// </summary>
     [Fact]
-    public void ValidateArrayFind_WithMultiDimensionalArray_ShouldReduceDimension()
+    public void ValidateArrayFind_WithMultiDimensionalArray_TakesScalar()
     {
         // Build the Find signature with $element parameter
         var functionInfo = new FunctionInfo
@@ -787,10 +788,66 @@ public class FunctionCallValidatorTests
         };
 
         var validator = new FunctionCallValidator(NullTypeMetadataResolver.Instance);
-        var result = validator.Validate(functionInfo, argumentTypes, arrayOfArrayOfNumber);
 
-        // Assert: Should be valid - $element resolves to array of number (dimensions reduced by 1)
+        var scalar = validator.Validate(functionInfo, new TypeInfo[] { PrimitiveTypeInfo.Number }, arrayOfArrayOfNumber);
+        Assert.True(scalar.IsValid, $"Validation failed: {scalar.GetDetailedError()}");
+
+        var row = validator.Validate(functionInfo, argumentTypes, arrayOfArrayOfNumber);
+        Assert.False(row.IsValid);
+    }
+
+    /// <summary>
+    /// A repeated parameter followed by a repeated group must backtrack to the split that uses
+    /// every argument. SortScroll(level, @RECORD+, (any, order: string)+) with @(...) references
+    /// (@ANY fits both the record and the sort-field slot): the first split that matches a prefix
+    /// (two records, four sort pairs, one argument left over) used to end the search.
+    /// </summary>
+    [Fact]
+    public void Repeated_parameter_backtracks_to_the_split_that_uses_every_argument()
+    {
+        var functionInfo = new FunctionInfo
+        {
+            Name = "SortScroll",
+            ReturnType = new TypeWithDimensionality(PeopleCodeType.Boolean),
+            Parameters = new List<Parameter>
+            {
+                new SingleParameter { Name = "level", ParameterType = new TypeWithDimensionality(PeopleCodeType.Number) },
+                new VariableParameter
+                {
+                    Name = "scrollpath", MinCount = 1, MaxCount = int.MaxValue,
+                    InnerParameter = new ReferenceParameter(PeopleCodeType.Record)
+                },
+                new VariableParameter
+                {
+                    Name = "sort_fields", MinCount = 1, MaxCount = int.MaxValue,
+                    InnerParameter = new ParameterGroup
+                    {
+                        Parameters = new List<Parameter>
+                        {
+                            new SingleParameter { Name = "field", ParameterType = new TypeWithDimensionality(PeopleCodeType.Any) },
+                            new SingleParameter { Name = "order", ParameterType = new TypeWithDimensionality(PeopleCodeType.String) }
+                        }
+                    }
+                }
+            }
+        };
+
+        var anyRef = new ReferenceTypeInfo(PeopleCodeType.Any, "", "");
+        var arguments = new List<TypeInfo> { PrimitiveTypeInfo.Number, anyRef };
+        for (int i = 0; i < 5; i++)
+        {
+            arguments.Add(anyRef);
+            arguments.Add(PrimitiveTypeInfo.String);
+        }
+
+        var validator = new FunctionCallValidator(NullTypeMetadataResolver.Instance);
+        var result = validator.Validate(functionInfo, arguments.ToArray());
+
         Assert.True(result.IsValid, $"Validation failed: {result.GetDetailedError()}");
+
+        // No split fits a call without sort fields; the lenient pass still reports it
+        var noSortFields = validator.Validate(functionInfo, new TypeInfo[] { PrimitiveTypeInfo.Number, anyRef });
+        Assert.False(noSortFields.IsValid);
     }
 
     /// <summary>

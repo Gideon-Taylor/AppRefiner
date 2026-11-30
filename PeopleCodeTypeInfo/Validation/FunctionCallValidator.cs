@@ -153,6 +153,16 @@ public class FunctionCallValidator
     /// </summary>
     public ValidationResult Validate(List<Parameter> parameters, TypeInfo[] arguments, string functionName = "", TypeInfo? objectType = null)
     {
+        // A match that leaves arguments over still counts as a success inside MatchSequence, which
+        // stops backtracking early: SortScroll(level, @RECORD+, (any, string)+) settles on the first
+        // split that matches a prefix. A strict pass only accepts a match of every argument; when
+        // it finds none, the lenient pass below runs as before, for its diagnostics.
+        var strict = new MatchContext(functionName, parameters, arguments, objectType) { RequireAllArguments = true };
+        if (MatchSequence(strict, parameters, 0, 0, out int strictConsumed) && strictConsumed == arguments.Length)
+        {
+            return ValidationResult.Success(strictConsumed, strict.Warnings.Count > 0 ? strict.Warnings : null, strict.ArgumentMappings);
+        }
+
         var ctx = new MatchContext(functionName, parameters, arguments, objectType);
         var ok = MatchSequence(ctx, parameters, 0, 0, out int consumedIndex);
         if (ok && consumedIndex == arguments.Length)
@@ -744,11 +754,14 @@ public class FunctionCallValidator
     /// </summary>
     private bool MatchSequence(MatchContext ctx, List<Parameter> parameters, int paramIdx, int argIndex, out int nextArgIndex)
     {
-        // Base case: no more parameters to match
+        // Base case: no more parameters to match. In a strict pass the whole signature must also
+        // use every argument (a group's own sequence may end early).
         if (paramIdx >= parameters.Count)
         {
             nextArgIndex = argIndex;
-            return true;
+            return !ctx.RequireAllArguments
+                || !ReferenceEquals(parameters, ctx.Parameters)
+                || argIndex == ctx.Arguments.Length;
         }
 
         var param = parameters[paramIdx];
@@ -1018,7 +1031,7 @@ public class FunctionCallValidator
             return true;
         }
 
-        if (expectedTypeInfo.IsAssignableFrom(arg))
+        if (IsAssignableTo(ctx, expected, expectedTypeInfo, arg))
         {
             ctx.RecordMapping(argIndex, single);
             consumed = 1;
@@ -1335,7 +1348,7 @@ public class FunctionCallValidator
             return arg is ReferenceTypeInfo reference
                 && new ReferenceTypeInfo(expected.Type, "", "").IsAssignableFrom(reference);
 
-        return ExpectedType(ctx, expected).IsAssignableFrom(arg);
+        return IsAssignableTo(ctx, expected, ExpectedType(ctx, expected), arg);
     }
 
     /// <summary>
@@ -1345,6 +1358,9 @@ public class FunctionCallValidator
     /// </summary>
     private static TypeInfo ExpectedType(MatchContext ctx, TypeWithDimensionality expected)
     {
+        if (ArrayScalarSlot(ctx.FunctionName, ctx.ObjectType, expected, out _) is { } scalar)
+            return scalar;
+
         TypeInfo type = expected.Type.IsPolymorphic()
             ? ResolvePolymorphic(expected.Type, ctx.ObjectType, ctx.Arguments) ?? AnyTypeInfo.Instance
             : expected.IsAppClass
@@ -1352,6 +1368,55 @@ public class FunctionCallValidator
                 : TypeInfo.FromPeopleCodeType(expected.Type);
 
         return expected.IsArray ? new ArrayTypeInfo(expected.ArrayDimensionality, type) : type;
+    }
+
+    /// <summary>
+    /// The array methods whose <c>$element</c> value is checked against the array's scalar
+    /// element type instead of "the element type, one dimension down":
+    /// - Find: on a one-dimensional array the value is an element; on a two-dimensional one it
+    ///   is matched against the first element of each subarray. A scalar either way.
+    /// - Push, Unshift: a value of any dimension. A scalar pushed onto a multi-dimensional array
+    ///   is promoted, an array pushed onto a lower-dimensional one is flattened
+    ///   (<paramref name="anyDimension"/> is set; compare the argument's scalar type).
+    /// Null for every other method or parameter, and when the receiver isn't a known array.
+    /// </summary>
+    private static TypeInfo? ArrayScalarSlot(string functionName, TypeInfo? objectType,
+        TypeWithDimensionality expected, out bool anyDimension)
+    {
+        anyDimension = false;
+        if (expected.Type != PeopleCodeType.ElementOfObject || expected.IsArray
+            || objectType is not ArrayTypeInfo array)
+            return null;
+
+        if (functionName.Equals("Find", StringComparison.OrdinalIgnoreCase))
+            return array.ElementType ?? AnyTypeInfo.Instance;
+
+        if (functionName.Equals("Push", StringComparison.OrdinalIgnoreCase)
+            || functionName.Equals("Unshift", StringComparison.OrdinalIgnoreCase))
+        {
+            anyDimension = true;
+            return array.ElementType ?? AnyTypeInfo.Instance;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="arg"/> is assignable to <paramref name="expectedType"/>, comparing
+    /// only scalar types for a Push/Unshift value (see <see cref="ArrayScalarSlot"/>).
+    /// </summary>
+    private static bool IsAssignableTo(MatchContext ctx, TypeWithDimensionality expected, TypeInfo expectedType, TypeInfo arg)
+    {
+        ArrayScalarSlot(ctx.FunctionName, ctx.ObjectType, expected, out var anyDimension);
+        if (anyDimension && arg is ArrayTypeInfo argArray)
+        {
+            // An untyped array (or array of any) can hold anything
+            if (argArray.ElementType == null)
+                return true;
+            arg = argArray.ElementType;
+        }
+
+        return expectedType.IsAssignableFrom(arg);
     }
 
     /// <summary>
@@ -1384,6 +1449,8 @@ public class FunctionCallValidator
         public List<Parameter> Parameters { get; }
         public TypeInfo[] Arguments { get; }
         public TypeInfo? ObjectType { get; }
+        /// <summary>Only a match of the whole signature that uses every argument succeeds.</summary>
+        public bool RequireAllArguments { get; init; }
         public int BestFailureArgIndex { get; private set; } = -1;
         private readonly Dictionary<int, List<ParameterTypeInfo>> _expectedAtIndex = new();
         public List<string> Errors { get; } = new();
@@ -1556,6 +1623,9 @@ public class FunctionCallValidator
         /// </summary>
         private string FormatType(TypeWithDimensionality t)
         {
+            if (ArrayScalarSlot(FunctionName, ObjectType, t, out _) is { } scalar and not AnyTypeInfo)
+                return scalar.Name;
+
             if (t.Type.IsPolymorphic()
                 && ResolvePolymorphic(t.Type, ObjectType, Arguments) is { } resolved and not AnyTypeInfo)
             {

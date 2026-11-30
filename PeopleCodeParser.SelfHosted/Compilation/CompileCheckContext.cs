@@ -33,13 +33,19 @@ public sealed class CompileCheckContext
     /// </summary>
     public string? DefaultRecordName { get; }
 
+    /// <summary>
+    /// See <see cref="CompileCheckContextInput.ReportAutoDeclaredVariables"/>.
+    /// </summary>
+    public bool ReportAutoDeclaredVariables { get; }
+
     public CompileCheckContext(
         ProgramNode program,
         ITypeMetadataResolver? resolver,
         string? expectedClassName,
         ScopedAstVisitor<object> scopeData,
         TypeMetadata? selfMetadata = null,
-        string? defaultRecordName = null)
+        string? defaultRecordName = null,
+        bool reportAutoDeclaredVariables = false)
     {
         Program = program;
         Resolver = resolver;
@@ -47,5 +53,6 @@ public sealed class CompileCheckContext
         ScopeData = scopeData;
         SelfMetadata = selfMetadata;
         DefaultRecordName = defaultRecordName;
+        ReportAutoDeclaredVariables = reportAutoDeclaredVariables;
     }
 }

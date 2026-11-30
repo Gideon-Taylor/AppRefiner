@@ -23,7 +23,7 @@ const wchar_t* const kAllowedMetaSql[] = {
     L"DateIn", L"DateOut", L"TimeIn", L"TimeOut", L"DateTimeIn", L"DateTimeOut",
     L"CurrentDateIn", L"CurrentDateOut", L"CurrentTimeIn", L"CurrentTimeOut",
     L"CurrentDateTimeIn", L"CurrentDateTimeOut",
-    L"DatePart", L"TimePart", L"DateAdd", L"DateDiff",
+    L"DatePart", L"TimePart", L"DateAdd", L"DateDiff", L"DateTimeDiff",
 };
 
 bool IsWordChar(wchar_t ch) {

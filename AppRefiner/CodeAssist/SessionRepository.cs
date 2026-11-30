@@ -94,6 +94,30 @@ namespace AppRefiner.CodeAssist
             repo.Commit(message, signature, signature, new Git.CommitOptions());
         }
 
+        /// <summary>
+        /// Moves the baseline for <paramref name="paths"/> only: commits them as they are on disk
+        /// (deleted ones as deleted), leaving every other change pending. Used when App Designer saved
+        /// a program and its file was re-read from the database. Returns false when none differed.
+        /// </summary>
+        public bool CommitPaths(IReadOnlyCollection<string> paths, string message)
+        {
+            if (paths.Count == 0) return false;
+            using var repo = new Git.Repository(Root);
+            if (repo.Head.Tip == null) return false;
+            var normalized = paths.Select(p => p.Replace('\\', '/')).ToList();
+            // Only these paths go in: anything else left staged would be committed with them.
+            repo.Index.Replace(repo.Head.Tip);
+            repo.Index.Write();
+            Git.Commands.Stage(repo, normalized);
+            var staged = repo.RetrieveStatus(new Git.StatusOptions()).Any(e =>
+                e.State.HasFlag(Git.FileStatus.NewInIndex) || e.State.HasFlag(Git.FileStatus.ModifiedInIndex) ||
+                e.State.HasFlag(Git.FileStatus.DeletedFromIndex) || e.State.HasFlag(Git.FileStatus.RenamedInIndex));
+            if (!staged) return false;
+            var signature = new Git.Signature("AppRefiner", "apprefiner@localhost", DateTimeOffset.Now);
+            repo.Commit(message, signature, signature, new Git.CommitOptions());
+            return true;
+        }
+
         /// <summary>Files that differ from the baseline (the agent's changes), sorted by path.</summary>
         public List<ChangedFile> Changes()
         {

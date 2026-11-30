@@ -22,6 +22,10 @@ public class CompilerErrorsStyler : BaseStyler
     /// Distinct from the primary squiggle so it doesn't read as a syntax error on a token.
     /// </summary>
     private const uint SECONDARY_HIGHLIGHT_COLOR = 0x6666FF70;
+    /// <summary>
+    /// Soft amber full-box for secondary loci of warnings (NotAllPathsReturn is a warning).
+    /// </summary>
+    private const uint SECONDARY_WARNING_HIGHLIGHT_COLOR = 0x008CF070;
 
     public CompilerErrorsStyler()
     {
@@ -110,11 +114,10 @@ public class CompilerErrorsStyler : BaseStyler
             // highlight instead of a red squiggle so they don't look like a syntax error on
             // whatever token happens to sit under the span.
             var isSecondary = d.IsSecondary;
-            var color = d.Severity == DiagnosticSeverity.Warning
-                ? WARNING_COLOR
-                : isSecondary
-                    ? SECONDARY_HIGHLIGHT_COLOR
-                    : ERROR_COLOR;
+            var isWarning = d.Severity == DiagnosticSeverity.Warning;
+            var color = isSecondary
+                ? (isWarning ? SECONDARY_WARNING_HIGHLIGHT_COLOR : SECONDARY_HIGHLIGHT_COLOR)
+                : (isWarning ? WARNING_COLOR : ERROR_COLOR);
             var indicatorType = isSecondary ? IndicatorType.HIGHLIGHTER : IndicatorType.SQUIGGLE;
 
             if (CompileDiagnosticQuickFixMap.HasDeferredResolver(d))

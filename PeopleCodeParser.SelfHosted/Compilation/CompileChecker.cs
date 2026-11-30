@@ -23,10 +23,16 @@ namespace PeopleCodeParser.SelfHosted.Compilation;
 /// Record definition for record-field PeopleCode (bare buffer field context). Null outside
 /// that context.
 /// </param>
+/// <param name="ReportAutoDeclaredVariables">
+/// Report undeclared &amp;variables in non-class programs as
+/// <see cref="DiagnosticCode.AutoDeclaredVariable"/> warnings. Off for the editor, where the
+/// optional UndefinedVariables styler covers that case; on for code assist checks.
+/// </param>
 public readonly record struct CompileCheckContextInput(
     string? ExpectedClassName,
     TypeMetadata? SelfMetadata = null,
-    string? DefaultRecordName = null);
+    string? DefaultRecordName = null,
+    bool ReportAutoDeclaredVariables = false);
 
 /// <summary>
 /// Public entry point for the compile checker pipeline. Collects parser errors, runs the
@@ -73,7 +79,8 @@ public static class CompileChecker
         ProgramNode program,
         IReadOnlyList<ParseError> parserErrors,
         ITypeMetadataResolver? resolver,
-        CompileCheckContextInput context)
+        CompileCheckContextInput context,
+        ICollection<(string Source, Exception Error)>? failures = null)
     {
         var sink = new ListDiagnosticSink();
 
@@ -106,8 +113,9 @@ public static class CompileChecker
                     sink.Report(new CompileDiagnostic(
                         DiagnosticCode.TypeWarning, DiagnosticSeverity.Warning, tw.Node.SourceSpan, tw.Message));
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                failures?.Add(("TypeChecker", ex));
                 // Type-checker fault: keep already-collected diagnostics; fall through to
                 // the driver so AST/semantic checks still run.
             }
@@ -122,8 +130,12 @@ public static class CompileChecker
             var driver = new CompileCheckDriver(active, sink);
             driver.Context = new CompileCheckContext(
                 program, resolver, context.ExpectedClassName, driver,
-                context.SelfMetadata, context.DefaultRecordName);
+                context.SelfMetadata, context.DefaultRecordName,
+                context.ReportAutoDeclaredVariables);
             driver.Run(program);
+            if (failures != null)
+                foreach (var (check, exception) in driver.Failures)
+                    failures.Add((check.GetType().Name, exception));
         }
 
         // 4. Sort by start offset, then stable by code; dedupe exact repeats.

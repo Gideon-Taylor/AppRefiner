@@ -138,6 +138,49 @@ Local PKG:Foo:Baz &x;");
     }
 
     [Fact]
+    public void Class_wildcard_import_covers_qualified_reference_to_that_class()
+    {
+        // App Designer tolerates PKG:Class:* as an import of PKG:Class (no package PKG:Class)
+        var (program, errors) = ParseTestHelper.Parse(@"
+import AP:Conversation:*;
+Component AP:Conversation &initConver;");
+
+        var diags = CompileChecker.Check(program, errors, resolver: null, new CompileCheckContextInput(null));
+
+        Assert.DoesNotContain(diags, d => d.Code == DiagnosticCode.UnimportedClass);
+    }
+
+    [Fact]
+    public void Class_wildcard_import_covers_the_short_name_and_still_checks_others()
+    {
+        var (program, errors) = ParseTestHelper.Parse(@"
+import AP:Conversation:*;
+Local Conversation &c;
+Local Other &o;");
+        var fake = new FakeTypeMetadataResolver();
+        fake.AddClass("AP:Conversation"); // a class, and no package of that name
+
+        var diags = CompileChecker.Check(program, errors, fake, new CompileCheckContextInput(null));
+
+        var diag = Assert.Single(diags, d => d.Code == DiagnosticCode.UnimportedClass);
+        Assert.Equal("Other", diag.FixContext);
+    }
+
+    [Fact]
+    public void Class_wildcard_import_maps_short_name_to_the_class()
+    {
+        var (program, _) = ParseTestHelper.Parse(@"
+import AP:Conversation:*;
+Local Conversation &c;");
+        var fake = new FakeTypeMetadataResolver();
+        fake.AddClass("AP:Conversation");
+
+        var map = global::PeopleCodeParser.SelfHosted.Visitors.ImportResolution.BuildImportMap(program, null, fake);
+
+        Assert.Equal("AP:Conversation", map["Conversation"]);
+    }
+
+    [Fact]
     public void Reports_without_resolver_when_there_is_no_wildcard()
     {
         var (program, errors) = ParseTestHelper.Parse(@"

@@ -23,6 +23,20 @@ public class RecoveryMediumTests
         Assert.Single(forNode.Body.Statements);
     }
 
+    [Theory]
+    [InlineData("For &i = 1 To &n Step 1\n   (Record.PSADSDEFN).GetField(Field.PTKEYCOL1).Value = &a;\nEnd-For;")]
+    [InlineData("For &i = 1 To 10\n   (Record.PSADSDEFN).GetField(Field.PTKEYCOL1).Value = &a;\nEnd-For;")]
+    [InlineData("For &i = 1 To \"x\"\n   (&rec).GetField(Field.PTKEYCOL1).Value = &a;\nEnd-For;")]
+    public void Literal_bound_is_not_called_by_a_parenthesized_first_statement(string source)
+    {
+        var (program, errors) = Parse(source);
+
+        Assert.Empty(errors);
+        var forNode = program.FindDescendants<ForStatementNode>().Single();
+        Assert.IsType<LiteralNode>(forNode.StepValue ?? forNode.ToValue);
+        Assert.IsType<AssignmentNode>(Assert.Single(forNode.Body.Statements) is ExpressionStatementNode es ? es.Expression : null);
+    }
+
     [Fact]
     public void HalfTypedLocalInitializer_KeepsDeclarationAndNextStatement()
     {

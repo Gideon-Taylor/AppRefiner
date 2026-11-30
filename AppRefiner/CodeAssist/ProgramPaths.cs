@@ -82,6 +82,7 @@ namespace AppRefiner.CodeAssist
     public sealed class ProgramPaths
     {
         private readonly Dictionary<string, ProgramKeys> known = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, LiveProjectItem> items = new(StringComparer.OrdinalIgnoreCase);
 
         public ProgramPaths(string root)
         {
@@ -105,9 +106,21 @@ namespace AppRefiner.CodeAssist
                     Debug.Log($"CodeAssist: couldn't read program keys of {definition.Identity}: {ex.Message}");
                     continue;
                 }
-                foreach (var file in definition.Files) known[file.Path] = keys;
+                foreach (var file in definition.Files)
+                {
+                    known[file.Path] = keys;
+                    items[file.Path] = item;
+                }
             }
         }
+
+        /// <summary>Program files sync wrote for project items (not .refs/, not files the agent added).</summary>
+        public IEnumerable<(string Path, ProgramKeys Program)> Synced =>
+            known.Select(k => (k.Key, k.Value));
+
+        /// <summary>The project item a synced file was written for, or null (agent-added file, reference).</summary>
+        public LiveProjectItem? ItemFor(string relativePath) =>
+            items.TryGetValue(relativePath.Replace('\\', '/'), out var item) ? item : null;
 
         /// <summary>The program in <paramref name="relativePath"/>, or null if it isn't a PeopleCode program file.</summary>
         public ProgramKeys? Find(string relativePath, out bool isReference)

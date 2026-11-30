@@ -53,6 +53,60 @@ end-method;");
 ");
 
         Assert.DoesNotContain(diags, d => d.Code == DiagnosticCode.UndefinedVariable);
+        Assert.DoesNotContain(diags, d => d.Code == DiagnosticCode.AutoDeclaredVariable);
+    }
+
+    private static System.Collections.Generic.IReadOnlyList<CompileDiagnostic> CheckReportingAutoDeclared(string source)
+    {
+        var (program, errors) = ParseTestHelper.Parse(source);
+        return CompileChecker.Check(program, errors, resolver: null,
+            new CompileCheckContextInput(ExpectedClassName: null, ReportAutoDeclaredVariables: true));
+    }
+
+    [Fact]
+    public void Non_class_auto_declared_is_one_warning_per_name_when_requested()
+    {
+        var diags = CheckReportingAutoDeclared(@"
+Local number &declared;
+&undeclared = 1;
+&UNDECLARED = &undeclared + 1;
+&declared = 2;
+");
+
+        var auto = diags.Where(d => d.Code == DiagnosticCode.AutoDeclaredVariable).ToList();
+        Assert.Single(auto);
+        Assert.Equal(DiagnosticSeverity.Warning, auto[0].Severity);
+        Assert.Contains("&undeclared", auto[0].Message);
+        Assert.DoesNotContain(diags, d => d.Code == DiagnosticCode.UndefinedVariable);
+    }
+
+    [Fact]
+    public void Non_class_auto_declared_iterator_carries_declare_fix()
+    {
+        var diags = CheckReportingAutoDeclared(@"
+For &i = 1 To 10
+End-For;
+");
+
+        var auto = Assert.Single(diags, d => d.Code == DiagnosticCode.AutoDeclaredVariable);
+        Assert.IsType<UndefinedForLoopIteratorFix>(auto.FixContext);
+    }
+
+    [Fact]
+    public void Class_program_stays_error_when_auto_declared_requested()
+    {
+        var diags = CheckReportingAutoDeclared(@"
+class Foo
+   method Bar();
+end-class;
+
+method Bar
+   &undeclared = 1;
+end-method;");
+
+        Assert.Contains(diags, d => d.Code == DiagnosticCode.UndefinedVariable
+            && d.Severity == DiagnosticSeverity.Error);
+        Assert.DoesNotContain(diags, d => d.Code == DiagnosticCode.AutoDeclaredVariable);
     }
 
     [Fact]

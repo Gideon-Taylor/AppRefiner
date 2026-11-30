@@ -5034,7 +5034,9 @@ public class PeopleCodeParser
                     LastToken = Previous
                 };
             }
-            else if (Match(TokenType.LeftParen))
+            // A literal can never be called, so a '(' after one starts the next
+            // statement: "For &i = 1 To &n Step 1" followed by "(Record.X).GetField(...)".
+            else if (expr is not LiteralNode && Match(TokenType.LeftParen))
             {
                 // Check for empty function call first (no arguments)
                 if (Check(TokenType.RightParen))
