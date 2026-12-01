@@ -1,0 +1,208 @@
+using AppRefiner.LiveProject;
+using AppRefiner.ProjectSync;
+using AppRefiner.ProjectSync.Handlers;
+
+namespace AppRefiner.CodeAssist
+{
+    /// <summary>How Mark Done settles a change.</summary>
+    public enum ResolveMode
+    {
+        /// <summary>Read back from the database: the file becomes what was saved.</summary>
+        ReadBack,
+        /// <summary>Nothing to read back (a note, a definition sync doesn't own): the agent's file becomes the baseline as it is.</summary>
+        Accept,
+    }
+
+    public sealed record ResolveResult(bool Resolved, string Message);
+
+    /// <summary>
+    /// Mark Done in review: settles one change at the moment the developer says it's handled, so
+    /// review needs no finishing step. Code and definitions are read back from the database (what
+    /// was saved, fixes included) and that becomes the baseline; if the database shows no change yet,
+    /// nothing moves and the change stays pending. Notes, and files AppRefiner can't map to a
+    /// definition, are accepted as the agent wrote them. Applied code needs none of this: saving it
+    /// in App Designer reads it back (<see cref="SaveResync"/>).
+    /// </summary>
+    public static class ReviewResolver
+    {
+        public static ResolveMode ModeOf(CodeAssistSession session, ReviewItem item)
+        {
+            if (item.IsReference) return ResolveMode.Accept;
+            if (item.Category == ReviewCategory.Code && item.Target != null) return ResolveMode.ReadBack;
+            // A definition file, or code AppRefiner can't open (an App Engine statement App Designer doesn't have yet) that sync wrote.
+            if (item.Category != ReviewCategory.Other && OwningDefinition(session.Root, item.Path) != null) return ResolveMode.ReadBack;
+            return ResolveMode.Accept;
+        }
+
+        /// <summary>Runs off the UI thread.</summary>
+        public static async Task<ResolveResult> MarkDoneAsync(CodeAssistSession session, ReviewItem item)
+        {
+            await session.ResyncLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                return ModeOf(session, item) == ResolveMode.Accept ? Accept(session, item) : ReadBack(session, item);
+            }
+            finally
+            {
+                session.ResyncLock.Release();
+            }
+        }
+
+        private static ResolveResult Accept(CodeAssistSession session, ReviewItem item)
+        {
+            session.Repository.CommitPaths(new[] { item.Path }, $"Accepted in review as the agent wrote it: {item.Path} ({DateTime.Now:yyyy-MM-dd HH:mm})");
+            PruneMarks(session);
+            Debug.Log($"CodeAssist: review accepted {item.Path} as the agent wrote it");
+            return new ResolveResult(true, $"Done: {item.Path} kept as the agent wrote it.");
+        }
+
+        private static ResolveResult ReadBack(CodeAssistSession session, ReviewItem item)
+        {
+            var dataManager = session.AppDesigner.DataManager;
+            if (dataManager?.IsConnected != true)
+                return new ResolveResult(false, "No database connection, so AppRefiner can't read it back. Connect, then mark it done again.");
+
+            if (item.Program != null) return ReadBackProgram(session, item, dataManager);
+
+            // A SQL object, HTML or style sheet, or a definition file: read the definition back.
+            var owner = OwningDefinition(session.Root, item.Path);
+            LiveProjectItem liveItem;
+            string display;
+            if (owner != null)
+            {
+                liveItem = new LiveProjectItem
+                {
+                    ObjectType = owner.ObjectType,
+                    ObjectTypeName = owner.TypeName,
+                    Keys = owner.Keys.Select(k => new LiveProjectKey(k.ClassId, k.Value)).ToList(),
+                };
+                display = item.TextDefinition?.Display ?? owner.Identity;
+            }
+            else if (item.TextDefinition != null)
+            {
+                // One the agent created: not synced before, so build its item from the path.
+                liveItem = item.TextDefinition.ToItem();
+                display = item.TextDefinition.Display;
+            }
+            else return new ResolveResult(false, $"AppRefiner can't tell which definition {item.Path} belongs to.");
+            return ReadBackDefinition(session, item, dataManager, liveItem, display);
+        }
+
+        private static ResolveResult ReadBackProgram(CodeAssistSession session, ReviewItem item, Database.IDataManager dataManager)
+        {
+            var program = item.Program!;
+            var liveItem = new ProgramPaths(session.Root).ItemFor(item.Path);
+            var files = liveItem != null
+                ? new ProjectSyncEngine().ExportDefinition(liveItem, dataManager) ?? Array.Empty<SyncFile>()
+                : PeopleCodeSyncHandler.ExportProgram(program.Pairs.Select(p => Tuple.Create((int)p.Id, p.Value)).ToList(), dataManager);
+            var file = files.FirstOrDefault(f => string.Equals(f.RelativePath, item.Path, StringComparison.OrdinalIgnoreCase));
+            byte[]? baseline = session.Repository.BaselineContent(item.Path);
+
+            if (file == null)
+            {
+                // The database has no program here: the agent's delete was done, or a new program wasn't saved yet.
+                if (item.File.Change != FileChange.Deleted)
+                    return NotSaved(program.Display, "the database has no program there yet");
+                return Settle(session, new[] { new ResyncedFile(item.Path, ResyncKind.AgentVersionSaved) },
+                    $"Done: {program.Display} is deleted in the database too.");
+            }
+
+            byte[] database = file.ToBytes();
+            // An applied change saved as the baseline was undone in the editor before saving: that's the decision.
+            if (baseline != null && database.AsSpan().SequenceEqual(baseline) && item.Status != ReviewStatus.Applied)
+                return NotSaved(program.Display, item.File.Change == FileChange.Deleted ? "it's still in the database" : "the database has no change for it");
+
+            var kind = SaveResync.Classify(session.Root, item.Path, baseline, database);
+            if (liveItem != null)
+                ProjectSyncEngine.RecordDefinition(session.Root, liveItem, files);
+            else
+            {
+                string full = SyncPaths.Absolute(session.Root, item.Path);
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                File.WriteAllBytes(full, database);
+            }
+            return Settle(session, new[] { new ResyncedFile(item.Path, kind) }, Described(program.Display, kind));
+        }
+
+        private static ResolveResult ReadBackDefinition(CodeAssistSession session, ReviewItem item, Database.IDataManager dataManager,
+            LiveProjectItem liveItem, string display)
+        {
+            var files = new ProjectSyncEngine().ExportDefinition(liveItem, dataManager);
+            if (files == null) return new ResolveResult(false, $"AppRefiner can't read {display} back (no sync for its type).");
+            if (files.Count == 0)
+            {
+                // Gone from the database: settles an agent delete; anything else waits.
+                if (item.File.Change != FileChange.Deleted) return NotSaved(display, "the database doesn't have it");
+                return Settle(session, new[] { new ResyncedFile(item.Path, ResyncKind.AgentVersionSaved) }, $"Done: {display} is deleted in the database too.");
+            }
+
+            var repository = session.Repository;
+            var changed = new List<ResyncedFile>();
+            var keepLocal = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in files)
+            {
+                byte[] database = file.ToBytes();
+                byte[]? baseline = repository.BaselineContent(file.RelativePath);
+                // An applied change saved as the baseline was undone in the editor before saving: that's the decision.
+                bool appliedHere = item.Status == ReviewStatus.Applied && string.Equals(file.RelativePath, item.Path, StringComparison.OrdinalIgnoreCase);
+                if (baseline != null && database.AsSpan().SequenceEqual(baseline) && !appliedHere)
+                {
+                    keepLocal.Add(file.RelativePath); // not changed in the database: a pending edit there stays
+                    continue;
+                }
+                changed.Add(new ResyncedFile(file.RelativePath, SaveResync.Classify(session.Root, file.RelativePath, baseline, database)));
+            }
+            var mine = changed.FirstOrDefault(c => string.Equals(c.Path, item.Path, StringComparison.OrdinalIgnoreCase));
+            if (mine == null)
+            {
+                // Other files of the definition may have changed; read those back anyway, but this one waits.
+                if (changed.Count > 0)
+                {
+                    ProjectSyncEngine.RecordDefinition(session.Root, liveItem, files, keepLocal);
+                    SaveResync.Commit(session, changed.Select(c => c.Path).ToList(), Result(changed));
+                }
+                return NotSaved(display, "the database has no change in this file");
+            }
+            ProjectSyncEngine.RecordDefinition(session.Root, liveItem, files, keepLocal);
+            return Settle(session, changed, Described(display, mine.Kind) +
+                (changed.Count > 1 ? $" ({changed.Count - 1} other file(s) of it read back too)" : ""));
+        }
+
+        private static ResolveResult Settle(CodeAssistSession session, IReadOnlyList<ResyncedFile> files, string message)
+        {
+            SaveResync.Commit(session, files.Select(f => f.Path).ToList(), Result(files));
+            return new ResolveResult(true, message);
+        }
+
+        private static ResyncResult Result(IEnumerable<ResyncedFile> files)
+        {
+            var result = new ResyncResult();
+            result.Files.AddRange(files);
+            return result;
+        }
+
+        private static ResolveResult NotSaved(string display, string why) =>
+            new(false, $"Not done: {why} ({display}). Save it in App Designer, then mark it done again.");
+
+        private static string Described(string display, ResyncKind kind) => kind switch
+        {
+            ResyncKind.AgentVersionSaved => $"Done: {display} read back, saved as the agent wrote it.",
+            ResyncKind.SavedDifferently => $"Done: {display} read back, saved with differences from the agent's version (the saved one is kept).",
+            _ => $"Done: {display} read back from the database.",
+        };
+
+        private static SyncedDefinition? OwningDefinition(string root, string path)
+        {
+            var manifest = SyncManifest.Load(root, out _);
+            return manifest?.Definitions.FirstOrDefault(d => d.Files.Any(f => string.Equals(f.Path, path, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        private static void PruneMarks(CodeAssistSession session)
+        {
+            var state = ReviewState.Load(session.Root);
+            int marks = state.Marks.Count;
+            state.Prune(session.Repository.Changes().Select(c => c.Path));
+            if (state.Marks.Count != marks) state.Save(session.Root);
+        }
+    }
+}

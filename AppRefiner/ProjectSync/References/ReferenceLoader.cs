@@ -732,20 +732,74 @@ namespace AppRefiner.ProjectSync.References
             return report;
         }
 
+        /// <summary>The kind's name in references.yaml (and what get_definition takes): app_class, record...</summary>
+        public static string KindKey(ReferenceKind kind) => kind switch
+        {
+            ReferenceKind.AppClass => "app_class",
+            ReferenceKind.FunctionLibrary => "function_library",
+            ReferenceKind.PermissionList => "permission_list",
+            ReferenceKind.AppEngine => "app_engine",
+            ReferenceKind.ServiceOperation => "service_operation",
+            ReferenceKind.MessageCatalogEntry => "message_catalog_entry",
+            ReferenceKind.JobDefinition => "job_definition",
+            _ => kind.ToString().ToLowerInvariant(),
+        };
+
+        /// <summary>The kind <see cref="KindKey"/> names, or null.</summary>
+        public static ReferenceKind? KindFromKey(string key) =>
+            Enum.GetValues<ReferenceKind>().Cast<ReferenceKind?>()
+                .FirstOrDefault(k => string.Equals(KindKey(k!.Value), key.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>What <see cref="FetchDefinitions"/> did with one definition.</summary>
+        public sealed record FetchedDefinition(DefinitionReference Reference, ReferenceStatus Status, IReadOnlyList<string> Files, string? Note);
+
+        /// <summary>
+        /// Reads named definitions from the database into <c>.refs/</c>, for an agent asking for one
+        /// its code doesn't reference yet. A definition already in the project isn't fetched (its
+        /// project files are what to read); the sync filter applies as for any reference. Files are
+        /// overwritten with the database's version. references.yaml isn't changed: the next full
+        /// reference load rewrites it from what the code uses.
+        /// </summary>
+        public IReadOnlyList<FetchedDefinition> FetchDefinitions(string root, IReadOnlyList<DefinitionReference> references, LiveProjectState? state)
+        {
+            var manifest = SyncManifest.Load(root, out string? problem)
+                ?? throw new InvalidOperationException(problem ?? $"No sync in {root} yet.");
+            this.root = root;
+            cache = null;
+            changes = null;
+            var projectPaths = new HashSet<string>(
+                manifest.Definitions.SelectMany(d => d.Files).Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
+            var projectRecords = state == null ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : ProjectKeyValues(state, ProjectObjectType.Record, PSCLASSID.RECORD);
+            var projectFields = state == null ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : ProjectKeyValues(state, ProjectObjectType.Field, PSCLASSID.FIELD);
+
+            var results = new List<FetchedDefinition>();
+            foreach (var reference in references)
+            {
+                var node = new ReferenceNode(reference, 1);
+                Resolve(node, projectPaths, projectRecords, projectFields);
+                if (node.Status != ReferenceStatus.Loaded)
+                {
+                    results.Add(new FetchedDefinition(reference, node.Status, Array.Empty<string>(), node.Note));
+                    continue;
+                }
+                var written = new List<string>();
+                foreach (var file in node.Files)
+                {
+                    string relative = SyncPaths.ReferencesDir + "/" + file.RelativePath;
+                    string path = SyncPaths.Absolute(root, relative);
+                    byte[] bytes = SyncSchemas.Annotate(file, relative).ToBytes();
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    if (!File.Exists(path) || SyncManifest.Hash(File.ReadAllBytes(path)) != SyncManifest.Hash(bytes))
+                        File.WriteAllBytes(path, bytes);
+                    written.Add(relative);
+                }
+                results.Add(new FetchedDefinition(reference, ReferenceStatus.Loaded, written, node.Note));
+            }
+            return results;
+        }
+
         private static void WriteIndex(ReferencePlan plan)
         {
-            static string KindKey(ReferenceKind kind) => kind switch
-            {
-                ReferenceKind.AppClass => "app_class",
-                ReferenceKind.FunctionLibrary => "function_library",
-                ReferenceKind.PermissionList => "permission_list",
-                ReferenceKind.AppEngine => "app_engine",
-                ReferenceKind.ServiceOperation => "service_operation",
-                ReferenceKind.MessageCatalogEntry => "message_catalog_entry",
-                ReferenceKind.JobDefinition => "job_definition",
-                _ => kind.ToString().ToLowerInvariant(),
-            };
-
             var document = new ReferencesDocument
             {
                 LoadedAtUtc = DateTime.UtcNow.ToString("u"),

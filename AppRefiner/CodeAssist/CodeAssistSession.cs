@@ -1,5 +1,8 @@
 namespace AppRefiner.CodeAssist
 {
+    /// <summary>A file AppRefiner changed in a session folder, and why, for the agent.</summary>
+    public sealed record FileNotice(string Path, string Why);
+
     /// <summary>
     /// An open code assist session: a synced project folder with a git baseline, the App Designer it
     /// belongs to, and its session window. One per folder; kept here so the start command can find
@@ -38,7 +41,8 @@ namespace AppRefiner.CodeAssist
         /// </summary>
         public event Action<ResyncResult>? Resynced;
 
-        internal void OnResynced(ResyncResult result)
+        /// <summary>Has the session window (and review, if open) re-read the folder. Any thread.</summary>
+        internal void RefreshWindow()
         {
             var window = Window;
             if (window != null && !window.IsDisposed)
@@ -46,8 +50,36 @@ namespace AppRefiner.CodeAssist
                 try { window.BeginInvoke(new Action(window.OnResynced)); }
                 catch (InvalidOperationException) { /* closing */ }
             }
+        }
+
+        internal void OnResynced(ResyncResult result)
+        {
+            RefreshWindow();
             try { Resynced?.Invoke(result); }
             catch (Exception ex) { Debug.LogException(ex, "CodeAssist: a Resynced handler failed"); }
+        }
+
+        private readonly object noticesSync = new();
+        private readonly List<FileNotice> notices = new();
+
+        /// <summary>
+        /// AppRefiner changed these files in the folder (a save read back, a review reject...): the
+        /// agent is told on its next connector call, so it doesn't keep working from what it read before.
+        /// </summary>
+        public void Notice(IEnumerable<FileNotice> changed)
+        {
+            lock (noticesSync) notices.AddRange(changed);
+        }
+
+        /// <summary>The notices since the last call, oldest first; clears them.</summary>
+        public List<FileNotice> TakeNotices()
+        {
+            lock (noticesSync)
+            {
+                var taken = notices.ToList();
+                notices.Clear();
+                return taken;
+            }
         }
 
         public static CodeAssistSession? Find(string root)
@@ -55,9 +87,24 @@ namespace AppRefiner.CodeAssist
             lock (Sync) return Open.TryGetValue(root, out var session) ? session : null;
         }
 
+        /// <summary>The open session whose folder is exactly <paramref name="folder"/> (not a parent or child of it).</summary>
+        public static CodeAssistSession? FindByFolder(string? folder)
+        {
+            if (string.IsNullOrWhiteSpace(folder)) return null;
+            string wanted;
+            try { wanted = NormalizeFolder(folder); }
+            catch (Exception) { return null; }
+            lock (Sync)
+                return Open.Values.FirstOrDefault(s => string.Equals(NormalizeFolder(s.Root), wanted, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static string NormalizeFolder(string path) =>
+            Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
         public static void Register(CodeAssistSession session)
         {
             lock (Sync) Open[session.Root] = session;
+            Connector.ConnectorHost.Update(); // the pipe runs while any session is open
         }
 
         public static void Unregister(CodeAssistSession session)
@@ -66,6 +113,7 @@ namespace AppRefiner.CodeAssist
             {
                 if (Open.TryGetValue(session.Root, out var current) && current == session) Open.Remove(session.Root);
             }
+            Connector.ConnectorHost.Update();
         }
 
         public static bool AnyOpen

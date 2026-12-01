@@ -8,9 +8,9 @@ namespace AppRefiner.CodeAssist
     {
         /// <summary>Not handled yet.</summary>
         Pending,
-        /// <summary>Put into an App Designer editor (unsaved); Finish Review reads back what was saved.</summary>
+        /// <summary>Put into an App Designer editor (unsaved); saving it there reads it back.</summary>
         Applied,
-        /// <summary>Handled by hand, or nothing to put into App Designer.</summary>
+        /// <summary>From before Mark Done settled changes at once (review had a Finish step): handle it again.</summary>
         Done,
     }
 
@@ -18,7 +18,7 @@ namespace AppRefiner.CodeAssist
     /// Review progress kept in .apprefiner/review-state.json, so applied / done marks survive closing
     /// the review window, ending the session, or a crash. Each mark records the hash of the agent's file
     /// at the time: if the agent changes the file again, the mark no longer applies and it's pending.
-    /// Nothing is committed until Finish Review re-reads the handled files from the database.
+    /// A change leaves review once it's settled: read back after a save or by Mark Done (see ReviewResolver), or rejected.
     /// </summary>
     public sealed class ReviewState
     {

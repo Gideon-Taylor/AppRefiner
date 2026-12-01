@@ -46,6 +46,12 @@ namespace AppRefiner.CodeAssist
 
         public ProgramKeys? Program { get; init; }
 
+        /// <summary>A SQL object, HTML or style sheet change, applied into its editor like a program.</summary>
+        public TextDefinition? TextDefinition { get; init; }
+
+        /// <summary>The editor the change goes into, if it's editor-backed.</summary>
+        public IEditorTarget? Target => (IEditorTarget?)Program ?? TextDefinition;
+
         /// <summary>From .refs/: a definition that isn't in the project.</summary>
         public bool IsReference { get; init; }
 
@@ -65,9 +71,6 @@ namespace AppRefiner.CodeAssist
         /// <summary>Can be put into App Designer (again, if already applied).</summary>
         public bool CanApply => Category == ReviewCategory.Code && Status != ReviewStatus.Done &&
                                 (Readiness == Readiness.Ready || Readiness == Readiness.ReadyWithWarnings);
-
-        /// <summary>Finish Review re-reads it from the database (code and definitions) or keeps it as is (notes).</summary>
-        public bool IsHandled => Status != ReviewStatus.Pending;
 
         public string StatusText => Status switch
         {
@@ -89,6 +92,7 @@ namespace AppRefiner.CodeAssist
         {
             var sb = new StringBuilder();
             if (Program != null) sb.AppendLine($"Program: {Program.Display}{(IsReference ? " (not in the project)" : "")}");
+            if (TextDefinition != null) sb.AppendLine($"Definition: {TextDefinition.Display}");
             if (Reason != null) sb.AppendLine(Reason);
             foreach (var w in Warnings) sb.AppendLine("Warning: " + w);
             foreach (var n in Notes) sb.AppendLine(n);
@@ -138,6 +142,17 @@ namespace AppRefiner.CodeAssist
         private static ReviewItem PlanOne(CodeAssistSession session, ProgramPaths paths, IDataManager? dataManager, ChangedFile change)
         {
             var program = paths.Find(change.Path, out bool isReference);
+            if (program == null && TextDefinition.FromPath(change.Path, out string? manual) is { } textDefinition)
+                return PlanText(dataManager, change, textDefinition, manual);
+            if (program == null && TextDefinition.IsAppEngineSqlPath(change.Path, out _))
+            {
+                if (dataManager == null)
+                    return new ReviewItem(change, ReviewCategory.Code)
+                    { Readiness = Readiness.Waiting, Reason = "No database connection, so AppRefiner can't tell which App Engine statement this is." };
+                if (TextDefinition.FromAppEnginePath(change.Path, dataManager, out string? why) is { } statement)
+                    return PlanText(dataManager, change, statement, null);
+                return new ReviewItem(change, ReviewCategory.Code) { Readiness = Readiness.Waiting, Reason = why };
+            }
             if (program == null)
             {
                 var category = change.Path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) && !change.Path.StartsWith(SyncPaths.NotesDir + "/", StringComparison.OrdinalIgnoreCase)
@@ -205,6 +220,38 @@ namespace AppRefiner.CodeAssist
             string text = ReadText(session, change.Path);
             CheckCode(dataManager, session, change, text, item);
             item.Readiness = item.Warnings.Count > 0 ? Readiness.ReadyWithWarnings : Readiness.Ready;
+            return item;
+        }
+
+        /// <summary>A SQL object, HTML or style sheet: applied into its own editor, once it exists.</summary>
+        private static ReviewItem PlanText(IDataManager? dataManager, ChangedFile change, TextDefinition text, string? manual)
+        {
+            var item = new ReviewItem(change, ReviewCategory.Code) { TextDefinition = text };
+            if (manual != null)
+            {
+                item.Readiness = Readiness.Manual;
+                item.Reason = manual;
+                return item;
+            }
+            if (change.Change == FileChange.Deleted)
+            {
+                item.Readiness = Readiness.Manual;
+                item.Reason = $"The agent deleted {text.Display}. Delete it in App Designer by hand and mark it done, or reject to keep it.";
+                return item;
+            }
+            if (dataManager == null)
+            {
+                item.Readiness = Readiness.Waiting;
+                item.Reason = "No database connection, so AppRefiner can't check that it exists.";
+                return item;
+            }
+            if (text.Missing(dataManager) is string missing)
+            {
+                item.Readiness = Readiness.Waiting;
+                item.Reason = missing;
+                return item;
+            }
+            item.Readiness = Readiness.Ready;
             return item;
         }
 

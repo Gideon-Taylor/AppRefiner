@@ -7,10 +7,11 @@ using System.Text;
 namespace AppRefiner.Commands.BuiltIn
 {
     /// <summary>
-    /// Starts a code assist session: syncs the open project to its folder and loads everything its
-    /// code refers to into .refs/ (both incremental, see <see cref="DefinitionVersions"/>),
-    /// commits the result as the git baseline, opens the coding agent on the folder and shows the
+    /// Starts a code assist session: syncs the open project to its folder (incremental, see
+    /// <see cref="DefinitionVersions"/>), commits the result as the git baseline, opens the coding agent on the folder and shows the
     /// session window, which tracks what the agent changes. All behind a progress dialog.
+    /// Definitions outside the project aren't loaded up front: the agent fetches what it needs
+    /// into .refs/ with the get_definition tool.
     /// </summary>
     public class StartCodeAssistSessionCommand : BaseCommand
     {
@@ -84,8 +85,6 @@ namespace AppRefiner.Commands.BuiltIn
                 return;
             }
             SyncReport? syncReport = null;
-            ReferencePlan? plan = null;
-            SyncReport? referenceReport = null;
             string? extra = null;
             bool full = FullSync;
             var mainHandle = System.Diagnostics.Process.GetProcessById((int)appDesigner.ProcessId).MainWindowHandle;
@@ -95,11 +94,6 @@ namespace AppRefiner.Commands.BuiltIn
                 syncReport = new ProjectSyncEngine().Sync(target.State, target.DataManager, target.Context,
                     dialog.Progress, dialog.Token, fullSync: full);
                 if (syncReport.Cancelled) return Task.CompletedTask;
-
-                var loader = new ReferenceLoader(target.DataManager, target.Context.Filter);
-                plan = loader.Discover(target.Root, target.State, progress: dialog.Progress,
-                    cancellationToken: dialog.Token, fullLoad: full);
-                referenceReport = loader.Apply(plan, dialog.Progress);
 
                 // What the agent starts from; review compares against it.
                 dialog.Progress.Report(new SyncProgress("Recording the baseline", 0, 0, "git commit in the session folder"));
@@ -111,11 +105,11 @@ namespace AppRefiner.Commands.BuiltIn
             var result = progress.ShowDialog(new WindowWrapper(mainHandle));
 
             Debug.Log($"CodeAssist: {result}; project {syncReport?.Mode}: {syncReport?.DefinitionsSynced} read, " +
-                      $"{syncReport?.DefinitionsUnchanged} unchanged; references {plan?.Mode}: {plan?.ToLoad.Count()} to {target.Root}");
+                      $"{syncReport?.DefinitionsUnchanged} unchanged, to {target.Root}");
 
             if (result != DialogResult.OK || mainForm == null)
             {
-                string summary = Summarize(result, progress.Error, target.Root, syncReport, plan, referenceReport);
+                string summary = Summarize(result, progress.Error, target.Root, syncReport);
                 if (DebugProjectUi.Confirm(appDesigner, Title, summary, "Open Folder"))
                 {
                     try { System.Diagnostics.Process.Start("explorer.exe", $"\"{target.Root}\""); }
@@ -124,7 +118,7 @@ namespace AppRefiner.Commands.BuiltIn
                 return;
             }
 
-            Ready(appDesigner, mainForm, target, projectName, SessionNote(syncReport, plan, referenceReport), extra);
+            Ready(appDesigner, mainForm, target, projectName, SessionNote(syncReport), extra);
         }
 
         /// <summary>Runs in the progress dialog after the baseline is committed; its result goes to <see cref="Ready"/>.</summary>
@@ -136,6 +130,7 @@ namespace AppRefiner.Commands.BuiltIn
             string projectName, string note, string? extra)
         {
             var agent = AgentLauncher.FromSettings();
+            CodeAssist.Connector.McpConfig.Write(target.Root); // so the agent finds AppRefiner's tools when it starts
             string? launchError = agent == CodingAgent.None ? null : AgentLauncher.Launch(agent, target.Root);
             if (launchError != null) note = $"Couldn't open {AgentLauncher.NameOf(agent)}: {launchError}";
             ShowWindow(appDesigner, mainForm, target.Root, projectName, note, openReview: false);
@@ -156,6 +151,7 @@ namespace AppRefiner.Commands.BuiltIn
                 return;
             }
             var session = new CodeAssistSession(root, projectName, appDesigner);
+            CodeAssist.Connector.McpConfig.Write(root); // before the agent opens the folder
             CodeAssistSession.Register(session);
             mainForm.Invoke(() =>
             {
@@ -204,18 +200,11 @@ namespace AppRefiner.Commands.BuiltIn
         }
 
         /// <summary>One or two lines for the session window about the sync that started it.</summary>
-        private static string SessionNote(SyncReport? syncReport, ReferencePlan? plan, SyncReport? referenceReport)
+        private static string SessionNote(SyncReport? syncReport)
         {
-            var parts = new List<string>();
-            if (syncReport != null)
-                parts.Add($"Project: {syncReport.DefinitionsSynced + syncReport.DefinitionsUnchanged:N0} definitions ({syncReport.DefinitionsSynced:N0} read)");
-            if (plan != null)
-            {
-                var load = plan.ToLoad.ToList();
-                parts.Add($"references: {load.Count:N0} ({load.Count(n => !n.Reused):N0} read)");
-            }
-            string note = string.Join(", ", parts) + ".";
-            int problems = (syncReport?.Errors.Count ?? 0) + (referenceReport?.Errors.Count ?? 0) +
+            string note = syncReport == null ? string.Empty
+                : $"Project: {syncReport.DefinitionsSynced + syncReport.DefinitionsUnchanged:N0} definitions ({syncReport.DefinitionsSynced:N0} read).";
+            int problems = (syncReport?.Errors.Count ?? 0) +
                            (syncReport?.Unsupported.Count ?? 0) + (syncReport?.Missing.Count ?? 0);
             if (problems > 0) note += $" {problems} item(s) not synced: see {SyncPaths.LastSyncReportFile}.";
             return note;
@@ -223,7 +212,7 @@ namespace AppRefiner.Commands.BuiltIn
 
         /// <summary>A few lines for the user; the full reports are in the folder.</summary>
         private static string Summarize(DialogResult result, Exception? error, string root,
-            SyncReport? syncReport, ReferencePlan? plan, SyncReport? referenceReport)
+            SyncReport? syncReport)
         {
             var sb = new StringBuilder();
             sb.AppendLine(result switch
@@ -242,16 +231,9 @@ namespace AppRefiner.Commands.BuiltIn
                 sb.AppendLine($"Project:     {items:N0} definitions, {syncReport.DefinitionsSynced:N0} read from the database" +
                               $" ({ShortMode(syncReport.Mode)})");
             }
-            if (plan != null)
-            {
-                var load = plan.ToLoad.ToList();
-                int reused = load.Count(n => n.Reused);
-                sb.AppendLine($"References:  {load.Count:N0} definitions, {load.Count - reused:N0} read from the database" +
-                              $" ({ShortMode(plan.Mode)})");
-            }
 
-            int warnings = (syncReport?.Warnings.Count ?? 0) + (plan?.Warnings.Count ?? 0) + (plan?.ParseWarnings.Count ?? 0);
-            int errors = (syncReport?.Errors.Count ?? 0) + (referenceReport?.Errors.Count ?? 0);
+            int warnings = syncReport?.Warnings.Count ?? 0;
+            int errors = syncReport?.Errors.Count ?? 0;
             int skipped = (syncReport?.Unsupported.Count ?? 0) + (syncReport?.Missing.Count ?? 0);
             if (warnings + errors + skipped > 0)
             {
@@ -262,7 +244,6 @@ namespace AppRefiner.Commands.BuiltIn
                 if (skipped > 0) parts.Add($"{skipped} items not synced (unsupported or missing)");
                 sb.AppendLine($"{string.Join(", ", parts)}. Details:");
                 sb.AppendLine($"  {SyncPaths.LastSyncReportFile}");
-                if (plan != null) sb.AppendLine($"  {SyncPaths.LastReferencesReportFile}");
             }
             return sb.ToString();
         }

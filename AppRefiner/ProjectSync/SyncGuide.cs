@@ -101,7 +101,7 @@ longer name, so code that refers to one has to be rewritten.
 | `.apprefiner/manifest.json` | What sync wrote, with content hashes |
 | `.apprefiner/schemas/<kind>.schema.json` | JSON Schema for each kind of YAML file: the keys it may have, their types and allowed values, with descriptions |
 | `.apprefiner/last-sync.txt` | The last sync's report, including warnings about stored values a file format doesn't cover |
-| `.apprefiner/references.yaml` | What the last "load references" put in `.refs/`, and which files refer to each definition; also lists what was skipped by the filter or not found |
+| `.apprefiner/references.yaml` | If present: what the last full "load references" put in `.refs/`, and which files refer to each definition. Not updated by `get_definition`, so it can be out of date |
 
 Each file belongs to exactly one App Designer definition, and its path identifies that definition. A record is its `record.yaml` plus any view SQL next to it.
 
@@ -115,7 +115,7 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - To propose a new definition, create a file at the path it would have.
 - To propose deleting a definition, delete its file.
 - Any other file outside `.docs/` reads as a proposed new definition (apart from `AGENTS.md`,
-  `CLAUDE.md` and `.gitignore` here at the root), so put documentation, scratch files and
+  `CLAUDE.md`, `.gitignore` and `.mcp.json` here at the root), so put documentation, scratch files and
   anything else that isn't a definition in `.docs/`.
 - Files under `.refs/` are read-only context; changes there are never applied.
 - How changes get into App Designer: the developer reviews each changed file. PeopleCode (`.pcode`)
@@ -138,6 +138,26 @@ Each file belongs to exactly one App Designer definition, and its path identifie
   YAML file you create should start with the same line.
 - In `record.yaml`, the flags under a field are decoded from `use_edit`; change the flags, not the number.
 - Values named `*_code` are stored codes not decoded yet; leave them as numbers.
+
+## AppRefiner tools
+
+While the developer's code assist session is open, AppRefiner offers MCP tools (server `apprefiner`,
+set up by `.mcp.json` here). None of them saves anything to the database.
+
+- `status`: the project, database and App Designer as AppRefiner sees them, and the files you have
+  changed so far. Call it first.
+- `check_files`: compile-checks PeopleCode files the way App Designer would, resolving types from your
+  changed files first. Errors mean the change would be rejected; warnings never do. Run it on every
+  `.pcode` file you change before you finish.
+- `get_definition`: fetches definitions into `.refs/` (`kind:name`, e.g. `record:PSOPRDEFN`,
+  `app_class:PKG:Class`). Definitions outside the project aren't synced up front: fetch the classes,
+  records, SQL and so on that you need to read (a class the code calls, its base class, a record's
+  fields) before relying on them.
+- `sync_project`: re-reads what was saved in App Designer since the last sync. Your changes are kept.
+
+Every answer lists `changedByAppRefiner`: files AppRefiner changed since your last call (a program
+saved in App Designer and read back, a change the developer rejected). Read those again before
+working on them. If the tools aren't available, carry on without them.
 """;
 
         /// <summary>Written once if there's no CLAUDE.md; Claude Code reads CLAUDE.md, not AGENTS.md, and follows the import.</summary>

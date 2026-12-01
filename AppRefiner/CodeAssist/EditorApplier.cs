@@ -12,8 +12,8 @@ namespace AppRefiner.CodeAssist
     }
 
     /// <summary>
-    /// Puts an agent's version of a PeopleCode program into App Designer, unsaved: opens the program
-    /// at its event (Results-list route; App Designer opens just the PeopleCode window), finds the
+    /// Puts an agent's version of a PeopleCode program (or SQL object, HTML, style sheet) into App Designer,
+    /// unsaved: opens the program at its event (Results-list route; App Designer opens just the PeopleCode window), finds the
     /// editor, waits for App Designer to finish loading it, and writes the text and checks it stayed. The editor is left showing the applied event; the user reviews and saves as usual.
     /// Runs on AppRefiner's UI thread (editors register there), awaiting everything that talks to
     /// App Designer, so the UI stays responsive.
@@ -30,7 +30,7 @@ namespace AppRefiner.CodeAssist
         /// <param name="confirmReplace">Asked when the editor holds something other than what the agent started from; true to replace it.</param>
         public static async Task<ApplyResult> ApplyAsync(CodeAssistSession session, ReviewItem item, Func<string, bool> confirmReplace)
         {
-            var program = item.Program;
+            var program = item.Target;
             if (program == null || !item.CanApply) return ApplyResult.Failed("This change can't be put into App Designer.");
             var appDesigner = session.AppDesigner;
 
@@ -52,9 +52,11 @@ namespace AppRefiner.CodeAssist
             if (SwitchedAway(editor, program) is string away) return ApplyResult.Failed(away);
             Debug.Log($"CodeAssist: apply {program.OpenTarget}: editor 0x{editor.hWnd.ToInt64():X} \"{editor.Caption}\" has {current.Length} chars " +
                       $"(baseline {baselineText.Length}, agent {agentText.Length})");
-            if (Same(current, agentText))
+            // With Format SQL on, AppRefiner formatted the SQL editor as it opened: compare ignoring that.
+            bool sql = SqlDisplay.AppliesTo(program);
+            if (Same(current, agentText, sql))
                 return ApplyResult.Ok("App Designer already has this version.");
-            if (!Same(current, baselineText))
+            if (!Same(current, baselineText, sql))
             {
                 string question =
                     $"{program.Display} in App Designer isn't what the agent started from: it was edited there, or saved by " +
@@ -95,8 +97,8 @@ namespace AppRefiner.CodeAssist
         /// </summary>
         public static async Task<ApplyResult> ShowAsync(CodeAssistSession session, ReviewItem item)
         {
-            var program = item.Program;
-            if (program == null) return ApplyResult.Failed("This change isn't a program App Designer can open.");
+            var program = item.Target;
+            if (program == null) return ApplyResult.Failed("This change isn't something App Designer can open in an editor.");
             var appDesigner = session.AppDesigner;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             void Step(string what) => Debug.Log($"CodeAssist: show {program.OpenTarget}: {clock.ElapsedMilliseconds,6} ms {what}");
@@ -110,7 +112,7 @@ namespace AppRefiner.CodeAssist
             string before = editor.CodeAssistBaselines.TryGetValue(ScintillaEditor.CodeAssistKey(editor.Caption), out var held)
                 ? held
                 : ReviewPlanner.BaselineText(session, item.Path);
-            if (Same(current, before))
+            if (Same(current, before, SqlDisplay.AppliesTo(program)))
                 return ApplyResult.Ok($"{program.Display} is open, but doesn't have the change: it was closed without saving. Apply it again.");
             ScrollToFirstChange(editor, before, current);
             Step("done");
@@ -118,7 +120,7 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>Opens the program at its event and finds its editor; (editor, null) or (null, why not).</summary>
-        private static async Task<(ScintillaEditor? Editor, string? Error)> OpenEditorAsync(AppDesignerProcess appDesigner, ProgramKeys program, Action<string> step)
+        private static async Task<(ScintillaEditor? Editor, string? Error)> OpenEditorAsync(AppDesignerProcess appDesigner, IEditorTarget program, Action<string> step)
         {
             if (await OpenAsync(appDesigner, program) is string openFailed) return (null, openFailed);
             step("opened");
@@ -210,13 +212,13 @@ namespace AppRefiner.CodeAssist
         /// App Designer switches a shared window (one per record) to another field or event it still
         /// names the previous program; the live caption is read instead and stored back.
         /// </summary>
-        private static async Task<ScintillaEditor?> FindEditorAsync(AppDesignerProcess appDesigner, ProgramKeys program, TimeSpan timeout)
+        private static async Task<ScintillaEditor?> FindEditorAsync(AppDesignerProcess appDesigner, IEditorTarget program, TimeSpan timeout)
         {
             var started = DateTime.UtcNow;
             while (DateTime.UtcNow - started < timeout)
             {
                 var editors = appDesigner.Editors.Values.Where(e => e.IsValid()).Select(e => (Editor: e, Caption: LiveCaption(e))).ToList();
-                var byCaption = editors.FirstOrDefault(e => e.Caption != null && program.Matches(OpenTargetBuilder.CreateFromCaption(e.Caption)));
+                var byCaption = editors.FirstOrDefault(e => e.Caption != null && program.MatchesCaption(e.Caption));
                 if (byCaption.Editor != null) return Refreshed(byCaption.Editor, byCaption.Caption!);
 
                 var open = await Task.Run(() => appDesigner.GetOpenDefinitions(false, out _));
@@ -238,7 +240,7 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>Asks App Designer to open the program at its event; null, or why it couldn't.</summary>
-        private static async Task<string?> OpenAsync(AppDesignerProcess appDesigner, ProgramKeys program)
+        private static async Task<string?> OpenAsync(AppDesignerProcess appDesigner, IEditorTarget program)
         {
             // Opening blocks while App Designer shows an error (readiness should have ruled that out).
             var open = Task.Run(() => appDesigner.SetOpenTarget(program.OpenTarget));
@@ -250,7 +252,7 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>A Scintilla window in App Designer that AppRefiner isn't tracking yet and that shows the program; registered on the way.</summary>
-        private static ScintillaEditor? UntrackedEditorFor(AppDesignerProcess appDesigner, ProgramKeys program, string? docTitle)
+        private static ScintillaEditor? UntrackedEditorFor(AppDesignerProcess appDesigner, IEditorTarget program, string? docTitle)
         {
             var found = new List<IntPtr>();
             WinApi.EnumChildWindows(appDesigner.MainWindowHandle, (hwnd, _) =>
@@ -266,7 +268,7 @@ namespace AppRefiner.CodeAssist
             {
                 string caption = WindowHelper.GetGrandparentWindowCaption(hwnd);
                 if (caption.Length == 0 || caption == "Suppress") continue;
-                bool matches = program.Matches(OpenTargetBuilder.CreateFromCaption(caption)) ||
+                bool matches = program.MatchesCaption(caption) ||
                                (docTitle != null && SameCaption(caption, docTitle));
                 if (!matches) continue;
                 Debug.Log($"CodeAssist: editor 0x{hwnd.ToInt64():X} \"{caption}\" wasn't tracked yet; registering it");
@@ -296,16 +298,20 @@ namespace AppRefiner.CodeAssist
         private static bool SameCaption(string a, string b) => ScintillaEditor.CodeAssistKey(a) == ScintillaEditor.CodeAssistKey(b);
 
         /// <summary>Why the editor no longer shows the program (App Designer switched its window to another event), or null.</summary>
-        private static string? SwitchedAway(ScintillaEditor editor, ProgramKeys program)
+        private static string? SwitchedAway(ScintillaEditor editor, IEditorTarget program)
         {
             string? caption = LiveCaption(editor);
-            if (caption == null || program.Matches(OpenTargetBuilder.CreateFromCaption(caption))) return null;
+            if (caption == null || program.MatchesCaption(caption)) return null;
             Debug.Log($"CodeAssist: apply {program.OpenTarget}: editor switched to \"{caption}\"");
             return $"App Designer switched the editor to {ScintillaEditor.CodeAssistKey(caption)} before {program.Display} was written.";
         }
 
         /// <summary>Line endings and trailing whitespace don't count.</summary>
         private static bool Same(string a, string b) => Canonical(a) == Canonical(b);
+
+        /// <summary><see cref="Same(string, string)"/>, or for SQL with Format SQL on, the same once both are formatted.</summary>
+        private static bool Same(string a, string b, bool sql) =>
+            Same(a, b) || (sql && Same(SqlDisplay.Format(a), SqlDisplay.Format(b)));
 
         private static string Canonical(string text)
         {

@@ -1066,6 +1066,15 @@ namespace AppRefiner
             .MaxColumnLength(80)
             .Build();
 
+        /// <summary>
+        /// SQL as the "Format SQL" setting shows it in an editor (same formatter and options, without the
+        /// trailing space the editor adds to each line). Throws if the formatter can't read it.
+        /// </summary>
+        internal static string FormatSql(string text) =>
+            SqlFormatter.Of(Dialect.StandardSql)
+                .Extend(cfg => cfg.PlusSpecialWordChars("%").PlusNamedPlaceholderTypes(new string[] { ":" }).PlusOperators(new string[] { "%Concat" }))
+                .Format(text, formatConfig);
+
         internal static void ForceSQLFormat(ScintillaEditor editor)
         {
             if (editor.Type != EditorType.SQL)
