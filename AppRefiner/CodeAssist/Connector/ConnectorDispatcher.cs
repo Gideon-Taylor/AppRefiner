@@ -1,0 +1,108 @@
+using System.Text.Json.Nodes;
+
+namespace AppRefiner.CodeAssist.Connector
+{
+    /// <summary>A rule said no; the message goes back to the agent as is.</summary>
+    public sealed class ConnectorRefusal : Exception
+    {
+        public string Kind { get; }
+
+        public ConnectorRefusal(string message, string kind = ConnectorProtocol.ErrorRefused) : base(message)
+        {
+            Kind = kind;
+        }
+    }
+
+    /// <summary>The tools, for one session. The real one reads App Designer and the database (<see cref="ConnectorTools"/>).</summary>
+    public interface IConnectorBackend
+    {
+        Task<JsonObject> StatusAsync(CodeAssistSession session, CancellationToken cancellation);
+        Task<JsonObject> SyncProjectAsync(CodeAssistSession session, CancellationToken cancellation);
+        Task<JsonObject> GetDefinitionAsync(CodeAssistSession session, IReadOnlyList<string> definitions, CancellationToken cancellation);
+        Task<JsonObject> CheckFilesAsync(CodeAssistSession session, IReadOnlyList<string>? files, CancellationToken cancellation);
+    }
+
+    /// <summary>
+    /// Turns one request into one answer: checks the tool and its arguments, finds the session the
+    /// call's folder belongs to, runs the tool, adds what AppRefiner changed in the folder since the
+    /// agent's last call, and logs the call. Routing is by folder only: no tool takes a folder, and a
+    /// call from a folder that isn't exactly an open session's is refused.
+    /// </summary>
+    public sealed class ConnectorDispatcher
+    {
+        private static readonly Dictionary<string, string[]> KnownArgs = new()
+        {
+            [ConnectorProtocol.Status] = Array.Empty<string>(),
+            [ConnectorProtocol.SyncProject] = Array.Empty<string>(),
+            [ConnectorProtocol.GetDefinition] = new[] { "definitions" },
+            [ConnectorProtocol.CheckFiles] = new[] { "files" },
+        };
+
+        private readonly IConnectorBackend backend;
+
+        public ConnectorDispatcher(IConnectorBackend backend)
+        {
+            this.backend = backend;
+        }
+
+        public async Task<ConnectorResponse> HandleAsync(ConnectorRequest request, ConnectorCaller? caller, CancellationToken cancellation)
+        {
+            string who = caller == null ? request.Client ?? "unknown" : $"{caller.ProcessName} ({caller.ProcessId})";
+            CodeAssistSession? session = null;
+            try
+            {
+                if (!KnownArgs.TryGetValue(request.Tool ?? string.Empty, out var known))
+                    throw new ConnectorRefusal($"Unknown tool '{request.Tool}'. The tools are: {string.Join(", ", ConnectorProtocol.Tools)}.",
+                        ConnectorProtocol.ErrorInvalid);
+                var args = request.Args ?? new JsonObject();
+                var unknown = args.Select(a => a.Key).Where(k => !known.Contains(k, StringComparer.Ordinal)).ToList();
+                if (unknown.Count > 0)
+                    throw new ConnectorRefusal($"{request.Tool} doesn't take {string.Join(", ", unknown)}.", ConnectorProtocol.ErrorInvalid);
+
+                session = CodeAssistSession.FindByFolder(request.Folder) ?? throw new ConnectorRefusal(
+                    $"No AppRefiner code assist session is open for {request.Folder ?? "(no folder)"}. The developer starts one in " +
+                    "App Designer (palette: \"Code Assist: Start Session\"), and the agent must run in that session's folder.");
+
+                JsonObject result = request.Tool switch
+                {
+                    ConnectorProtocol.Status => await backend.StatusAsync(session, cancellation).ConfigureAwait(false),
+                    ConnectorProtocol.SyncProject => await backend.SyncProjectAsync(session, cancellation).ConfigureAwait(false),
+                    ConnectorProtocol.GetDefinition => await backend.GetDefinitionAsync(session, Strings(args, "definitions", required: true)!,
+                        cancellation).ConfigureAwait(false),
+                    _ => await backend.CheckFilesAsync(session, Strings(args, "files", required: false), cancellation).ConfigureAwait(false),
+                };
+
+                result["changedByAppRefiner"] = new JsonArray(session.TakeNotices()
+                    .Select(n => (JsonNode)new JsonObject { ["path"] = n.Path, ["why"] = n.Why }).ToArray());
+                Debug.Log($"Connector: {request.Tool} from {who} for {session.ProjectName}: ok");
+                return ConnectorResponse.Success(request.Id, result);
+            }
+            catch (ConnectorRefusal refusal)
+            {
+                Debug.Log($"Connector: {request.Tool} from {who} for {session?.ProjectName ?? request.Folder}: {refusal.Kind} - {refusal.Message}");
+                return ConnectorResponse.Failure(request.Id, refusal.Kind, refusal.Message);
+            }
+        }
+
+        /// <summary>A string array argument; null when absent and not required.</summary>
+        private static List<string>? Strings(JsonObject args, string name, bool required)
+        {
+            var node = args[name];
+            if (node == null)
+            {
+                if (required) throw new ConnectorRefusal($"'{name}' is required.", ConnectorProtocol.ErrorInvalid);
+                return null;
+            }
+            if (node is not JsonArray array)
+                throw new ConnectorRefusal($"'{name}' must be an array of strings.", ConnectorProtocol.ErrorInvalid);
+            var values = new List<string>();
+            foreach (var item in array)
+            {
+                if (item is not JsonValue value || !value.TryGetValue(out string? text) || string.IsNullOrWhiteSpace(text))
+                    throw new ConnectorRefusal($"'{name}' must be an array of non-empty strings.", ConnectorProtocol.ErrorInvalid);
+                values.Add(text.Trim());
+            }
+            return values;
+        }
+    }
+}

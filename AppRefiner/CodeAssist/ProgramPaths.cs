@@ -6,7 +6,7 @@ using AppRefiner.ProjectSync.Handlers;
 namespace AppRefiner.CodeAssist
 {
     /// <summary>A PeopleCode program a synced file holds: its PSPCMPROG keys (non-blank pairs only).</summary>
-    public sealed class ProgramKeys
+    public sealed class ProgramKeys : IEditorTarget
     {
         public ProgramKeys(IReadOnlyList<(PSCLASSID Id, string Value)> pairs)
         {
@@ -59,6 +59,8 @@ namespace AppRefiner.CodeAssist
             if (Root == PSCLASSID.APPLICATION_PACKAGE && values.Count == mine.Count - 1) mine.RemoveAt(mine.Count - 1);
             return values.Count == mine.Count && values.Zip(mine).All(z => string.Equals(z.First, z.Second, StringComparison.OrdinalIgnoreCase));
         }
+
+        public bool MatchesCaption(string caption) => Matches(OpenTargetBuilder.CreateFromCaption(caption));
 
         /// <summary>Same program as an open definition's keys (project item keys; OnExecute implicit for app classes).</summary>
         public bool Matches(IReadOnlyList<LiveProjectKey> keys)

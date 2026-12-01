@@ -170,6 +170,26 @@ function Build-AppRefiner {
     }
 }
 
+# Publish AppRefiner.Mcp (the coding agent's MCP server) into an Mcp folder beside AppRefiner.exe
+function Build-McpServer {
+    param(
+        [bool]$IsSelfContained,
+        [string]$Version
+    )
+
+    $targetDir = if ($IsSelfContained) { $SelfContainedOutputDir } else { $FrameworkOutputDir }
+    $selfContainedValue = if ($IsSelfContained) { "true" } else { "false" }
+    $mcpDir = Join-Path $targetDir "Mcp"
+
+    Write-Host "Publishing AppRefiner.Mcp to: $mcpDir"
+    & dotnet publish "AppRefiner.Mcp/AppRefiner.Mcp.csproj" "/p:SelfContained=$selfContainedValue" "/p:FileVersion=$Version" `
+        "/p:InformationalVersion=$Version" -r "win-$Platform" -c $Configuration -o $mcpDir
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Error building AppRefiner.Mcp."
+        exit $LASTEXITCODE
+    }
+}
+
 # Build Scintilla Mods
 function Build-ScintillaMods {
     param(
@@ -403,6 +423,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 Restore-Dependencies
 Build-HookDll
 Build-AppRefiner -IsSelfContained $SelfContained -Version $Version -SigningKeyPath $SigningKeyPath
+Build-McpServer -IsSelfContained $SelfContained -Version $Version
 Copy-HookDll -DestinationDir $targetDir
 Build-ScintillaMods -DestinationDir $targetDir
 Invoke-Signing -TargetDir $targetDir

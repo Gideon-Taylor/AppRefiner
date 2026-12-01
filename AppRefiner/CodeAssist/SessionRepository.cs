@@ -20,6 +20,8 @@ namespace AppRefiner.CodeAssist
         {
             "# AppRefiner bookkeeping, rewritten by every sync",
             SyncPaths.MetaDir + "/",
+            "# The coding agent's link to AppRefiner (machine-specific)",
+            "/.mcp.json",
         };
 
         public SessionRepository(string root)
@@ -78,8 +80,8 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>
         /// Commits everything in the folder as the new baseline except <paramref name="keepPending"/>,
-        /// which stay as changes (the agent's work not handled yet). Used after Finish Review re-synced
-        /// the handled files, so the baseline is what the database has.
+        /// which stay as changes (the agent's work not handled yet). Used by sync_project: what it
+        /// wrote is the database's, so it becomes the baseline.
         /// </summary>
         public void CommitAllExcept(IReadOnlyCollection<string> keepPending, string message)
         {

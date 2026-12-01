@@ -12,9 +12,10 @@ namespace AppRefiner.Dialogs
     /// Review of a code assist session's changes, non-modal and owned by App Designer: the changed files
     /// by category (code to apply into App Designer, definitions and other files to handle by hand),
     /// each code change's readiness, and a diff against the baseline.
-    /// Apply puts code into an App Designer editor (unsaved) and marks it applied; Mark Done marks what
-    /// was handled by hand; both stay listed, with their diffs, until Finish Review reads back from the
-    /// database what was actually saved and makes that the baseline. Reject puts a file back as synced.
+    /// Apply puts code into an App Designer editor (unsaved) and marks it applied; saving it there reads
+    /// it back (<see cref="SaveResync"/>) and it leaves the list. Mark Done settles what was handled by
+    /// hand at once (<see cref="ReviewResolver"/>). Reject puts a file back as synced. Nothing needs
+    /// finishing: closing the window leaves whatever is still pending in the folder.
     /// </summary>
     public class CodeAssistReviewWindow : Form
     {
@@ -37,7 +38,6 @@ namespace AppRefiner.Dialogs
         private readonly Button doneButton = new();
         private readonly Button applyAllButton = new();
         private readonly Button refreshButton = new();
-        private readonly Button finishButton = new();
         private readonly Button closeButton = new();
         private readonly ToolTip toolTip = new();
         private List<ReviewItem> items = new();
@@ -103,7 +103,7 @@ namespace AppRefiner.Dialogs
             // Clicking the already-selected applied change brings App Designer back to it (no selection change fires).
             list.MouseUp += (s, e) =>
             {
-                if (e.Button == MouseButtons.Left && !busy && Selected is { Status: ReviewStatus.Applied, Program: not null } item &&
+                if (e.Button == MouseButtons.Left && !busy && Selected is { Status: ReviewStatus.Applied, Target: not null } item &&
                     list.HitTest(e.Location).Item?.Tag == item)
                     _ = ShowInAppDesignerAsync(item);
             };
@@ -191,28 +191,25 @@ namespace AppRefiner.Dialogs
             Style(doneButton, "Mark Done", new Point(216, y), 120, Color.FromArgb(100, 100, 100));
             applyButton.Click += async (s, e) => { if (Selected is { } item) await ApplyAsync(new[] { item }); };
             rejectButton.Click += (s, e) => Reject();
-            doneButton.Click += (s, e) => ToggleDone();
+            doneButton.Click += async (s, e) => await MarkDoneAsync();
 
             Style(closeButton, "Close", new Point(0, y), 90, Color.FromArgb(100, 100, 100));
-            Style(finishButton, "Finish Review...", new Point(0, y), 140, Color.FromArgb(0, 120, 215));
             Style(refreshButton, "Check Again", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
             Style(applyAllButton, "Apply All Ready", new Point(0, y), 140, Color.FromArgb(100, 100, 100));
             applyAllButton.Click += async (s, e) =>
                 await ApplyAsync(items.Where(i => i.CanApply && i.Status == ReviewStatus.Pending).ToList());
             refreshButton.Click += async (s, e) => await LoadAsync();
-            finishButton.Click += async (s, e) => await FinishAsync();
             closeButton.Click += (s, e) => Close();
-            bottom.Controls.AddRange(new Control[] { applyButton, rejectButton, doneButton, applyAllButton, refreshButton, finishButton, closeButton });
+            bottom.Controls.AddRange(new Control[] { applyButton, rejectButton, doneButton, applyAllButton, refreshButton, closeButton });
             bottom.Resize += (s, e) => LayoutRightButtons(bottom);
             layout.Controls.Add(bottom, 0, 2);
             layout.SetColumnSpan(bottom, 2);
 
             toolTip.SetToolTip(applyButton, "Open the program in App Designer and put the agent's version in its editor, unsaved");
             toolTip.SetToolTip(rejectButton, "Put the file back as it was synced (the agent's version is lost)");
-            toolTip.SetToolTip(doneButton, "Handled by hand, or nothing to put into App Designer");
+            toolTip.SetToolTip(doneButton, "Handled in App Designer and saved: read it back from the database. Notes are kept as the agent wrote them");
             toolTip.SetToolTip(applyAllButton, "Apply every ready change that isn't applied yet");
             toolTip.SetToolTip(refreshButton, "Look for changes and check readiness again (after creating a record a change is waiting for, say)");
-            toolTip.SetToolTip(finishButton, "After saving in App Designer: read the applied and done changes back from the database and make that the baseline");
 
             Controls.Add(layout);
             ResumeLayout(false);
@@ -222,7 +219,7 @@ namespace AppRefiner.Dialogs
         private void LayoutRightButtons(Panel bottom)
         {
             int x = bottom.ClientSize.Width;
-            foreach (var b in new[] { closeButton, finishButton, refreshButton, applyAllButton })
+            foreach (var b in new[] { closeButton, refreshButton, applyAllButton })
             {
                 x -= b.Width;
                 b.Left = x;
@@ -353,9 +350,8 @@ namespace AppRefiner.Dialogs
             applyButton.Text = item?.Status == ReviewStatus.Applied ? "Apply Again" : "Apply";
             rejectButton.Enabled = !busy && item != null;
             doneButton.Enabled = !busy && item != null;
-            doneButton.Text = item != null && item.IsHandled ? "Mark Pending" : "Mark Done";
+            doneButton.Text = item?.Status == ReviewStatus.Done ? "Mark Pending" : "Mark Done";
             applyAllButton.Enabled = !busy && items.Any(i => i.CanApply && i.Status == ReviewStatus.Pending);
-            finishButton.Enabled = !busy && items.Any(i => i.IsHandled);
             refreshButton.Enabled = !busy;
             list.Enabled = !busy;
         }
@@ -380,14 +376,17 @@ namespace AppRefiner.Dialogs
             }
             string status = item.Status switch
             {
-                ReviewStatus.Applied => "Applied: in App Designer's editor. Save it there, then Finish Review reads back what was saved.",
-                ReviewStatus.Done => "Done: Finish Review reads back what the database has (definitions) or keeps the file (notes).",
+                ReviewStatus.Applied => "Applied: in App Designer's editor. Save it there and AppRefiner reads it back (Mark Done reads it back now).",
+                ReviewStatus.Done => "Marked done by an earlier version of review: Mark Pending, then Mark Done to read it back, or Reject.",
                 _ => "",
             };
-            string details = string.Join("\n", new[] { status, item.Details() }.Where(t => t.Length > 0));
+            string formatted = SqlDisplay.AppliesTo(item.Target)
+                ? "The diff shows both versions formatted, as the editor shows SQL with Format SQL on (the files aren't)."
+                : "";
+            string details = string.Join("\n", new[] { status, item.Details(), formatted }.Where(t => t.Length > 0));
             detailsBox.Text = (details.Length > 0 ? details : item.Path).Replace("\r\n", "\n").Replace("\n", "\r\n");
             ShowDiff();
-            if (item.Status == ReviewStatus.Applied && item.Program != null && !busy && !populating) _ = ShowInAppDesignerAsync(item);
+            if (item.Status == ReviewStatus.Applied && item.Target != null && !busy && !populating) _ = ShowInAppDesignerAsync(item);
         }
 
         /// <summary>
@@ -426,7 +425,19 @@ namespace AppRefiner.Dialogs
             if (item == null) return;
             int request = ++diffRequest;
             int? context = fullFileCheck.Checked ? null : (int)contextLines.Value;
-            Task.Run(() => BuildDiffRtf(ReviewPlanner.BaselineText(session, item.Path), ReviewPlanner.ReadText(session, item.Path), context))
+            // SQL as the editor shows it when Format SQL is on, so layout differences don't hide the change.
+            bool formatSql = SqlDisplay.AppliesTo(item.Target);
+            Task.Run(() =>
+                {
+                    string baseline = ReviewPlanner.BaselineText(session, item.Path);
+                    string current = ReviewPlanner.ReadText(session, item.Path);
+                    if (formatSql)
+                    {
+                        baseline = SqlDisplay.Format(baseline);
+                        current = SqlDisplay.Format(current);
+                    }
+                    return BuildDiffRtf(baseline, current, context);
+                })
                 .ContinueWith(t =>
                 {
                     if (IsDisposed || request != diffRequest) return;
@@ -509,8 +520,8 @@ namespace AppRefiner.Dialogs
                 {
                     var item = toApply[i];
                     SetBusy(true, toApply.Count == 1
-                        ? $"Putting {item.Program?.Display} into App Designer..."
-                        : $"Putting {i + 1} of {toApply.Count} into App Designer: {item.Program?.Display}...");
+                        ? $"Putting {item.Target?.Display} into App Designer..."
+                        : $"Putting {i + 1} of {toApply.Count} into App Designer: {item.Target?.Display}...");
                     ApplyResult result;
                     try
                     {
@@ -527,7 +538,7 @@ namespace AppRefiner.Dialogs
                         applied.Add(item.Path);
                         state.Mark(session.Root, item.Path, ReviewStatus.Applied);
                     }
-                    else failures.Add($"{item.Program?.Display ?? item.Path}: {result.Message}");
+                    else failures.Add($"{item.Target?.Display ?? item.Path}: {result.Message}");
                 }
                 if (applied.Count > 0) state.Save(session.Root);
             }
@@ -544,8 +555,8 @@ namespace AppRefiner.Dialogs
             string message = applied.Count switch
             {
                 0 => "",
-                1 => "Applied into App Designer (unsaved). Save it there, then Finish Review. ",
-                _ => $"{applied.Count} applied into App Designer (unsaved). Save them there, then Finish Review. ",
+                1 => "Applied into App Designer (unsaved). Save it there and AppRefiner reads it back. ",
+                _ => $"{applied.Count} applied into App Designer (unsaved). Save them there and AppRefiner reads them back. ",
             };
             if (failures.Count == 1) message += failures[0];
             else if (failures.Count > 1) message += $"{failures.Count} not applied, first: {failures[0]}";
@@ -572,6 +583,9 @@ namespace AppRefiner.Dialogs
             try
             {
                 session.Repository.Revert(item.Path);
+                session.Notice(new[] { new FileNotice(item.Path, item.File.Change == FileChange.Added
+                    ? "rejected in review: the developer deleted the file you created"
+                    : "rejected in review: put back as synced, your version is gone") });
                 int index = items.IndexOf(item);
                 items.Remove(item);
                 string? next = items.Count == 0 ? null : items[Math.Min(index, items.Count - 1)].Path;
@@ -584,83 +598,64 @@ namespace AppRefiner.Dialogs
             }
         }
 
-        private void ToggleDone()
+        /// <summary>
+        /// Settles the change now (<see cref="ReviewResolver"/>): reads it back from the database, or
+        /// keeps the agent's file when there's nothing to read back. A Done mark from before (when a
+        /// Finish Review step settled marks) goes back to pending instead.
+        /// </summary>
+        private async Task MarkDoneAsync()
         {
             var item = Selected;
             if (item == null || busy) return;
-            var status = item.IsHandled ? ReviewStatus.Pending : ReviewStatus.Done;
-            if (status == ReviewStatus.Done && item.Category == ReviewCategory.Code && item.CanApply &&
-                !Confirm($"Mark {item.Program?.Display} done without applying it? Use this when you put it into App Designer by hand."))
+            if (item.Status == ReviewStatus.Done)
+            {
+                try
+                {
+                    var state = ReviewState.Load(session.Root);
+                    state.Mark(session.Root, item.Path, ReviewStatus.Pending);
+                    state.Save(session.Root);
+                    item.Status = ReviewStatus.Pending;
+                    Populate(item.Path);
+                }
+                catch (Exception ex)
+                {
+                    resultLabel.Text = $"Couldn't mark {item.Path}: {ex.Message}";
+                }
                 return;
+            }
+
+            var mode = ReviewResolver.ModeOf(session, item);
+            if (mode == ResolveMode.ReadBack && item.Category == ReviewCategory.Code && item.CanApply && item.Status == ReviewStatus.Pending &&
+                !Confirm($"Mark {item.Target?.Display} done without applying it? Use this when you put it into App Designer by hand " +
+                         "and saved it: AppRefiner reads what was saved back from the database."))
+                return;
+            bool note = item.Category == ReviewCategory.Other && !item.Path.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase);
+            if (mode == ResolveMode.Accept && (item.IsReference || !note))
+            {
+                string why = item.IsReference ? "it's in .refs/, which is never applied" : "it isn't a definition AppRefiner synced";
+                if (!Confirm($"AppRefiner can't read {item.Path} back from the database ({why}), so marking it done keeps the agent's " +
+                             "file as it is and stops listing it. Mark it done?"))
+                    return;
+            }
+
+            SetBusy(true, mode == ResolveMode.ReadBack ? "Reading it back from the database..." : "");
+            ResolveResult result;
             try
             {
-                var state = ReviewState.Load(session.Root);
-                state.Mark(session.Root, item.Path, status);
-                state.Save(session.Root);
-                item.Status = status;
-                Populate(item.Path);
+                result = await Task.Run(() => ReviewResolver.MarkDoneAsync(session, item));
             }
             catch (Exception ex)
             {
-                resultLabel.Text = $"Couldn't mark {item.Path}: {ex.Message}";
-            }
-        }
-
-        private async Task FinishAsync()
-        {
-            if (busy) return;
-            var handled = items.Where(i => i.IsHandled).ToList();
-            if (handled.Count == 0) return;
-
-            // Unsaved work in App Designer isn't in the database, so it can't be read back.
-            SetBusy(true, "Checking App Designer for unsaved changes...");
-            var open = await Task.Run(() => session.AppDesigner.GetOpenDefinitions(false, out _));
-            SetBusy(false, "");
-            var unsaved = open?.Definitions.Where(d => d.Modified && !d.IsProject).Select(d => d.Title).ToList() ?? new List<string>();
-            if (unsaved.Count > 0 &&
-                !Confirm("These have unsaved changes in App Designer:\r\n\r\n  " + string.Join("\r\n  ", unsaved) +
-                         "\r\n\r\nOnly what's saved is read back; an applied change that isn't saved comes back as pending. Finish anyway?"))
-                return;
-
-            int pending = items.Count - handled.Count;
-            if (!Confirm($"Finish review of {handled.Count} applied or done change(s)? Their code and definitions are read back " +
-                         "from the database (what you saved, including any fixes) and become the new baseline. Notes are kept as the agent wrote them." +
-                         (pending > 0 ? $" The {pending} pending change(s) stay for later." : "")))
-                return;
-
-            ReviewFinisher.Outcome? outcome = null;
-            SetBusy(true, "Finishing the review...");
-            DialogResult result;
-            string? error;
-            try
-            {
-                using var progress = new OperationProgressDialog("Finish Review", dialog =>
-                {
-                    outcome = ReviewFinisher.Finish(session, items, dialog.Progress, dialog.Token);
-                    return Task.CompletedTask;
-                }, Handle);
-                result = progress.ShowDialog(this);
-                error = progress.Error?.Message;
+                Debug.Log($"CodeAssist: marking {item.Path} done failed: {ex}");
+                result = new ResolveResult(false, $"Couldn't mark {item.Path} done: {ex.Message}");
             }
             finally
             {
-                SetBusy(false, "");
+                SetBusy(false, null);
             }
-
-            string text = result switch
-            {
-                DialogResult.OK when outcome != null => outcome.Summary(),
-                DialogResult.Cancel => "Cancelled: the handled files were put back as the agent left them; nothing was committed.",
-                _ => $"Finishing the review failed: {error}. The handled files were put back as the agent left them.",
-            };
-            if (result == DialogResult.OK)
-            {
-                // Applied lines are part of the baseline now: stop highlighting them.
-                foreach (var editor in session.AppDesigner.Editors.Values.ToList()) editor.CodeAssistBaselines.Clear();
-            }
-            using (var dialog = new TextViewDialog(text, "Finish Review", Handle))
-                dialog.ShowDialog(this);
-            await LoadAsync();
+            if (IsDisposed) return;
+            if (result.Resolved) await LoadAsync();
+            resultLabel.Text = result.Message;
         }
 
         private bool Confirm(string text)

@@ -838,33 +838,17 @@ namespace AppRefiner
             // SQL objects use a specific suffix format like .0 or .2
             string sqlType = "sql_object";
 
-            // Check for SQL type indicators at the end (.0, .1, .2, etc.)
-            // Format is typically NAME.NUMBER
-            int lastDotPos = captionWithoutType.LastIndexOf('.');
-            if (lastDotPos >= 0 && lastDotPos < captionWithoutType.Length - 1)
+            // NAME.TYPE (.0, .1, .2...), or NAME.TYPE.MARKET.DBTYPE.EFFDT when opened from the Results list
+            var (sqlName, typeText) = CodeAssist.SavedDefinition.SplitSqlCaption(captionWithoutType);
+            if (sqlName != captionWithoutType && int.TryParse(typeText, out int sqlTypeNumber))
             {
-                // Try to parse the suffix after the last dot
-                string suffix = captionWithoutType.Substring(lastDotPos + 1);
-
-                // If the suffix is a number, determine the SQL type
-                if (int.TryParse(suffix, out int sqlTypeNumber))
+                sqlType = sqlTypeNumber switch
                 {
-                    switch (sqlTypeNumber)
-                    {
-                        case 0:
-                            sqlType = "sql_object";
-                            break;
-                        case 2:
-                            sqlType = "sql_view";
-                            break;
-                        default:
-                            sqlType = $"sql_type_{sqlTypeNumber}";
-                            break;
-                    }
-
-                    // Remove the suffix for the path
-                    captionWithoutType = captionWithoutType.Substring(0, lastDotPos);
-                }
+                    0 => "sql_object",
+                    2 => "sql_view",
+                    _ => $"sql_type_{sqlTypeNumber}",
+                };
+                captionWithoutType = sqlName;
             }
 
             // Build the full path

@@ -19,7 +19,8 @@ namespace AppRefiner.CodeAssist
     /// <summary>
     /// The non-PeopleCode definition a SQL, HTML or style sheet editor's caption names:
     /// "NAME.0 (SQL Definition)", "NAME (HTML)", "NAME (StyleSheet)". A view's text
-    /// ("REC.2 (SQL Definition)") names its record, whose files hold it.
+    /// ("REC.2 (SQL Definition)") names its record, whose files hold it; an App Engine statement
+    /// ("AE          SECTION STEP    S.1 (SQL Definition)") its program and section.
     /// </summary>
     public sealed class SavedDefinition
     {
@@ -33,6 +34,9 @@ namespace AppRefiner.CodeAssist
         public int ObjectType { get; }
         public string Name { get; }
         public string Display { get; }
+
+        /// <summary>An App Engine statement's section (<see cref="Name"/> is then the program).</summary>
+        public string Section { get; private init; } = string.Empty;
 
         public static SavedDefinition? FromCaption(string? caption, out string? why)
         {
@@ -56,16 +60,27 @@ namespace AppRefiner.CodeAssist
                 case "SQL Definition":
                 {
                     // NAME.SQLTYPE: 0 is a SQL object; 2 is a view's text, synced with its record
-                    // (records/REC/view*.sql), so the record is read back; 1 (App Engine statement)
-                    // is synced with its program.
-                    int dot = name.LastIndexOf('.');
-                    string sqlType = dot > 0 ? name[(dot + 1)..] : "0";
-                    if (dot > 0 && int.TryParse(sqlType, out _)) name = name[..dot];
+                    // (records/REC/view*.sql), so the record is read back; 1 is an App Engine statement,
+                    // synced with its section: the SQL ID is the program (12 characters), section (8),
+                    // step (8) and action type, so its section is read back.
+                    string sqlType;
+                    (name, sqlType) = SplitSqlCaption(name);
                     if (sqlType == "2")
                         return new SavedDefinition(ProjectObjectType.Record, name, $"view text of record {name}");
+                    if (sqlType == "1")
+                    {
+                        if (name.Length <= 12)
+                        {
+                            why = $"'{name}' isn't an App Engine statement's SQL ID";
+                            return null;
+                        }
+                        string aeId = name[..12].Trim();
+                        string section = name.Substring(12, Math.Min(8, name.Length - 12)).Trim();
+                        return new SavedDefinition(ProjectObjectType.AppEngineSection, aeId, $"App Engine SQL of {aeId}.{section}") { Section = section };
+                    }
                     if (sqlType != "0")
                     {
-                        why = $"SQL type {sqlType} is synced with its App Engine program, which isn't read back after a save yet";
+                        why = $"SQL type {sqlType} isn't read back after a save";
                         return null;
                     }
                     return new SavedDefinition(ProjectObjectType.Sql, name, $"SQL {name}");
@@ -81,10 +96,36 @@ namespace AppRefiner.CodeAssist
             }
         }
 
+        /// <summary>
+        /// A SQL editor's caption, without its "(SQL Definition)" type, as (name, SQL type). Opened from
+        /// App Designer it's "NAME.0"; opened from the Results list it carries the whole key,
+        /// "NAME.0.GBL. .1900-01-01" (market, DBTYPE, EFFDT), so the type is the second part, not the last.
+        /// </summary>
+        public static (string Name, string SqlType) SplitSqlCaption(string captionWithoutType)
+        {
+            string text = captionWithoutType.Trim();
+            int dot = text.IndexOf('.');
+            if (dot <= 0) return (text, "0");
+            int next = text.IndexOf('.', dot + 1);
+            string type = (next < 0 ? text[(dot + 1)..] : text[(dot + 1)..next]).Trim();
+            return int.TryParse(type, out _) ? (text[..dot].Trim(), type) : (text, "0");
+        }
+
         /// <summary>A synced definition of this type whose name key is <see cref="Name"/>.</summary>
         public bool Matches(SyncedDefinition definition)
         {
             if (definition.ObjectType != ObjectType || definition.Keys.Count == 0) return false;
+            if (ObjectType == ProjectObjectType.AppEngineSection)
+            {
+                // Keys: the program, then the section as a composite (name in 8, market, DBTYPE, EFFDT) or bare name.
+                var ae = definition.Keys.FirstOrDefault(k => k.ClassId == (int)Database.PSCLASSID.AEAPPLICATIONID) ?? definition.Keys[0];
+                var section = definition.Keys.FirstOrDefault(k => k.ClassId == (int)Database.PSCLASSID.AESECTION)
+                              ?? (definition.Keys.Count > 1 ? definition.Keys[1] : null);
+                if (section == null || !string.Equals(ae.Value.Trim(), Name, StringComparison.OrdinalIgnoreCase)) return false;
+                string value = section.Value;
+                string sectionName = (value.TrimEnd().Length <= 8 ? value : value[..8]).Trim();
+                return string.Equals(sectionName, Section, StringComparison.OrdinalIgnoreCase);
+            }
             var nameKey = ObjectType switch
             {
                 ProjectObjectType.Sql => definition.Keys.FirstOrDefault(k => k.ClassId == (int)Database.PSCLASSID.SQL),
@@ -111,12 +152,18 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>Session files in the saved window that were compared against the database.</summary>
         public int Candidates { get; set; }
+
+        /// <summary>
+        /// Applied files whose database text still equals the baseline on a first read: either the
+        /// change was undone before saving, or the write isn't visible yet. Settled by the second read.
+        /// </summary>
+        public int Unsettled { get; set; }
     }
 
     /// <summary>
     /// After App Designer saves a PeopleCode window, re-reads that window's programs from the
     /// database into the session folder and moves their baselines, so the folder keeps matching
-    /// the database without a Finish Review. A record's PeopleCode window holds all its fields and
+    /// the database as the developer saves (review has no finishing step). A record's PeopleCode window holds all its fields and
     /// events (a component's, all its records), and one save writes every event changed in it, so
     /// every session program in the window is checked, not just the event on screen.
     ///
@@ -162,12 +209,18 @@ namespace AppRefiner.CodeAssist
             await session.ResyncLock.WaitAsync();
             try
             {
-                var result = Resync(session, saved.WindowKey, dataManager);
+                var result = Resync(session, saved.WindowKey, dataManager, settled: false);
                 // The save point can arrive before App Designer's database write is visible: look once more.
-                if (result.Files.Count == 0 && result.Errors.Count == 0)
+                if ((result.Files.Count == 0 && result.Errors.Count == 0) || result.Unsettled > 0)
                 {
                     await Task.Delay(RetryDelay);
-                    result = Resync(session, saved.WindowKey, dataManager);
+                    var second = Resync(session, saved.WindowKey, dataManager, settled: true);
+                    if (result.Files.Count > 0 || result.Errors.Count > 0)
+                    {
+                        second.Files.AddRange(result.Files);
+                        second.Errors.AddRange(result.Errors);
+                    }
+                    result = second;
                 }
                 if (result.Files.Count > 0 || result.Errors.Count > 0)
                     session.OnResynced(result);
@@ -209,11 +262,17 @@ namespace AppRefiner.CodeAssist
             await session.ResyncLock.WaitAsync();
             try
             {
-                var result = ResyncDefinition(session, saved, dataManager);
-                if (result.Files.Count == 0 && result.Errors.Count == 0 && result.Candidates > 0)
+                var result = ResyncDefinition(session, saved, dataManager, settled: false);
+                if ((result.Files.Count == 0 && result.Errors.Count == 0 && result.Candidates > 0) || result.Unsettled > 0)
                 {
                     await Task.Delay(RetryDelay);
-                    result = ResyncDefinition(session, saved, dataManager);
+                    var second = ResyncDefinition(session, saved, dataManager, settled: true);
+                    if (result.Files.Count > 0 || result.Errors.Count > 0)
+                    {
+                        second.Files.AddRange(result.Files);
+                        second.Errors.AddRange(result.Errors);
+                    }
+                    result = second;
                 }
                 if (result.Files.Count > 0 || result.Errors.Count > 0)
                     session.OnResynced(result);
@@ -233,7 +292,7 @@ namespace AppRefiner.CodeAssist
             }
         }
 
-        private static ResyncResult ResyncDefinition(CodeAssistSession session, SavedDefinition saved, Database.IDataManager dataManager)
+        private static ResyncResult ResyncDefinition(CodeAssistSession session, SavedDefinition saved, Database.IDataManager dataManager, bool settled)
         {
             var result = new ResyncResult();
             var manifest = SyncManifest.Load(session.Root, out _);
@@ -242,15 +301,18 @@ namespace AppRefiner.CodeAssist
             var engine = new ProjectSyncEngine();
             var commit = new List<string>();
 
-            foreach (var definition in manifest.Definitions.Where(saved.Matches).ToList())
+            var items = manifest.Definitions.Where(saved.Matches).Select(definition => new AppRefiner.LiveProject.LiveProjectItem
+            {
+                ObjectType = definition.ObjectType,
+                ObjectTypeName = definition.TypeName,
+                Keys = definition.Keys.Select(k => new AppRefiner.LiveProject.LiveProjectKey(k.ClassId, k.Value)).ToList(),
+            }).ToList();
+            // A SQL object, HTML or style sheet the agent created isn't in the manifest: its file is.
+            if (items.Count == 0 && AgentCreated(session.Root, saved) is { } created) items.Add(created);
+
+            foreach (var item in items)
             {
                 result.Candidates++;
-                var item = new AppRefiner.LiveProject.LiveProjectItem
-                {
-                    ObjectType = definition.ObjectType,
-                    ObjectTypeName = definition.TypeName,
-                    Keys = definition.Keys.Select(k => new AppRefiner.LiveProject.LiveProjectKey(k.ClassId, k.Value)).ToList(),
-                };
                 try
                 {
                     var files = engine.ExportDefinition(item, dataManager);
@@ -258,12 +320,14 @@ namespace AppRefiner.CodeAssist
 
                     var changed = new List<ResyncedFile>();
                     var keepLocal = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var applied = AppliedFiles(session.Root, files.Select(f => f.RelativePath));
                     foreach (var file in files)
                     {
                         byte[] database = file.ToBytes();
                         byte[]? baseline = repository.BaselineContent(file.RelativePath);
-                        if (baseline != null && database.AsSpan().SequenceEqual(baseline))
+                        if (baseline != null && database.AsSpan().SequenceEqual(baseline) && !(settled && applied.Contains(file.RelativePath)))
                         {
+                            if (applied.Contains(file.RelativePath)) result.Unsettled++;
                             keepLocal.Add(file.RelativePath); // this save didn't change it: a pending local edit stays
                             continue;
                         }
@@ -286,8 +350,34 @@ namespace AppRefiner.CodeAssist
             return result;
         }
 
+        /// <summary>The saved SQL object, HTML or style sheet, if the session folder has a file for it that sync didn't write.</summary>
+        private static AppRefiner.LiveProject.LiveProjectItem? AgentCreated(string root, SavedDefinition saved)
+        {
+            string? path = saved.ObjectType switch
+            {
+                ProjectObjectType.Sql => $"sql/{saved.Name}.sql",
+                ProjectObjectType.Html => $"html/{saved.Name}.html",
+                ProjectObjectType.StyleSheet => $"style_sheets/{saved.Name}.css",
+                _ => null,
+            };
+            if (path == null || !File.Exists(SyncPaths.Absolute(root, path))) return null;
+            return TextDefinition.FromPath(path, out _)?.ToItem();
+        }
+
+        /// <summary>
+        /// Files marked Applied in review (still the version that was applied). Saving one is the
+        /// developer's decision on it even when the saved text equals the baseline (the agent's change
+        /// was undone in the editor before saving), so it's read back instead of kept as pending.
+        /// Read before anything is written: the mark is tied to the file's current hash.
+        /// </summary>
+        private static HashSet<string> AppliedFiles(string root, IEnumerable<string> paths)
+        {
+            var state = ReviewState.Load(root);
+            return new HashSet<string>(paths.Where(p => state.StatusOf(root, p) == ReviewStatus.Applied), StringComparer.OrdinalIgnoreCase);
+        }
+
         /// <summary>How the database's new content relates to the baseline and to what's on disk.</summary>
-        private static ResyncKind Classify(string root, string path, byte[]? baseline, byte[] database)
+        internal static ResyncKind Classify(string root, string path, byte[]? baseline, byte[] database)
         {
             string full = SyncPaths.Absolute(root, path);
             byte[]? disk = File.Exists(full) ? File.ReadAllBytes(full) : null;
@@ -297,7 +387,7 @@ namespace AppRefiner.CodeAssist
                 : ResyncKind.SavedDifferently;
         }
 
-        private static void Commit(CodeAssistSession session, List<string> commit, ResyncResult result)
+        internal static void Commit(CodeAssistSession session, List<string> commit, ResyncResult result)
         {
             if (commit.Count == 0) return;
             var repository = session.Repository;
@@ -306,11 +396,17 @@ namespace AppRefiner.CodeAssist
             int marks = state.Marks.Count;
             state.Prune(repository.Changes().Select(c => c.Path));
             if (state.Marks.Count != marks) state.Save(session.Root);
+            session.Notice(result.Files.Select(f => new FileNotice(f.Path, f.Kind switch
+            {
+                ResyncKind.AgentVersionSaved => "saved in App Designer with your version (re-read from the database; may be reformatted)",
+                ResyncKind.SavedDifferently => "saved in App Designer differently from your version: the file now holds what was saved, read it again",
+                _ => "edited and saved in App Designer: the file now holds what was saved, read it again",
+            })));
             Debug.Log($"CodeAssist: save read back {commit.Count} file(s) for {session.ProjectName}: " +
                       string.Join(", ", result.Files.Select(f => $"{f.Path} ({f.Kind})")));
         }
 
-        private static ResyncResult Resync(CodeAssistSession session, string windowKey, Database.IDataManager dataManager)
+        private static ResyncResult Resync(CodeAssistSession session, string windowKey, Database.IDataManager dataManager, bool settled)
         {
             var result = new ResyncResult();
             var paths = new ProgramPaths(session.Root);
@@ -335,6 +431,7 @@ namespace AppRefiner.CodeAssist
                 .DistinctBy(c => c.Path, StringComparer.OrdinalIgnoreCase)
                 .ToList();
             result.Candidates = candidates.Count;
+            var applied = AppliedFiles(session.Root, candidates.Select(c => c.Path));
 
             var commit = new List<string>();
             foreach (var (path, program) in candidates)
@@ -356,7 +453,11 @@ namespace AppRefiner.CodeAssist
 
                     byte[] database = file.ToBytes();
                     byte[]? baseline = repository.BaselineContent(path);
-                    if (baseline != null && database.AsSpan().SequenceEqual(baseline)) continue; // this save didn't change it
+                    if (baseline != null && database.AsSpan().SequenceEqual(baseline) && !(settled && applied.Contains(path)))
+                    {
+                        if (applied.Contains(path)) result.Unsettled++;
+                        continue; // this save didn't change it (an applied file: decided on the second read)
+                    }
 
                     string full = SyncPaths.Absolute(session.Root, path);
                     var kind = Classify(session.Root, path, baseline, database);
