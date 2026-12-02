@@ -265,7 +265,7 @@ namespace AppRefiner.ProjectSync.Handlers
                         {
                             string path = SyncPaths.Relative("app_engines", program.AeId,
                                 SqlSyncHandler.VariantFileName($"{stem}.{step.Name}.{actionName}", variant));
-                            files.Add(new SyncFile(path, variant.Text));
+                            files.Add(new SyncFile(path, Shared.SQL.SqlTextFormatter.TryFormat(variant.Text)));
                             sqlFiles.Add(path);
                         }
                         map.Set(sqlFiles.Count == 1 ? "file" : "files", sqlFiles.Count == 1 ? sqlFiles[0] : sqlFiles);

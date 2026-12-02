@@ -320,7 +320,7 @@ namespace AppRefiner.CodeAssist
 
                     var changed = new List<ResyncedFile>();
                     var keepLocal = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    var applied = AppliedFiles(session.Root, files.Select(f => f.RelativePath));
+                    var applied = AppliedFiles(session.Root, files.Select(f => f.RelativePath), dataManager);
                     foreach (var file in files)
                     {
                         byte[] database = file.ToBytes();
@@ -370,10 +370,10 @@ namespace AppRefiner.CodeAssist
         /// was undone in the editor before saving), so it's read back instead of kept as pending.
         /// Read before anything is written: the mark is tied to the file's current hash.
         /// </summary>
-        private static HashSet<string> AppliedFiles(string root, IEnumerable<string> paths)
+        private static HashSet<string> AppliedFiles(string root, IEnumerable<string> paths, Database.IDataManager dataManager)
         {
             var state = ReviewState.Load(root);
-            return new HashSet<string>(paths.Where(p => state.StatusOf(root, p) == ReviewStatus.Applied), StringComparer.OrdinalIgnoreCase);
+            return new HashSet<string>(paths.Where(p => state.AppliedAndSavedSince(root, p, dataManager)), StringComparer.OrdinalIgnoreCase);
         }
 
         /// <summary>How the database's new content relates to the baseline and to what's on disk.</summary>
@@ -402,6 +402,15 @@ namespace AppRefiner.CodeAssist
                 ResyncKind.SavedDifferently => "saved in App Designer differently from your version: the file now holds what was saved, read it again",
                 _ => "edited and saved in App Designer: the file now holds what was saved, read it again",
             })));
+            // A submitted file read back from the database is the developer's answer to that ticket.
+            foreach (var file in result.Files)
+            {
+                if (file.Kind == ResyncKind.AgentVersionSaved)
+                    session.Tickets.Settle(file.Path, TicketOutcome.Accepted, "saved in App Designer as you wrote it");
+                else
+                    session.Tickets.Settle(file.Path, TicketOutcome.AcceptedWithChanges,
+                        "saved in App Designer differently from your version (edited, or your change undone): the file now holds what was saved, read it again");
+            }
             Debug.Log($"CodeAssist: save read back {commit.Count} file(s) for {session.ProjectName}: " +
                       string.Join(", ", result.Files.Select(f => $"{f.Path} ({f.Kind})")));
         }
@@ -431,7 +440,7 @@ namespace AppRefiner.CodeAssist
                 .DistinctBy(c => c.Path, StringComparer.OrdinalIgnoreCase)
                 .ToList();
             result.Candidates = candidates.Count;
-            var applied = AppliedFiles(session.Root, candidates.Select(c => c.Path));
+            var applied = AppliedFiles(session.Root, candidates.Select(c => c.Path), dataManager);
 
             var commit = new List<string>();
             foreach (var (path, program) in candidates)

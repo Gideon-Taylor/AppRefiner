@@ -69,9 +69,12 @@ namespace AppRefiner.CodeAssist.Connector
         public const string SyncProject = "sync_project";
         public const string GetDefinition = "get_definition";
         public const string CheckFiles = "check_files";
+        public const string SubmitChanges = "submit_changes";
+        public const string ListTickets = "list_tickets";
+        public const string FormatSql = "format_sql";
 
         /// <summary>Every tool the connector answers. There is no other.</summary>
-        public static readonly IReadOnlyList<string> Tools = new[] { Status, SyncProject, GetDefinition, CheckFiles };
+        public static readonly IReadOnlyList<string> Tools = new[] { Status, SyncProject, GetDefinition, CheckFiles, SubmitChanges, ListTickets, FormatSql };
 
         /// <summary>
         /// The pipe's name for a Windows account: per user, so two people on one machine (a shared

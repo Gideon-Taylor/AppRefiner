@@ -195,16 +195,16 @@ namespace AppRefiner.Dialogs
             if (review != null && !review.IsDisposed) _ = review.LoadAsync();
         }
 
-        /// <summary>Opens review (or brings it forward).</summary>
-        public void OpenReview()
+        /// <summary>Opens review (or brings it forward), selecting <paramref name="select"/> and showing <paramref name="note"/> if given.</summary>
+        public void OpenReview(string? select = null, string? note = null)
         {
             if (review != null && !review.IsDisposed)
             {
                 review.Activate();
-                _ = review.LoadAsync();
+                _ = review.LoadAsync(select);
                 return;
             }
-            review = new CodeAssistReviewWindow(session, owner);
+            review = new CodeAssistReviewWindow(session, owner, select, note);
             // Review is where the work happens (and App Designer, to create what changes wait for):
             // keep the session window out of the way until it's closed.
             review.FormClosed += (s, e) =>
@@ -277,6 +277,8 @@ namespace AppRefiner.Dialogs
             }
             changesList.EndUpdate();
             reviewButton.Enabled = changes.Count > 0;
+            // Review is usually open while the agent works: keep it current.
+            if (review != null && !review.IsDisposed) review.OnFolderChanged(changes);
         }
 
         private void LaunchAgent()

@@ -65,6 +65,15 @@ namespace AppRefiner.CodeAssist
             else Marks[relativePath] = new ReviewMark { Status = status, Sha256 = HashOf(root, relativePath), AtUtc = DateTime.UtcNow };
         }
 
+        /// <summary>
+        /// Applied, and saved in App Designer since (the definition's version moved): what the database has
+        /// now is the developer's decision even if it equals the baseline. A save point alone doesn't count:
+        /// App Designer sets one when it loads a program into the editor.
+        /// </summary>
+        public bool AppliedAndSavedSince(string root, string relativePath, Database.IDataManager dataManager) =>
+            StatusOf(root, relativePath) == ReviewStatus.Applied &&
+            Marks.TryGetValue(relativePath, out var mark) && mark.Stamp?.SavedSince(dataManager) == true;
+
         /// <summary>Drops marks for files that aren't changes any more.</summary>
         public void Prune(IEnumerable<string> changedPaths)
         {
@@ -85,5 +94,8 @@ namespace AppRefiner.CodeAssist
         public ReviewStatus Status { get; set; }
         public string Sha256 { get; set; } = string.Empty;
         public DateTime AtUtc { get; set; }
+
+        /// <summary>Applied: the definition's version in the database at the time.</summary>
+        public DefinitionStamp? Stamp { get; set; }
     }
 }

@@ -5,7 +5,8 @@ using AppRefiner.LiveProject;
 namespace AppRefiner.ProjectSync.Handlers
 {
     /// <summary>
-    /// SQL objects (SQLTYPE 0) as <c>sql/&lt;NAME&gt;.sql</c>. Other variants get suffixes:
+    /// SQL objects (SQLTYPE 0) as <c>sql/&lt;NAME&gt;.sql</c>, laid out by <see cref="Shared.SQL.SqlTextFormatter"/>
+    /// (as Format SQL shows it; view and App Engine SQL too), so every reader sees one layout. Other variants get suffixes:
     /// a non-GBL market adds <c>.&lt;MKT&gt;</c>, a platform-specific one adds <c>.&lt;PLATFORM&gt;</c>,
     /// e.g. <c>sql/MY_SQL.ORACLE.sql</c>. View text (SQLTYPE 2) belongs with its record and
     /// App Engine statements (SQLTYPE 1) with their program, so they're left to those handlers.
@@ -30,7 +31,7 @@ namespace AppRefiner.ProjectSync.Handlers
         {
             var files = new List<SyncFile>();
             foreach (var variant in dataManager.GetSqlDefinitionVariants(sqlId, SqlObjectType))
-                files.Add(new SyncFile(SyncPaths.Relative("sql", VariantFileName(sqlId, variant)), variant.Text));
+                files.Add(new SyncFile(SyncPaths.Relative("sql", VariantFileName(sqlId, variant)), Shared.SQL.SqlTextFormatter.TryFormat(variant.Text)));
             return files;
         }
 

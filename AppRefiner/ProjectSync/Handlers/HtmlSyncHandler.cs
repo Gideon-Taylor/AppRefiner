@@ -21,9 +21,11 @@ namespace AppRefiner.ProjectSync.Handlers
         internal static IReadOnlyList<SyncFile> ExportHtml(string name, IDataManager dataManager)
         {
             var definition = dataManager.GetHtmlDefinition(name);
-            // GetHtmlDefinition returns empty content when there are no rows.
-            if (definition.Content.Length == 0) return Array.Empty<SyncFile>();
-            return new[] { new SyncFile(SyncPaths.Relative("html", name + ".html"), definition.Content) };
+            // GetHtmlDefinition returns empty content when there are no rows. PSCONTENT holds UTF-16 text
+            // with a terminating null, which isn't part of the HTML.
+            string content = definition.Content.TrimEnd('\0');
+            if (content.Length == 0) return Array.Empty<SyncFile>();
+            return new[] { new SyncFile(SyncPaths.Relative("html", name + ".html"), content) };
         }
 
         /// <summary>The HTML key (class 90), or the first key if App Designer uses another class.</summary>
