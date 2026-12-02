@@ -121,8 +121,9 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - How changes get into App Designer: the developer reviews each changed file. PeopleCode (`.pcode`)
   is put into the program's App Designer editor for them to check and save. Definition YAML is
   applied by hand, so treat it mainly as reference: when the code needs a definition changed or
-  created (a new field on a record, a new record, page or class), describe it in `.docs/changes.md`,
-  in the order it has to be done, listing the code files that depend on each change.
+  created (a new field on a record, a new record, page or class), ask for it with the
+  `request_definition_work` tool (below) when it's available; otherwise describe it in
+  `.docs/changes.md`, in the order it has to be done, listing the code files that depend on each change.
 - New definitions in `.docs/changes.md` must have names within the limits under "Names" above.
 - PeopleCode for a definition that doesn't exist yet (an event on a record that hasn't been created,
   a method of a class not created in its package yet) waits until the developer creates that
@@ -160,13 +161,22 @@ set up by `.mcp.json` here). None of them saves anything to the database.
   accepted with changes (re-read the file) or declined with a reason. The developer watches your changes
   in AppRefiner's review window while you work, so submit each piece as soon as it's ready (files that
   belong together in one call) rather than everything at the end, and carry on with the next piece.
-- `list_tickets`: your submissions still waiting, and recent answers.
+- `request_definition_work`: asks the developer for App Designer work you can't do in files (a new
+  field, a record change, a new SQL object, adding a definition to the project). Write ordered steps a
+  developer follows in App Designer, one request per piece of work, with the reason, the definitions
+  to check when it's done (`verify`, as `get_definition` takes them) and your files that depend on it.
+  The developer answers done (AppRefiner checks the database and re-syncs those definitions, listing
+  the files to re-read), later, or declined. Ask before writing the code that needs it, and don't
+  submit that code until the request is done.
+- `list_tickets`: your submissions and definition requests still open, and recent answers.
 - `format_sql`: lays out `.sql` files the way SQL is synced, rewriting them in place. Run it on SQL you
   changed before submitting it, then re-read the file.
 
 Every answer lists `changedByAppRefiner`: files AppRefiner changed since your last call (a program
 saved in App Designer and read back, a change the developer rejected), and `ticketsClosed`: your
-submissions the developer answered. Read changed files again before working on them. If the tools
+submissions and requests the developer answered (`ticketsDeferred`, when present, lists requests put
+off until later). Each answer is reported once: a ticket `list_tickets` already showed doesn't come
+again in `ticketsClosed`. Read changed files again before working on them. If the tools
 aren't available, carry on without them.
 """;
 

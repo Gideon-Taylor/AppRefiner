@@ -24,7 +24,47 @@ namespace AppRefiner.CodeAssist
         public string? Detail { get; set; }
     }
 
-    /// <summary>One submit_changes call: the files the agent asked the developer to accept, and what happened to each.</summary>
+    /// <summary>The developer's answer to a definition request.</summary>
+    public enum RequestAnswer
+    {
+        /// <summary>Done in App Designer, checked against the database and re-synced.</summary>
+        Done,
+        /// <summary>Not now: the request stays open, listed in the session, until done or declined.</summary>
+        Deferred,
+        /// <summary>Won't be done, with the developer's reason if they gave one.</summary>
+        Declined,
+    }
+
+    /// <summary>
+    /// request_definition_work: App Designer work the agent can't do itself (a new field, a record
+    /// change...), as ordered steps for the developer.
+    /// </summary>
+    public sealed class DefinitionRequest
+    {
+        public string Reason { get; set; } = string.Empty;
+        public List<string> Steps { get; set; } = new();
+
+        /// <summary>Session files that need the work done first.</summary>
+        public List<string> DependentFiles { get; set; } = new();
+
+        /// <summary>Definitions ("kind:name", as get_definition takes them) that must exist when it's done; re-synced on Done.</summary>
+        public List<string> Verify { get; set; } = new();
+
+        public bool CanDefer { get; set; }
+        public RequestAnswer? Answer { get; set; }
+        public string? Detail { get; set; }
+
+        /// <summary>Files re-synced when it was done.</summary>
+        public List<string> Synced { get; set; } = new();
+
+        /// <summary>The agent has been told it was deferred.</summary>
+        public bool DeferralReported { get; set; }
+    }
+
+    /// <summary>
+    /// One request the agent made of the developer: a submit_changes call (the files it asked the
+    /// developer to accept, and what happened to each) or a request_definition_work call.
+    /// </summary>
     public sealed class Ticket
     {
         public int Id { get; set; }
@@ -33,10 +73,16 @@ namespace AppRefiner.CodeAssist
         public DateTime? ClosedUtc { get; set; }
         public List<TicketFile> Files { get; set; } = new();
 
+        /// <summary>Set for a definition request (which has no files).</summary>
+        public DefinitionRequest? Request { get; set; }
+
         /// <summary>The agent has been told it closed.</summary>
         public bool Reported { get; set; }
 
         [JsonIgnore] public bool IsOpen => ClosedUtc == null;
+
+        /// <summary>The developer answered (closed, or a definition request deferred): the agent's wait is over.</summary>
+        [JsonIgnore] public bool IsAnswered => !IsOpen || Request?.Answer == RequestAnswer.Deferred;
     }
 
     /// <summary>
@@ -99,6 +145,83 @@ namespace AppRefiner.CodeAssist
             return ticket;
         }
 
+        /// <summary>Opens a definition request.</summary>
+        public Ticket CreateRequest(string title, DefinitionRequest request)
+        {
+            Ticket ticket;
+            lock (sync)
+            {
+                ticket = new Ticket { Id = state.NextId++, Summary = title, SubmittedUtc = DateTime.UtcNow, Request = request };
+                state.Tickets.Add(ticket);
+                SaveLocked();
+            }
+            Signal(Array.Empty<Ticket>());
+            return ticket;
+        }
+
+        /// <summary>
+        /// Records the developer's answer to a definition request: Done and Declined close it, Deferred
+        /// leaves it open. Ends the agent's wait either way. False if it isn't an open request.
+        /// </summary>
+        public bool Answer(int id, RequestAnswer answer, string? detail, IReadOnlyList<string>? synced = null)
+        {
+            Ticket? ticket;
+            lock (sync)
+            {
+                ticket = state.Tickets.FirstOrDefault(t => t.Id == id && t.IsOpen && t.Request != null);
+                if (ticket == null) return false;
+                var request = ticket.Request!;
+                if (answer == RequestAnswer.Deferred && request.Answer == RequestAnswer.Deferred) return true;
+                request.Answer = answer;
+                request.Detail = detail;
+                if (synced != null) request.Synced = synced.ToList();
+                if (answer == RequestAnswer.Deferred) request.DeferralReported = false;
+                else ticket.ClosedUtc = DateTime.UtcNow;
+                SaveLocked();
+            }
+            Debug.Log($"CodeAssist: definition request {id} answered {answer}{(detail != null ? ": " + detail : "")}");
+            Signal(new[] { ticket });
+            return true;
+        }
+
+        /// <summary>Open definition requests, oldest first.</summary>
+        public List<Ticket> OpenRequests()
+        {
+            lock (sync) return state.Tickets.Where(t => t.IsOpen && t.Request != null).OrderBy(t => t.Id).ToList();
+        }
+
+        public Ticket? Get(int id)
+        {
+            lock (sync) return state.Tickets.FirstOrDefault(t => t.Id == id);
+        }
+
+        /// <summary>Requests deferred since the agent last heard; marks them told.</summary>
+        public List<Ticket> TakeDeferredUnreported()
+        {
+            lock (sync)
+            {
+                var taken = state.Tickets.Where(t => t.IsOpen && t.Request is { Answer: RequestAnswer.Deferred, DeferralReported: false }).ToList();
+                if (taken.Count == 0) return taken;
+                foreach (var t in taken) t.Request!.DeferralReported = true;
+                SaveLocked();
+                return taken;
+            }
+        }
+
+        /// <summary>The agent has been told about this ticket's answer (in the answer to its own call).</summary>
+        public void MarkAnswerReported(int id)
+        {
+            lock (sync)
+            {
+                var ticket = state.Tickets.FirstOrDefault(t => t.Id == id);
+                if (ticket == null) return;
+                if (!ticket.IsOpen) ticket.Reported = true;
+                else if (ticket.Request?.Answer == RequestAnswer.Deferred) ticket.Request.DeferralReported = true;
+                else return;
+                SaveLocked();
+            }
+        }
+
         /// <summary>The open ticket a file is in, if any.</summary>
         public Ticket? OpenFor(string path)
         {
@@ -117,14 +240,14 @@ namespace AppRefiner.CodeAssist
             Signal(closed == null ? Array.Empty<Ticket>() : new[] { closed });
         }
 
-        /// <summary>Waits until the ticket closes or the time is up; the ticket either way.</summary>
+        /// <summary>Waits until the ticket is answered (closed, or a request deferred) or the time is up; the ticket either way.</summary>
         public async Task<Ticket> WaitAsync(int id, TimeSpan timeout, CancellationToken cancellation)
         {
             TaskCompletionSource<Ticket> waiter;
             lock (sync)
             {
                 var ticket = state.Tickets.FirstOrDefault(t => t.Id == id) ?? throw new ArgumentException($"No ticket {id}.");
-                if (!ticket.IsOpen) return ticket;
+                if (ticket.IsAnswered) return ticket;
                 if (!waiters.TryGetValue(id, out waiter!))
                 {
                     waiter = new TaskCompletionSource<Ticket>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -189,6 +312,7 @@ namespace AppRefiner.CodeAssist
             return ticket;
         }
 
+        /// <summary>Ends the waits of these answered tickets and tells the windows.</summary>
         private void Signal(IReadOnlyCollection<Ticket> closed)
         {
             foreach (var ticket in closed)

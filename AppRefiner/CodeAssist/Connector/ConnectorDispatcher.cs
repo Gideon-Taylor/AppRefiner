@@ -23,6 +23,8 @@ namespace AppRefiner.CodeAssist.Connector
         Task<JsonObject> SubmitChangesAsync(CodeAssistSession session, IReadOnlyList<string> files, string summary, CancellationToken cancellation);
         Task<JsonObject> ListTicketsAsync(CodeAssistSession session, CancellationToken cancellation);
         Task<JsonObject> FormatSqlAsync(CodeAssistSession session, IReadOnlyList<string> files, CancellationToken cancellation);
+        Task<JsonObject> RequestDefinitionWorkAsync(CodeAssistSession session, string title, string reason, IReadOnlyList<string> steps,
+            IReadOnlyList<string>? files, IReadOnlyList<string>? verify, bool canDefer, CancellationToken cancellation);
     }
 
     /// <summary>
@@ -42,6 +44,7 @@ namespace AppRefiner.CodeAssist.Connector
             [ConnectorProtocol.SubmitChanges] = new[] { "files", "summary" },
             [ConnectorProtocol.ListTickets] = Array.Empty<string>(),
             [ConnectorProtocol.FormatSql] = new[] { "files" },
+            [ConnectorProtocol.RequestDefinitionWork] = new[] { "title", "reason", "steps", "files", "verify", "canDefer" },
         };
 
         private readonly IConnectorBackend backend;
@@ -80,6 +83,9 @@ namespace AppRefiner.CodeAssist.Connector
                     ConnectorProtocol.ListTickets => await backend.ListTicketsAsync(session, cancellation).ConfigureAwait(false),
                     ConnectorProtocol.FormatSql => await backend.FormatSqlAsync(session, Strings(args, "files", required: true)!, cancellation)
                         .ConfigureAwait(false),
+                    ConnectorProtocol.RequestDefinitionWork => await backend.RequestDefinitionWorkAsync(session, Text(args, "title"),
+                        Text(args, "reason"), Strings(args, "steps", required: true)!, Strings(args, "files", required: false),
+                        Strings(args, "verify", required: false), Bool(args, "canDefer", true), cancellation).ConfigureAwait(false),
                     _ => await backend.CheckFilesAsync(session, Strings(args, "files", required: false), cancellation).ConfigureAwait(false),
                 };
 
@@ -88,6 +94,10 @@ namespace AppRefiner.CodeAssist.Connector
                 // Requests the developer answered since the agent last heard (its own call's ticket is in the result).
                 result["ticketsClosed"] = new JsonArray(session.Tickets.TakeClosedUnreported()
                     .Select(t => (JsonNode)ConnectorTools.TicketJson(t)).ToArray());
+                // Definition requests the developer put off: still open, answered later in ticketsClosed.
+                var deferred = session.Tickets.TakeDeferredUnreported();
+                if (deferred.Count > 0)
+                    result["ticketsDeferred"] = new JsonArray(deferred.Select(t => (JsonNode)ConnectorTools.TicketJson(t)).ToArray());
                 Debug.Log($"Connector: {request.Tool} from {who} for {session.ProjectName}: ok");
                 return ConnectorResponse.Success(request.Id, result);
             }
@@ -103,6 +113,15 @@ namespace AppRefiner.CodeAssist.Connector
         {
             if (args[name] is JsonValue value && value.TryGetValue(out string? text)) return text;
             throw new ConnectorRefusal($"'{name}' is required and must be a string.", ConnectorProtocol.ErrorInvalid);
+        }
+
+        /// <summary>An optional boolean argument.</summary>
+        private static bool Bool(JsonObject args, string name, bool absent)
+        {
+            var node = args[name];
+            if (node == null) return absent;
+            if (node is JsonValue value && value.TryGetValue(out bool flag)) return flag;
+            throw new ConnectorRefusal($"'{name}' must be true or false.", ConnectorProtocol.ErrorInvalid);
         }
 
         /// <summary>A string array argument; null when absent and not required.</summary>

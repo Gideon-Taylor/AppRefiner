@@ -77,17 +77,7 @@ namespace AppRefiner.CodeAssist.Connector
             await session.ResyncLock.WaitAsync(cancellation).ConfigureAwait(false);
             try
             {
-                var repository = session.Repository;
-                var pendingBefore = repository.Changes().Select(c => c.Path).ToList();
-
-                // The project only: .refs/ holds what the agent fetched with get_definition.
-                var report = new ProjectSyncEngine().Sync(target.State, target.DataManager, target.Context, null, cancellation);
-
-                // What sync wrote is the database's: it becomes baseline. The agent's changes stay pending.
-                repository.CommitAllExcept(pendingBefore, $"Synced for the agent (sync_project) ({DateTime.Now:yyyy-MM-dd HH:mm})");
-                session.RefreshWindow();
-                Debug.Log($"Connector: sync_project for {session.ProjectName}: {report.Mode}, {report.DefinitionsSynced} read");
-
+                var report = RunProjectSync(session, target, "sync_project", cancellation);
                 return new JsonObject
                 {
                     ["mode"] = report.Mode,
@@ -108,6 +98,31 @@ namespace AppRefiner.CodeAssist.Connector
             {
                 session.ResyncLock.Release();
             }
+        }
+
+        /// <summary>
+        /// Incremental project sync into the session folder (not .refs/): what it wrote becomes baseline,
+        /// the agent's changes stay pending. The caller holds the resync lock.
+        /// </summary>
+        internal static SyncReport RunProjectSync(CodeAssistSession session, SyncTarget target, string why, CancellationToken cancellation)
+        {
+            var repository = session.Repository;
+            var pendingBefore = repository.Changes().Select(c => c.Path).ToList();
+            var report = new ProjectSyncEngine().Sync(target.State, target.DataManager, target.Context, null, cancellation);
+            repository.CommitAllExcept(pendingBefore, $"Synced for the agent ({why}) ({DateTime.Now:yyyy-MM-dd HH:mm})");
+            session.RefreshWindow();
+            Debug.Log($"Connector: {why} for {session.ProjectName}: {report.Mode}, {report.DefinitionsSynced} read");
+            return report;
+        }
+
+        /// <summary>The project open in App Designer is this session's: a sync target for it, else null and why not.</summary>
+        internal static SyncTarget? SessionSyncTarget(CodeAssistSession session, out string? problem)
+        {
+            var target = SyncTarget.Resolve(session.AppDesigner, out problem);
+            if (target == null) return null;
+            if (SameFolder(target.Root, session.Root)) return target;
+            problem = $"App Designer has a different project open ({target.State.Name}), not {session.ProjectName}.";
+            return null;
         }
 
         public async Task<JsonObject> GetDefinitionAsync(CodeAssistSession session, IReadOnlyList<string> definitions, CancellationToken cancellation)
@@ -291,6 +306,69 @@ namespace AppRefiner.CodeAssist.Connector
             return result;
         }
 
+        public const int MaxTitleLength = 200;
+        public const int MaxSteps = 30;
+        public const int MaxStepLength = 1000;
+
+        /// <summary>
+        /// Asks the developer for App Designer work the agent can't do (new fields, record changes...):
+        /// shows the steps in AppRefiner and waits a while for Done (checked against the database and
+        /// re-synced), Later or Decline.
+        /// </summary>
+        public async Task<JsonObject> RequestDefinitionWorkAsync(CodeAssistSession session, string title, string reason,
+            IReadOnlyList<string> steps, IReadOnlyList<string>? files, IReadOnlyList<string>? verify, bool canDefer,
+            CancellationToken cancellation)
+        {
+            title = title.Trim();
+            reason = reason.Trim();
+            if (title.Length == 0 || title.Length > MaxTitleLength)
+                throw new ConnectorRefusal($"'title' is required, at most {MaxTitleLength} characters.", ConnectorProtocol.ErrorInvalid);
+            if (reason.Length == 0 || reason.Length > MaxSummaryLength)
+                throw new ConnectorRefusal($"'reason' is required (why the code needs this), at most {MaxSummaryLength} characters.",
+                    ConnectorProtocol.ErrorInvalid);
+            if (steps.Count == 0 || steps.Count > MaxSteps)
+                throw new ConnectorRefusal($"'steps' needs 1 to {MaxSteps} steps.", ConnectorProtocol.ErrorInvalid);
+            if (steps.FirstOrDefault(s => s.Length > MaxStepLength) is { } longStep)
+                throw new ConnectorRefusal($"A step is too long ({longStep.Length} characters, at most {MaxStepLength}): split it.",
+                    ConnectorProtocol.ErrorInvalid);
+
+            var dependent = new List<string>();
+            foreach (string file in files ?? System.Array.Empty<string>())
+            {
+                try { dependent.Add(SessionPaths.Relative(session.Root, file)); }
+                catch (ArgumentException ex) { throw new ConnectorRefusal(ex.Message, ConnectorProtocol.ErrorInvalid); }
+            }
+            var checks = (verify ?? System.Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (checks.Count > ConnectorProtocol.MaxDefinitionsPerCall)
+                throw new ConnectorRefusal($"At most {ConnectorProtocol.MaxDefinitionsPerCall} definitions in 'verify'.", ConnectorProtocol.ErrorInvalid);
+            foreach (string check in checks) ParseReference(check);
+
+            var ticket = session.Tickets.CreateRequest(title, new DefinitionRequest
+            {
+                Reason = reason,
+                Steps = steps.ToList(),
+                DependentFiles = dependent.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                Verify = checks,
+                CanDefer = canDefer,
+            });
+            Debug.Log($"Connector: definition request {ticket.Id} for {session.ProjectName}: {title}");
+            session.ShowRequest(ticket);
+            var answered = await session.Tickets.WaitAsync(ticket.Id, SubmitWait, cancellation).ConfigureAwait(false);
+            if (answered.IsAnswered) session.Tickets.MarkAnswerReported(answered.Id);
+
+            var result = TicketJson(answered);
+            result["note"] = answered.Request!.Answer switch
+            {
+                null => $"The developer hasn't answered within {SubmitWait.TotalSeconds:F0} seconds. Carry on with work that doesn't " +
+                        "need this; the answer comes in ticketsClosed (or ticketsDeferred) on a later call, or ask list_tickets.",
+                RequestAnswer.Done => answered.Request.Synced.Count > 0 ? "Read the re-synced files before relying on the new definitions." : null,
+                RequestAnswer.Deferred => "The developer will do this later: the request stays open and its answer comes in ticketsClosed. " +
+                                          "Don't submit code that needs it until then.",
+                _ => "Declined: find another way, or ask the developer.",
+            };
+            return result;
+        }
+
         /// <summary>
         /// Lays out .sql files in the session folder the way sync writes SQL (AppRefiner's Format SQL),
         /// rewriting them in place, so the agent's SQL and the synced SQL diff cleanly.
@@ -386,15 +464,33 @@ namespace AppRefiner.CodeAssist.Connector
         }
 
         /// <summary>A ticket for the agent: what it submitted and what happened to each file.</summary>
-        public static JsonObject TicketJson(Ticket ticket) => new()
+        public static JsonObject TicketJson(Ticket ticket)
         {
-            ["ticket"] = ticket.Id,
-            ["summary"] = ticket.Summary,
-            ["state"] = ticket.IsOpen ? "waiting for the developer" : "closed",
-            ["submitted"] = ticket.SubmittedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
-            ["closed"] = ticket.ClosedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
-            ["files"] = Array(ticket.Files.Select(TicketFileJson)),
-        };
+            var json = new JsonObject
+            {
+                ["ticket"] = ticket.Id,
+                ["kind"] = ticket.Request == null ? "changes" : "definition work",
+                ["summary"] = ticket.Summary,
+                ["state"] = !ticket.IsOpen ? "closed"
+                    : ticket.Request?.Answer == RequestAnswer.Deferred ? "deferred by the developer" : "waiting for the developer",
+                ["submitted"] = ticket.SubmittedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+                ["closed"] = ticket.ClosedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+            };
+            if (ticket.Request is { } request)
+            {
+                json["answer"] = request.Answer switch
+                {
+                    RequestAnswer.Done => "done",
+                    RequestAnswer.Deferred => "later",
+                    RequestAnswer.Declined => "declined",
+                    _ => "waiting",
+                };
+                json["detail"] = request.Detail;
+                json["resynced"] = request.Synced.Count > 0 ? Array(request.Synced.Take(MaxListed)) : null;
+            }
+            else json["files"] = Array(ticket.Files.Select(TicketFileJson));
+            return json;
+        }
 
         private static JsonObject TicketFileJson(TicketFile file) => new()
         {
@@ -443,7 +539,7 @@ namespace AppRefiner.CodeAssist.Connector
         }
 
         /// <summary>"kind:name", e.g. "record:PSOPRDEFN", "app_class:PKG:SUB:Class", "function_library:REC.FIELD.FieldFormula".</summary>
-        private static DefinitionReference ParseReference(string text)
+        internal static DefinitionReference ParseReference(string text)
         {
             int colon = text.IndexOf(':');
             var kind = colon > 0 ? ReferenceLoader.KindFromKey(text[..colon]) : null;

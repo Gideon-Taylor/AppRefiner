@@ -24,7 +24,9 @@ namespace AppRefiner.Mcp
         public const string ChangedNote =
             " Every answer carries changedByAppRefiner: files AppRefiner changed in the session folder since your last call " +
             "(saved in App Designer and re-read, rejected in review...), each with why. Re-read those before working on them. " +
-            "It also carries ticketsClosed: submit_changes requests the developer answered since your last call.";
+            "It also carries ticketsClosed: submit_changes and request_definition_work tickets the developer answered since your last call " +
+            "(and ticketsDeferred, when present: definition requests the developer put off until later). Each answer is reported once: " +
+            "a ticket already shown in a call's own result or in list_tickets doesn't appear in ticketsClosed again.";
 
         private static readonly JsonSerializerOptions Pretty = new()
         {
@@ -115,9 +117,41 @@ namespace AppRefiner.Mcp
             Forward(ConnectorProtocol.FormatSql, new JsonObject { ["files"] = new JsonArray(files.Select(f => (JsonNode?)f).ToArray()) },
                 ShortCall, cancellation);
 
+        [McpServerTool(Name = ConnectorProtocol.RequestDefinitionWork),
+         Description("Ask the developer for App Designer work you can't do in files: a new field, record or field changes, a new " +
+                     "SQL object, adding a definition to the project, a page or component change... Write it as ordered steps a " +
+                     "developer follows in App Designer, bundled into one request per piece of work, with why the code needs it. " +
+                     "AppRefiner shows it to the developer, who answers done, later or declined, then waits up to a minute. On done, " +
+                     "AppRefiner checks that each 'verify' definition exists in the database and re-syncs it (project definitions " +
+                     "into the project files, others into .refs/): the answer lists the re-synced files to read. Later keeps the " +
+                     "request open (the answer comes in ticketsClosed); unanswered in time, it arrives in ticketsDeferred or " +
+                     "ticketsClosed on a later call. Ask before writing code that depends on the definition, and don't submit that " +
+                     "code until the request is done. Nothing is saved to the database by this tool." + ChangedNote)]
+        public Task<string> RequestDefinitionWork(
+            [Description("A short title, e.g. \"Add field GT_STATUS to GT_ORDER_TBL\".")] string title,
+            [Description("Why the code needs it, in a sentence or two.")] string reason,
+            [Description("The steps in App Designer, in order, each one action (\"Open record GT_ORDER_TBL\", \"Insert field GT_STATUS after ORDER_ID\", \"Save, then build the record (alter tables)\").")] string[] steps,
+            [Description("Definitions that must exist when it's done, as get_definition takes them ('record:GT_ORDER_TBL', 'field:GT_STATUS'). Checked and re-synced on done.")] string[]? verify = null,
+            [Description("Session files that need this work (your code that uses the new definition).")] string[]? files = null,
+            [Description("Whether the developer may put it off (default true). False when you can't continue without it.")] bool canDefer = true,
+            CancellationToken cancellation = default)
+        {
+            var args = new JsonObject
+            {
+                ["title"] = title,
+                ["reason"] = reason,
+                ["steps"] = new JsonArray(steps.Select(s => (JsonNode?)s).ToArray()),
+                ["canDefer"] = canDefer,
+            };
+            if (verify != null) args["verify"] = new JsonArray(verify.Select(v => (JsonNode?)v).ToArray());
+            if (files != null) args["files"] = new JsonArray(files.Select(f => (JsonNode?)f).ToArray());
+            return Forward(ConnectorProtocol.RequestDefinitionWork, args, ShortCall, cancellation);
+        }
+
         [McpServerTool(Name = ConnectorProtocol.ListTickets, ReadOnly = true, Idempotent = true),
-         Description("Your submit_changes tickets: those still waiting for the developer, and recently closed ones with the outcome " +
-                     "for each file (accepted, accepted with changes, declined with a reason, superseded). Changes nothing." + ChangedNote)]
+         Description("Your submit_changes and request_definition_work tickets: those still open (waiting, or deferred), and recently closed ones with the outcome " +
+                     "for each file (accepted, accepted with changes, declined with a reason, superseded), or the answer to each request. " +
+                     "Changes no files; tickets listed here count as reported and won't come again in ticketsClosed." + ChangedNote)]
         public Task<string> ListTickets(CancellationToken cancellation) =>
             Forward(ConnectorProtocol.ListTickets, null, ShortCall, cancellation);
 
