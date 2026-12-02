@@ -40,8 +40,8 @@ namespace AppRefiner.CodeAssist
 
     /// <summary>
     /// Moves a code assist session to a coding agent on another machine and back. Export zips the
-    /// sync folder as synced (without git: the agent doesn't need it, and the folder's own repository
-    /// stays the record of the baseline), with a marker naming the baseline commit. Import takes the
+    /// sync folder as synced, git repository included (the folder's own repository stays the record
+    /// of the baseline), with a marker naming the baseline commit. Import takes the
     /// agent's changes relative to that commit and puts them into the folder as plain changes, which
     /// review then picks up as usual; anything in the returned zip's .git or .apprefiner is ignored.
     /// </summary>
@@ -51,10 +51,13 @@ namespace AppRefiner.CodeAssist
 
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-        /// <summary>Paths export leaves out of the zip (relative, forward slashes).</summary>
+        /// <summary>
+        /// Paths export leaves out of the zip (relative, forward slashes): review's own state, and git's
+        /// lock files. The repository itself goes in, so the other machine sees a git folder whose commit
+        /// is the baseline (and the agent can diff its own work against it).
+        /// </summary>
         private static bool SkipOnExport(string path) =>
-            path.StartsWith(".git/", StringComparison.OrdinalIgnoreCase) ||
-            path.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
+            (path.StartsWith(".git/", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)) ||
             path.Equals(ReviewState.FileName, StringComparison.OrdinalIgnoreCase);
 
         private static readonly HashSet<string> JunkFiles = new(StringComparer.OrdinalIgnoreCase) { "Thumbs.db", "desktop.ini", ".DS_Store" };

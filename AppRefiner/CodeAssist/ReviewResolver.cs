@@ -48,6 +48,54 @@ namespace AppRefiner.CodeAssist
             }
         }
 
+        /// <summary>
+        /// Mark Done on several changes: the ones kept as the agent wrote them in one commit, the rest read
+        /// back one at a time. Runs off the UI thread; <paramref name="progress"/> gets (done, total, path).
+        /// </summary>
+        public static async Task<List<(ReviewItem Item, ResolveResult Result)>> MarkDoneManyAsync(CodeAssistSession session,
+            IReadOnlyList<ReviewItem> items, IProgress<(int Done, int Total, string Path)>? progress = null)
+        {
+            var results = new List<(ReviewItem, ResolveResult)>();
+            var accept = items.Where(i => ModeOf(session, i) == ResolveMode.Accept).ToList();
+            var readBack = items.Where(i => ModeOf(session, i) == ResolveMode.ReadBack).ToList();
+
+            await session.ResyncLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (accept.Count > 0)
+                {
+                    progress?.Report((0, items.Count, $"{accept.Count} kept as written"));
+                    session.Repository.CommitPaths(accept.Select(i => i.Path).ToList(),
+                        $"Accepted in review as the agent wrote them: {accept.Count} file(s) ({DateTime.Now:yyyy-MM-dd HH:mm})");
+                    PruneMarks(session);
+                    foreach (var item in accept)
+                    {
+                        session.Tickets.Settle(item.Path, TicketOutcome.Accepted, "marked done in review, kept as you wrote it");
+                        results.Add((item, new ResolveResult(true, $"Done: {item.Path} kept as the agent wrote it.")));
+                    }
+                    Debug.Log($"CodeAssist: review accepted {accept.Count} file(s) as the agent wrote them");
+                }
+                for (int i = 0; i < readBack.Count; i++)
+                {
+                    var item = readBack[i];
+                    progress?.Report((accept.Count + i, items.Count, item.Path));
+                    ResolveResult result;
+                    try { result = ReadBack(session, item); }
+                    catch (Exception ex)
+                    {
+                        Debug.Log($"CodeAssist: marking {item.Path} done failed: {ex}");
+                        result = new ResolveResult(false, $"Couldn't mark {item.Path} done: {ex.Message}");
+                    }
+                    results.Add((item, result));
+                }
+            }
+            finally
+            {
+                session.ResyncLock.Release();
+            }
+            return results;
+        }
+
         private static ResolveResult Accept(CodeAssistSession session, ReviewItem item)
         {
             session.Repository.CommitPaths(new[] { item.Path }, $"Accepted in review as the agent wrote it: {item.Path} ({DateTime.Now:yyyy-MM-dd HH:mm})");

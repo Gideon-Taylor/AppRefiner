@@ -7,6 +7,9 @@ namespace AppRefiner.CodeAssist
     /// <summary>The outcome of putting one change into App Designer.</summary>
     public sealed record ApplyResult(bool Applied, string Message)
     {
+        /// <summary>The editor that holds the applied text, when it was applied.</summary>
+        public ScintillaEditor? Editor { get; init; }
+
         public static ApplyResult Ok(string message) => new(true, message);
         public static ApplyResult Failed(string message) => new(false, message);
     }
@@ -55,7 +58,7 @@ namespace AppRefiner.CodeAssist
             // SQL files are synced formatted, and the editor shows the database's layout (or formats it, with Format SQL on): compare ignoring layout.
             bool sql = program is TextDefinition { IsSql: true };
             if (Same(current, agentText, sql))
-                return ApplyResult.Ok("App Designer already has this version.");
+                return ApplyResult.Ok("App Designer already has this version.") with { Editor = editor };
             if (!Same(current, baselineText, sql))
             {
                 string question =
@@ -88,7 +91,7 @@ namespace AppRefiner.CodeAssist
 
             ScrollToFirstChange(editor, current, agentText);
             Step("done");
-            return ApplyResult.Ok($"Put into App Designer, unsaved: {program.Display}");
+            return ApplyResult.Ok($"Put into App Designer, unsaved: {program.Display}") with { Editor = editor };
         }
 
         /// <summary>

@@ -18,6 +18,7 @@ namespace AppRefiner.Dialogs
         private readonly ListBox changesList = new();
         private readonly Button launchButton = new();
         private readonly Button reviewButton = new();
+        private readonly Button requestsButton = new();
         private readonly Button endButton = new();
         private readonly FileSystemWatcher watcher;
         private readonly System.Windows.Forms.Timer refreshTimer = new() { Interval = 1000 };
@@ -25,6 +26,7 @@ namespace AppRefiner.Dialogs
         private bool refreshing;
         private List<ChangedFile> changes = new();
         private CodeAssistReviewWindow? review;
+        private DefinitionRequestsWindow? requests;
         private bool closing;
 
         /// <param name="note">One or two lines about the sync that started the session (counts, warnings).</param>
@@ -113,8 +115,12 @@ namespace AppRefiner.Dialogs
 
             string agentName = AgentLauncher.NameOf(AgentLauncher.FromSettings());
             launchButton.Text = AgentLauncher.FromSettings() == CodingAgent.None ? "Open Folder" : $"Open in {agentName}";
-            StyleButton(launchButton, new Point(20, 304), 160, Color.FromArgb(100, 100, 100));
+            StyleButton(launchButton, new Point(20, 304), 150, Color.FromArgb(100, 100, 100));
             launchButton.Click += (s, e) => LaunchAgent();
+
+            StyleButton(requestsButton, new Point(178, 304), 86, Color.FromArgb(100, 100, 100));
+            requestsButton.Click += (s, e) => OpenRequests();
+            UpdateRequestsButton();
 
             reviewButton.Text = "Review Changes...";
             StyleButton(reviewButton, new Point(width - 20 - 120 - 10 - 140, 304), 140, Color.FromArgb(0, 120, 215));
@@ -135,6 +141,7 @@ namespace AppRefiner.Dialogs
             Controls.Add(statusLabel);
             Controls.Add(changesList);
             Controls.Add(launchButton);
+            Controls.Add(requestsButton);
             Controls.Add(reviewButton);
             Controls.Add(endButton);
             FormBorderStyle = FormBorderStyle.None;
@@ -192,6 +199,8 @@ namespace AppRefiner.Dialogs
         public void OnResynced()
         {
             RequestRefresh();
+            UpdateRequestsButton();
+            if (requests != null && !requests.IsDisposed) requests.Reload();
             if (review != null && !review.IsDisposed) _ = review.LoadAsync();
         }
 
@@ -218,6 +227,27 @@ namespace AppRefiner.Dialogs
             };
             review.Show(new WindowWrapper(owner));
             Hide();
+        }
+
+        /// <summary>Opens the agent's definition requests (or brings them forward), selecting request <paramref name="select"/>.</summary>
+        public void OpenRequests(int? select = null)
+        {
+            if (requests == null || requests.IsDisposed)
+            {
+                requests = new DefinitionRequestsWindow(session, owner);
+                requests.FormClosed += (s, e) => requests = null;
+                requests.Show(new WindowWrapper(owner));
+            }
+            else requests.Activate();
+            requests.Reload(select);
+            UpdateRequestsButton();
+        }
+
+        private void UpdateRequestsButton()
+        {
+            int open = session.Tickets.OpenRequests().Count;
+            requestsButton.Text = open == 0 ? "Requests" : $"Requests ({open})";
+            requestsButton.BackColor = open == 0 ? Color.FromArgb(100, 100, 100) : Color.FromArgb(200, 120, 0);
         }
 
         // Folder watcher events arrive on a pool thread; the timer picks up the flag.
@@ -332,6 +362,7 @@ namespace AppRefiner.Dialogs
             closing = true;
             base.OnFormClosed(e);
             if (review != null && !review.IsDisposed) review.Close();
+            if (requests != null && !requests.IsDisposed) requests.Close();
             refreshTimer.Stop();
             refreshTimer.Dispose();
             watcher.EnableRaisingEvents = false;

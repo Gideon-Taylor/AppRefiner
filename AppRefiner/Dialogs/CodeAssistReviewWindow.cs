@@ -39,6 +39,7 @@ namespace AppRefiner.Dialogs
         private readonly Button applyAllButton = new();
         private readonly Button refreshButton = new();
         private readonly Button closeButton = new();
+        private readonly Button requestsButton = new();
         private readonly ToolTip toolTip = new();
         private List<ReviewItem> items = new();
         private bool busy;
@@ -94,7 +95,7 @@ namespace AppRefiner.Dialogs
             list.View = View.Details;
             list.FullRowSelect = true;
             list.HideSelection = false;
-            list.MultiSelect = false;
+            list.MultiSelect = true;
             list.ShowGroups = true;
             list.ShowItemToolTips = true;
             list.Columns.Add("", 22);
@@ -111,6 +112,22 @@ namespace AppRefiner.Dialogs
                     list.HitTest(e.Location).Item?.Tag == item)
                     _ = ShowInAppDesignerAsync(item);
             };
+            var menu = new ContextMenuStrip();
+            var selectGroup = new ToolStripMenuItem("Select All in This Group");
+            var selectAll = new ToolStripMenuItem("Select All", null, (s, e) => SelectRows(list.Items.Cast<ListViewItem>()));
+            selectAll.ShortcutKeyDisplayString = "Ctrl+A";
+            ListViewGroup? menuGroup = null;
+            selectGroup.Click += (s, e) => { if (menuGroup != null) SelectRows(menuGroup.Items.Cast<ListViewItem>()); };
+            menu.Items.AddRange(new ToolStripItem[] { selectGroup, selectAll });
+            menu.Opening += (s, e) =>
+            {
+                var at = list.PointToClient(Cursor.Position);
+                menuGroup = list.HitTest(at).Item?.Group;
+                selectGroup.Enabled = !busy && menuGroup != null;
+                selectGroup.Text = menuGroup == null ? "Select All in This Group" : $"Select All: {menuGroup.Header}";
+                selectAll.Enabled = !busy && list.Items.Count > 0;
+            };
+            list.ContextMenuStrip = menu;
             list.DoubleClick += async (s, e) => { if (Selected is { CanApply: true } item) await ApplyAsync(new[] { item }); };
             layout.Controls.Add(list, 0, 1);
 
@@ -193,7 +210,11 @@ namespace AppRefiner.Dialogs
             Style(applyButton, "Apply", new Point(0, y), 100, Color.FromArgb(0, 120, 215));
             Style(rejectButton, "Reject", new Point(108, y), 100, Color.FromArgb(100, 100, 100));
             Style(doneButton, "Mark Done", new Point(216, y), 120, Color.FromArgb(100, 100, 100));
-            applyButton.Click += async (s, e) => { if (Selected is { } item) await ApplyAsync(new[] { item }); };
+            applyButton.Click += async (s, e) =>
+            {
+                if (list.SelectedItems.Count > 1) await ApplyAsync(SelectedAll.Where(i => i.CanApply).ToList());
+                else if (Selected is { } item) await ApplyAsync(new[] { item });
+            };
             rejectButton.Click += (s, e) => Reject();
             doneButton.Click += async (s, e) => await MarkDoneAsync();
 
@@ -204,7 +225,9 @@ namespace AppRefiner.Dialogs
                 await ApplyAsync(items.Where(i => i.CanApply && i.Status == ReviewStatus.Pending).ToList());
             refreshButton.Click += async (s, e) => await LoadAsync();
             closeButton.Click += (s, e) => Close();
-            bottom.Controls.AddRange(new Control[] { applyButton, rejectButton, doneButton, applyAllButton, refreshButton, closeButton });
+            Style(requestsButton, "Requests", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
+            requestsButton.Click += (s, e) => session.Window?.OpenRequests();
+            bottom.Controls.AddRange(new Control[] { applyButton, rejectButton, doneButton, applyAllButton, refreshButton, requestsButton, closeButton });
             bottom.Resize += (s, e) => LayoutRightButtons(bottom);
             layout.Controls.Add(bottom, 0, 2);
             layout.SetColumnSpan(bottom, 2);
@@ -223,7 +246,7 @@ namespace AppRefiner.Dialogs
         private void LayoutRightButtons(Panel bottom)
         {
             int x = bottom.ClientSize.Width;
-            foreach (var b in new[] { closeButton, refreshButton, applyAllButton })
+            foreach (var b in new[] { closeButton, refreshButton, applyAllButton, requestsButton })
             {
                 x -= b.Width;
                 b.Left = x;
@@ -245,6 +268,27 @@ namespace AppRefiner.Dialogs
 
         private ReviewItem? Selected => list.SelectedItems.Count == 1 ? list.SelectedItems[0].Tag as ReviewItem : null;
 
+        /// <summary>Every selected change, in list order.</summary>
+        private List<ReviewItem> SelectedAll => list.SelectedItems.Cast<ListViewItem>().Select(r => (ReviewItem)r.Tag!).ToList();
+
+        private void SelectRows(IEnumerable<ListViewItem> rows)
+        {
+            if (busy) return;
+            list.BeginUpdate();
+            populating = true; // not a user click on one change: don't open anything in App Designer
+            try
+            {
+                var wanted = rows.ToHashSet();
+                foreach (ListViewItem row in list.Items) row.Selected = wanted.Contains(row);
+            }
+            finally
+            {
+                populating = false;
+                list.EndUpdate();
+            }
+            ShowSelected();
+        }
+
         protected override async void OnShown(EventArgs e)
         {
             base.OnShown(e);
@@ -259,6 +303,11 @@ namespace AppRefiner.Dialogs
         {
             base.OnKeyDown(e);
             if (e.KeyCode == Keys.Escape && !busy) Close();
+            else if (e.KeyCode == Keys.A && e.Control && list.Focused)
+            {
+                SelectRows(list.Items.Cast<ListViewItem>());
+                e.Handled = e.SuppressKeyPress = true;
+            }
             else if (e.KeyCode == Keys.F8 && fullFileCheck.Checked)
             {
                 GoToChange(e.Shift ? -1 : +1);
@@ -368,13 +417,30 @@ namespace AppRefiner.Dialogs
         private void UpdateButtons()
         {
             var item = Selected;
-            applyButton.Enabled = !busy && item?.CanApply == true;
-            applyButton.Text = item?.Status == ReviewStatus.Applied ? "Apply Again" : "Apply";
-            rejectButton.Enabled = !busy && item != null;
-            doneButton.Enabled = !busy && item != null;
-            doneButton.Text = item?.Status == ReviewStatus.Done ? "Mark Pending" : "Mark Done";
+            var many = list.SelectedItems.Count > 1 ? SelectedAll : null;
+            if (many != null)
+            {
+                int canApply = many.Count(i => i.CanApply);
+                applyButton.Enabled = !busy && canApply > 0;
+                applyButton.Text = $"Apply ({canApply})";
+                rejectButton.Enabled = false;
+                int open = many.Count(i => i.Status != ReviewStatus.Done);
+                doneButton.Enabled = !busy && open > 0;
+                doneButton.Text = $"Mark Done ({open})";
+            }
+            else
+            {
+                applyButton.Enabled = !busy && item?.CanApply == true;
+                applyButton.Text = item?.Status == ReviewStatus.Applied ? "Apply Again" : "Apply";
+                rejectButton.Enabled = !busy && item != null;
+                doneButton.Enabled = !busy && item != null;
+                doneButton.Text = item?.Status == ReviewStatus.Done ? "Mark Pending" : "Mark Done";
+            }
             applyAllButton.Enabled = !busy && items.Any(i => i.CanApply && i.Status == ReviewStatus.Pending);
             refreshButton.Enabled = !busy;
+            int openRequests = session.Tickets.OpenRequests().Count;
+            requestsButton.Text = openRequests == 0 ? "Requests" : $"Requests ({openRequests})";
+            requestsButton.BackColor = openRequests == 0 ? Color.FromArgb(100, 100, 100) : Color.FromArgb(200, 120, 0);
             list.Enabled = !busy;
         }
 
@@ -392,7 +458,10 @@ namespace AppRefiner.Dialogs
             var item = Selected;
             if (item == null)
             {
-                detailsBox.Text = "";
+                int count = list.SelectedItems.Count;
+                detailsBox.Text = count > 1
+                    ? $"{count} changes selected. Mark Done settles them all; Apply puts the ready ones into App Designer. Select one to see its diff."
+                    : "";
                 diffBox.Clear();
                 return;
             }
@@ -538,6 +607,7 @@ namespace AppRefiner.Dialogs
             if (busy || toApply.Count == 0) return;
             var applied = new List<string>();
             var failures = new List<string>();
+            var notes = new List<string>();
             var state = ReviewState.Load(session.Root);
             try
             {
@@ -566,6 +636,11 @@ namespace AppRefiner.Dialogs
                         var dataManager = session.AppDesigner.DataManager;
                         if (dataManager?.IsConnected == true && item.Target is { } target)
                             state.Marks[item.Path].Stamp = await Task.Run(() => DefinitionStamp.Take(target, dataManager));
+                        // On disk before anything after the apply can save (the read-back reads it).
+                        state.Save(session.Root);
+                        if (item.Target is { } appliedTarget &&
+                            await AppliedChangeHandler.AfterAppliedAsync(new AppliedChange(session, item.Path, appliedTarget, result.Editor)) is { } note)
+                            notes.Add(note);
                     }
                     else failures.Add($"{item.Target?.Display ?? item.Path}: {result.Message}");
                 }
@@ -587,6 +662,7 @@ namespace AppRefiner.Dialogs
                 1 => "Applied into App Designer (unsaved). Save it there and AppRefiner reads it back. ",
                 _ => $"{applied.Count} applied into App Designer (unsaved). Save them there and AppRefiner reads them back. ",
             };
+            if (notes.Count > 0) message += string.Join(" ", notes) + " ";
             if (failures.Count == 1) message += failures[0];
             else if (failures.Count > 1) message += $"{failures.Count} not applied, first: {failures[0]}";
             foreach (var item in items.Where(i => applied.Contains(i.Path))) item.Status = ReviewStatus.Applied;
@@ -646,6 +722,11 @@ namespace AppRefiner.Dialogs
         /// </summary>
         private async Task MarkDoneAsync()
         {
+            if (list.SelectedItems.Count > 1)
+            {
+                await MarkManyDoneAsync(SelectedAll.Where(i => i.Status != ReviewStatus.Done).ToList());
+                return;
+            }
             var item = Selected;
             if (item == null || busy) return;
             if (item.Status == ReviewStatus.Done)
@@ -697,6 +778,51 @@ namespace AppRefiner.Dialogs
             if (IsDisposed) return;
             if (result.Resolved) await LoadAsync();
             resultLabel.Text = result.Message;
+        }
+
+        /// <summary>Mark Done on a selection: one question for all of them, then settles each (<see cref="ReviewResolver.MarkDoneManyAsync"/>).</summary>
+        private async Task MarkManyDoneAsync(List<ReviewItem> selected)
+        {
+            if (busy || selected.Count == 0) return;
+            var readBack = selected.Where(i => ReviewResolver.ModeOf(session, i) == ResolveMode.ReadBack).ToList();
+            int kept = selected.Count - readBack.Count;
+            int notApplied = readBack.Count(i => i.Category == ReviewCategory.Code && i.CanApply && i.Status == ReviewStatus.Pending);
+            int unmapped = selected.Count(i => ReviewResolver.ModeOf(session, i) == ResolveMode.Accept &&
+                                               (i.IsReference || !(i.Category == ReviewCategory.Other && !i.Path.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase))));
+            var question = new StringBuilder($"Mark {selected.Count} changes done?");
+            if (kept > 0) question.Append($"\n\n{kept} are kept as the agent wrote them (notes, and files AppRefiner can't read back) and stop being listed.");
+            if (unmapped > 0) question.Append($" {unmapped} of those look like definitions or .refs/ files that AppRefiner can't read back.");
+            if (readBack.Count > 0) question.Append($"\n\n{readBack.Count} are read back from the database; any not saved there yet stay pending.");
+            if (notApplied > 0) question.Append($" {notApplied} of those are code not applied yet: mark those done only if you saved them in App Designer by hand.");
+            if (!Confirm(question.ToString())) return;
+
+            SetBusy(true, $"Marking {selected.Count} changes done...");
+            var progress = new Progress<(int Done, int Total, string Path)>(p => resultLabel.Text = $"Marking done {p.Done + 1} of {p.Total}: {p.Path}");
+            List<(ReviewItem Item, ResolveResult Result)> results;
+            try
+            {
+                results = await Task.Run(() => ReviewResolver.MarkDoneManyAsync(session, selected, progress));
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: marking {selected.Count} done failed: {ex}");
+                results = new() { (selected[0], new ResolveResult(false, $"Marking them done failed: {ex.Message}")) };
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
+            if (IsDisposed) return;
+            var failed = results.Where(r => !r.Result.Resolved).ToList();
+            int resolved = results.Count - failed.Count;
+            if (resolved > 0) await LoadAsync(failed.Count > 0 ? failed[0].Item.Path : null);
+            resultLabel.Text = failed.Count == 0 ? $"{resolved} marked done."
+                : $"{resolved} marked done, {failed.Count} not: {failed[0].Result.Message}";
+            if (failed.Count > 1)
+            {
+                using var dialog = new TextViewDialog(string.Join("\r\n\r\n", failed.Select(f => f.Result.Message)), "Not Marked Done", Handle);
+                dialog.ShowDialog(this);
+            }
         }
 
         private bool Confirm(string text)

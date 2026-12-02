@@ -36,6 +36,15 @@ namespace AppRefiner.CodeAssist
             catch (InvalidOperationException) { /* closing */ }
         }
 
+        /// <summary>The agent asked for App Designer work: the requests window comes forward on it. Any thread.</summary>
+        internal void ShowRequest(Ticket ticket)
+        {
+            var window = Window;
+            if (window == null || window.IsDisposed) return;
+            try { window.BeginInvoke(new Action(() => window.OpenRequests(ticket.Id))); }
+            catch (InvalidOperationException) { /* closing */ }
+        }
+
         public string Root { get; }
 
         public string ProjectName { get; }
