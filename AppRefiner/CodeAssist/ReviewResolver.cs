@@ -52,6 +52,7 @@ namespace AppRefiner.CodeAssist
         {
             session.Repository.CommitPaths(new[] { item.Path }, $"Accepted in review as the agent wrote it: {item.Path} ({DateTime.Now:yyyy-MM-dd HH:mm})");
             PruneMarks(session);
+            session.Tickets.Settle(item.Path, TicketOutcome.Accepted, "marked done in review, kept as you wrote it");
             Debug.Log($"CodeAssist: review accepted {item.Path} as the agent wrote it");
             return new ResolveResult(true, $"Done: {item.Path} kept as the agent wrote it.");
         }
@@ -88,6 +89,40 @@ namespace AppRefiner.CodeAssist
             return ReadBackDefinition(session, item, dataManager, liveItem, display);
         }
 
+        /// <summary>
+        /// What the database has now for the item's file, exported the way sync writes it: Known is false
+        /// when AppRefiner can't tell (a note, an unknown definition); Content is null when the database
+        /// has no such file (a program or definition that doesn't exist yet). Throws on query failures.
+        /// </summary>
+        public static (bool Known, byte[]? Content) DatabaseFile(CodeAssistSession session, ReviewItem item, Database.IDataManager dataManager)
+        {
+            IReadOnlyList<SyncFile>? files;
+            if (item.Program != null)
+            {
+                var programItem = new ProgramPaths(session.Root).ItemFor(item.Path);
+                files = programItem != null
+                    ? new ProjectSyncEngine().ExportDefinition(programItem, dataManager) ?? Array.Empty<SyncFile>()
+                    : PeopleCodeSyncHandler.ExportProgram(item.Program.Pairs.Select(p => Tuple.Create((int)p.Id, p.Value)).ToList(), dataManager);
+            }
+            else
+            {
+                var owner = OwningDefinition(session.Root, item.Path);
+                LiveProjectItem? liveItem = owner != null
+                    ? new LiveProjectItem
+                    {
+                        ObjectType = owner.ObjectType,
+                        ObjectTypeName = owner.TypeName,
+                        Keys = owner.Keys.Select(k => new LiveProjectKey(k.ClassId, k.Value)).ToList(),
+                    }
+                    : item.TextDefinition?.ToItem();
+                if (liveItem == null) return (false, null);
+                files = new ProjectSyncEngine().ExportDefinition(liveItem, dataManager);
+                if (files == null) return (false, null);
+            }
+            var file = files.FirstOrDefault(f => string.Equals(f.RelativePath, item.Path, StringComparison.OrdinalIgnoreCase));
+            return (true, file?.ToBytes());
+        }
+
         private static ResolveResult ReadBackProgram(CodeAssistSession session, ReviewItem item, Database.IDataManager dataManager)
         {
             var program = item.Program!;
@@ -109,7 +144,8 @@ namespace AppRefiner.CodeAssist
 
             byte[] database = file.ToBytes();
             // An applied change saved as the baseline was undone in the editor before saving: that's the decision.
-            if (baseline != null && database.AsSpan().SequenceEqual(baseline) && item.Status != ReviewStatus.Applied)
+            if (baseline != null && database.AsSpan().SequenceEqual(baseline) &&
+                !ReviewState.Load(session.Root).AppliedAndSavedSince(session.Root, item.Path, dataManager))
                 return NotSaved(program.Display, item.File.Change == FileChange.Deleted ? "it's still in the database" : "the database has no change for it");
 
             var kind = SaveResync.Classify(session.Root, item.Path, baseline, database);
@@ -144,7 +180,8 @@ namespace AppRefiner.CodeAssist
                 byte[] database = file.ToBytes();
                 byte[]? baseline = repository.BaselineContent(file.RelativePath);
                 // An applied change saved as the baseline was undone in the editor before saving: that's the decision.
-                bool appliedHere = item.Status == ReviewStatus.Applied && string.Equals(file.RelativePath, item.Path, StringComparison.OrdinalIgnoreCase);
+                bool appliedHere = string.Equals(file.RelativePath, item.Path, StringComparison.OrdinalIgnoreCase) &&
+                                   ReviewState.Load(session.Root).AppliedAndSavedSince(session.Root, item.Path, dataManager);
                 if (baseline != null && database.AsSpan().SequenceEqual(baseline) && !appliedHere)
                 {
                     keepLocal.Add(file.RelativePath); // not changed in the database: a pending edit there stays

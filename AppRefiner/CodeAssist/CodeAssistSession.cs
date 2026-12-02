@@ -19,6 +19,21 @@ namespace AppRefiner.CodeAssist
             ProjectName = projectName;
             AppDesigner = appDesigner;
             Repository = new SessionRepository(root);
+            Tickets = new TicketStore(root);
+            Tickets.Changed += RefreshWindow;
+        }
+
+        /// <summary>The agent's submit_changes requests and what the developer did with them.</summary>
+        public TicketStore Tickets { get; }
+
+        /// <summary>The agent submitted changes: review comes forward on the first of them. Any thread.</summary>
+        internal void ShowSubmission(Ticket ticket)
+        {
+            var window = Window;
+            if (window == null || window.IsDisposed) return;
+            string? first = ticket.Files.FirstOrDefault()?.Path;
+            try { window.BeginInvoke(new Action(() => window.OpenReview(first))); }
+            catch (InvalidOperationException) { /* closing */ }
         }
 
         public string Root { get; }

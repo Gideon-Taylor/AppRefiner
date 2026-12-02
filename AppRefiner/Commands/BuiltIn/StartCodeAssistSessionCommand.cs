@@ -133,7 +133,8 @@ namespace AppRefiner.Commands.BuiltIn
             CodeAssist.Connector.McpConfig.Write(target.Root); // so the agent finds AppRefiner's tools when it starts
             string? launchError = agent == CodingAgent.None ? null : AgentLauncher.Launch(agent, target.Root);
             if (launchError != null) note = $"Couldn't open {AgentLauncher.NameOf(agent)}: {launchError}";
-            ShowWindow(appDesigner, mainForm, target.Root, projectName, note, openReview: false);
+            // Review from the start: the agent's changes appear as it makes them, and its submissions land there.
+            ShowWindow(appDesigner, mainForm, target.Root, projectName, note, openReview: true);
         }
 
         /// <summary>Opens the session window for the folder (or, if one is open, brings it forward), optionally with review.</summary>
@@ -158,7 +159,7 @@ namespace AppRefiner.Commands.BuiltIn
                 var window = new CodeAssistSessionWindow(session, note, mainHandle);
                 session.Window = window;
                 window.Show(new WindowWrapper(mainHandle));
-                if (openReview) window.OpenReview();
+                if (openReview) window.OpenReview(note: note);
             });
         }
 

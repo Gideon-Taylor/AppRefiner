@@ -154,10 +154,20 @@ set up by `.mcp.json` here). None of them saves anything to the database.
   records, SQL and so on that you need to read (a class the code calls, its base class, a record's
   fields) before relying on them.
 - `sync_project`: re-reads what was saved in App Designer since the last sync. Your changes are kept.
+- `submit_changes`: asks the developer to accept files you changed, with a short summary. It's refused
+  if `check_files` finds errors or someone saved the file in App Designer since your baseline (it then
+  gives you the saved version to merge). Otherwise it waits up to a minute for the answer: accepted,
+  accepted with changes (re-read the file) or declined with a reason. The developer watches your changes
+  in AppRefiner's review window while you work, so submit each piece as soon as it's ready (files that
+  belong together in one call) rather than everything at the end, and carry on with the next piece.
+- `list_tickets`: your submissions still waiting, and recent answers.
+- `format_sql`: lays out `.sql` files the way SQL is synced, rewriting them in place. Run it on SQL you
+  changed before submitting it, then re-read the file.
 
 Every answer lists `changedByAppRefiner`: files AppRefiner changed since your last call (a program
-saved in App Designer and read back, a change the developer rejected). Read those again before
-working on them. If the tools aren't available, carry on without them.
+saved in App Designer and read back, a change the developer rejected), and `ticketsClosed`: your
+submissions the developer answered. Read changed files again before working on them. If the tools
+aren't available, carry on without them.
 """;
 
         /// <summary>Written once if there's no CLAUDE.md; Claude Code reads CLAUDE.md, not AGENTS.md, and follows the import.</summary>

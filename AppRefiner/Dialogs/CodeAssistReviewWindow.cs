@@ -46,11 +46,15 @@ namespace AppRefiner.Dialogs
         private int showRequest;
         private bool populating;
         private readonly SemaphoreSlim showLock = new(1, 1);
+        private string? initialSelection;
+        private string? initialNote;
 
-        public CodeAssistReviewWindow(CodeAssistSession session, IntPtr owner)
+        public CodeAssistReviewWindow(CodeAssistSession session, IntPtr owner, string? select = null, string? note = null)
         {
             this.session = session;
             this.owner = owner;
+            initialSelection = select;
+            initialNote = note;
             InitializeComponent();
         }
 
@@ -245,7 +249,10 @@ namespace AppRefiner.Dialogs
         {
             base.OnShown(e);
             if (owner != IntPtr.Zero) WindowHelper.CenterFormOnWindow(this, owner);
-            await LoadAsync();
+            await LoadAsync(initialSelection);
+            initialSelection = null;
+            if (!string.IsNullOrEmpty(initialNote) && !IsDisposed) resultLabel.Text = initialNote;
+            initialNote = null;
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -259,12 +266,12 @@ namespace AppRefiner.Dialogs
             }
         }
 
-        /// <summary>Reads the changes and checks readiness (database), keeping the selection where it can.</summary>
-        public async Task LoadAsync()
+        /// <summary>Reads the changes and checks readiness (database), selecting <paramref name="select"/>, else keeping the selection.</summary>
+        public async Task LoadAsync(string? select = null)
         {
             if (busy) return;
             SetBusy(true, "Checking the agent's changes...");
-            string? selectedPath = Selected?.Path;
+            string? selectedPath = select ?? Selected?.Path;
             try
             {
                 items = await Task.Run(() => ReviewPlanner.Plan(session, session.Repository.Changes()));
@@ -283,6 +290,19 @@ namespace AppRefiner.Dialogs
             Populate(selectedPath);
         }
 
+        /// <summary>
+        /// The folder changed while review is open (the agent is working): re-plan when files were added
+        /// to or dropped from the changes, else just redraw the selected diff (its content may have moved on).
+        /// </summary>
+        public void OnFolderChanged(IReadOnlyList<ChangedFile> changes)
+        {
+            if (busy) return;
+            var now = changes.Select(c => $"{c.Change}:{c.Path}").ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var shown = items.Select(i => $"{i.File.Change}:{i.Path}").ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (!now.SetEquals(shown)) _ = LoadAsync();
+            else ShowDiff();
+        }
+
         private void Populate(string? selectPath)
         {
             list.BeginUpdate();
@@ -290,7 +310,7 @@ namespace AppRefiner.Dialogs
             foreach (var item in items)
             {
                 string mark = item.File.Change switch { FileChange.Added => "+", FileChange.Deleted => "-", _ => "~" };
-                var row = new ListViewItem(new[] { mark, item.Path, item.StatusText })
+                var row = new ListViewItem(new[] { mark, item.Path, session.Tickets.OpenFor(item.Path) is { } open ? $"#{open.Id} {item.StatusText}" : item.StatusText })
                 {
                     Tag = item,
                     Group = list.Groups[item.Category switch
@@ -323,10 +343,12 @@ namespace AppRefiner.Dialogs
             int waiting = items.Count(i => i.Status == ReviewStatus.Pending && i.Readiness == Readiness.Waiting);
             int applied = items.Count(i => i.Status == ReviewStatus.Applied);
             int done = items.Count(i => i.Status == ReviewStatus.Done);
+            int submitted = items.Count(i => session.Tickets.OpenFor(i.Path) != null);
             summaryLabel.Text = items.Count == 0
-                ? "Nothing left to review."
+                ? "No changes to review. The agent's changes show up here as it makes them."
                 : $"{items.Count} change{(items.Count == 1 ? "" : "s")}: {pending} pending ({ready} ready to apply" +
-                  $"{(waiting > 0 ? $", {waiting} waiting" : "")}), {applied} applied, {done} done";
+                  $"{(waiting > 0 ? $", {waiting} waiting" : "")}), {applied} applied, {done} done" +
+                  (submitted > 0 ? $"; {submitted} submitted by the agent" : "");
 
             var select = list.Items.Cast<ListViewItem>().FirstOrDefault(r => ((ReviewItem)r.Tag!).Path == selectPath)
                          ?? (list.Items.Count > 0 ? list.Items[0] : null);
@@ -383,7 +405,10 @@ namespace AppRefiner.Dialogs
             string formatted = SqlDisplay.AppliesTo(item.Target)
                 ? "The diff shows both versions formatted, as the editor shows SQL with Format SQL on (the files aren't)."
                 : "";
-            string details = string.Join("\n", new[] { status, item.Details(), formatted }.Where(t => t.Length > 0));
+            string submitted = session.Tickets.OpenFor(item.Path) is { } ticket
+                ? $"Submitted by the agent (ticket {ticket.Id}): {ticket.Summary}\nSave it in App Designer or mark it done to accept it; reject to decline (you can say why)."
+                : "";
+            string details = string.Join("\n", new[] { submitted, status, item.Details(), formatted }.Where(t => t.Length > 0));
             detailsBox.Text = (details.Length > 0 ? details : item.Path).Replace("\r\n", "\n").Replace("\n", "\r\n");
             ShowDiff();
             if (item.Status == ReviewStatus.Applied && item.Target != null && !busy && !populating) _ = ShowInAppDesignerAsync(item);
@@ -537,6 +562,10 @@ namespace AppRefiner.Dialogs
                     {
                         applied.Add(item.Path);
                         state.Mark(session.Root, item.Path, ReviewStatus.Applied);
+                        // The definition's version now: a later save point counts as a save only if it moved.
+                        var dataManager = session.AppDesigner.DataManager;
+                        if (dataManager?.IsConnected == true && item.Target is { } target)
+                            state.Marks[item.Path].Stamp = await Task.Run(() => DefinitionStamp.Take(target, dataManager));
                     }
                     else failures.Add($"{item.Target?.Display ?? item.Path}: {result.Message}");
                 }
@@ -579,13 +608,25 @@ namespace AppRefiner.Dialogs
                 : $"Put {item.Path} back as it was synced? The agent's version is lost.";
             if (item.Status == ReviewStatus.Applied)
                 what += " It's already in App Designer's editor: close that without saving if you don't want it.";
-            if (!Confirm(what)) return;
+            string? reason = null;
+            if (session.Tickets.OpenFor(item.Path) is { } ticket)
+            {
+                // A submitted change: the agent is waiting for the answer, so say why if you like.
+                using var prompt = new TextPromptDialog("Decline Change",
+                    $"{what}\r\n\r\nThe agent submitted this (ticket {ticket.Id}). Why are you declining it? (optional)", "", Handle);
+                if (prompt.ShowDialog(this) != DialogResult.OK) return;
+                reason = prompt.Value;
+            }
+            else if (!Confirm(what)) return;
             try
             {
                 session.Repository.Revert(item.Path);
-                session.Notice(new[] { new FileNotice(item.Path, item.File.Change == FileChange.Added
+                string why = item.File.Change == FileChange.Added
                     ? "rejected in review: the developer deleted the file you created"
-                    : "rejected in review: put back as synced, your version is gone") });
+                    : "rejected in review: put back as synced, your version is gone";
+                if (!string.IsNullOrWhiteSpace(reason)) why += $". Reason: {reason}";
+                session.Notice(new[] { new FileNotice(item.Path, why) });
+                session.Tickets.Settle(item.Path, TicketOutcome.Declined, string.IsNullOrWhiteSpace(reason) ? "declined (no reason given)" : reason!);
                 int index = items.IndexOf(item);
                 items.Remove(item);
                 string? next = items.Count == 0 ? null : items[Math.Min(index, items.Count - 1)].Path;

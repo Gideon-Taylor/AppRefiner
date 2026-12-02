@@ -52,8 +52,8 @@ namespace AppRefiner.CodeAssist
             if (SwitchedAway(editor, program) is string away) return ApplyResult.Failed(away);
             Debug.Log($"CodeAssist: apply {program.OpenTarget}: editor 0x{editor.hWnd.ToInt64():X} \"{editor.Caption}\" has {current.Length} chars " +
                       $"(baseline {baselineText.Length}, agent {agentText.Length})");
-            // With Format SQL on, AppRefiner formatted the SQL editor as it opened: compare ignoring that.
-            bool sql = SqlDisplay.AppliesTo(program);
+            // SQL files are synced formatted, and the editor shows the database's layout (or formats it, with Format SQL on): compare ignoring layout.
+            bool sql = program is TextDefinition { IsSql: true };
             if (Same(current, agentText, sql))
                 return ApplyResult.Ok("App Designer already has this version.");
             if (!Same(current, baselineText, sql))
@@ -112,7 +112,7 @@ namespace AppRefiner.CodeAssist
             string before = editor.CodeAssistBaselines.TryGetValue(ScintillaEditor.CodeAssistKey(editor.Caption), out var held)
                 ? held
                 : ReviewPlanner.BaselineText(session, item.Path);
-            if (Same(current, before, SqlDisplay.AppliesTo(program)))
+            if (Same(current, before, program is TextDefinition { IsSql: true }))
                 return ApplyResult.Ok($"{program.Display} is open, but doesn't have the change: it was closed without saving. Apply it again.");
             ScrollToFirstChange(editor, before, current);
             Step("done");

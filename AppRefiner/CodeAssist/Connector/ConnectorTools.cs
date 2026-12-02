@@ -172,6 +172,247 @@ namespace AppRefiner.CodeAssist.Connector
                 throw new ConnectorRefusal(ex.Message, ConnectorProtocol.ErrorInvalid);
             }
 
+            var result = CheckJson(check);
+            if (files == null && check.Files.Count == 0)
+                result["note"] = "No PeopleCode file differs from the baseline: nothing to check.";
+            return Task.FromResult(result);
+        }
+
+        /// <summary>How long submit_changes waits for the developer before answering "waiting".</summary>
+        public static readonly TimeSpan SubmitWait = TimeSpan.FromSeconds(60);
+
+        public const int MaxSummaryLength = 2000;
+
+        /// <summary>
+        /// Asks the developer to accept changed files: checks them (PeopleCode errors refuse the
+        /// submission), checks nobody saved them in App Designer since the baseline, opens a ticket and
+        /// brings review forward, then waits a while for the answer. Nothing is saved to the database here.
+        /// </summary>
+        public async Task<JsonObject> SubmitChangesAsync(CodeAssistSession session, IReadOnlyList<string> files, string summary,
+            CancellationToken cancellation)
+        {
+            if (files.Count == 0) throw new ConnectorRefusal("'files' is empty.", ConnectorProtocol.ErrorInvalid);
+            summary = summary.Trim();
+            if (summary.Length == 0)
+                throw new ConnectorRefusal("'summary' is required: a sentence or two the developer reads, saying what the change does and why.",
+                    ConnectorProtocol.ErrorInvalid);
+            if (summary.Length > MaxSummaryLength)
+                throw new ConnectorRefusal($"'summary' is too long ({summary.Length} characters, at most {MaxSummaryLength}).", ConnectorProtocol.ErrorInvalid);
+
+            var paths = new List<string>();
+            foreach (string file in files)
+            {
+                try { paths.Add(SessionPaths.Relative(session.Root, file)); }
+                catch (ArgumentException ex) { throw new ConnectorRefusal(ex.Message, ConnectorProtocol.ErrorInvalid); }
+            }
+            paths = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+            var changes = session.Repository.Changes();
+            var changed = paths.Select(p => changes.FirstOrDefault(c => string.Equals(c.Path, p, StringComparison.OrdinalIgnoreCase))
+                                             ?? throw new ConnectorRefusal($"{p} doesn't differ from the baseline: there's nothing to submit.",
+                                                 ConnectorProtocol.ErrorInvalid)).ToList();
+            var items = ReviewPlanner.Plan(session, changed);
+            if (items.FirstOrDefault(i => i.IsReference) is { } reference)
+                throw new ConnectorRefusal($"{reference.Path} is in .refs/, which is read-only context and never applied.", ConnectorProtocol.ErrorInvalid);
+
+            // The same check check_files runs: an error refuses the submission.
+            var peopleCode = items.Where(i => i.Program != null && i.File.Change != FileChange.Deleted).Select(i => i.Path).ToList();
+            if (peopleCode.Count > 0)
+            {
+                var check = CodeChecker.Check(session, peopleCode);
+                if (!check.Passes)
+                {
+                    var refused = CheckJson(check);
+                    refused["submitted"] = false;
+                    refused["why"] = "check_files finds errors in these files. Fix them (warnings are fine), then submit again.";
+                    return refused;
+                }
+            }
+
+            // Saved in App Designer since the baseline? Then the agent's change was made on an old version.
+            var conflicts = new JsonArray();
+            string? conflictNote = null;
+            var dataManager = session.AppDesigner.DataManager;
+            if (dataManager?.IsConnected == true)
+            {
+                await session.ResyncLock.WaitAsync(cancellation).ConfigureAwait(false);
+                try
+                {
+                    foreach (var item in items)
+                    {
+                        var (known, database) = ReviewResolver.DatabaseFile(session, item, dataManager);
+                        if (!known) continue;
+                        byte[]? baseline = session.Repository.BaselineContent(item.Path);
+                        bool same = baseline == null ? database == null : database != null && database.AsSpan().SequenceEqual(baseline);
+                        if (same) continue;
+                        conflicts.Add(Rebase(session, item.Path, database));
+                    }
+                }
+                finally
+                {
+                    session.ResyncLock.Release();
+                }
+            }
+            else conflictNote = "AppRefiner has no database connection, so it couldn't check for saves since your baseline.";
+            if (conflicts.Count > 0)
+            {
+                session.RefreshWindow();
+                return new JsonObject
+                {
+                    ["submitted"] = false,
+                    ["why"] = "These files were saved in App Designer since your baseline, so your change is on an old version. " +
+                              "Your files are as you left them; the baseline now has the database's version, copied to the path given. " +
+                              "Merge it into your file (keep their change and yours), then submit again.",
+                    ["conflicts"] = conflicts,
+                };
+            }
+
+            var ticket = session.Tickets.Create(summary, paths);
+            Debug.Log($"Connector: ticket {ticket.Id} for {session.ProjectName}: {string.Join(", ", paths)}");
+            session.ShowSubmission(ticket);
+            var answered = await session.Tickets.WaitAsync(ticket.Id, SubmitWait, cancellation).ConfigureAwait(false);
+            if (!answered.IsOpen) session.Tickets.MarkReported(answered.Id);
+
+            var result = TicketJson(answered);
+            result["submitted"] = true;
+            result["files"] = Array(answered.Files.Select(f =>
+            {
+                var json = TicketFileJson(f);
+                var item = items.First(i => string.Equals(i.Path, f.Path, StringComparison.OrdinalIgnoreCase));
+                json["review"] = item.Target != null ? $"{item.ReadinessText}{(item.Reason != null ? ": " + item.Reason : "")}"
+                    : item.Category == ReviewCategory.Definition ? "made by hand in App Designer, then marked done" : "kept as you wrote it when marked done";
+                return json;
+            }));
+            result["note"] = answered.IsOpen
+                ? $"The developer hasn't answered within {SubmitWait.TotalSeconds:F0} seconds. Carry on with other work; the answer comes " +
+                  "in ticketsClosed on a later call (or ask list_tickets). Don't change these files meanwhile: submit again if you must."
+                : null;
+            if (conflictNote != null) result["checkNote"] = conflictNote;
+            return result;
+        }
+
+        /// <summary>
+        /// Lays out .sql files in the session folder the way sync writes SQL (AppRefiner's Format SQL),
+        /// rewriting them in place, so the agent's SQL and the synced SQL diff cleanly.
+        /// </summary>
+        public Task<JsonObject> FormatSqlAsync(CodeAssistSession session, IReadOnlyList<string> files, CancellationToken cancellation)
+        {
+            if (files.Count == 0) throw new ConnectorRefusal("'files' is empty.", ConnectorProtocol.ErrorInvalid);
+            var results = new JsonArray();
+            foreach (string file in files)
+            {
+                string path;
+                try { path = SessionPaths.Relative(session.Root, file); }
+                catch (ArgumentException ex) { throw new ConnectorRefusal(ex.Message, ConnectorProtocol.ErrorInvalid); }
+                if (!path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+                    throw new ConnectorRefusal($"{path} isn't a .sql file.", ConnectorProtocol.ErrorInvalid);
+                if (path.StartsWith(SyncPaths.ReferencesDir + "/", StringComparison.OrdinalIgnoreCase))
+                    throw new ConnectorRefusal($"{path} is in .refs/, which is read-only context.", ConnectorProtocol.ErrorInvalid);
+
+                string full = SyncPaths.Absolute(session.Root, path);
+                if (!File.Exists(full))
+                {
+                    results.Add(new JsonObject { ["path"] = path, ["result"] = "not found" });
+                    continue;
+                }
+                string text = ReviewPlanner.Decode(File.ReadAllBytes(full));
+                string formatted;
+                try
+                {
+                    formatted = Shared.SQL.SqlTextFormatter.Format(text);
+                }
+                catch (Exception ex)
+                {
+                    results.Add(new JsonObject { ["path"] = path, ["result"] = $"not formatted: the formatter couldn't read it ({ex.Message})" });
+                    continue;
+                }
+                byte[] bytes = new System.Text.UTF8Encoding(false).GetBytes(SyncPaths.NormalizeLineEndings(formatted));
+                bool changed = !File.ReadAllBytes(full).AsSpan().SequenceEqual(bytes);
+                if (changed) File.WriteAllBytes(full, bytes);
+                results.Add(new JsonObject { ["path"] = path, ["result"] = changed ? "formatted" : "already formatted" });
+            }
+            return Task.FromResult(new JsonObject
+            {
+                ["files"] = results,
+                ["note"] = "Formatted files were rewritten in place: read them again before editing further.",
+            });
+        }
+
+        public Task<JsonObject> ListTicketsAsync(CodeAssistSession session, CancellationToken cancellation)
+        {
+            var (open, closed) = session.Tickets.List();
+            foreach (var ticket in closed.Where(t => !t.Reported)) session.Tickets.MarkReported(ticket.Id);
+            return Task.FromResult(new JsonObject
+            {
+                ["open"] = Array(open.Select(TicketJson)),
+                ["recentlyClosed"] = Array(closed.Select(TicketJson)),
+            });
+        }
+
+        /// <summary>
+        /// Moves the file's baseline to the database's version and puts the agent's file back, so review
+        /// shows the agent's change against what's saved now; copies the database's version where the agent
+        /// can read it (it has no git). Under the resync lock.
+        /// </summary>
+        private static JsonObject Rebase(CodeAssistSession session, string path, byte[]? database)
+        {
+            string full = SyncPaths.Absolute(session.Root, path);
+            byte[]? agent = File.Exists(full) ? File.ReadAllBytes(full) : null;
+            if (database == null) { if (File.Exists(full)) File.Delete(full); }
+            else
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                File.WriteAllBytes(full, database);
+            }
+            session.Repository.CommitPaths(new[] { path }, $"Saved in App Designer since the baseline (found on submit): {path} ({DateTime.Now:yyyy-MM-dd HH:mm})");
+            if (agent == null) { if (File.Exists(full)) File.Delete(full); }
+            else File.WriteAllBytes(full, agent);
+
+            string? copy = null;
+            if (database != null)
+            {
+                copy = SyncPaths.MetaDir + "/conflicts/" + path;
+                string copyFull = SyncPaths.Absolute(session.Root, copy);
+                Directory.CreateDirectory(Path.GetDirectoryName(copyFull)!);
+                File.WriteAllBytes(copyFull, database);
+            }
+            Debug.Log($"Connector: {path} was saved since the baseline; baseline moved, database version at {copy ?? "(deleted)"}");
+            return new JsonObject
+            {
+                ["path"] = path,
+                ["databaseVersion"] = copy,
+                ["why"] = database == null ? "deleted from the database since your baseline" : "saved in App Designer since your baseline",
+            };
+        }
+
+        /// <summary>A ticket for the agent: what it submitted and what happened to each file.</summary>
+        public static JsonObject TicketJson(Ticket ticket) => new()
+        {
+            ["ticket"] = ticket.Id,
+            ["summary"] = ticket.Summary,
+            ["state"] = ticket.IsOpen ? "waiting for the developer" : "closed",
+            ["submitted"] = ticket.SubmittedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+            ["closed"] = ticket.ClosedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+            ["files"] = Array(ticket.Files.Select(TicketFileJson)),
+        };
+
+        private static JsonObject TicketFileJson(TicketFile file) => new()
+        {
+            ["path"] = file.Path,
+            ["outcome"] = file.Outcome switch
+            {
+                TicketOutcome.Accepted => "accepted",
+                TicketOutcome.AcceptedWithChanges => "accepted with changes",
+                TicketOutcome.Declined => "declined",
+                TicketOutcome.Superseded => "superseded",
+                _ => "waiting",
+            },
+            ["detail"] = file.Detail,
+        };
+
+        /// <summary>A check's result as check_files (and a submit_changes that failed it) return it.</summary>
+        private static JsonObject CheckJson(CheckResult check)
+        {
             var result = new JsonObject
             {
                 ["passes"] = check.Passes,
@@ -198,9 +439,7 @@ namespace AppRefiner.CodeAssist.Connector
             };
             if (!check.TypeChecked)
                 result["note"] = "No database connection: only syntax and checks that need no types were run.";
-            if (files == null && check.Files.Count == 0)
-                result["note"] = "No PeopleCode file differs from the baseline: nothing to check.";
-            return Task.FromResult(result);
+            return result;
         }
 
         /// <summary>"kind:name", e.g. "record:PSOPRDEFN", "app_class:PKG:SUB:Class", "function_library:REC.FIELD.FieldFormula".</summary>

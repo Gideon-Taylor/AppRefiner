@@ -23,7 +23,8 @@ namespace AppRefiner.Mcp
         /// <summary>Said in every tool's description.</summary>
         public const string ChangedNote =
             " Every answer carries changedByAppRefiner: files AppRefiner changed in the session folder since your last call " +
-            "(saved in App Designer and re-read, rejected in review...), each with why. Re-read those before working on them.";
+            "(saved in App Designer and re-read, rejected in review...), each with why. Re-read those before working on them. " +
+            "It also carries ticketsClosed: submit_changes requests the developer answered since your last call.";
 
         private static readonly JsonSerializerOptions Pretty = new()
         {
@@ -81,6 +82,44 @@ namespace AppRefiner.Mcp
                 : new JsonObject { ["files"] = new JsonArray(files.Select(f => (JsonNode?)f).ToArray()) };
             return Forward(ConnectorProtocol.CheckFiles, args, ShortCall, cancellation);
         }
+
+        [McpServerTool(Name = ConnectorProtocol.SubmitChanges),
+         Description("Ask the developer to accept changed files. AppRefiner checks them first: PeopleCode errors (as check_files) " +
+                     "or a save in App Designer since your baseline refuse the submission, with what to fix (submitted: false). " +
+                     "Otherwise it opens a ticket and shows the change in the developer's review window, then waits up to a minute. " +
+                     "The answer per file: accepted (saved in App Designer as you wrote it, or marked done), accepted with changes " +
+                     "(saved differently: re-read the file), or declined (with the developer's reason if given). If the developer " +
+                     "hasn't answered in time, the ticket is 'waiting for the developer' and the answer arrives in ticketsClosed " +
+                     "on a later call. The developer watches your changes in AppRefiner's review window as you work: submit each " +
+                     "piece of code (.pcode, SQL, HTML) as soon as it's ready, files that belong together in one call, rather than " +
+                     "everything at the end, and carry on with the next piece. " +
+                     "Nothing is saved to the database by this tool: the developer saves in App Designer." + ChangedNote)]
+        public Task<string> SubmitChanges(
+            [Description("Paths of the changed files to submit, relative to the session folder.")] string[] files,
+            [Description("What the change does and why, in a sentence or two, for the developer reviewing it.")] string summary,
+            CancellationToken cancellation = default) =>
+            Forward(ConnectorProtocol.SubmitChanges, new JsonObject
+            {
+                ["files"] = new JsonArray(files.Select(f => (JsonNode?)f).ToArray()),
+                ["summary"] = summary,
+            }, ShortCall, cancellation);
+
+        [McpServerTool(Name = ConnectorProtocol.FormatSql, Idempotent = true),
+         Description("Lay out .sql files the way the project's SQL is synced (keywords upper case, one clause per line, " +
+                     "meta-SQL such as %DateOut and :1 binds understood). AppRefiner rewrites the files in place: you don't " +
+                     "write the result yourself, and you re-read a file before editing it further. Run it on SQL you changed " +
+                     "before submit_changes, so the developer's diff shows only your change." + ChangedNote)]
+        public Task<string> FormatSql(
+            [Description("Paths of .sql files in the session folder.")] string[] files,
+            CancellationToken cancellation = default) =>
+            Forward(ConnectorProtocol.FormatSql, new JsonObject { ["files"] = new JsonArray(files.Select(f => (JsonNode?)f).ToArray()) },
+                ShortCall, cancellation);
+
+        [McpServerTool(Name = ConnectorProtocol.ListTickets, ReadOnly = true, Idempotent = true),
+         Description("Your submit_changes tickets: those still waiting for the developer, and recently closed ones with the outcome " +
+                     "for each file (accepted, accepted with changes, declined with a reason, superseded). Changes nothing." + ChangedNote)]
+        public Task<string> ListTickets(CancellationToken cancellation) =>
+            Forward(ConnectorProtocol.ListTickets, null, ShortCall, cancellation);
 
         /// <summary>Sends one call and returns AppRefiner's answer as indented JSON, or throws its refusal as a tool error.</summary>
         public async Task<string> Forward(string tool, JsonObject? args, TimeSpan timeout, CancellationToken cancellation)
