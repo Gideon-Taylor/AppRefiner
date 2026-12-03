@@ -680,5 +680,29 @@ namespace AppRefiner.Properties {
                 this["CodeAssistDiffContext"] = value;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool CodeAssistLoadReferences {
+            get {
+                return ((bool)(this["CodeAssistLoadReferences"]));
+            }
+            set {
+                this["CodeAssistLoadReferences"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("True")]
+        public bool CodeAssistMcp {
+            get {
+                return ((bool)(this["CodeAssistMcp"]));
+            }
+            set {
+                this["CodeAssistMcp"] = value;
+            }
+        }
     }
 }

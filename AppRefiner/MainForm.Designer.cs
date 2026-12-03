@@ -48,27 +48,13 @@ namespace AppRefiner
             colInstToolsVer = new DataGridViewTextBoxColumn();
             colInstEditors = new DataGridViewTextBoxColumn();
             colInstEnhanced = new DataGridViewTextBoxColumn();
-            pnlInstanceButtons = new Panel();
-            btnInstanceConnect = new Button();
-            btnInstanceDisconnect = new Button();
-            btnInstanceBringToFront = new Button();
             lblNoInstances = new Label();
-            tabPage1 = new TabPage();
-            tabPageProjectTools = new TabPage();
-            grpProjectRecovery = new GroupBox();
-            chkProjectRecovery = new CheckBox();
-            lblProjectRecoveryHelp = new Label();
-            grpCodeAssist = new GroupBox();
-            lblCodeAssistAgent = new Label();
-            cboCodeAssistAgent = new ComboBox();
-            lblCodeAssistCommand = new Label();
-            txtCodeAssistCommand = new TextBox();
-            lblCodeAssistHelp = new Label();
-            lblProjectRecoveryKeep = new Label();
-            numProjectRecoveryDays = new NumericUpDown();
-            lblProjectRecoveryDays = new Label();
-            lblProjectRecoveryManual = new Label();
+            pnlInstanceButtons = new Panel();
             btnInstanceRecover = new Button();
+            btnInstanceBringToFront = new Button();
+            btnInstanceDisconnect = new Button();
+            btnInstanceConnect = new Button();
+            tabPage1 = new TabPage();
             grpCodeFolding = new GroupBox();
             chkCodeFolding = new CheckBox();
             chkInitCollapsed = new CheckBox();
@@ -93,6 +79,7 @@ namespace AppRefiner
             chkAutoDark = new CheckBox();
             chkAutoCenterDialogs = new CheckBox();
             grpFeatureOverrides = new GroupBox();
+            chkUseEnhancedEditor = new CheckBox();
             chkOverrideFindReplace = new CheckBox();
             chkOverrideOpen = new CheckBox();
             btnConfigSmartOpen = new Button();
@@ -116,6 +103,31 @@ namespace AppRefiner
             lnkWhatsNew = new LinkLabel();
             linkDocs = new LinkLabel();
             btnDebugLog = new Button();
+            tabPageProjectTools = new TabPage();
+            grpProjectRecovery = new GroupBox();
+            chkProjectRecovery = new CheckBox();
+            lblProjectRecoveryHelp = new Label();
+            lblProjectRecoveryKeep = new Label();
+            numProjectRecoveryDays = new NumericUpDown();
+            lblProjectRecoveryDays = new Label();
+            lblProjectRecoveryManual = new Label();
+            grpCodeAssist = new GroupBox();
+            lblCodeAssistAgent = new Label();
+            cboCodeAssistAgent = new ComboBox();
+            lblCodeAssistCommand = new Label();
+            txtCodeAssistCommand = new TextBox();
+            lblCodeAssistHelp = new Label();
+            chkCodeAssistReferences = new CheckBox();
+            chkCodeAssistMcp = new CheckBox();
+            grpProjectSync = new GroupBox();
+            lblProjectSyncFolder = new Label();
+            txtProjectSyncFolder = new TextBox();
+            btnProjectSyncBrowse = new Button();
+            lblProjectSyncFolderHelp = new Label();
+            lblProjectSyncPrefix = new Label();
+            txtProjectSyncPrefix = new TextBox();
+            lblProjectSyncPrefixHelp = new Label();
+            chkProjectSyncPeopleTools = new CheckBox();
             tabPage4 = new TabPage();
             dataGridView3 = new DataGridView();
             dataGridViewCheckBoxColumn1 = new DataGridViewCheckBoxColumn();
@@ -149,7 +161,6 @@ namespace AppRefiner
             btnApplyTemplate = new Button();
             cmbTemplates = new ComboBox();
             lnkNewVersion = new LinkLabel();
-            chkUseEnhancedEditor = new CheckBox();
             ((System.ComponentModel.ISupportInitialize)splitContainer1).BeginInit();
             splitContainer1.Panel1.SuspendLayout();
             splitContainer1.Panel2.SuspendLayout();
@@ -159,10 +170,6 @@ namespace AppRefiner
             ((System.ComponentModel.ISupportInitialize)dgvInstances).BeginInit();
             pnlInstanceButtons.SuspendLayout();
             tabPage1.SuspendLayout();
-            tabPageProjectTools.SuspendLayout();
-            grpProjectRecovery.SuspendLayout();
-            grpCodeAssist.SuspendLayout();
-            ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).BeginInit();
             grpCodeFolding.SuspendLayout();
             grpEditorFeatures.SuspendLayout();
             grpMargins.SuspendLayout();
@@ -172,6 +179,11 @@ namespace AppRefiner
             groupBox2.SuspendLayout();
             groupBox4.SuspendLayout();
             grpApplication.SuspendLayout();
+            tabPageProjectTools.SuspendLayout();
+            grpProjectRecovery.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).BeginInit();
+            grpCodeAssist.SuspendLayout();
+            grpProjectSync.SuspendLayout();
             tabPage4.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)dataGridView3).BeginInit();
             tabPage3.SuspendLayout();
@@ -208,7 +220,7 @@ namespace AppRefiner
             // 
             splitContainer1.Panel2.BackColor = SystemColors.Info;
             splitContainer1.Panel2.Controls.Add(lnkNewVersion);
-            splitContainer1.Size = new Size(570, 637);
+            splitContainer1.Size = new Size(573, 637);
             splitContainer1.SplitterDistance = 591;
             splitContainer1.TabIndex = 0;
             // 
@@ -226,29 +238,27 @@ namespace AppRefiner
             tabControl1.Dock = DockStyle.Fill;
             tabControl1.Location = new Point(0, 0);
             tabControl1.Name = "tabControl1";
-            // Instances is first in the tab order but the startup-selected tab is unchanged
-            // (Editor Tweaks, now at index 1)
             tabControl1.SelectedIndex = 1;
             tabControl1.ShowToolTips = true;
-            tabControl1.Size = new Size(570, 591);
+            tabControl1.Size = new Size(573, 591);
             tabControl1.TabIndex = 3;
             tabControl1.SelectedIndexChanged += tabControl1_SelectedIndexChanged;
-            //
+            // 
             // tabPageInstances
-            //
+            // 
             tabPageInstances.Controls.Add(dgvInstances);
             tabPageInstances.Controls.Add(lblNoInstances);
             tabPageInstances.Controls.Add(pnlInstanceButtons);
             tabPageInstances.Location = new Point(4, 24);
             tabPageInstances.Name = "tabPageInstances";
             tabPageInstances.Padding = new Padding(3);
-            tabPageInstances.Size = new Size(562, 563);
+            tabPageInstances.Size = new Size(565, 563);
             tabPageInstances.TabIndex = 8;
             tabPageInstances.Text = "Instances";
             tabPageInstances.UseVisualStyleBackColor = true;
-            //
+            // 
             // dgvInstances
-            //
+            // 
             dgvInstances.AllowUserToAddRows = false;
             dgvInstances.AllowUserToDeleteRows = false;
             dgvInstances.AllowUserToResizeRows = false;
@@ -262,69 +272,71 @@ namespace AppRefiner
             dgvInstances.ReadOnly = true;
             dgvInstances.RowHeadersVisible = false;
             dgvInstances.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-            dgvInstances.Size = new Size(556, 505);
+            dgvInstances.Size = new Size(559, 505);
             dgvInstances.TabIndex = 0;
             dgvInstances.SelectionChanged += dgvInstances_SelectionChanged;
-            //
+            // 
             // colInstActive
-            //
+            // 
             colInstActive.HeaderText = "Active";
             colInstActive.Name = "colInstActive";
             colInstActive.ReadOnly = true;
             colInstActive.Width = 50;
-            //
+            // 
             // colInstPid
-            //
+            // 
             colInstPid.HeaderText = "PID";
             colInstPid.Name = "colInstPid";
             colInstPid.ReadOnly = true;
             colInstPid.Width = 60;
-            //
+            // 
             // colInstDbName
-            //
+            // 
             colInstDbName.HeaderText = "DB Name";
             colInstDbName.Name = "colInstDbName";
             colInstDbName.ReadOnly = true;
-            colInstDbName.Width = 100;
-            //
+            // 
             // colInstConnection
-            //
+            // 
             colInstConnection.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
             colInstConnection.HeaderText = "DB Connection";
             colInstConnection.Name = "colInstConnection";
             colInstConnection.ReadOnly = true;
-            //
+            // 
             // colInstToolsVer
-            //
+            // 
             colInstToolsVer.HeaderText = "Tools Ver";
             colInstToolsVer.Name = "colInstToolsVer";
             colInstToolsVer.ReadOnly = true;
             colInstToolsVer.Width = 90;
-            //
+            // 
             // colInstEditors
-            //
+            // 
             colInstEditors.HeaderText = "Editors";
             colInstEditors.Name = "colInstEditors";
             colInstEditors.ReadOnly = true;
             colInstEditors.Width = 55;
-            //
+            // 
             // colInstEnhanced
-            //
+            // 
             colInstEnhanced.HeaderText = "Enhanced";
             colInstEnhanced.Name = "colInstEnhanced";
             colInstEnhanced.ReadOnly = true;
             colInstEnhanced.Width = 70;
-            //
+            // 
             // lblNoInstances
-            //
+            // 
             lblNoInstances.Dock = DockStyle.Fill;
+            lblNoInstances.Location = new Point(3, 3);
             lblNoInstances.Name = "lblNoInstances";
+            lblNoInstances.Size = new Size(559, 505);
+            lblNoInstances.TabIndex = 1;
             lblNoInstances.Text = "No Application Designer sessions detected.";
             lblNoInstances.TextAlign = ContentAlignment.MiddleCenter;
             lblNoInstances.Visible = false;
-            //
+            // 
             // pnlInstanceButtons
-            //
+            // 
             pnlInstanceButtons.Controls.Add(btnInstanceRecover);
             pnlInstanceButtons.Controls.Add(btnInstanceBringToFront);
             pnlInstanceButtons.Controls.Add(btnInstanceDisconnect);
@@ -332,44 +344,11 @@ namespace AppRefiner
             pnlInstanceButtons.Dock = DockStyle.Bottom;
             pnlInstanceButtons.Location = new Point(3, 508);
             pnlInstanceButtons.Name = "pnlInstanceButtons";
-            pnlInstanceButtons.Size = new Size(556, 52);
+            pnlInstanceButtons.Size = new Size(559, 52);
             pnlInstanceButtons.TabIndex = 1;
-            //
-            // btnInstanceConnect
-            //
-            btnInstanceConnect.Enabled = false;
-            btnInstanceConnect.Location = new Point(8, 12);
-            btnInstanceConnect.Name = "btnInstanceConnect";
-            btnInstanceConnect.Size = new Size(120, 30);
-            btnInstanceConnect.TabIndex = 0;
-            btnInstanceConnect.Text = "Connect DB...";
-            btnInstanceConnect.UseVisualStyleBackColor = true;
-            btnInstanceConnect.Click += btnInstanceConnect_Click;
-            //
-            // btnInstanceDisconnect
-            //
-            btnInstanceDisconnect.Enabled = false;
-            btnInstanceDisconnect.Location = new Point(134, 12);
-            btnInstanceDisconnect.Name = "btnInstanceDisconnect";
-            btnInstanceDisconnect.Size = new Size(120, 30);
-            btnInstanceDisconnect.TabIndex = 1;
-            btnInstanceDisconnect.Text = "Disconnect";
-            btnInstanceDisconnect.UseVisualStyleBackColor = true;
-            btnInstanceDisconnect.Click += btnInstanceDisconnect_Click;
-            //
-            // btnInstanceBringToFront
-            //
-            btnInstanceBringToFront.Enabled = false;
-            btnInstanceBringToFront.Location = new Point(260, 12);
-            btnInstanceBringToFront.Name = "btnInstanceBringToFront";
-            btnInstanceBringToFront.Size = new Size(120, 30);
-            btnInstanceBringToFront.TabIndex = 2;
-            btnInstanceBringToFront.Text = "Bring to Front";
-            btnInstanceBringToFront.UseVisualStyleBackColor = true;
-            btnInstanceBringToFront.Click += btnInstanceBringToFront_Click;
-            //
+            // 
             // btnInstanceRecover
-            //
+            // 
             btnInstanceRecover.Enabled = false;
             btnInstanceRecover.Location = new Point(386, 12);
             btnInstanceRecover.Name = "btnInstanceRecover";
@@ -378,9 +357,42 @@ namespace AppRefiner
             btnInstanceRecover.Text = "Recover Project...";
             btnInstanceRecover.UseVisualStyleBackColor = true;
             btnInstanceRecover.Click += btnInstanceRecover_Click;
-            //
+            // 
+            // btnInstanceBringToFront
+            // 
+            btnInstanceBringToFront.Enabled = false;
+            btnInstanceBringToFront.Location = new Point(260, 12);
+            btnInstanceBringToFront.Name = "btnInstanceBringToFront";
+            btnInstanceBringToFront.Size = new Size(120, 30);
+            btnInstanceBringToFront.TabIndex = 2;
+            btnInstanceBringToFront.Text = "Bring to Front";
+            btnInstanceBringToFront.UseVisualStyleBackColor = true;
+            btnInstanceBringToFront.Click += btnInstanceBringToFront_Click;
+            // 
+            // btnInstanceDisconnect
+            // 
+            btnInstanceDisconnect.Enabled = false;
+            btnInstanceDisconnect.Location = new Point(134, 12);
+            btnInstanceDisconnect.Name = "btnInstanceDisconnect";
+            btnInstanceDisconnect.Size = new Size(120, 30);
+            btnInstanceDisconnect.TabIndex = 1;
+            btnInstanceDisconnect.Text = "Disconnect";
+            btnInstanceDisconnect.UseVisualStyleBackColor = true;
+            btnInstanceDisconnect.Click += btnInstanceDisconnect_Click;
+            // 
+            // btnInstanceConnect
+            // 
+            btnInstanceConnect.Enabled = false;
+            btnInstanceConnect.Location = new Point(8, 12);
+            btnInstanceConnect.Name = "btnInstanceConnect";
+            btnInstanceConnect.Size = new Size(120, 30);
+            btnInstanceConnect.TabIndex = 0;
+            btnInstanceConnect.Text = "Connect DB...";
+            btnInstanceConnect.UseVisualStyleBackColor = true;
+            btnInstanceConnect.Click += btnInstanceConnect_Click;
+            // 
             // tabPage1
-            //
+            // 
             tabPage1.Controls.Add(grpCodeFolding);
             tabPage1.Controls.Add(grpEditorFeatures);
             tabPage1.Controls.Add(grpMargins);
@@ -399,145 +411,6 @@ namespace AppRefiner
             tabPage1.TabIndex = 0;
             tabPage1.Text = "Editor Tweaks";
             tabPage1.UseVisualStyleBackColor = true;
-            // 
-            // tabPageProjectTools
-            // 
-            tabPageProjectTools.Controls.Add(grpProjectRecovery);
-            tabPageProjectTools.Controls.Add(grpCodeAssist);
-            tabPageProjectTools.Location = new Point(4, 24);
-            tabPageProjectTools.Name = "tabPageProjectTools";
-            tabPageProjectTools.Padding = new Padding(3);
-            tabPageProjectTools.Size = new Size(562, 563);
-            tabPageProjectTools.TabIndex = 8;
-            tabPageProjectTools.Text = "Project Tools";
-            tabPageProjectTools.ToolTipText = "Project recovery, code assist and other tools for the project open in App Designer";
-            // 
-            // grpCodeAssist
-            // 
-            grpCodeAssist.Controls.Add(lblCodeAssistAgent);
-            grpCodeAssist.Controls.Add(cboCodeAssistAgent);
-            grpCodeAssist.Controls.Add(lblCodeAssistCommand);
-            grpCodeAssist.Controls.Add(txtCodeAssistCommand);
-            grpCodeAssist.Controls.Add(lblCodeAssistHelp);
-            grpCodeAssist.Location = new Point(8, 182);
-            grpCodeAssist.Name = "grpCodeAssist";
-            grpCodeAssist.Size = new Size(546, 116);
-            grpCodeAssist.TabIndex = 1;
-            grpCodeAssist.TabStop = false;
-            grpCodeAssist.Text = "Code Assist";
-            // 
-            // lblCodeAssistAgent
-            // 
-            lblCodeAssistAgent.AutoSize = true;
-            lblCodeAssistAgent.Location = new Point(10, 26);
-            lblCodeAssistAgent.Name = "lblCodeAssistAgent";
-            lblCodeAssistAgent.Size = new Size(84, 15);
-            lblCodeAssistAgent.TabIndex = 0;
-            lblCodeAssistAgent.Text = "Coding agent:";
-            // 
-            // cboCodeAssistAgent
-            // 
-            cboCodeAssistAgent.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboCodeAssistAgent.Location = new Point(120, 22);
-            cboCodeAssistAgent.Name = "cboCodeAssistAgent";
-            cboCodeAssistAgent.Size = new Size(240, 23);
-            cboCodeAssistAgent.TabIndex = 1;
-            // 
-            // lblCodeAssistCommand
-            // 
-            lblCodeAssistCommand.AutoSize = true;
-            lblCodeAssistCommand.Location = new Point(10, 56);
-            lblCodeAssistCommand.Name = "lblCodeAssistCommand";
-            lblCodeAssistCommand.Size = new Size(104, 15);
-            lblCodeAssistCommand.TabIndex = 2;
-            lblCodeAssistCommand.Text = "Custom command:";
-            // 
-            // txtCodeAssistCommand
-            // 
-            txtCodeAssistCommand.Location = new Point(120, 52);
-            txtCodeAssistCommand.Name = "txtCodeAssistCommand";
-            txtCodeAssistCommand.Size = new Size(416, 23);
-            txtCodeAssistCommand.TabIndex = 3;
-            // 
-            // lblCodeAssistHelp
-            // 
-            lblCodeAssistHelp.ForeColor = SystemColors.GrayText;
-            lblCodeAssistHelp.Location = new Point(120, 80);
-            lblCodeAssistHelp.Name = "lblCodeAssistHelp";
-            lblCodeAssistHelp.Size = new Size(416, 30);
-            lblCodeAssistHelp.TabIndex = 4;
-            lblCodeAssistHelp.Text = "Opened on the session folder by \"Code Assist: Start Session\". A custom command runs in a command prompt in that folder; {folder} is replaced with its path.";
-            tabPageProjectTools.UseVisualStyleBackColor = true;
-            // 
-            // grpProjectRecovery
-            // 
-            grpProjectRecovery.Controls.Add(chkProjectRecovery);
-            grpProjectRecovery.Controls.Add(lblProjectRecoveryHelp);
-            grpProjectRecovery.Controls.Add(lblProjectRecoveryKeep);
-            grpProjectRecovery.Controls.Add(numProjectRecoveryDays);
-            grpProjectRecovery.Controls.Add(lblProjectRecoveryDays);
-            grpProjectRecovery.Controls.Add(lblProjectRecoveryManual);
-            grpProjectRecovery.Location = new Point(8, 6);
-            grpProjectRecovery.Name = "grpProjectRecovery";
-            grpProjectRecovery.Size = new Size(546, 170);
-            grpProjectRecovery.TabIndex = 0;
-            grpProjectRecovery.TabStop = false;
-            grpProjectRecovery.Text = "Project Recovery";
-            // 
-            // chkProjectRecovery
-            // 
-            chkProjectRecovery.AutoSize = true;
-            chkProjectRecovery.Location = new Point(10, 22);
-            chkProjectRecovery.Name = "chkProjectRecovery";
-            chkProjectRecovery.Size = new Size(165, 19);
-            chkProjectRecovery.TabIndex = 0;
-            chkProjectRecovery.Text = "Enable project recovery";
-            chkProjectRecovery.UseVisualStyleBackColor = true;
-            // 
-            // lblProjectRecoveryHelp
-            // 
-            lblProjectRecoveryHelp.ForeColor = SystemColors.GrayText;
-            lblProjectRecoveryHelp.Location = new Point(28, 46);
-            lblProjectRecoveryHelp.Name = "lblProjectRecoveryHelp";
-            lblProjectRecoveryHelp.Size = new Size(508, 58);
-            lblProjectRecoveryHelp.TabIndex = 1;
-            lblProjectRecoveryHelp.Text = "Keeps a copy of the project's unsaved changes (items added or removed). If App Designer crashes or the machine restarts before the project is saved, AppRefiner offers to put them back the next time you sign in to the same database.";
-            // 
-            // lblProjectRecoveryKeep
-            // 
-            lblProjectRecoveryKeep.AutoSize = true;
-            lblProjectRecoveryKeep.Location = new Point(28, 112);
-            lblProjectRecoveryKeep.Name = "lblProjectRecoveryKeep";
-            lblProjectRecoveryKeep.Size = new Size(240, 15);
-            lblProjectRecoveryKeep.TabIndex = 2;
-            lblProjectRecoveryKeep.Text = "Keep changes from normal closes for";
-            // 
-            // numProjectRecoveryDays
-            // 
-            numProjectRecoveryDays.Location = new Point(240, 109);
-            numProjectRecoveryDays.Maximum = new decimal(new int[] { 365, 0, 0, 0 });
-            numProjectRecoveryDays.Name = "numProjectRecoveryDays";
-            numProjectRecoveryDays.Size = new Size(55, 23);
-            numProjectRecoveryDays.TabIndex = 3;
-            numProjectRecoveryDays.Value = new decimal(new int[] { 7, 0, 0, 0 });
-            // 
-            // lblProjectRecoveryDays
-            // 
-            lblProjectRecoveryDays.AutoSize = true;
-            lblProjectRecoveryDays.Location = new Point(300, 112);
-            lblProjectRecoveryDays.Name = "lblProjectRecoveryDays";
-            lblProjectRecoveryDays.Size = new Size(31, 15);
-            lblProjectRecoveryDays.TabIndex = 4;
-            lblProjectRecoveryDays.Text = "days";
-            // 
-            // lblProjectRecoveryManual
-            // 
-            lblProjectRecoveryManual.ForeColor = SystemColors.GrayText;
-            lblProjectRecoveryManual.Location = new Point(28, 136);
-            lblProjectRecoveryManual.Name = "lblProjectRecoveryManual";
-            lblProjectRecoveryManual.Size = new Size(508, 28);
-            lblProjectRecoveryManual.TabIndex = 5;
-            lblProjectRecoveryManual.Text = "Those aren't offered automatically; recover them with Recover Project... on the Instances tab or \"Project: Recover Unsaved Changes\" in the command palette.";
             // 
             // grpCodeFolding
             // 
@@ -644,9 +517,9 @@ namespace AppRefiner
             chkLineSelectionFix.TabIndex = 4;
             chkLineSelectionFix.Text = "Line Selection Fix";
             chkLineSelectionFix.UseVisualStyleBackColor = true;
-            //
+            // 
             // grpMargins
-            //
+            // 
             grpMargins.Controls.Add(chkShowStatementNumbers);
             grpMargins.Location = new Point(284, 340);
             grpMargins.Name = "grpMargins";
@@ -654,17 +527,17 @@ namespace AppRefiner
             grpMargins.TabIndex = 7;
             grpMargins.TabStop = false;
             grpMargins.Text = "Editor Margin";
-            //
+            // 
             // chkShowStatementNumbers
-            //
+            // 
             chkShowStatementNumbers.AutoSize = true;
             chkShowStatementNumbers.Location = new Point(10, 22);
             chkShowStatementNumbers.Name = "chkShowStatementNumbers";
-            chkShowStatementNumbers.Size = new Size(160, 19);
+            chkShowStatementNumbers.Size = new Size(164, 19);
             chkShowStatementNumbers.TabIndex = 0;
             chkShowStatementNumbers.Text = "Show Statement Numbers";
             chkShowStatementNumbers.UseVisualStyleBackColor = true;
-            //
+            // 
             // groupBox3
             // 
             groupBox3.Controls.Add(chkVariableSuggestions);
@@ -794,6 +667,16 @@ namespace AppRefiner
             grpFeatureOverrides.TabIndex = 4;
             grpFeatureOverrides.TabStop = false;
             grpFeatureOverrides.Text = "Feature Overrides";
+            // 
+            // chkUseEnhancedEditor
+            // 
+            chkUseEnhancedEditor.AutoSize = true;
+            chkUseEnhancedEditor.Location = new Point(10, 100);
+            chkUseEnhancedEditor.Name = "chkUseEnhancedEditor";
+            chkUseEnhancedEditor.Size = new Size(139, 19);
+            chkUseEnhancedEditor.TabIndex = 4;
+            chkUseEnhancedEditor.Text = "Use Enhanced Editor*";
+            chkUseEnhancedEditor.UseVisualStyleBackColor = true;
             // 
             // chkOverrideFindReplace
             // 
@@ -1032,6 +915,255 @@ namespace AppRefiner
             btnDebugLog.UseVisualStyleBackColor = true;
             btnDebugLog.Click += btnDebugLog_Click;
             // 
+            // tabPageProjectTools
+            // 
+            tabPageProjectTools.Controls.Add(grpProjectRecovery);
+            tabPageProjectTools.Controls.Add(grpProjectSync);
+            tabPageProjectTools.Controls.Add(grpCodeAssist);
+            tabPageProjectTools.Location = new Point(4, 24);
+            tabPageProjectTools.Name = "tabPageProjectTools";
+            tabPageProjectTools.Padding = new Padding(3);
+            tabPageProjectTools.Size = new Size(562, 563);
+            tabPageProjectTools.TabIndex = 8;
+            tabPageProjectTools.Text = "Project Tools";
+            tabPageProjectTools.ToolTipText = "Project recovery, code assist and other tools for the project open in App Designer";
+            tabPageProjectTools.UseVisualStyleBackColor = true;
+            // 
+            // grpProjectRecovery
+            // 
+            grpProjectRecovery.Controls.Add(chkProjectRecovery);
+            grpProjectRecovery.Controls.Add(lblProjectRecoveryHelp);
+            grpProjectRecovery.Controls.Add(lblProjectRecoveryKeep);
+            grpProjectRecovery.Controls.Add(numProjectRecoveryDays);
+            grpProjectRecovery.Controls.Add(lblProjectRecoveryDays);
+            grpProjectRecovery.Controls.Add(lblProjectRecoveryManual);
+            grpProjectRecovery.Location = new Point(8, 6);
+            grpProjectRecovery.Name = "grpProjectRecovery";
+            grpProjectRecovery.Size = new Size(546, 170);
+            grpProjectRecovery.TabIndex = 0;
+            grpProjectRecovery.TabStop = false;
+            grpProjectRecovery.Text = "Project Recovery";
+            // 
+            // chkProjectRecovery
+            // 
+            chkProjectRecovery.AutoSize = true;
+            chkProjectRecovery.Location = new Point(10, 22);
+            chkProjectRecovery.Name = "chkProjectRecovery";
+            chkProjectRecovery.Size = new Size(149, 19);
+            chkProjectRecovery.TabIndex = 0;
+            chkProjectRecovery.Text = "Enable project recovery";
+            chkProjectRecovery.UseVisualStyleBackColor = true;
+            // 
+            // lblProjectRecoveryHelp
+            // 
+            lblProjectRecoveryHelp.ForeColor = SystemColors.GrayText;
+            lblProjectRecoveryHelp.Location = new Point(28, 46);
+            lblProjectRecoveryHelp.Name = "lblProjectRecoveryHelp";
+            lblProjectRecoveryHelp.Size = new Size(508, 58);
+            lblProjectRecoveryHelp.TabIndex = 1;
+            lblProjectRecoveryHelp.Text = resources.GetString("lblProjectRecoveryHelp.Text");
+            // 
+            // lblProjectRecoveryKeep
+            // 
+            lblProjectRecoveryKeep.AutoSize = true;
+            lblProjectRecoveryKeep.Location = new Point(28, 112);
+            lblProjectRecoveryKeep.Name = "lblProjectRecoveryKeep";
+            lblProjectRecoveryKeep.Size = new Size(203, 15);
+            lblProjectRecoveryKeep.TabIndex = 2;
+            lblProjectRecoveryKeep.Text = "Keep changes from normal closes for";
+            // 
+            // numProjectRecoveryDays
+            // 
+            numProjectRecoveryDays.Location = new Point(240, 109);
+            numProjectRecoveryDays.Maximum = new decimal(new int[] { 365, 0, 0, 0 });
+            numProjectRecoveryDays.Name = "numProjectRecoveryDays";
+            numProjectRecoveryDays.Size = new Size(55, 23);
+            numProjectRecoveryDays.TabIndex = 3;
+            numProjectRecoveryDays.Value = new decimal(new int[] { 7, 0, 0, 0 });
+            // 
+            // lblProjectRecoveryDays
+            // 
+            lblProjectRecoveryDays.AutoSize = true;
+            lblProjectRecoveryDays.Location = new Point(300, 112);
+            lblProjectRecoveryDays.Name = "lblProjectRecoveryDays";
+            lblProjectRecoveryDays.Size = new Size(31, 15);
+            lblProjectRecoveryDays.TabIndex = 4;
+            lblProjectRecoveryDays.Text = "days";
+            // 
+            // lblProjectRecoveryManual
+            // 
+            lblProjectRecoveryManual.ForeColor = SystemColors.GrayText;
+            lblProjectRecoveryManual.Location = new Point(28, 136);
+            lblProjectRecoveryManual.Name = "lblProjectRecoveryManual";
+            lblProjectRecoveryManual.Size = new Size(508, 28);
+            lblProjectRecoveryManual.TabIndex = 5;
+            lblProjectRecoveryManual.Text = "Those aren't offered automatically; recover them with Recover Project... on the Instances tab or \"Project: Recover Unsaved Changes\" in the command palette.";
+            // 
+            // grpCodeAssist
+            // 
+            grpCodeAssist.Controls.Add(lblCodeAssistAgent);
+            grpCodeAssist.Controls.Add(cboCodeAssistAgent);
+            grpCodeAssist.Controls.Add(lblCodeAssistCommand);
+            grpCodeAssist.Controls.Add(txtCodeAssistCommand);
+            grpCodeAssist.Controls.Add(lblCodeAssistHelp);
+            grpCodeAssist.Controls.Add(chkCodeAssistReferences);
+            grpCodeAssist.Controls.Add(chkCodeAssistMcp);
+            grpCodeAssist.Location = new Point(8, 366);
+            grpCodeAssist.Name = "grpCodeAssist";
+            grpCodeAssist.Size = new Size(546, 168);
+            grpCodeAssist.TabIndex = 2;
+            grpCodeAssist.TabStop = false;
+            grpCodeAssist.Text = "Code Assist";
+            // 
+            // lblCodeAssistAgent
+            // 
+            lblCodeAssistAgent.AutoSize = true;
+            lblCodeAssistAgent.Location = new Point(10, 26);
+            lblCodeAssistAgent.Name = "lblCodeAssistAgent";
+            lblCodeAssistAgent.Size = new Size(82, 15);
+            lblCodeAssistAgent.TabIndex = 0;
+            lblCodeAssistAgent.Text = "Coding agent:";
+            // 
+            // cboCodeAssistAgent
+            // 
+            cboCodeAssistAgent.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboCodeAssistAgent.Location = new Point(120, 22);
+            cboCodeAssistAgent.Name = "cboCodeAssistAgent";
+            cboCodeAssistAgent.Size = new Size(240, 23);
+            cboCodeAssistAgent.TabIndex = 1;
+            // 
+            // lblCodeAssistCommand
+            // 
+            lblCodeAssistCommand.AutoSize = true;
+            lblCodeAssistCommand.Location = new Point(10, 56);
+            lblCodeAssistCommand.Name = "lblCodeAssistCommand";
+            lblCodeAssistCommand.Size = new Size(110, 15);
+            lblCodeAssistCommand.TabIndex = 2;
+            lblCodeAssistCommand.Text = "Custom command:";
+            // 
+            // txtCodeAssistCommand
+            // 
+            txtCodeAssistCommand.Location = new Point(120, 52);
+            txtCodeAssistCommand.Name = "txtCodeAssistCommand";
+            txtCodeAssistCommand.Size = new Size(416, 23);
+            txtCodeAssistCommand.TabIndex = 3;
+            // 
+            // lblCodeAssistHelp
+            // 
+            lblCodeAssistHelp.ForeColor = SystemColors.GrayText;
+            lblCodeAssistHelp.Location = new Point(120, 80);
+            lblCodeAssistHelp.Name = "lblCodeAssistHelp";
+            lblCodeAssistHelp.Size = new Size(416, 30);
+            lblCodeAssistHelp.TabIndex = 4;
+            lblCodeAssistHelp.Text = "Opened on the session folder by \"Code Assist: Start Session\". A custom command runs in a command prompt in that folder; {folder} is replaced with its path.";
+            // 
+            // chkCodeAssistReferences
+            // 
+            chkCodeAssistReferences.AutoSize = true;
+            chkCodeAssistReferences.Location = new Point(10, 116);
+            chkCodeAssistReferences.Name = "chkCodeAssistReferences";
+            chkCodeAssistReferences.Size = new Size(470, 19);
+            chkCodeAssistReferences.TabIndex = 5;
+            chkCodeAssistReferences.Text = "Load every definition the project uses into .refs/ when a session starts (slower)";
+            chkCodeAssistReferences.UseVisualStyleBackColor = true;
+            // 
+            // chkCodeAssistMcp
+            // 
+            chkCodeAssistMcp.AutoSize = true;
+            chkCodeAssistMcp.Location = new Point(10, 141);
+            chkCodeAssistMcp.Name = "chkCodeAssistMcp";
+            chkCodeAssistMcp.Size = new Size(470, 19);
+            chkCodeAssistMcp.TabIndex = 6;
+            chkCodeAssistMcp.Text = "Give the coding agent AppRefiner's tools (.mcp.json in the session folder)";
+            chkCodeAssistMcp.UseVisualStyleBackColor = true;
+            // 
+            // grpProjectSync
+            // 
+            grpProjectSync.Controls.Add(lblProjectSyncFolder);
+            grpProjectSync.Controls.Add(txtProjectSyncFolder);
+            grpProjectSync.Controls.Add(btnProjectSyncBrowse);
+            grpProjectSync.Controls.Add(lblProjectSyncFolderHelp);
+            grpProjectSync.Controls.Add(lblProjectSyncPrefix);
+            grpProjectSync.Controls.Add(txtProjectSyncPrefix);
+            grpProjectSync.Controls.Add(lblProjectSyncPrefixHelp);
+            grpProjectSync.Controls.Add(chkProjectSyncPeopleTools);
+            grpProjectSync.Location = new Point(8, 182);
+            grpProjectSync.Name = "grpProjectSync";
+            grpProjectSync.Size = new Size(546, 178);
+            grpProjectSync.TabIndex = 1;
+            grpProjectSync.TabStop = false;
+            grpProjectSync.Text = "Project Sync";
+            // 
+            // lblProjectSyncFolder
+            // 
+            lblProjectSyncFolder.AutoSize = true;
+            lblProjectSyncFolder.Location = new Point(10, 26);
+            lblProjectSyncFolder.Name = "lblProjectSyncFolder";
+            lblProjectSyncFolder.Size = new Size(69, 15);
+            lblProjectSyncFolder.TabIndex = 0;
+            lblProjectSyncFolder.Text = "Sync folder:";
+            // 
+            // txtProjectSyncFolder
+            // 
+            txtProjectSyncFolder.Location = new Point(120, 22);
+            txtProjectSyncFolder.Name = "txtProjectSyncFolder";
+            txtProjectSyncFolder.Size = new Size(330, 23);
+            txtProjectSyncFolder.TabIndex = 1;
+            // 
+            // btnProjectSyncBrowse
+            // 
+            btnProjectSyncBrowse.Location = new Point(456, 21);
+            btnProjectSyncBrowse.Name = "btnProjectSyncBrowse";
+            btnProjectSyncBrowse.Size = new Size(80, 25);
+            btnProjectSyncBrowse.TabIndex = 2;
+            btnProjectSyncBrowse.Text = "Browse...";
+            btnProjectSyncBrowse.UseVisualStyleBackColor = true;
+            // 
+            // lblProjectSyncFolderHelp
+            // 
+            lblProjectSyncFolderHelp.ForeColor = SystemColors.GrayText;
+            lblProjectSyncFolderHelp.Location = new Point(120, 49);
+            lblProjectSyncFolderHelp.Name = "lblProjectSyncFolderHelp";
+            lblProjectSyncFolderHelp.Size = new Size(416, 18);
+            lblProjectSyncFolderHelp.TabIndex = 3;
+            lblProjectSyncFolderHelp.Text = "Projects and code assist sessions go in <folder>\\<DBNAME>\\<OPRID>\\<project>.";
+            // 
+            // lblProjectSyncPrefix
+            // 
+            lblProjectSyncPrefix.AutoSize = true;
+            lblProjectSyncPrefix.Location = new Point(10, 76);
+            lblProjectSyncPrefix.Name = "lblProjectSyncPrefix";
+            lblProjectSyncPrefix.Size = new Size(85, 15);
+            lblProjectSyncPrefix.TabIndex = 4;
+            lblProjectSyncPrefix.Text = "Name prefixes:";
+            // 
+            // txtProjectSyncPrefix
+            // 
+            txtProjectSyncPrefix.CharacterCasing = CharacterCasing.Upper;
+            txtProjectSyncPrefix.Location = new Point(120, 72);
+            txtProjectSyncPrefix.Name = "txtProjectSyncPrefix";
+            txtProjectSyncPrefix.Size = new Size(240, 23);
+            txtProjectSyncPrefix.TabIndex = 5;
+            // 
+            // lblProjectSyncPrefixHelp
+            // 
+            lblProjectSyncPrefixHelp.ForeColor = SystemColors.GrayText;
+            lblProjectSyncPrefixHelp.Location = new Point(120, 99);
+            lblProjectSyncPrefixHelp.Name = "lblProjectSyncPrefixHelp";
+            lblProjectSyncPrefixHelp.Size = new Size(416, 45);
+            lblProjectSyncPrefixHelp.TabIndex = 6;
+            lblProjectSyncPrefixHelp.Text = "Comma-separated, e.g. IS_,XX_. Only definitions whose names start with one are synced or loaded as references (record PeopleCode also matches FUNCLIB_/WEBLIB_ + prefix). Empty syncs everything.";
+            // 
+            // chkProjectSyncPeopleTools
+            // 
+            chkProjectSyncPeopleTools.AutoSize = true;
+            chkProjectSyncPeopleTools.Location = new Point(10, 150);
+            chkProjectSyncPeopleTools.Name = "chkProjectSyncPeopleTools";
+            chkProjectSyncPeopleTools.Size = new Size(341, 19);
+            chkProjectSyncPeopleTools.TabIndex = 7;
+            chkProjectSyncPeopleTools.Text = "Include PeopleTools definitions (last updated by PPLTOOLS)";
+            chkProjectSyncPeopleTools.UseVisualStyleBackColor = true;
+            // 
             // tabPage4
             // 
             tabPage4.Controls.Add(dataGridView3);
@@ -1224,16 +1356,16 @@ namespace AppRefiner
             gridRefactors.TabIndex = 7;
             gridRefactors.CellContentClick += gridRefactors_CellContentClick;
             gridRefactors.CellPainting += gridRefactors_CellPainting;
-            //
+            // 
             // dataGridViewTextBoxColumn3
-            //
+            // 
             dataGridViewTextBoxColumn3.HeaderText = "Name";
             dataGridViewTextBoxColumn3.Name = "dataGridViewTextBoxColumn3";
             dataGridViewTextBoxColumn3.ReadOnly = true;
             dataGridViewTextBoxColumn3.Width = 140;
-            //
+            // 
             // dataGridViewTextBoxColumn2
-            //
+            // 
             dataGridViewTextBoxColumn2.FillWeight = 110.569466F;
             dataGridViewTextBoxColumn2.HeaderText = "Description";
             dataGridViewTextBoxColumn2.Name = "dataGridViewTextBoxColumn2";
@@ -1371,28 +1503,18 @@ namespace AppRefiner
             lnkNewVersion.Dock = DockStyle.Fill;
             lnkNewVersion.Location = new Point(0, 0);
             lnkNewVersion.Name = "lnkNewVersion";
-            lnkNewVersion.Size = new Size(570, 42);
+            lnkNewVersion.Size = new Size(573, 42);
             lnkNewVersion.TabIndex = 37;
             lnkNewVersion.TabStop = true;
             lnkNewVersion.Text = "A newer version is available";
             lnkNewVersion.TextAlign = ContentAlignment.MiddleCenter;
             lnkNewVersion.LinkClicked += lnkNewVersion_LinkClicked;
             // 
-            // chkUseEnhancedEditor
-            // 
-            chkUseEnhancedEditor.AutoSize = true;
-            chkUseEnhancedEditor.Location = new Point(10, 100);
-            chkUseEnhancedEditor.Name = "chkUseEnhancedEditor";
-            chkUseEnhancedEditor.Size = new Size(139, 19);
-            chkUseEnhancedEditor.TabIndex = 4;
-            chkUseEnhancedEditor.Text = "Use Enhanced Editor*";
-            chkUseEnhancedEditor.UseVisualStyleBackColor = true;
-            // 
             // MainForm
             // 
             AutoScaleDimensions = new SizeF(7F, 15F);
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(570, 637);
+            ClientSize = new Size(573, 637);
             Controls.Add(splitContainer1);
             Icon = (Icon)resources.GetObject("$this.Icon");
             Name = "MainForm";
@@ -1407,12 +1529,6 @@ namespace AppRefiner
             pnlInstanceButtons.ResumeLayout(false);
             tabPage1.ResumeLayout(false);
             tabPage1.PerformLayout();
-            tabPageProjectTools.ResumeLayout(false);
-            grpProjectRecovery.ResumeLayout(false);
-            grpProjectRecovery.PerformLayout();
-            grpCodeAssist.ResumeLayout(false);
-            grpCodeAssist.PerformLayout();
-            ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).EndInit();
             grpCodeFolding.ResumeLayout(false);
             grpCodeFolding.PerformLayout();
             grpEditorFeatures.ResumeLayout(false);
@@ -1431,6 +1547,14 @@ namespace AppRefiner
             groupBox4.PerformLayout();
             grpApplication.ResumeLayout(false);
             grpApplication.PerformLayout();
+            tabPageProjectTools.ResumeLayout(false);
+            grpProjectRecovery.ResumeLayout(false);
+            grpProjectRecovery.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).EndInit();
+            grpCodeAssist.ResumeLayout(false);
+            grpCodeAssist.PerformLayout();
+            grpProjectSync.ResumeLayout(false);
+            grpProjectSync.PerformLayout();
             tabPage4.ResumeLayout(false);
             ((System.ComponentModel.ISupportInitialize)dataGridView3).EndInit();
             tabPage3.ResumeLayout(false);
@@ -1473,6 +1597,17 @@ namespace AppRefiner
         private Label lblCodeAssistCommand;
         private TextBox txtCodeAssistCommand;
         private Label lblCodeAssistHelp;
+        private CheckBox chkCodeAssistReferences;
+        private CheckBox chkCodeAssistMcp;
+        private GroupBox grpProjectSync;
+        private Label lblProjectSyncFolder;
+        private TextBox txtProjectSyncFolder;
+        private Button btnProjectSyncBrowse;
+        private Label lblProjectSyncFolderHelp;
+        private Label lblProjectSyncPrefix;
+        private TextBox txtProjectSyncPrefix;
+        private Label lblProjectSyncPrefixHelp;
+        private CheckBox chkProjectSyncPeopleTools;
         private Label lblProjectRecoveryKeep;
         private NumericUpDown numProjectRecoveryDays;
         private Label lblProjectRecoveryDays;
