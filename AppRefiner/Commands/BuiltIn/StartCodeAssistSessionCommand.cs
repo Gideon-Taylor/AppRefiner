@@ -10,8 +10,8 @@ namespace AppRefiner.Commands.BuiltIn
     /// Starts a code assist session: syncs the open project to its folder (incremental, see
     /// <see cref="DefinitionVersions"/>), commits the result as the git baseline, opens the coding agent on the folder and shows the
     /// session window, which tracks what the agent changes. All behind a progress dialog.
-    /// Definitions outside the project aren't loaded up front: the agent fetches what it needs
-    /// into .refs/ with the get_definition tool.
+    /// Definitions outside the project are loaded up front into .refs/ only with the
+    /// <c>CodeAssistLoadReferences</c> setting on; otherwise the agent fetches what it needs with get_definition.
     /// </summary>
     public class StartCodeAssistSessionCommand : BaseCommand
     {
@@ -25,7 +25,7 @@ namespace AppRefiner.Commands.BuiltIn
         public override string CommandName => "Code Assist: Start Session";
 
         public override string CommandDescription =>
-            "Sync the open project and the definitions it uses to a folder for a coding agent (only what changed since the last session)";
+            "Sync the open project to a folder for a coding agent (only what changed since the last session)";
 
         public override bool RequiresActiveEditor => false;
 
@@ -87,6 +87,8 @@ namespace AppRefiner.Commands.BuiltIn
             SyncReport? syncReport = null;
             string? extra = null;
             bool full = FullSync;
+            bool loadReferences = Properties.Settings.Default.CodeAssistLoadReferences;
+            string? referencesNote = null;
             var mainHandle = System.Diagnostics.Process.GetProcessById((int)appDesigner.ProcessId).MainWindowHandle;
 
             using var progress = new OperationProgressDialog(Title, dialog =>
@@ -94,6 +96,8 @@ namespace AppRefiner.Commands.BuiltIn
                 syncReport = new ProjectSyncEngine().Sync(target.State, target.DataManager, target.Context,
                     dialog.Progress, dialog.Token, fullSync: full);
                 if (syncReport.Cancelled) return Task.CompletedTask;
+
+                if (loadReferences) referencesNote = LoadReferences(target, dialog.Progress, dialog.Token, full);
 
                 // What the agent starts from; review compares against it.
                 dialog.Progress.Report(new SyncProgress("Recording the baseline", 0, 0, "git commit in the session folder"));
@@ -118,7 +122,38 @@ namespace AppRefiner.Commands.BuiltIn
                 return;
             }
 
-            Ready(appDesigner, mainForm, target, projectName, SessionNote(syncReport), extra);
+            string note = SessionNote(syncReport);
+            if (referencesNote != null) note += " " + referencesNote;
+            Ready(appDesigner, mainForm, target, projectName, note, extra);
+        }
+
+        /// <summary>
+        /// Copies every definition the project's code uses into .refs/ (setting <c>CodeAssistLoadReferences</c>),
+        /// before the baseline so they're part of it. A failure is noted, not fatal: the agent can still
+        /// fetch what it needs with get_definition.
+        /// </summary>
+        private static string LoadReferences(SyncTarget target, IProgress<SyncProgress> progress, CancellationToken token, bool full)
+        {
+            try
+            {
+                progress.Report(new SyncProgress("Finding the definitions the project uses", 0, 0, ""));
+                var loader = new ReferenceLoader(target.DataManager, target.Context.Filter);
+                var plan = loader.Discover(target.Root, target.State, progress: progress, cancellationToken: token, fullLoad: full);
+                int found = plan.ToLoad.Count();
+                if (found == 0) return "References: none to load.";
+                var report = loader.Apply(plan, progress);
+                Debug.Log($"CodeAssist: references {report.DefinitionsSynced} read, {report.DefinitionsUnchanged} unchanged, to {target.Root}");
+                return $"References: {report.DefinitionsSynced + report.DefinitionsUnchanged:N0} definitions in .refs/ ({report.DefinitionsSynced:N0} read).";
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, "CodeAssist: loading references failed");
+                return $"References weren't loaded: {ex.Message}";
+            }
         }
 
         /// <summary>Runs in the progress dialog after the baseline is committed; its result goes to <see cref="Ready"/>.</summary>

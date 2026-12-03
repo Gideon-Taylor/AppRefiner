@@ -252,6 +252,7 @@ namespace AppRefiner
             chkPromptForDB.Checked = generalSettings.PromptForDB;
             chkProjectRecovery.Checked = Settings.Default.ProjectRecoveryEnabled;
             LoadCodeAssistSettings();
+            LoadProjectSyncSettings();
             numProjectRecoveryDays.Value = Math.Clamp(Settings.Default.ProjectRecoveryRetentionDays,
                 (int)numProjectRecoveryDays.Minimum, (int)numProjectRecoveryDays.Maximum);
             lintReportPath = generalSettings.LintReportPath;
@@ -581,6 +582,18 @@ namespace AppRefiner
             numProjectRecoveryDays.ValueChanged += ProjectRecoveryDays_ValueChanged;
             cboCodeAssistAgent.SelectedIndexChanged += CodeAssistAgent_SelectedIndexChanged;
             txtCodeAssistCommand.Leave += CodeAssistCommand_Leave;
+            chkCodeAssistReferences.CheckedChanged += CodeAssistReferences_CheckedChanged;
+            chkCodeAssistMcp.CheckedChanged += CodeAssistMcp_CheckedChanged;
+            txtProjectSyncFolder.Leave += ProjectSyncFolder_Leave;
+            btnProjectSyncBrowse.Click += ProjectSyncBrowse_Click;
+            txtProjectSyncPrefix.Leave += ProjectSyncPrefix_Leave;
+            chkProjectSyncPeopleTools.CheckedChanged += ProjectSyncPeopleTools_CheckedChanged;
+            // The sync folder can also be chosen when a sync first needs one; show it here when that happens.
+            Settings.Default.PropertyChanged += (s, e) =>
+            {
+                if (e.PropertyName == nameof(Settings.Default.ProjectSyncDirectory) && !IsDisposed && IsHandleCreated)
+                    BeginInvoke(() => { if (!txtProjectSyncFolder.Focused) txtProjectSyncFolder.Text = Settings.Default.ProjectSyncDirectory; });
+            };
             chkEventMapping.CheckedChanged += GeneralSetting_Changed;
             chkEventMapXrefs.CheckedChanged += GeneralSetting_Changed;
             optClassPath.CheckedChanged += GeneralSetting_Changed;
@@ -4215,6 +4228,22 @@ namespace AppRefiner
             cboCodeAssistAgent.SelectedIndex = Math.Max(0, index);
             txtCodeAssistCommand.Text = Settings.Default.CodeAssistCustomCommand;
             txtCodeAssistCommand.Enabled = agent == AppRefiner.CodeAssist.CodingAgent.Custom;
+            chkCodeAssistReferences.Checked = Settings.Default.CodeAssistLoadReferences;
+            chkCodeAssistMcp.Checked = Settings.Default.CodeAssistMcp;
+        }
+
+        private void CodeAssistReferences_CheckedChanged(object? sender, EventArgs e)
+        {
+            if (Settings.Default.CodeAssistLoadReferences == chkCodeAssistReferences.Checked) return;
+            Settings.Default.CodeAssistLoadReferences = chkCodeAssistReferences.Checked;
+            Settings.Default.Save();
+        }
+
+        private void CodeAssistMcp_CheckedChanged(object? sender, EventArgs e)
+        {
+            if (Settings.Default.CodeAssistMcp == chkCodeAssistMcp.Checked) return;
+            Settings.Default.CodeAssistMcp = chkCodeAssistMcp.Checked;
+            Settings.Default.Save();
         }
 
         private void CodeAssistAgent_SelectedIndexChanged(object? sender, EventArgs e)
@@ -4234,6 +4263,68 @@ namespace AppRefiner
             if (Settings.Default.CodeAssistCustomCommand == command) return;
             Settings.Default.CodeAssistCustomCommand = command;
             Settings.Default.Save();
+        }
+
+        private void LoadProjectSyncSettings()
+        {
+            txtProjectSyncFolder.Text = Settings.Default.ProjectSyncDirectory;
+            txtProjectSyncPrefix.Text = Settings.Default.ProjectSyncPrefix;
+            chkProjectSyncPeopleTools.Checked = Settings.Default.ProjectSyncIncludePeopleTools;
+        }
+
+        private void ProjectSyncFolder_Leave(object? sender, EventArgs e)
+        {
+            string path = txtProjectSyncFolder.Text.Trim().Trim('"');
+            if (path.Length > 0 && !Path.IsPathFullyQualified(path))
+            {
+                txtProjectSyncFolder.Text = Settings.Default.ProjectSyncDirectory;
+                new MessageBoxDialog($"'{path}' isn't a full path (e.g. C:\\ProjectSync). The sync folder wasn't changed.",
+                    "Project Sync Folder", MessageBoxButtons.OK, Handle).ShowDialog(this);
+                return;
+            }
+            SaveProjectSyncFolder(path);
+        }
+
+        private void ProjectSyncBrowse_Click(object? sender, EventArgs e)
+        {
+            using var folderDialog = new FolderBrowserDialog
+            {
+                Description = "Folder for project sync and code assist sessions",
+                UseDescriptionForTitle = true,
+                ShowNewFolderButton = true,
+            };
+            string current = Settings.Default.ProjectSyncDirectory;
+            if (!string.IsNullOrWhiteSpace(current) && Directory.Exists(current)) folderDialog.SelectedPath = current;
+            if (folderDialog.ShowDialog(this) != DialogResult.OK) return;
+            SaveProjectSyncFolder(folderDialog.SelectedPath);
+        }
+
+        private void SaveProjectSyncFolder(string path)
+        {
+            txtProjectSyncFolder.Text = path;
+            if (Settings.Default.ProjectSyncDirectory == path) return;
+            Settings.Default.ProjectSyncDirectory = path;
+            Settings.Default.Save();
+            Debug.Log($"ProjectSync: sync folder set to '{path}'");
+        }
+
+        private void ProjectSyncPrefix_Leave(object? sender, EventArgs e)
+        {
+            string prefixes = string.Join(",", AppRefiner.ProjectSync.SyncFilter.ParsePrefixes(txtProjectSyncPrefix.Text)
+                .Select(p => p.ToUpperInvariant()));
+            txtProjectSyncPrefix.Text = prefixes;
+            if (Settings.Default.ProjectSyncPrefix == prefixes) return;
+            Settings.Default.ProjectSyncPrefix = prefixes;
+            Settings.Default.Save();
+            Debug.Log($"ProjectSync: filter now {AppRefiner.ProjectSync.SyncFilter.FromSettings().Describe()}");
+        }
+
+        private void ProjectSyncPeopleTools_CheckedChanged(object? sender, EventArgs e)
+        {
+            if (Settings.Default.ProjectSyncIncludePeopleTools == chkProjectSyncPeopleTools.Checked) return;
+            Settings.Default.ProjectSyncIncludePeopleTools = chkProjectSyncPeopleTools.Checked;
+            Settings.Default.Save();
+            Debug.Log($"ProjectSync: filter now {AppRefiner.ProjectSync.SyncFilter.FromSettings().Describe()}");
         }
 
         private void ProjectRecoveryDays_ValueChanged(object? sender, EventArgs e)

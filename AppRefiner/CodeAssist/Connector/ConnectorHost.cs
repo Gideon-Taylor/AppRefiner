@@ -72,9 +72,15 @@ namespace AppRefiner.CodeAssist.Connector
         /// <summary>
         /// Adds (or updates) the apprefiner server in the folder's .mcp.json, keeping any other
         /// servers in it. Does nothing, with a log line, when AppRefiner.Mcp isn't next to AppRefiner.
+        /// With the <c>CodeAssistMcp</c> setting off, takes the apprefiner server out instead.
         /// </summary>
         public static void Write(string root)
         {
+            if (!Properties.Settings.Default.CodeAssistMcp)
+            {
+                Remove(root);
+                return;
+            }
             try
             {
                 string server = ServerPath;
@@ -122,6 +128,30 @@ namespace AppRefiner.CodeAssist.Connector
             catch (Exception ex)
             {
                 Debug.LogException(ex, $"Connector: couldn't write {FileName} in {root}");
+            }
+        }
+
+        /// <summary>
+        /// Takes the apprefiner server out of the folder's .mcp.json, keeping any other servers; deletes
+        /// the file when nothing else is left in it.
+        /// </summary>
+        public static void Remove(string root)
+        {
+            string path = Path.Combine(root, FileName);
+            try
+            {
+                if (!File.Exists(path)) return;
+                if (JsonNode.Parse(File.ReadAllText(path)) is not JsonObject document ||
+                    document["mcpServers"] is not JsonObject servers || !servers.ContainsKey(ServerName)) return;
+                servers.Remove(ServerName);
+                if (servers.Count == 0) document.Remove("mcpServers");
+                if (document.Count == 0) File.Delete(path);
+                else File.WriteAllText(path, document.ToJsonString(Indented));
+                Debug.Log($"Connector: removed AppRefiner's tools from {path} (the coding agent tools setting is off)");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, $"Connector: couldn't update {path}");
             }
         }
     }
