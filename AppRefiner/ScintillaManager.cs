@@ -202,6 +202,7 @@ namespace AppRefiner
         private const int SCI_INDICGETHOVERFORE = 2683;
         private const int INDIC_SQUIGGLE = 1;
         private const int INDIC_FULLBOX = 16;
+        private const int INDIC_COMPOSITIONTHICK = 14;
         private const int SCI_SETCARETSTYLE = 2512;
         private const int SCI_GETCARETSTYLE = 2513;
         private const int SCI_SETINDICATORCURRENT = 2500;
@@ -645,6 +646,7 @@ namespace AppRefiner
                 IndicatorType.HIGHLIGHTER => editor.GetHighlighter(indicator.Color),
                 IndicatorType.SQUIGGLE => editor.GetSquiggle(indicator.Color),
                 IndicatorType.TEXTCOLOR => editor.GetTextColor(indicator.Color),
+                IndicatorType.UNDERLINE => editor.GetUnderline(indicator.Color),
                 _ => 0
             };
         }
@@ -1950,6 +1952,23 @@ namespace AppRefiner
         }
 
 
+        /// <summary>
+        /// Creates a thick underline indicator (INDIC_COMPOSITIONTHICK) with the specified BGRA color.
+        /// </summary>
+        public static int CreateUnderline(ScintillaEditor editor, uint bgraColor)
+        {
+            int underlineNumber = editor.NextIndicatorNumber;
+
+            var bgrColor = (bgraColor & 0xFFFFFF00) >> 8; // Remove alpha
+            editor.SendMessage(SCI_INDICSETSTYLE, underlineNumber, INDIC_COMPOSITIONTHICK);
+            editor.SendMessage(SCI_INDICSETFORE, underlineNumber, new IntPtr(bgrColor));
+
+            editor.ColorToUnderlineMap[bgraColor] = underlineNumber;
+            editor.NextIndicatorNumber++;
+
+            return underlineNumber;
+        }
+
         public static void AddIndicator(ScintillaEditor editor, Indicator indicator)
         {
             if (editor == null || editor.ActiveIndicators == null)
@@ -1968,6 +1987,10 @@ namespace AppRefiner
                 case IndicatorType.TEXTCOLOR:
                     int textColorNumber = editor.GetTextColor(indicator.Color);
                     HighlightText(editor, textColorNumber, indicator.Start, indicator.Length);
+                    break;
+                case IndicatorType.UNDERLINE:
+                    int underlineNumber = editor.GetUnderline(indicator.Color);
+                    HighlightText(editor, underlineNumber, indicator.Start, indicator.Length);
                     break;
             }
 

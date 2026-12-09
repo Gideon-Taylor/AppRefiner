@@ -4731,7 +4731,7 @@ namespace AppRefiner
                             if (codeAssistSessions.Count > 0)
                             {
                                 Debug.Log($"CodeAssist: reading back save of '{caption}' into {codeAssistSessions.Count} session(s)");
-                                editorToSave.CodeAssistBaselines.Clear();
+                                // The applied-change marks stay after a save (CodeAssistAppliedStyler); they go when the session closes.
                                 string savedCaption = caption;
                                 foreach (var codeAssistSession in codeAssistSessions)
                                 {

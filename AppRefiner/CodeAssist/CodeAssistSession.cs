@@ -138,6 +138,23 @@ namespace AppRefiner.CodeAssist
                 if (Open.TryGetValue(session.Root, out var current) && current == session) Open.Remove(session.Root);
             }
             Connector.ConnectorHost.Update();
+            if (ForProcess(session.AppDesigner.ProcessId).Count == 0) ClearAppliedMarks(session.AppDesigner);
+        }
+
+        /// <summary>
+        /// Forgets what App Designer's editors held before changes were applied, so the applied-change
+        /// marks (CodeAssistAppliedStyler) go at the next restyle.
+        /// </summary>
+        private static void ClearAppliedMarks(AppDesignerProcess appDesigner)
+        {
+            try
+            {
+                foreach (var editor in appDesigner.Editors.Values.ToList()) editor.CodeAssistBaselines.Clear();
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: clearing applied-change marks failed: {ex.Message}");
+            }
         }
 
         public static bool AnyOpen
