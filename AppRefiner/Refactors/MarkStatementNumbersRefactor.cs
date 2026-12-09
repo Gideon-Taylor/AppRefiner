@@ -15,11 +15,8 @@ namespace AppRefiner.Refactors
         public new static string RefactorName => "Mark Statement Numbers";
         public new static string RefactorDescription => "Debug tool that marks statement numbers at the beginning of each line";
         
-#if DEBUG
+        // DEBUG-ONLY: was #if DEBUG (hidden in release); un-gated for release testing. See docs/debug-only-code.md.
         public new static bool IsHidden => false;
-#else
-        public new static bool IsHidden => true;
-#endif
         
         public new static bool RegisterKeyboardShortcut => false;
 

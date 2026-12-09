@@ -1,4 +1,4 @@
-#if DEBUG
+// DEBUG-ONLY: was #if DEBUG; un-gated for release testing. See docs/debug-only-code.md.
 using AppRefiner.Dialogs;
 using AppRefiner.LiveProject;
 using System.Diagnostics;
@@ -75,4 +75,3 @@ namespace AppRefiner.Commands.BuiltIn
         }
     }
 }
-#endif

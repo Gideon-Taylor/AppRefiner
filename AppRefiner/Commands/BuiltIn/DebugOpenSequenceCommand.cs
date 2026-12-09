@@ -1,4 +1,4 @@
-#if DEBUG
+// DEBUG-ONLY: was #if DEBUG; un-gated for release testing. See docs/debug-only-code.md.
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -199,4 +199,3 @@ namespace AppRefiner.Commands.BuiltIn
         private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
     }
 }
-#endif

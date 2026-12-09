@@ -139,7 +139,7 @@ namespace AppRefiner.Commands.BuiltIn
             (result.Error.Length > 0 ? $"\n        {result.Error}" : "");
     }
 
-
+    // DEBUG-ONLY: was #if DEBUG (from here to end of file); un-gated for release testing. See docs/debug-only-code.md.
     /// <summary>
     /// Debug-only: insert a definition into the open project by its keys.
     /// </summary>
