@@ -171,8 +171,27 @@ namespace AppRefiner.ProjectSync
         }
 
         /// <summary>A row of <paramref name="table"/> (a record name) whose first key columns hold <paramref name="key"/>.</summary>
-        public static bool RowExists(IDataManager dataManager, string table, IReadOnlyList<string> keyColumns, IReadOnlyList<string> key) =>
-            dataManager.QueryRecordRows(table, string.Empty, keyColumns.Take(key.Count).ToList(), key, 1).Rows.Count > 0;
+        /// <remarks>
+        /// A returned row counts only if its key columns hold the key: the SQL proxy can answer a query
+        /// that matches nothing with one placeholder row (blank text, zero numbers), which would
+        /// otherwise read as "exists". A result without the key columns can't be checked and counts.
+        /// </remarks>
+        public static bool RowExists(IDataManager dataManager, string table, IReadOnlyList<string> keyColumns, IReadOnlyList<string> key)
+        {
+            var columns = keyColumns.Take(key.Count).ToList();
+            var rows = dataManager.QueryRecordRows(table, string.Empty, columns, key, 1);
+            if (rows.Rows.Count == 0) return false;
+            if (!columns.All(rows.Columns.Contains)) return true;
+            foreach (System.Data.DataRow row in rows.Rows)
+            {
+                bool matches = true;
+                for (int i = 0; i < columns.Count && matches; i++)
+                    matches = string.Equals(row[columns[i]]?.ToString()?.Trim(), key[i]?.Trim(), StringComparison.OrdinalIgnoreCase);
+                if (matches) return true;
+            }
+            Debug.Log($"DefinitionVersions: {table} [{string.Join(", ", key)}] returned {rows.Rows.Count} row(s) whose keys don't match; not found");
+            return false;
+        }
 
         public static IReadOnlyList<(VersionSource Source, string[] Key)>? ForReference(DefinitionReference reference)
         {
