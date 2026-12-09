@@ -377,27 +377,8 @@ namespace AppRefiner.LiveProject
                 .Where(v => v.Length > 0 && v != ":" && v != ".")
                 .Select(v => v.ToUpperInvariant()));
 
-        /// <param name="ByHand">Documents (package.schema.version) to insert by hand: see <see cref="IsDocumentPart"/>.</param>
         public sealed record InsertReport(int Inserted, List<string> Failed, List<string> AddedBesides,
-            List<string> WrongAction, bool Cancelled, List<string> ByHand);
-
-        private static readonly HashSet<int> DocumentPartTypes = new()
-        {
-            ProjectObjectType.Document, ProjectObjectType.XmlDocument, ProjectObjectType.DependencyDocument,
-            ProjectObjectType.DocumentSchema, ProjectObjectType.JsonDocument, ProjectObjectType.HtmlDocument,
-        };
-
-        /// <summary>
-        /// A part of a document (document, schema, XML/JSON/HTML, dependency). Inserting by keys can't
-        /// make these: App Designer classifies an insert by its key classes, the document and its schema
-        /// share keys, and every document key set comes out as a type 95 "Dependency Document". Only
-        /// Insert &gt; Definitions into Project &gt; Documents adds them, all parts of a document at once.
-        /// </summary>
-        public static bool IsDocumentPart(LiveProjectItem item) => DocumentPartTypes.Contains(item.ObjectType);
-
-        /// <summary>The document a part belongs to, as package.schema.version.</summary>
-        private static string DocumentName(LiveProjectItem item) =>
-            string.Join(".", item.Keys.Take(3).Select(k => k.Value?.Trim() ?? string.Empty));
+            List<string> WrongAction, bool Cancelled);
 
         /// <summary>
         /// Inserts the items into the open project, one at a time, with <paramref name="attrsFor"/>'s
@@ -409,13 +390,10 @@ namespace AppRefiner.LiveProject
             Func<LiveProjectItem, LiveProjectItemAttrs> attrsFor, IProgress<(int Done, int Total, string Label)>? progress,
             CancellationToken token)
         {
-            var byHand = items.Where(IsDocumentPart).Select(DocumentName)
-                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
-            items = items.Where(i => !IsDocumentPart(i)).ToList();
             int inserted = 0;
             var failed = new List<(LiveProjectItem Item, string Error)>();
             var none = new List<string>();
-            InsertReport Stopped() => new(inserted, failed.Select(f => $"{Label(f.Item)}: {f.Error}").ToList(), none, none, true, byHand);
+            InsertReport Stopped() => new(inserted, failed.Select(f => $"{Label(f.Item)}: {f.Error}").ToList(), none, none, true);
 
             async Task<ProjectOperationResult> Insert(int objectType, IReadOnlyList<LiveProjectKey> keys, LiveProjectItemAttrs attrs)
             {
@@ -503,7 +481,7 @@ namespace AppRefiner.LiveProject
                     wrongAction.Add($"{Label(actual)}: {actual.Attrs.Describe()}, wanted {LiveProjectItemAttrs.ActionName(action)}");
             }
             progress?.Report((items.Count, items.Count, string.Empty));
-            return new InsertReport(inserted, failed.Select(f => $"{Label(f.Item)}: {f.Error}").ToList(), besides, wrongAction, false, byHand);
+            return new InsertReport(inserted, failed.Select(f => $"{Label(f.Item)}: {f.Error}").ToList(), besides, wrongAction, false);
         }
 
         /// <summary>The open project's items, without removed ones.</summary>

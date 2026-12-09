@@ -321,9 +321,7 @@ namespace AppRefiner.Dialogs
                     isDel ? _ => DeltaProjects.DeleteAttrs : DeltaProjects.CopyAttrs, progress, token);
                 Debug.Log($"DeltaProjects: {name} inserted {result.Inserted} of {items.Count}, {result.Failed.Count} failed, " +
                           $"{result.AddedBesides.Count} added besides{(result.Cancelled ? ", stopped" : "")}");
-                int automatic = items.Count(i => !DeltaProjects.IsDocumentPart(i));
-                string done = $"{name}: inserted {result.Inserted:N0} of {automatic:N0}" +
-                              (result.ByHand.Count > 0 ? $", {result.ByHand.Count:N0} document(s) left for you" : "") +
+                string done = $"{name}: inserted {result.Inserted:N0} of {items.Count:N0}" +
                               (result.Failed.Count > 0 ? $", {result.Failed.Count:N0} failed" : "") +
                               (result.WrongAction.Count > 0 ? $", {result.WrongAction.Count:N0} with the wrong action" : "") +
                               (result.Cancelled ? " (stopped)" : "") + ". ";
@@ -333,26 +331,9 @@ namespace AppRefiner.Dialogs
                     : $"Save it as your BASE project (File > Save Project As), then start a new project and click Build DEL.");
             });
 
-            if (result != null && (result.Failed.Count > 0 || result.AddedBesides.Count > 0 || result.WrongAction.Count > 0 ||
-                                   result.ByHand.Count > 0) && !IsDisposed)
+            if (result != null && (result.Failed.Count > 0 || result.AddedBesides.Count > 0 || result.WrongAction.Count > 0) && !IsDisposed)
             {
                 var text = new System.Text.StringBuilder();
-                if (result.ByHand.Count > 0)
-                {
-                    if (isDel)
-                    {
-                        text.AppendLine($"Documents that are gone ({result.ByHand.Count}). App Designer can't put a document in a project by its keys, " +
-                                        "and a gone one can't be inserted from the Documents list either: delete these in the target by hand.");
-                    }
-                    else
-                    {
-                        text.AppendLine($"Insert these documents yourself ({result.ByHand.Count}): Insert > Definitions into Project, " +
-                                        "Definition: Documents. That adds every part (schema, XML, JSON, HTML) as Copy. " +
-                                        "App Designer can't put a document in a project by its keys.");
-                    }
-                    foreach (string d in result.ByHand) text.AppendLine($"  {d}");
-                    text.AppendLine();
-                }
                 if (result.Failed.Count > 0)
                 {
                     text.AppendLine($"Not inserted ({result.Failed.Count}):");

@@ -268,7 +268,8 @@ bool ParseRequest(const uint8_t* data, size_t size, PendingOp& op) {
     if (!r.U32(magic) || magic != kRequestMagic) return false;
     if (!r.U32(version) || version != kRequestVersion) return false;
     if (!r.U32(op.op) ||
-        (op.op != OpInsertItem && op.op != OpOpenProject && op.op != OpRestoreItem && op.op != OpRemoveItem)) return false;
+        (op.op != OpInsertItem && op.op != OpOpenProject && op.op != OpRestoreItem &&
+         op.op != OpRemoveItem && op.op != OpInsertItemTyped)) return false;
     if (!r.I32(op.flag) || !r.I32(op.objectType) || !r.Attrs(op.attrs)) return false;
     if (!r.U32(nameChars) || !r.U32(keyCount) || keyCount > kMaxRequestKeys) return false;
     if (!r.Chars(nameChars, op.name)) return false;
@@ -285,6 +286,7 @@ bool ParseRequest(const uint8_t* data, size_t size, PendingOp& op) {
 void LogOp(const PendingOp& op, int32_t status, int32_t appResult, const char* error, size_t collateral) {
     char msg[1024];
     const char* opName = op.op == OpInsertItem ? "InsertItem"
+                       : op.op == OpInsertItemTyped ? "InsertItemTyped"
                        : op.op == OpRestoreItem ? "RestoreItem"
                        : op.op == OpRemoveItem ? "RemoveItem" : "OpenProject";
     int len = sprintf_s(msg, "ProjectState: op %u %s status=%d appResult=%d collateral=%zu error=\"%s\"",
@@ -369,6 +371,9 @@ LRESULT HandleOpRun() {
     psproj::Status st;
     if (g_op.op == OpInsertItem) {
         st = reader.InsertItem(g_op.keys, g_op.flag, &appResult);
+    } else if (g_op.op == OpInsertItemTyped) {
+        const psproj::UpgradeAttrs* attrs = g_op.attrs.valid ? &g_op.attrs : nullptr;
+        st = reader.InsertItemTyped(g_op.objectType, g_op.keys, attrs, &appResult);
     } else if (g_op.op == OpRestoreItem) {
         psproj::ProjectItem item;
         item.objectType = g_op.objectType;
