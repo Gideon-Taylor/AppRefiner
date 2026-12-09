@@ -255,7 +255,7 @@ namespace AppRefiner
         /// Code assist: what each program shown in this editor held before an agent's change was
         /// applied, keyed by <see cref="CodeAssistKey"/> of the caption (a record's PeopleCode window
         /// shows one event at a time). CodeAssistAppliedStyler highlights what differs from it.
-        /// Cleared when the session's review is finished.
+        /// Kept through saves; cleared when the last code assist session on this App Designer closes.
         /// </summary>
         public System.Collections.Concurrent.ConcurrentDictionary<string, string> CodeAssistBaselines { get; } = new();
 
@@ -329,6 +329,7 @@ namespace AppRefiner
         public Dictionary<uint, int> ColorToHighlighterMap = new();
         public Dictionary<uint, int> ColorToSquiggleMap = new();
         public Dictionary<uint, int> ColorToTextColorMap = new();
+        public Dictionary<uint, int> ColorToUnderlineMap = new();
         public int NextIndicatorNumber = 0;
 
         /// <summary>
@@ -580,6 +581,16 @@ namespace AppRefiner
             {
                 return ScintillaManager.CreateTextColor(this, color);
             }
+        }
+
+        /// <summary>
+        /// Gets a thick underline indicator number for the specified BGRA color, creating it if needed.
+        /// </summary>
+        public int GetUnderline(uint color)
+        {
+            return ColorToUnderlineMap.TryGetValue(color, out int value)
+                ? value
+                : ScintillaManager.CreateUnderline(this, color);
         }
 
         public ScintillaEditor(AppDesignerProcess appProc, IntPtr hWnd, string caption)

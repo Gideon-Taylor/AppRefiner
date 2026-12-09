@@ -8,7 +8,9 @@ namespace AppRefiner.Stylers
     {
         HIGHLIGHTER,
         SQUIGGLE,
-        TEXTCOLOR
+        TEXTCOLOR,
+        /// <summary>A thick line under the text (Scintilla INDIC_COMPOSITIONTHICK).</summary>
+        UNDERLINE
         // Future indicator types can be added here
     }
 
