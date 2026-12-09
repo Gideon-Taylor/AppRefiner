@@ -75,13 +75,22 @@
 //   +0  uint32 magic        'ARPQ' (0x51505241)
 //   +4  uint32 version      3
 //   +8  uint32 op           ArProjectState::Op
-//   +12 int32  flag         InsertItem flag (0 = just this definition)
-//   +16 int32  objectType   RestoreItem / RemoveItem: the item's object type from a snapshot
-//   +20 Attrs  attrs        RestoreItem: Upgrade-tab values to put back (valid = 0 to skip)
+//   +12 int32  flag         InsertItem flag (0 = just this definition); ignored by InsertItemTyped
+//   +16 int32  objectType   InsertItemTyped / RestoreItem / RemoveItem: the item's object type
+//                           (EPJMOBJTYP, as a snapshot reports it)
+//   +20 Attrs  attrs        InsertItemTyped / RestoreItem: Upgrade-tab values to apply (valid = 0 to skip)
 //   +56 uint32 nameChars    project name (OpenProject)
 //   +60 uint32 keyCount     item keys (InsertItem / RestoreItem / RemoveItem), 1..7
 //   wchar_t name[nameChars]
 //   Key[keyCount]           same layout as in the snapshot
+//
+// InsertItemTyped adds one item of an EXPLICIT object type (the request's objectType),
+// bypassing App Designer's key-based classifier. It is required for definitions whose keys
+// don't uniquely identify the type - the Document family above all: Document (92), Document
+// Schema (96), JSON (110) and HTML (120) share the same base keys and are otherwise all
+// inserted as Dependency Document (95). It inserts EXACTLY that one item (no related-
+// definition cascade), un-removes it if it was RemovedUnsaved, applies attrs when valid,
+// and confirms with a fresh walk that the item is now present; otherwise NotApplied.
 //
 // InsertItem passes the keys to App Designer exactly as given. RestoreItem takes an item
 // as a snapshot reports it: it adds keys App Designer keeps implicit (App Package
@@ -182,10 +191,11 @@ enum Status : int32_t {
 };
 
 enum Op : uint32_t {
-    OpInsertItem  = 1,
-    OpOpenProject = 2,
-    OpRestoreItem = 3,
-    OpRemoveItem  = 4,
+    OpInsertItem      = 1,
+    OpOpenProject     = 2,
+    OpRestoreItem     = 3,
+    OpRemoveItem      = 4,
+    OpInsertItemTyped = 5,
 };
 
 // WM_AR_GET_PROJECT_STATE. Must run on App Designer's UI thread.

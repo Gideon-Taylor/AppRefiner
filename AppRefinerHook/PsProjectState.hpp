@@ -450,6 +450,33 @@ public:
         return Guarded(fn);
     }
 
+    // Add one definition of an EXPLICIT object type to the open project (unsaved),
+    // bypassing App Designer's key-based classifier. Required for definitions whose
+    // key classes don't uniquely identify the type - above all the Document family:
+    // Document (92), Document Schema (96), JSON Document (110) and HTML Document (120)
+    // all carry the base keys {LOGICALSCHEMAPACKAGE, LOGICALSCHEMA, VARIANT}, so the
+    // classifier (and therefore InsertItem) collapses them all to Dependency Document
+    // (95). XML Document (93) is the only representation the classifier gets right.
+    //   objectType : EPJMOBJTYP (== PSPROJECTITEM.OBJECTTYPE), e.g. 92 for a Document.
+    //   keys       : the item's keys exactly as a Snapshot reports them (1..7).
+    //   attrs      : optional Upgrade-tab values to apply after insert (nullptr = defaults).
+    //   appResult  : receives AddReconcile's raw return (1 = newly inserted, 0 = already present).
+    // Unlike InsertItem(), this inserts EXACTLY the one item - it does not pull in
+    // related definitions (a view's SQL, a document's representations) - which is what a
+    // project generator replaying already-enumerated items wants. If the item is present
+    // as RemovedUnsaved it is un-removed (status 1 -> 2), as InsertItem would do.
+    // Statically derived from vfn[2]'s own callees; verify on a target build before trusting.
+    Status InsertItemTyped(int objectType, const std::vector<ProjectKey>& keys,
+                           const UpgradeAttrs* attrs = nullptr, int* appResult = nullptr) {
+        if (!Init()) return state_;
+        if (keys.empty() || keys.size() > static_cast<size_t>(detail::kMaxKeys))
+            return Fail(Status::InvalidArgument, "InsertItemTyped: need 1..7 keys");
+        for (auto& k : keys)
+            if (k.classId <= 0) return Fail(Status::InvalidArgument, "InsertItemTyped: key with NONE class");
+        auto fn = [&]() { return InsertTypedImpl(objectType, keys, attrs, appResult); };
+        return Guarded(fn);
+    }
+
     // Open a saved project by name. App Designer may prompt to save the
     // current project first. appResult receives IPSTool::Open's raw return value.
     Status OpenProject(const std::wstring& name, int* appResult = nullptr) {
@@ -481,9 +508,19 @@ public:
     //   Ok         - an item with the same objectType + keys is now status 2 or 3
     //                (and, if item.attrs.valid, has those Upgrade attributes again)
     //   NotApplied - App Designer did something else
-    // `collateral` (optional) receives the OTHER items App Designer added or
-    // re-inserted as a side effect (e.g. a view record's SQL definition, which
-    // App Designer always pulls in), as they are after the call.
+    // `collateral` (optional) receives the OTHER items added or re-inserted as a
+    // side effect, as they are after the call.
+    //
+    // The item is added by its EXPLICIT object type (InsertItemTyped) whenever the
+    // snapshot supplies one - which the callers always do - so definitions the
+    // key-based classifier can't place are restored correctly, the Document family
+    // above all (Document 92 / Document Schema 96 / JSON 110 / HTML 120, which the
+    // classifier would otherwise all turn into Dependency Document 95). The typed
+    // insert adds EXACTLY the one item and pulls in no related definitions, so a
+    // definition that App Designer's own insert would cascade (a view record's SQL,
+    // a document's representations) must be present in the snapshot as its own item
+    // and restored in its own right; `collateral` is then normally empty. Only when
+    // the object type is unknown (< 0) does this fall back to the classifier insert.
     //
     // App Designer recomputes Upgrade attributes on every insert (and may log
     // "Project Item Conflict"). With restoreAttrs, RestoreItem writes back
@@ -496,7 +533,12 @@ public:
         ProjectSnapshot before, after;
         Status st = Snapshot(before);
         if (st != Status::Ok) return st;
-        st = InsertItem(InsertKeysFor(item), 0, appResult);
+        // Typed insert when the object type is known (it is baked into the tree item,
+        // so the item's own keys - not the classifier-only OnExecute padding - are what
+        // go in); classifier insert only as a fallback for a type-less item.
+        st = (item.objectType >= 0)
+                 ? InsertItemTyped(item.objectType, item.keys, nullptr, appResult)
+                 : InsertItem(InsertKeysFor(item), 0, appResult);
         if (st != Status::Ok) return st;
 
         if (restoreAttrs) {
@@ -1249,6 +1291,173 @@ private:
         return Status::Ok;
     }
 
+    // Live tree item matching (objectType + keys), or nullptr. Caller is on the UI thread.
+    uint8_t* FindItemInTree(void* proj, const ProjectItem& want) {
+        using namespace detail;
+        auto base = static_cast<uint8_t*>(proj) + treeOffset_;
+        TreeNode* head = *reinterpret_cast<TreeNode**>(base);
+        size_t    size = *reinterpret_cast<size_t*>(base + sizeof(void*));
+        if (!head || !head->isNil || size > kMaxItems) return nullptr;
+        size_t walked = 0;
+        for (TreeNode* n = head->left; n != head; n = TreeNext(n)) {
+            if (++walked > size) return nullptr;
+            auto item = static_cast<uint8_t*>(n->value);
+            if (!item || *reinterpret_cast<int*>(item) != want.objectType) continue;
+            if (Vtbl(item + kItemObjectIdOffset) != oidVtbl_) continue;
+            ProjectItem cur;
+            ReadItem(item, cur, false);
+            if (SameItem(cur, want)) return item;
+        }
+        return nullptr;
+    }
+
+    Status InsertTypedImpl(int objectType, const std::vector<ProjectKey>& keys,
+                           const UpgradeAttrs* attrs, int* appResult) {
+        using namespace detail;
+        if (appResult) *appResult = 0;
+        void* proj = nullptr;
+        Status st = GetProject(proj);
+        if (st != Status::Ok) return st;
+        if (!ValidateWritePath(proj)) return Status::Unsupported;
+        if (!ResolveTypedInsert(proj)) return Status::Unsupported;
+        if (objectType < 0 || objectType >= objTypeCount_)
+            return Fail(Status::InvalidArgument, "InsertItemTyped: object type out of range");
+
+        void* doc = static_cast<uint8_t*>(proj) - ColOf(proj)->offset;   // CPSPrjDoc
+        ProjectItem want;
+        want.objectType = objectType;
+        want.keys       = keys;
+        if (attrs && attrs->valid) want.attrs = *attrs;
+
+        // Already in the set? The set is ordered by (objectType, keys), so an item with
+        // this type and these keys is a distinct entry we must reconcile rather than
+        // re-insert (re-inserting would not adopt our heap item -> a leak via AddReconcile's
+        // match path). Handle the cases App Designer's insert does, without the classifier.
+        if (uint8_t* existing = FindItemInTree(proj, want)) {
+            int32_t* status = reinterpret_cast<int32_t*>(existing + statusOffset_);
+            if (*status == RemovedUnsaved) {
+                // Un-remove, mirroring AddReconcile's status-1 path: status 1 -> 2 and bump
+                // the per-object-type count; then mark modified.
+                if (!ResolveRemove()) return Status::Unsupported;   // provides typeCountOffset_
+                *status = AddedUnsaved;
+                auto counts = reinterpret_cast<int32_t*>(static_cast<uint8_t*>(doc) + typeCountOffset_);
+                ++counts[objectType];
+                reinterpret_cast<PfnSetModifiedFlag>(Vtbl(doc)[kDoc_SetModifiedFlag])(doc, 1);
+            }
+            if (attrs && attrs->valid) WriteAttrsImpl(want);
+            RefreshViewsImpl(attrs && attrs->valid ? 2 : 1);
+            if (appResult) *appResult = 0;
+            return Status::Ok;
+        }
+
+        // Not present: build a PrjItem that carries the explicit object type and let
+        // AddReconcile insert it. This is exactly what vfn[2] does, minus the classifier.
+        void* oid = MakeObjectId(keys);
+        if (!oid) return Fail(Status::Fault, "IPSObjectID::Create returned null");
+        const char* tn = TypeName(oid);
+        if (!tn || std::strcmp(tn, ".?AVCPSObjectID@@") != 0 ||
+            VCall<int>(oid, kOid_GetKeyCount) != static_cast<int>(keys.size())) {
+            ReleaseObjectId(oid);
+            return FailWrite("created object id failed validation");
+        }
+
+        auto item = static_cast<uint8_t*>(psprjNew_(0xE8));   // psprj's operator new (MFC heap; matches its delete)
+        if (!item) { ReleaseObjectId(oid); return Fail(Status::Fault, "PrjItem allocation failed"); }
+        prjItemCtor_(item);                                   // type=0x83, empty CPSObjectID @+8, attrs default (status 2)
+        *reinterpret_cast<int*>(item) = objectType;           // the explicit type AddReconcile keys on
+        copyObjectId_(item + kItemObjectIdOffset, oid, 1);    // copy the keys into the embedded CPSObjectID
+        ReleaseObjectId(oid);                                 // the embedded copy is independent
+
+        int existed = 0;
+        const int r = addReconcile_(doc, item, &existed, 1);  // reconcile/insert by (type, keys); adopts `item` on insert
+        if (appResult) *appResult = r;
+        // AddReconcile is App Designer's own add/reconcile primitive, and a normal return
+        // means the (objectType, keys) item IS in the set now: r==1 it inserted a new node
+        // (and took ownership of `item`); r==0 it was already present and reconciled/
+        // un-removed (our absence pre-check can transiently miss an item, and AddReconcile
+        // handles that - in that case `item` is unreferenced and reclaimed when the document
+        // is cleared; we don't free it, psprj owns its operator delete). That return is the
+        // authoritative success signal. We deliberately do NOT re-walk the tree to "confirm"
+        // here: the SetModifiedFlag/RefreshViews that follow can rebuild the project document
+        // (especially for a Document, whose insert refreshes document views), leaving `proj`
+        // and the node pointers stale and a walk falsely reporting the item missing. A caller
+        // that needs end-to-end confirmation takes a fresh snapshot afterward - RestoreItem
+        // does, and verifies there.
+        reinterpret_cast<PfnSetModifiedFlag>(Vtbl(doc)[kDoc_SetModifiedFlag])(doc, 1);
+        if (attrs && attrs->valid) WriteAttrsImpl(want);
+        RefreshViewsImpl(attrs && attrs->valid ? 2 : 1);
+        return Status::Ok;
+    }
+
+    // Resolve the four psprj internals a typed insert needs, out of IPSProject::vfn[2]'s
+    // body (the classify-based InsertItem). vfn[2] allocates a 0xE8 PrjItem, builds a
+    // template with the key classes and calls AddReconcile; we reuse the same callees but
+    // set the object type ourselves instead of letting the classifier derive it. Resolved
+    // once; a failure disables ONLY the typed insert (not Snapshot or the other writes).
+    bool ResolveTypedInsert(void* proj) {
+        if (!typedResolved_) { typedResolved_ = true; typedError_ = DeriveTypedInsert(proj); }
+        if (typedError_) { lastError_ = typedError_; return false; }
+        // Belt-and-suspenders: a fault mid-derivation (caught by Guarded) could leave
+        // typedResolved_ set with null pointers; never call through those.
+        if (!psprjNew_ || !prjItemCtor_ || !copyObjectId_ || !addReconcile_) {
+            lastError_ = "typed insert: resolution incomplete"; return false;
+        }
+        return true;
+    }
+
+    // Each callee is identified by its own prologue (so caller-side stack offsets, which
+    // move between builds, don't matter), reached through vfn[2]'s direct calls:
+    //   psprjNew     : operator new - target of "mov ecx,0E8h ; call" (a jmp thunk).
+    //   prjItemCtor  : PrjItem default ctor - "push rbx; sub rsp,20h; mov rbx,rcx; ..."
+    //                  and it writes status 2 at +0xD8 (confirms it's the PrjItem ctor).
+    //   copyObjectId : CPSObjectID copy/assign (saves rbx/rsi/rdi/rcx, pushes r14).
+    //   addReconcile : add/reconcile a PrjItem into the doc's item set by (type, keys).
+    const char* DeriveTypedInsert(void* proj) {
+        using namespace detail;
+        auto fn = static_cast<const uint8_t*>(Vtbl(proj)[kProj_InsertItem]);
+        if (!AddressInModule(fn, psprj_)) return "typed insert: InsertItem not in psprj";
+        constexpr size_t kScan = 0x1000;
+
+        // operator new via the 0xE8 (PrjItem) allocation site: "B9 E8 00 00 00  E8 rel32".
+        static const uint8_t allocAnchor[] = {0xB9, 0xE8, 0x00, 0x00, 0x00, 0xE8};
+        const uint8_t* psprjNew = nullptr;
+        for (size_t i = 0; i + 10 <= kScan; ++i) {
+            if (std::memcmp(fn + i, allocAnchor, sizeof(allocAnchor)) != 0) continue;
+            const uint8_t* e8 = fn + i + 5;
+            psprjNew = e8 + 5 + *reinterpret_cast<const int32_t*>(e8 + 1);
+            break;
+        }
+        if (!psprjNew || !AddressInModule(psprjNew, psprj_)) return "typed insert: operator new not found";
+
+        static const uint8_t ctorSig[]  = {0x40,0x53,0x48,0x83,0xEC,0x20,0x48,0x8B,0xD9};
+        static const uint8_t ctorMark[] = {0xC7,0x83,0xD8,0x00,0x00,0x00,0x02,0x00,0x00,0x00};  // mov [rbx+0D8h],2
+        static const uint8_t copySig[]  = {0x48,0x89,0x5C,0x24,0x10,0x48,0x89,0x74,0x24,0x18,
+                                           0x48,0x89,0x7C,0x24,0x20};
+        static const uint8_t reconSig[] = {0x48,0x89,0x5C,0x24,0x20,0x55,0x56,0x57,0x41,0x54,
+                                           0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x8D,0xAC,0x24};
+        const uint8_t* ctor = nullptr, * copy = nullptr, * recon = nullptr;
+        for (size_t i = 0; i + 5 <= kScan; ++i) {
+            if (fn[i] != 0xE8) continue;
+            const uint8_t* t = fn + i + 5 + *reinterpret_cast<const int32_t*>(fn + i + 1);
+            if (!AddressInModule(t, psprj_)) continue;
+            if (!ctor && std::memcmp(t, ctorSig, sizeof(ctorSig)) == 0 && Contains(t, 0x40, ctorMark, sizeof(ctorMark)))
+                ctor = t;
+            else if (!copy && std::memcmp(t, copySig, sizeof(copySig)) == 0)
+                copy = t;
+            else if (!recon && std::memcmp(t, reconSig, sizeof(reconSig)) == 0)
+                recon = t;
+        }
+        if (!ctor)  return "typed insert: PrjItem ctor not found";
+        if (!copy)  return "typed insert: CPSObjectID copy not found";
+        if (!recon) return "typed insert: AddReconcile not found";
+
+        psprjNew_     = reinterpret_cast<PfnPsprjNew>(const_cast<uint8_t*>(psprjNew));
+        prjItemCtor_  = reinterpret_cast<PfnPrjItemCtor>(const_cast<uint8_t*>(ctor));
+        copyObjectId_ = reinterpret_cast<PfnCopyObjectId>(const_cast<uint8_t*>(copy));
+        addReconcile_ = reinterpret_cast<PfnAddReconcile>(const_cast<uint8_t*>(recon));
+        return nullptr;
+    }
+
     Status OpenImpl(const std::wstring& name, int* appResult) {
         using namespace detail;
         void* proj = nullptr;
@@ -1291,6 +1500,18 @@ private:
     bool        removeResolved_ = false;
     const char* removeError_ = nullptr;
     int32_t     typeCountOffset_ = 0;
+
+    // Typed insert (InsertItemTyped): psprj internals resolved out of vfn[2]'s body.
+    using PfnPsprjNew     = void* (*)(size_t);                       // operator new(size_t)
+    using PfnPrjItemCtor  = void* (*)(void* item);                   // PrjItem default ctor
+    using PfnCopyObjectId = void* (*)(void* dstOid, void* srcOid, int construct);  // CPSObjectID copy
+    using PfnAddReconcile = int   (*)(void* doc, void* item, int* existed, int report);
+    bool            typedResolved_ = false;
+    const char*     typedError_ = nullptr;
+    PfnPsprjNew     psprjNew_ = nullptr;
+    PfnPrjItemCtor  prjItemCtor_ = nullptr;
+    PfnCopyObjectId copyObjectId_ = nullptr;
+    PfnAddReconcile addReconcile_ = nullptr;
 
     PfnAfxGetModuleState    afxGetModuleState_ = nullptr;
     PfnPjmGetCurrentProject pjmGetCurrentProject_ = nullptr;
