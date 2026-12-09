@@ -117,6 +117,9 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
+  <data name="lblProjectRecoveryHelp.Text" xml:space="preserve">
+    <value>Keeps a copy of the project's unsaved changes (items added or removed). If App Designer crashes or the machine restarts before the project is saved, AppRefiner offers to put them back the next time you sign in to the same database.</value>
+  </data>
   <metadata name="dataGridViewCheckBoxColumn1.UserAddedColumn" type="System.Boolean, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089">
     <value>True</value>
   </metadata>
