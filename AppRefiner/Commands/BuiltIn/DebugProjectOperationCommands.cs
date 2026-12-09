@@ -139,7 +139,7 @@ namespace AppRefiner.Commands.BuiltIn
             (result.Error.Length > 0 ? $"\n        {result.Error}" : "");
     }
 
-#if DEBUG
+
     /// <summary>
     /// Debug-only: insert a definition into the open project by its keys.
     /// </summary>
@@ -908,5 +908,5 @@ namespace AppRefiner.Commands.BuiltIn
             Task.Delay(100).ContinueWith(_ => DebugProjectUi.ShowText(appDesigner, "Auto-add Parent Packages", message));
         }
     }
-#endif
+
 }

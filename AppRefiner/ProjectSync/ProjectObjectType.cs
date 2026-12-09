@@ -58,6 +58,8 @@ namespace AppRefiner.ProjectSync
         public const int MessageSchema = 90;
         public const int Document = 92;
         public const int XmlDocument = 93;
+        /// <summary>"Dependency Documents": what inserting any document's keys by key alone makes; not a real part.</summary>
+        public const int DependencyDocument = 95;
         public const int DocumentSchema = 96;
         public const int JsonDocument = 110;
         public const int HtmlDocument = 120;
