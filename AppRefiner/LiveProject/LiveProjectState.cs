@@ -114,7 +114,20 @@ namespace AppRefiner.LiveProject
             ObjectType == objectType && Keys.SequenceEqual(keys);
 
         /// <summary>Same key sequence, ignoring object type (keys identify the definition).</summary>
-        public bool HasKeys(IReadOnlyList<LiveProjectKey> keys) => Keys.SequenceEqual(keys);
+        /// <summary>
+        /// Same keys, ignoring trailing empty slots (class 0, blank value): App Designer keeps one on a
+        /// root-level App Package PeopleCode item it inserted, not on one loaded from a saved project.
+        /// Matches the hook's SameItem.
+        /// </summary>
+        public bool HasKeys(IReadOnlyList<LiveProjectKey> keys) =>
+            Keys.Take(SignificantKeyCount(Keys)).SequenceEqual(keys.Take(SignificantKeyCount(keys)));
+
+        public static int SignificantKeyCount(IReadOnlyList<LiveProjectKey> keys)
+        {
+            int n = keys.Count;
+            while (n > 0 && keys[n - 1].ClassId == 0 && string.IsNullOrWhiteSpace(keys[n - 1].Value)) n--;
+            return n;
+        }
     }
 
     /// <summary>Identifies a loaded PeopleTools module build.</summary>

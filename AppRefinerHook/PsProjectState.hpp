@@ -465,6 +465,7 @@ public:
     // tree item - without it the insert is classified as an App Package (57).
     std::vector<ProjectKey> InsertKeysFor(const ProjectItem& item) {
         std::vector<ProjectKey> keys = item.keys;
+        keys.resize(SignificantKeyCount(keys));   // an empty slot would put OnExecute in the wrong position
         if (item.objectType == kAppPackagePeopleCode && Init()) {
             const int method = classIdFromString_ ? classIdFromString_(L"METHOD") : 0;  // 12
             bool hasMethod = false;
@@ -576,9 +577,21 @@ public:
     }
 
     // Same object type and identical key sequence.
+    // Keys up to the last one that isn't an empty slot (class 0, value blank). App Designer keeps an
+    // empty third slot on a root-level App Package PeopleCode item it inserted ([104 PKG, 107 CLASS,
+    // 0 " "], as PSPROJECTITEM stores it) but not on one it loaded from a saved project.
+    static size_t SignificantKeyCount(const std::vector<ProjectKey>& keys) {
+        size_t n = keys.size();
+        while (n > 0 && keys[n - 1].classId == 0 &&
+               keys[n - 1].value.find_first_not_of(L' ') == std::wstring::npos) --n;
+        return n;
+    }
+
     static bool SameItem(const ProjectItem& a, const ProjectItem& b) {
-        if (a.objectType != b.objectType || a.keys.size() != b.keys.size()) return false;
-        for (size_t i = 0; i < a.keys.size(); ++i)
+        if (a.objectType != b.objectType) return false;
+        const size_t n = SignificantKeyCount(a.keys);
+        if (n != SignificantKeyCount(b.keys)) return false;
+        for (size_t i = 0; i < n; ++i)
             if (a.keys[i].classId != b.keys[i].classId || a.keys[i].value != b.keys[i].value) return false;
         return true;
     }
