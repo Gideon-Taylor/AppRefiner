@@ -1,4 +1,4 @@
-#if DEBUG
+// DEBUG-ONLY: was #if DEBUG; un-gated for release testing. See docs/debug-only-code.md.
 // Debug-only: a diagnostic for CompletionAnalyzer work, excluded from Release builds.
 using PeopleCodeParser.SelfHosted.Analysis;
 using PeopleCodeParser.SelfHosted.Nodes;
@@ -73,4 +73,3 @@ namespace AppRefiner.Linters
         }
     }
 }
-#endif
