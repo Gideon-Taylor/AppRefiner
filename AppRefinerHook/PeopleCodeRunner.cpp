@@ -24,6 +24,12 @@ using PFN_FixedGlobalAlloc = void* (*)(unsigned int flags, unsigned long size, w
 using PFN_FixedGlobalLock = void* (*)(void* handle, wchar_t* file, int line);
 // pssam
 using PFN_SamTran = int (*)(HSAMTRAN hTran);
+// psmgr: IMgrCntrl* MgrGetCntrl(EMGRCONNECT, SAMPARMS*); vfn[18] int SetMode(int) returns the old mode, vfn[19] int GetMode()
+using PFN_MgrGetCntrl = void* (*)(int connect, void* samParms);
+using PFN_MgrSetMode = int (*)(void* self, int mode);
+using PFN_MgrGetMode = int (*)(void* self);
+constexpr int kMgrConnect = 2;      // what pssys passes when it asks for the mode (apmupd)
+constexpr int kMgrModePatch = 1;    // set by StartPatch
 
 constexpr size_t kSizeofPcmProg = 0x8C0;  // pssys CPcm::GetEmptyDefn; NOT 0x868 (that's the line number)
 constexpr size_t kSizeofHost = 0x1000;    // CPCHost; generous, as in PcRun
@@ -40,6 +46,7 @@ struct PcApi {
     PFN_FixedGlobalLock FixedGlobalLock = nullptr;
     PFN_SamTran SamCommit = nullptr;
     PFN_SamTran SamRollback = nullptr;
+    PFN_MgrGetCntrl MgrGetCntrl = nullptr;  // optional: only needed for kPcFlagPatchMode
     bool resolved = false;
     bool attempted = false;
     std::wstring missing;
@@ -89,6 +96,12 @@ bool ResolveApi() {
     g_pc.FixedGlobalLock = Resolve<PFN_FixedGlobalLock>(utils, "?FixedGlobalLock@@YAPEAXPEAXPEA_WH@Z", miss);
     g_pc.SamCommit = Resolve<PFN_SamTran>(sam, "SamCommit", miss);
     g_pc.SamRollback = Resolve<PFN_SamTran>(sam, "SamRollback", miss);
+
+    {
+        HMODULE mgr = GetModuleHandleW(L"psmgr.dll");
+        g_pc.MgrGetCntrl = mgr ? reinterpret_cast<PFN_MgrGetCntrl>(
+            GetProcAddress(mgr, "?MgrGetCntrl@@YAPEAUIMgrCntrl@@W4EMGRCONNECT@@PEAUSAMPARMS@@@Z")) : nullptr;
+    }
 
     g_pc.resolved = miss.empty();
     if (!g_pc.resolved) {
@@ -154,6 +167,27 @@ int SehEndHostTran(void* host, bool commit, DWORD* exc) {
 }
 
 // Run ~CPCHost (releases its SAM tran). Do not call GetSamTran afterwards: it would create a new one.
+// Sets the manager mode; returns the previous mode in *old. False (nothing changed) if the controller
+// isn't there, faults, or doesn't read back the new mode.
+bool SehSetMgrMode(int mode, int* old, DWORD* exc) {
+    *exc = 0;
+    __try {
+        if (!g_pc.MgrGetCntrl) return false;
+        void* cntrl = g_pc.MgrGetCntrl(kMgrConnect, nullptr);
+        if (!cntrl) return false;
+        void** vt = *reinterpret_cast<void***>(cntrl);
+        *old = reinterpret_cast<PFN_MgrSetMode>(vt[18])(cntrl, mode);
+        if (reinterpret_cast<PFN_MgrGetMode>(vt[19])(cntrl) != mode) {
+            reinterpret_cast<PFN_MgrSetMode>(vt[18])(cntrl, *old);
+            return false;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *exc = GetExceptionCode();
+        return false;
+    }
+}
+
 void SehDestroyHost(void* host, DWORD* exc) {
     *exc = 0;
     __try {
@@ -316,6 +350,23 @@ PeopleCodeResult ExecutePeopleCode(const PeopleCodeRequest& request) {
         r.message = L"CPCHost allocation failed";
         return r;
     }
+    // Patch mode for the run only (see the header): set before, restored after commit/rollback.
+    int oldMode = 0;
+    bool modeSet = false;
+    if (request.flags & kPcFlagPatchMode) {
+        DWORD modeExc = 0;
+        modeSet = SehSetMgrMode(kMgrModePatch, &oldMode, &modeExc);
+        if (!modeSet) {
+            HeapFree(GetProcessHeap(), 0, host);
+            r.status = Status::SamError;
+            r.stage = PcStage::Mode;
+            r.message = L"Couldn't switch the definition managers to patch mode" +
+                        (modeExc ? L" (fault " + Hex(modeExc) + L")" : std::wstring(g_pc.MgrGetCntrl ? L"" : L" (psmgr MgrGetCntrl not found)")) +
+                        L"; nothing was run.";
+            return r;
+        }
+    }
+
     long evalResult = 0;
     r.evalRc = SehRun(host, prog, &evalResult, &exc);
     if (exc) {
@@ -343,6 +394,14 @@ PeopleCodeResult ExecutePeopleCode(const PeopleCodeRequest& request) {
             r.stage = PcStage::Commit;
             r.message = std::wstring(commit ? L"SamCommit" : L"SamRollback") + L" on the host transaction failed rc=" +
                         std::to_wstring(trc) + (tranExc ? L" fault " + Hex(tranExc) : L"");
+        }
+    }
+
+    if (modeSet) {
+        int ignored = 0;
+        DWORD modeExc = 0;
+        if (!SehSetMgrMode(oldMode, &ignored, &modeExc)) {
+            OutputDebugStringW(L"PeopleCodeRunner: couldn't restore the manager mode\n");
         }
     }
 

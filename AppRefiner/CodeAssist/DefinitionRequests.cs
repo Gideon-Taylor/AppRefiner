@@ -14,8 +14,7 @@ namespace AppRefiner.CodeAssist
     /// </summary>
     public static class DefinitionRequests
     {
-        /// <param name="doneBy">How it was done, for the agent ("applied by AppRefiner ..."); default: by the developer in App Designer.</param>
-        public static async Task<RequestDoneResult> DoneAsync(CodeAssistSession session, Ticket ticket, string doneBy = "done in App Designer")
+        public static async Task<RequestDoneResult> DoneAsync(CodeAssistSession session, Ticket ticket)
         {
             var request = ticket.Request ?? throw new ArgumentException($"Ticket {ticket.Id} isn't a definition request.");
             if (request.Verify.Count == 0)
@@ -67,7 +66,7 @@ namespace AppRefiner.CodeAssist
                 foreach (var f in fetched.Where(f => f.Status is ReferenceStatus.Filtered or ReferenceStatus.NotSupported))
                     notes.Add($"{f.Reference.Label} exists but isn't synced ({(f.Status == ReferenceStatus.Filtered ? "sync filter" : "not supported")})");
 
-                string detail = doneBy + " and found in the database" +
+                string detail = "done in App Designer and found in the database" +
                                 (synced.Count > 0 ? $"; re-synced {synced.Count} file(s)" : "; no file changed") +
                                 (notes.Count > 0 ? "; " + string.Join("; ", notes) : "");
                 session.Tickets.Answer(ticket.Id, RequestAnswer.Done, detail, synced.Distinct(StringComparer.OrdinalIgnoreCase).ToList());

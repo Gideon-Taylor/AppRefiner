@@ -214,16 +214,12 @@ namespace AppRefiner.Dialogs
                 return;
             }
             review = new CodeAssistReviewWindow(session, owner, select, note);
-            // Review is where the work happens (and App Designer, to create what changes wait for):
-            // keep the session window out of the way until it's closed.
+            // Review is the session's window: this one stays hidden, and closing review ends the session
+            // (review asks first if changes are left unreviewed).
             review.FormClosed += (s, e) =>
             {
                 review = null;
-                if (!IsDisposed && !closing)
-                {
-                    Show();
-                    RequestRefresh();
-                }
+                if (!IsDisposed && !closing) Close();
             };
             review.Show(new WindowWrapper(owner));
             Hide();
@@ -311,7 +307,8 @@ namespace AppRefiner.Dialogs
             if (review != null && !review.IsDisposed) review.OnFolderChanged(changes);
         }
 
-        private void LaunchAgent()
+        /// <summary>Opens the coding agent on the session folder (or the folder, if no agent is set). For review's button.</summary>
+        internal void LaunchAgent()
         {
             var agent = AgentLauncher.FromSettings();
             if (agent == CodingAgent.None)
@@ -361,7 +358,7 @@ namespace AppRefiner.Dialogs
         {
             closing = true;
             base.OnFormClosed(e);
-            if (review != null && !review.IsDisposed) review.Close();
+            if (review != null && !review.IsDisposed) review.CloseForSessionEnd();
             if (requests != null && !requests.IsDisposed) requests.Close();
             refreshTimer.Stop();
             refreshTimer.Dispose();

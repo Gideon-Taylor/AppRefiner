@@ -1,18 +1,14 @@
 using AppRefiner.Database;
-using AppRefiner.Database.SqlProxy;
 using AppRefiner.Metadata;
 using AppRefiner.ProjectSync;
 using System.Data;
-using System.Diagnostics;
 using System.Text;
 
 namespace AppRefiner.CodeAssist
 {
     /// <summary>
-    /// request_field_change: a field the agent wants created or changed. Unlike other definition requests
-    /// the developer doesn't do it by hand: Apply in the requests window has AppRefiner make it through
-    /// %Metadata inside App Designer (<see cref="FieldChanges.ApplyAsync"/>). Values are as the agent gave
-    /// them, validated; lengths are worked out when it's applied.
+    /// A field create, change or delete, worked out from the agent's fields/FIELD.yaml
+    /// (<see cref="Managed.FieldDefinitionChanges"/>) and applied from review through %Metadata.
     /// </summary>
     public sealed class FieldChange
     {
@@ -39,12 +35,6 @@ namespace AppRefiner.CodeAssist
         public string? Description { get; set; }
 
         public List<FieldLabelChange> Labels { get; set; } = new();
-
-        /// <summary>When Apply made the change in the database (null until then).</summary>
-        public DateTime? AppliedUtc { get; set; }
-
-        /// <summary>What the last Apply reported, step by step, success or not.</summary>
-        public string? ApplyLog { get; set; }
     }
 
     public sealed class FieldLabelChange
@@ -61,7 +51,7 @@ namespace AppRefiner.CodeAssist
     }
 
     /// <summary>
-    /// Validating, describing and applying <see cref="FieldChange"/>s. The program run in App Designer is
+    /// Validating, describing and building the program for <see cref="FieldChange"/>s. The program run in App Designer is
     /// built only from the verified templates (Metadata/Templates) with the values as escaped literals, so
     /// the agent's text never becomes PeopleCode. It is all-or-nothing: committed only if every step
     /// returns OK, rolled back otherwise.
@@ -87,6 +77,9 @@ namespace AppRefiner.CodeAssist
             ["time"] = 5,
             ["datetime"] = 6,
         };
+
+        /// <summary>The type words a field file uses for the types that can be created.</summary>
+        private const string TypeList = "char, long, number, signed_number, date, time, datetime";
 
         /// <summary>A field as the database has it now.</summary>
         public sealed record CurrentField(int Type, int Length, int DecimalPos)
@@ -130,7 +123,7 @@ namespace AppRefiner.CodeAssist
                 if (change.Description.Any(c => char.IsControl(c) && c != '\n'))
                     throw new ArgumentException("'description' can't hold control characters other than line breaks.");
             }
-            if (change.Labels.Count > MaxLabels) throw new ArgumentException($"At most {MaxLabels} labels per request.");
+            if (change.Labels.Count > MaxLabels) throw new ArgumentException($"At most {MaxLabels} labels.");
             foreach (var label in change.Labels) ValidateLabel(label);
             var ids = change.Labels.GroupBy(l => l.Id).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
             if (ids.Count > 0) throw new ArgumentException($"Label {string.Join(", ", ids)} is listed more than once.");
@@ -157,15 +150,15 @@ namespace AppRefiner.CodeAssist
 
         private static void ValidateCreate(FieldChange change, CurrentField? current)
         {
-            if (current != null) throw new ArgumentException($"Field {change.Field} already exists. Use action \"update\" to change it.");
+            if (current != null) throw new ArgumentException($"Field {change.Field} already exists. Edit its fields/{change.Field}.yaml (get_definition gets it) instead.");
             change.Type = change.Type?.Trim().ToLowerInvariant();
             if (change.Type == null)
-                throw new ArgumentException($"'type' is required to create a field: one of {string.Join(", ", Types.Keys)}.");
+                throw new ArgumentException($"'type' is required to create a field: one of {TypeList}.");
             if (!Types.TryGetValue(change.Type, out int type))
-                throw new ArgumentException($"Type '{change.Type}' can't be created here: use one of {string.Join(", ", Types.Keys)}.");
+                throw new ArgumentException($"Type '{change.Type}' can't be created here: use one of {TypeList}.");
             ValidateSize(change, type, creating: true);
             if (change.Labels.Count == 0)
-                throw new ArgumentException("A new field needs at least one label (id, longName, shortName); the field's name is the usual id.");
+                throw new ArgumentException("A new field needs at least one label (id, long, short); the field's name is the usual id.");
             if (change.Labels.Any(l => l.Delete)) throw new ArgumentException("A new field has no labels to delete.");
             if (!change.Labels.Any(l => l.Default)) change.Labels[0].Default = true;
         }
@@ -176,11 +169,11 @@ namespace AppRefiner.CodeAssist
                 throw new ArgumentException("A field's type can't be changed here. Leave 'type' out of an update.");
             int? type = current?.Type ?? pendingType;
             if (type == null)
-                throw new ArgumentException($"Field {change.Field} doesn't exist (and no open request creates it). Use action \"create\".");
+                throw new ArgumentException($"Field {change.Field} doesn't exist.");
             ValidateSize(change, type.Value, creating: false);
             if (change.Length == null && change.IntegerPositions == null && change.DecimalPositions == null &&
                 change.Description == null && change.Labels.Count == 0)
-                throw new ArgumentException("Nothing to change: give a size, a description or labels.");
+                throw new ArgumentException("Nothing to change: a size, the description or labels.");
         }
 
         private static void ValidateSize(FieldChange change, int type, bool creating)
@@ -230,34 +223,15 @@ namespace AppRefiner.CodeAssist
             label.LongName = label.LongName?.Trim();
             label.ShortName = label.ShortName?.Trim();
             if (string.IsNullOrEmpty(label.LongName) || label.LongName.Length > MaxLongName)
-                throw new ArgumentException($"Label {label.Id} needs a longName of 1 to {MaxLongName} characters.");
+                throw new ArgumentException($"Label {label.Id} needs a long name of 1 to {MaxLongName} characters.");
             if (string.IsNullOrEmpty(label.ShortName) || label.ShortName.Length > MaxShortName)
-                throw new ArgumentException($"Label {label.Id} needs a shortName of 1 to {MaxShortName} characters.");
+                throw new ArgumentException($"Label {label.Id} needs a short name of 1 to {MaxShortName} characters.");
             if (label.LongName.Any(char.IsControl) || label.ShortName.Any(char.IsControl))
                 throw new ArgumentException($"Label {label.Id}'s names can't hold control characters.");
         }
 
         private static bool IsName(string text) =>
             text.Length > 0 && char.IsAsciiLetter(text[0]) && text.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
-
-        /// <summary>A short title for the ticket.</summary>
-        public static string Title(FieldChange change) => change.Action switch
-        {
-            FieldChange.Create => $"Create field {change.Field} ({SizeText(change) ?? change.Type})",
-            FieldChange.Delete => $"Delete field {change.Field}",
-            _ => $"Change field {change.Field}",
-        };
-
-        private static string? SizeText(FieldChange change)
-        {
-            if (change.IntegerPositions != null || change.DecimalPositions != null)
-            {
-                string size = $"{change.IntegerPositions?.ToString() ?? "?"}.{change.DecimalPositions ?? 0}";
-                return change.Type == null ? size : $"{change.Type} {size}";
-            }
-            if (change.Length != null) return change.Type == null ? $"length {change.Length}" : $"{change.Type} {change.Length}";
-            return null;
-        }
 
         /// <summary>What Apply will do, one line each, for the developer.</summary>
         public static List<string> Describe(FieldChange change)
@@ -393,151 +367,15 @@ namespace AppRefiner.CodeAssist
             }
         }
 
-        /// <summary>
-        /// Apply: makes the change in the database through %Metadata inside App Designer (committed only if
-        /// every step returned OK), then checks and re-syncs the field and answers the request Done, as Done on
-        /// any definition request does. A change already applied (the re-sync failed last time) only re-checks.
-        /// Runs off the UI thread.
-        /// </summary>
-        public static async Task<RequestDoneResult> ApplyAsync(CodeAssistSession session, Ticket ticket)
-        {
-            var change = ticket.Request?.FieldChange ?? throw new ArgumentException($"Ticket {ticket.Id} isn't a field change.");
-            if (change.AppliedUtc == null)
-            {
-                var applied = Run(session, ticket, change);
-                if (!applied.Done) return applied;
-            }
-            if (change.Action == FieldChange.Delete) return await CompleteDeleteAsync(session, ticket, change).ConfigureAwait(false);
-            string doneBy = "applied by AppRefiner (%Metadata in App Designer)";
-            string? build = BuildNote(session, change);
-            if (build != null) doneBy += "; " + build;
-            var done = await DefinitionRequests.DoneAsync(session, ticket, doneBy).ConfigureAwait(false);
-            if (!done.Done) return done;
-            return new RequestDoneResult(true, done.Message + " An open App Designer window on the field shows the old version: close and reopen it.");
-        }
-
-        /// <summary>
-        /// After a delete: checks the field is gone, removes its synced files (the project's fields/NAME.yaml and
-        /// .refs/fields/NAME.yaml, committed as the new baseline) and answers Done.
-        /// </summary>
-        private static async Task<RequestDoneResult> CompleteDeleteAsync(CodeAssistSession session, Ticket ticket, FieldChange change)
-        {
-            var dataManager = session.AppDesigner.DataManager;
-            if (dataManager?.IsConnected != true)
-                return new RequestDoneResult(false, "Deleted, but AppRefiner has no database connection to check it. Connect, then click Done again.");
-            await session.ResyncLock.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                if (ReadCurrent(dataManager, change.Field) != null)
-                    return new RequestDoneResult(false, $"Field {change.Field} is still in the database. Check the last apply, then click Done again.");
-                string projectFile = ProjectSync.Handlers.FieldSyncHandler.PathFor(change.Field);
-                var removed = new List<string>();
-                bool inProject = false;
-                foreach (string path in new[] { projectFile, SyncPaths.ReferencesDir + "/" + projectFile })
-                {
-                    string full = SyncPaths.Absolute(session.Root, path);
-                    if (!File.Exists(full)) continue;
-                    File.Delete(full);
-                    removed.Add(path);
-                    inProject |= path == projectFile;
-                }
-                if (removed.Count > 0)
-                    session.Repository.CommitPaths(removed, $"Field {change.Field} deleted by definition request {ticket.Id} ({DateTime.Now:yyyy-MM-dd HH:mm})");
-                string detail = "deleted by AppRefiner (%Metadata in App Designer); gone from the database" +
-                                (removed.Count > 0 ? $"; removed {string.Join(", ", removed)}" : "") +
-                                (inProject ? "; it's still listed in the App Designer project until the developer removes it" : "");
-                session.Tickets.Answer(ticket.Id, RequestAnswer.Done, detail, removed);
-                session.RefreshWindow();
-                return new RequestDoneResult(true, $"Done: #{ticket.Id} {ticket.Summary}: {detail}." +
-                    (inProject ? " Remove the field from the project in App Designer." : ""));
-            }
-            catch (Exception ex)
-            {
-                Debug.LogException(ex, $"CodeAssist: finishing field delete {ticket.Id} failed");
-                return new RequestDoneResult(false, $"Deleted, but finishing up failed: {ex.Message}. Click Done to try again.");
-            }
-            finally
-            {
-                session.ResyncLock.Release();
-            }
-        }
-
         /// <summary>Records that have the field (up to <paramref name="max"/>).</summary>
         public static List<string> RecordsUsing(IDataManager dataManager, string field, int max = 50)
         {
             var rows = dataManager.QueryRecordRows("PSRECFIELD", string.Empty, new[] { "FIELDNAME" }, new[] { field }, max);
-            return rows.Rows.Cast<DataRow>().Select(r => r["RECNAME"]?.ToString()?.Trim() ?? string.Empty)
+            // Only rows that really have the field: the SQL proxy can return one empty row when nothing matches.
+            return rows.Rows.Cast<DataRow>()
+                .Where(r => string.Equals(r["FIELDNAME"]?.ToString()?.Trim(), field, StringComparison.OrdinalIgnoreCase))
+                .Select(r => r["RECNAME"]?.ToString()?.Trim() ?? string.Empty)
                 .Where(r => r.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        }
-
-        /// <summary>A size change to a field records already use leaves their tables to be altered (Build), or null.</summary>
-        private static string? BuildNote(CodeAssistSession session, FieldChange change)
-        {
-            if (change.Action != FieldChange.Update || (change.Length == null && change.IntegerPositions == null && change.DecimalPositions == null))
-                return null;
-            try
-            {
-                var dm = session.AppDesigner.DataManager;
-                if (dm == null) return null;
-                var records = RecordsUsing(dm, change.Field);
-                if (records.Count == 0) return null;
-                return $"the size changed and {(records.Count >= 50 ? "50 or more" : records.Count.ToString())} record(s) use it " +
-                       $"({string.Join(", ", records.Take(10))}{(records.Count > 10 ? ", ..." : "")}): their tables need altering (Build) before the new size works";
-            }
-            catch (Exception ex)
-            {
-                Debug.Log($"CodeAssist: couldn't list records using {change.Field}: {ex.Message}");
-                return null;
-            }
-        }
-
-        private static RequestDoneResult Run(CodeAssistSession session, Ticket ticket, FieldChange change)
-        {
-            var dataManager = session.AppDesigner.DataManager;
-            var proxy = MetadataRunner.GetProxy(session.AppDesigner, out string failure);
-            if (proxy == null || dataManager == null) return new RequestDoneResult(false, failure);
-
-            string program;
-            CurrentField? current;
-            try
-            {
-                current = ReadCurrent(dataManager, change.Field);
-                if (change.Action == FieldChange.Create && current != null)
-                    return Fail(session, ticket, $"Field {change.Field} already exists in the database. Decline this request, or ask the agent for an update instead.");
-                if (change.Action != FieldChange.Create && current == null)
-                    return Fail(session, ticket, change.Action == FieldChange.Delete
-                        ? $"Field {change.Field} isn't in the database (already deleted?). Decline this request."
-                        : $"Field {change.Field} doesn't exist yet. Apply the request that creates it first.");
-                program = BuildProgram(change, current);
-            }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-            {
-                return Fail(session, ticket, ex.Message);
-            }
-
-            var sw = Stopwatch.StartNew();
-            PeopleCodeRunResult result = proxy.ExecPeopleCode(program, PeopleCodeRunFlags.CommitOnOk);
-            sw.Stop();
-            Debug.Log($"CodeAssist: field change #{ticket.Id} ({change.Action} {change.Field}): status={result.Status} stage={result.Stage} " +
-                      $"evalRc={result.EvalRc} committed={result.Committed} in {sw.ElapsedMilliseconds} ms");
-
-            var log = new StringBuilder();
-            log.Append(result.ResultText.Replace("\r\n", "\n").Trim());
-            if (result.Message.Length > 0) log.Append(log.Length > 0 ? "\n" : "").Append(result.Message);
-            if (result.ResultIsOk && result.WasCommitted)
-            {
-                session.Tickets.Update(ticket.Id, t => { t.Request!.FieldChange!.AppliedUtc = DateTime.UtcNow; t.Request.FieldChange.ApplyLog = log.ToString(); });
-                return new RequestDoneResult(true, "Applied.");
-            }
-            string why = !result.Succeeded ? $"the run failed at {result.Stage} ({result.Status})" : "a step didn't return OK, so nothing was saved (rolled back)";
-            if (result.Stage == PeopleCodeRunStage.Compile) Debug.Log($"CodeAssist: field change #{ticket.Id} program:\n{program}");
-            return Fail(session, ticket, $"Not applied: {why}.", log.ToString());
-        }
-
-        private static RequestDoneResult Fail(CodeAssistSession session, Ticket ticket, string message, string? log = null)
-        {
-            session.Tickets.Update(ticket.Id, t => t.Request!.FieldChange!.ApplyLog = log == null ? message : message + "\n" + log);
-            return new RequestDoneResult(false, message);
         }
     }
 }

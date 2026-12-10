@@ -22,6 +22,9 @@ namespace AppRefiner.Metadata
         public const string FieldLabelDelete = "field-label-delete";
         public const string FieldGet = "field-get";
         public const string FieldDelete = "field-delete";
+        public const string RecordHelpers = "record-helpers";
+        public const string AppPackageHelpers = "apppackage-helpers";
+        public const string SecurityHelpers = "security-helpers";
 
         private const string ResourcePrefix = "MetadataTemplates.";
         private const string CallMarker = "/* ---- call ---- */";
@@ -50,11 +53,16 @@ namespace AppRefiner.Metadata
         /// A program: the imports the field templates need, the named functions, then
         /// <paramref name="body"/> (which must set <c>&amp;result</c>).
         /// </summary>
-        public static string BuildProgram(IEnumerable<string> templateNames, string body)
+        public static string BuildProgram(IEnumerable<string> templateNames, string body) =>
+            BuildProgram(new[] { "RecordFieldDefn" }, templateNames, body);
+
+        /// <summary>As <see cref="BuildProgram(IEnumerable{string}, string)"/>, importing the given %metadata packages (e.g. RecordDefn).</summary>
+        public static string BuildProgram(IEnumerable<string> packages, IEnumerable<string> templateNames, string body)
         {
             var sb = new StringBuilder();
             sb.Append("import %metadata:*;\n");
-            sb.Append("import %metadata:RecordFieldDefn:*;\n\n");
+            foreach (string package in packages.Distinct()) sb.Append($"import %metadata:{package}:*;\n");
+            sb.Append('\n');
             foreach (string name in templateNames.Distinct())
             {
                 sb.Append(FunctionText(name)).Append('\n');

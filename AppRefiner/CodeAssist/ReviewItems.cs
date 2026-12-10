@@ -10,7 +10,7 @@ namespace AppRefiner.CodeAssist
     {
         /// <summary>Editor-backed code (PeopleCode): accepted into an App Designer editor, unsaved.</summary>
         Code,
-        /// <summary>Definition YAML: reference only, the change is made in App Designer by hand.</summary>
+        /// <summary>Definition YAML: made in App Designer by hand, or applied through %Metadata for managed types (<see cref="ReviewItem.Managed"/>).</summary>
         Definition,
         /// <summary>Notes and anything else the agent wrote.</summary>
         Other,
@@ -49,6 +49,9 @@ namespace AppRefiner.CodeAssist
         /// <summary>A SQL object, HTML or style sheet change, applied into its editor like a program.</summary>
         public TextDefinition? TextDefinition { get; init; }
 
+        /// <summary>A definition file AppRefiner applies itself (record.yaml...): what Apply would do.</summary>
+        public AppRefiner.CodeAssist.Managed.ManagedPlan? Managed { get; set; }
+
         /// <summary>The editor the change goes into, if it's editor-backed.</summary>
         public IEditorTarget? Target => (IEditorTarget?)Program ?? TextDefinition;
 
@@ -69,7 +72,7 @@ namespace AppRefiner.CodeAssist
         public List<string> Notes { get; } = new();
 
         /// <summary>Can be put into App Designer (again, if already applied).</summary>
-        public bool CanApply => Category == ReviewCategory.Code && Status != ReviewStatus.Done &&
+        public bool CanApply => (Category == ReviewCategory.Code || Managed != null) && Status != ReviewStatus.Done &&
                                 (Readiness == Readiness.Ready || Readiness == Readiness.ReadyWithWarnings);
 
         public string StatusText => Status switch
@@ -93,6 +96,15 @@ namespace AppRefiner.CodeAssist
             var sb = new StringBuilder();
             if (Program != null) sb.AppendLine($"Program: {Program.Display}{(IsReference ? " (not in the project)" : "")}");
             if (TextDefinition != null) sb.AppendLine($"Definition: {TextDefinition.Display}");
+            if (Managed != null)
+            {
+                sb.AppendLine($"{Managed.Display}: Apply makes this change in the database (%Metadata), then reads it back.");
+                foreach (var p in Managed.Problems) sb.AppendLine("Can't apply: " + p);
+                foreach (var w in Managed.Waiting) sb.AppendLine("Waiting: " + w.Message);
+                if (Managed.Operations.Count > 0) sb.AppendLine("Apply will:");
+                foreach (var o in Managed.Operations) sb.AppendLine("  - " + o);
+                if (Managed.AfterApply != null) sb.AppendLine("Afterwards: " + Managed.AfterApply);
+            }
             if (Reason != null) sb.AppendLine(Reason);
             foreach (var w in Warnings) sb.AppendLine("Warning: " + w);
             foreach (var n in Notes) sb.AppendLine(n);
@@ -153,6 +165,8 @@ namespace AppRefiner.CodeAssist
                     return PlanText(dataManager, change, statement, null);
                 return new ReviewItem(change, ReviewCategory.Code) { Readiness = Readiness.Waiting, Reason = why };
             }
+            if (program == null && !isReference && CodeAssist.Managed.ManagedDefinitions.For(change.Path) != null)
+                return PlanManaged(session, dataManager, change);
             if (program == null)
             {
                 var category = change.Path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) && !change.Path.StartsWith(SyncPaths.NotesDir + "/", StringComparison.OrdinalIgnoreCase)
@@ -179,6 +193,22 @@ namespace AppRefiner.CodeAssist
             }
             if (change.Change == FileChange.Deleted)
             {
+                if (CodeAssist.Managed.ProgramDeletion.Supports(program) || CodeAssist.Managed.AppClassChanges.Supports(program))
+                {
+                    if (dataManager?.IsConnected != true)
+                    {
+                        item.Readiness = Readiness.Waiting;
+                        item.Reason = "No database connection, so AppRefiner can't check this change.";
+                        return item;
+                    }
+                    item.Managed = CodeAssist.Managed.ManagedDefinitions.Plan(session, change, dataManager);
+                    if (item.Managed != null)
+                    {
+                        SetManagedReadiness(item, item.Managed);
+                        if (item.Managed.NothingToDo) item.Reason = "The program is already gone from the database. Mark it done.";
+                        return item;
+                    }
+                }
                 item.Readiness = Readiness.Manual;
                 item.Reason = "The agent deleted this program. Delete it in App Designer by hand and mark it done, or reject to keep it.";
                 return item;
@@ -210,6 +240,15 @@ namespace AppRefiner.CodeAssist
             }
 
             string? missing = MissingContainer(dataManager, program);
+            if (missing != null && change.Change == FileChange.Added && CodeAssist.Managed.AppClassChanges.Supports(program) &&
+                CodeAssist.Managed.ManagedDefinitions.Plan(session, change, dataManager) is { Program: not null } create)
+            {
+                // A new class: Apply creates it (and any missing package levels), then its code is applied as usual.
+                item.Managed = create;
+                SetManagedReadiness(item, create);
+                item.Notes.Add("The class doesn't exist yet: Apply creates it first, then this code is ready to apply.");
+                return item;
+            }
             if (missing != null)
             {
                 item.Readiness = Readiness.Waiting;
@@ -221,6 +260,39 @@ namespace AppRefiner.CodeAssist
             CheckCode(dataManager, session, change, text, item);
             item.Readiness = item.Warnings.Count > 0 ? Readiness.ReadyWithWarnings : Readiness.Ready;
             return item;
+        }
+
+        /// <summary>A definition file AppRefiner applies through %Metadata (<see cref="Managed.ManagedDefinitions"/>).</summary>
+        private static ReviewItem PlanManaged(CodeAssistSession session, IDataManager? dataManager, ChangedFile change)
+        {
+            if (dataManager?.IsConnected != true)
+                return new ReviewItem(change, ReviewCategory.Definition)
+                { Readiness = Readiness.Waiting, Reason = "No database connection, so AppRefiner can't check this change." };
+            var plan = CodeAssist.Managed.ManagedDefinitions.Plan(session, change, dataManager)!;
+            var item = new ReviewItem(change, ReviewCategory.Definition) { Managed = plan };
+            SetManagedReadiness(item, plan);
+            return item;
+        }
+
+        private static void SetManagedReadiness(ReviewItem item, CodeAssist.Managed.ManagedPlan plan)
+        {
+            item.Warnings.AddRange(plan.Warnings);
+            if (plan.Problems.Count > 0)
+            {
+                item.Readiness = Readiness.Manual;
+                item.Reason = "This can't be applied as written; reject it (with the reason) so the agent fixes it, or make the change by hand and mark it done.";
+            }
+            else if (plan.Waiting.Count > 0)
+            {
+                item.Readiness = Readiness.Waiting;
+                item.Reason = string.Join(" ", plan.Waiting.Select(w => w.Message)) + " Then check again.";
+            }
+            else if (plan.NothingToDo)
+            {
+                item.Readiness = Readiness.Review;
+                item.Reason = "Nothing here changes in the database (only keys that aren't applied). Mark it done or reject it.";
+            }
+            else item.Readiness = plan.Warnings.Count > 0 ? Readiness.ReadyWithWarnings : Readiness.Ready;
         }
 
         /// <summary>A SQL object, HTML or style sheet: applied into its own editor, once it exists.</summary>
@@ -284,6 +356,14 @@ namespace AppRefiner.CodeAssist
                     var classKey = program.Pairs.Where(p => p.Id != Database.PSCLASSID.METHOD).Select(p => p.Value).ToArray();
                     var columns = Enumerable.Range(1, 7).Select(i => $"OBJECTVALUE{i}").ToArray();
                     if (Row("PSPCMPROG", columns, classKey)) return null;
+                    // A class with no code yet (made by AppClassChanges, or saved empty) has a PSAPPCLASSDEFN row but no program.
+                    if (CodeAssist.Managed.AppClassChanges.Supports(program))
+                    {
+                        var packages = CodeAssist.Managed.AppClassChanges.Packages(program);
+                        if (CodeAssist.Managed.AppClassChanges.ClassExists(dm, packages[0],
+                                CodeAssist.Managed.AppClassChanges.ClassQualifyPath(packages, packages.Count - 1), V(Database.PSCLASSID.APPLICATION_CLASS)))
+                            return null;
+                    }
                     string package = string.Join(":", classKey.SkipLast(1));
                     return $"Application class {program.Display} doesn't exist yet. Create class {classKey[^1]} in package {package} in App Designer, then check again.";
                 }

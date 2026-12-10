@@ -28,6 +28,7 @@ namespace AppRefiner.CodeAssist
         public static ResolveMode ModeOf(CodeAssistSession session, ReviewItem item)
         {
             if (item.IsReference) return ResolveMode.Accept;
+            if (Managed.ManagedDefinitions.For(item.Path) != null) return ResolveMode.ReadBack;
             if (item.Category == ReviewCategory.Code && item.Target != null) return ResolveMode.ReadBack;
             // A definition file, or code AppRefiner can't open (an App Engine statement App Designer doesn't have yet) that sync wrote.
             if (item.Category != ReviewCategory.Other && OwningDefinition(session.Root, item.Path) != null) return ResolveMode.ReadBack;
@@ -133,6 +134,12 @@ namespace AppRefiner.CodeAssist
                 liveItem = item.TextDefinition.ToItem();
                 display = item.TextDefinition.Display;
             }
+            else if (Managed.ManagedDefinitions.For(item.Path)?.ItemFor(item.Path) is { } managed)
+            {
+                // A definition the agent created (record.yaml...): not synced before.
+                liveItem = managed;
+                display = item.Managed?.Display ?? item.Path;
+            }
             else return new ResolveResult(false, $"AppRefiner can't tell which definition {item.Path} belongs to.");
             return ReadBackDefinition(session, item, dataManager, liveItem, display);
         }
@@ -162,7 +169,7 @@ namespace AppRefiner.CodeAssist
                         ObjectTypeName = owner.TypeName,
                         Keys = owner.Keys.Select(k => new LiveProjectKey(k.ClassId, k.Value)).ToList(),
                     }
-                    : item.TextDefinition?.ToItem();
+                    : item.TextDefinition?.ToItem() ?? Managed.ManagedDefinitions.For(item.Path)?.ItemFor(item.Path);
                 if (liveItem == null) return (false, null);
                 files = new ProjectSyncEngine().ExportDefinition(liveItem, dataManager);
                 if (files == null) return (false, null);

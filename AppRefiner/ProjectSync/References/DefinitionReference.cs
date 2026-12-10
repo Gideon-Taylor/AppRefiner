@@ -37,6 +37,8 @@ namespace AppRefiner.ProjectSync.References
         Page,
         /// <summary>Public PS Query, by QRYNAME.</summary>
         Query,
+        /// <summary>Integration Broker document, as PACKAGE/DOCUMENT.VERSION (names keep their case).</summary>
+        Document,
     }
 
     /// <summary>
@@ -50,6 +52,17 @@ namespace AppRefiner.ProjectSync.References
         public string KindLabel => KindName(Kind);
 
         public string Label => $"{KindLabel} {Name}";
+
+        /// <summary>A document reference's keys (package, document, version), or null if it isn't PACKAGE/DOCUMENT.VERSION.</summary>
+        public static string[]? DocumentKeys(string name)
+        {
+            int slash = name.IndexOf('/');
+            if (slash <= 0) return null;
+            string rest = name[(slash + 1)..].Trim();
+            int dot = rest.LastIndexOf('.');
+            if (dot <= 0 || dot == rest.Length - 1) return null;
+            return new[] { name[..slash].Trim(), rest[..dot].Trim(), rest[(dot + 1)..].Trim() };
+        }
 
         public static string KindName(ReferenceKind kind) => kind switch
         {
@@ -73,6 +86,7 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.Queue => "IB queue",
             ReferenceKind.Page => "Page",
             ReferenceKind.Query => "Query",
+            ReferenceKind.Document => "Document",
             _ => kind.ToString(),
         };
 
