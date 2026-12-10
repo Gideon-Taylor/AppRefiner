@@ -59,6 +59,9 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>The agent has been told it was deferred.</summary>
         public bool DeferralReported { get; set; }
+
+        /// <summary>request_field_change: a field AppRefiner makes itself when the developer clicks Apply.</summary>
+        public FieldChange? FieldChange { get; set; }
     }
 
     /// <summary>
@@ -181,6 +184,20 @@ namespace AppRefiner.CodeAssist
             }
             Debug.Log($"CodeAssist: definition request {id} answered {answer}{(detail != null ? ": " + detail : "")}");
             Signal(new[] { ticket });
+            return true;
+        }
+
+        /// <summary>Changes an open ticket in place (under the lock), saves, and tells the windows. False if it isn't open.</summary>
+        public bool Update(int id, Action<Ticket> change)
+        {
+            lock (sync)
+            {
+                var ticket = state.Tickets.FirstOrDefault(t => t.Id == id && t.IsOpen);
+                if (ticket == null) return false;
+                change(ticket);
+                SaveLocked();
+            }
+            Signal(Array.Empty<Ticket>());
             return true;
         }
 

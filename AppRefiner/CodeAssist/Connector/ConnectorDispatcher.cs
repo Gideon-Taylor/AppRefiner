@@ -25,6 +25,10 @@ namespace AppRefiner.CodeAssist.Connector
         Task<JsonObject> FormatSqlAsync(CodeAssistSession session, IReadOnlyList<string> files, CancellationToken cancellation);
         Task<JsonObject> RequestDefinitionWorkAsync(CodeAssistSession session, string title, string reason, IReadOnlyList<string> steps,
             IReadOnlyList<string>? files, IReadOnlyList<string>? verify, bool canDefer, CancellationToken cancellation);
+        Task<JsonObject> FindDefinitionsAsync(CodeAssistSession session, IReadOnlyList<string>? kinds, string? name, string? description,
+            int? limit, CancellationToken cancellation);
+        Task<JsonObject> RequestFieldChangeAsync(CodeAssistSession session, FieldChange change, string reason, IReadOnlyList<string>? files,
+            CancellationToken cancellation);
     }
 
     /// <summary>
@@ -45,6 +49,9 @@ namespace AppRefiner.CodeAssist.Connector
             [ConnectorProtocol.ListTickets] = Array.Empty<string>(),
             [ConnectorProtocol.FormatSql] = new[] { "files" },
             [ConnectorProtocol.RequestDefinitionWork] = new[] { "title", "reason", "steps", "files", "verify", "canDefer" },
+            [ConnectorProtocol.FindDefinitions] = new[] { "kinds", "name", "description", "limit" },
+            [ConnectorProtocol.RequestFieldChange] = new[] { "field", "action", "reason", "type", "length", "integerPositions",
+                "decimalPositions", "description", "labels", "files" },
         };
 
         private readonly IConnectorBackend backend;
@@ -86,6 +93,10 @@ namespace AppRefiner.CodeAssist.Connector
                     ConnectorProtocol.RequestDefinitionWork => await backend.RequestDefinitionWorkAsync(session, Text(args, "title"),
                         Text(args, "reason"), Strings(args, "steps", required: true)!, Strings(args, "files", required: false),
                         Strings(args, "verify", required: false), Bool(args, "canDefer", true), cancellation).ConfigureAwait(false),
+                    ConnectorProtocol.FindDefinitions => await backend.FindDefinitionsAsync(session, Strings(args, "kinds", required: false),
+                        OptionalText(args, "name"), OptionalText(args, "description"), Int(args, "limit"), cancellation).ConfigureAwait(false),
+                    ConnectorProtocol.RequestFieldChange => await backend.RequestFieldChangeAsync(session, FieldChangeArgs(args),
+                        Text(args, "reason"), Strings(args, "files", required: false), cancellation).ConfigureAwait(false),
                     _ => await backend.CheckFilesAsync(session, Strings(args, "files", required: false), cancellation).ConfigureAwait(false),
                 };
 
@@ -113,6 +124,65 @@ namespace AppRefiner.CodeAssist.Connector
         {
             if (args[name] is JsonValue value && value.TryGetValue(out string? text)) return text;
             throw new ConnectorRefusal($"'{name}' is required and must be a string.", ConnectorProtocol.ErrorInvalid);
+        }
+
+        /// <summary>request_field_change's arguments as given (checked by <see cref="FieldChanges.Validate"/>).</summary>
+        private static FieldChange FieldChangeArgs(JsonObject args)
+        {
+            var change = new FieldChange
+            {
+                Field = Text(args, "field"),
+                Action = Text(args, "action"),
+                Type = OptionalText(args, "type"),
+                Length = Int(args, "length"),
+                IntegerPositions = Int(args, "integerPositions"),
+                DecimalPositions = Int(args, "decimalPositions"),
+                Description = OptionalText(args, "description"),
+            };
+            var node = args["labels"];
+            if (node == null) return change;
+            if (node is not JsonArray labels)
+                throw new ConnectorRefusal("'labels' must be an array of {id, longName, shortName, default, delete}.", ConnectorProtocol.ErrorInvalid);
+            var known = new[] { "id", "longName", "shortName", "default", "delete" };
+            foreach (var item in labels)
+            {
+                if (item is not JsonObject label)
+                    throw new ConnectorRefusal("Each label must be an object {id, longName, shortName, default, delete}.", ConnectorProtocol.ErrorInvalid);
+                var unknown = label.Select(p => p.Key).Where(k => !known.Contains(k, StringComparer.Ordinal)).ToList();
+                if (unknown.Count > 0)
+                    throw new ConnectorRefusal($"A label doesn't take {string.Join(", ", unknown)}.", ConnectorProtocol.ErrorInvalid);
+                change.Labels.Add(new FieldLabelChange
+                {
+                    Id = Text(label, "id"),
+                    LongName = OptionalText(label, "longName"),
+                    ShortName = OptionalText(label, "shortName"),
+                    Default = Bool(label, "default", false),
+                    Delete = Bool(label, "delete", false),
+                });
+            }
+            return change;
+        }
+
+        /// <summary>An optional string argument (null when absent).</summary>
+        private static string? OptionalText(JsonObject args, string name)
+        {
+            var node = args[name];
+            if (node == null) return null;
+            if (node is JsonValue value && value.TryGetValue(out string? text)) return text;
+            throw new ConnectorRefusal($"'{name}' must be a string.", ConnectorProtocol.ErrorInvalid);
+        }
+
+        /// <summary>An optional whole-number argument (null when absent).</summary>
+        private static int? Int(JsonObject args, string name)
+        {
+            var node = args[name];
+            if (node == null) return null;
+            if (node is JsonValue value)
+            {
+                if (value.TryGetValue(out int number)) return number;
+                if (value.TryGetValue(out double d) && d == Math.Floor(d) && d >= int.MinValue && d <= int.MaxValue) return (int)d;
+            }
+            throw new ConnectorRefusal($"'{name}' must be a whole number.", ConnectorProtocol.ErrorInvalid);
         }
 
         /// <summary>An optional boolean argument.</summary>

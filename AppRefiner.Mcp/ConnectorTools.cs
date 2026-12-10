@@ -7,10 +7,29 @@ using System.Text.Json.Nodes;
 
 namespace AppRefiner.Mcp
 {
+    /// <summary>A field label in request_field_change.</summary>
+    public sealed class FieldLabelArg
+    {
+        [Description("The label id (letters, digits, _; at most 18). A field's main label usually has the field's name.")]
+        public required string Id { get; set; }
+
+        [Description("Long name, at most 30 characters. Required unless delete.")]
+        public string? LongName { get; set; }
+
+        [Description("Short name, at most 15 characters. Required unless delete.")]
+        public string? ShortName { get; set; }
+
+        [Description("Make this the field's default label. On create, the first label is the default when none is marked.")]
+        public bool? Default { get; set; }
+
+        [Description("Update only: remove this label (a field's only label can't be removed).")]
+        public bool? Delete { get; set; }
+    }
+
     /// <summary>
     /// The connector's tools. Each one forwards to AppRefiner and returns its answer as JSON; every
     /// rule (which session, which files, the checks) is AppRefiner's. None of them saves anything
-    /// to the database.
+    /// to the database: request_field_change only queues a change that the developer applies.
     /// </summary>
     [McpServerToolType]
     public sealed class ConnectorTools
@@ -70,6 +89,28 @@ namespace AppRefiner.Mcp
             CancellationToken cancellation = default) =>
             Forward(ConnectorProtocol.GetDefinition, new JsonObject { ["definitions"] = new JsonArray(definitions.Select(d => (JsonNode?)d).ToArray()) },
                 ShortCall, cancellation);
+
+        [McpServerTool(Name = ConnectorProtocol.FindDefinitions, ReadOnly = true, Idempotent = true),
+         Description("Search the database for definitions by name and/or description, e.g. every field starting ZZ_. 'name' is a " +
+                     "prefix: \"ZZ_\" finds ZZ_..., _ is a literal underscore, and % or * match anything (\"%STATUS\" finds names " +
+                     "containing STATUS). 'description' finds descriptions containing the text, ignoring case. Each match is " +
+                     "'kind:name', ready for get_definition, with its description. Kinds: field, record, page, component, sql, " +
+                     "html, image, menu, message, app_engine, app_class (app_class names are PKG:SUB:Class and match anywhere). " +
+                     "Changes nothing." + ChangedNote)]
+        public Task<string> FindDefinitions(
+            [Description("Name prefix, with % or * as wildcards, e.g. \"ZZ_\" or \"%_STATUS\".")] string? name = null,
+            [Description("Text the description contains.")] string? description = null,
+            [Description("Kinds to search (default: all of them), e.g. [\"field\"].")] string[]? kinds = null,
+            [Description("Most matches per kind (default 100, at most 500). The answer says when a kind had more.")] int? limit = null,
+            CancellationToken cancellation = default)
+        {
+            var args = new JsonObject();
+            if (name != null) args["name"] = name;
+            if (description != null) args["description"] = description;
+            if (kinds != null) args["kinds"] = new JsonArray(kinds.Select(k => (JsonNode?)k).ToArray());
+            if (limit != null) args["limit"] = limit;
+            return Forward(ConnectorProtocol.FindDefinitions, args, ShortCall, cancellation);
+        }
 
         [McpServerTool(Name = ConnectorProtocol.CheckFiles, ReadOnly = true, Idempotent = true),
          Description("Parse and compile-check PeopleCode files (.pcode) in the session folder, as App Designer would compile them. Types " +
@@ -148,8 +189,55 @@ namespace AppRefiner.Mcp
             return Forward(ConnectorProtocol.RequestDefinitionWork, args, ShortCall, cancellation);
         }
 
+        [McpServerTool(Name = ConnectorProtocol.RequestFieldChange),
+         Description("Queue a new field, a change to an existing field, or a field's deletion, for the developer to apply. Use this rather than " +
+                     "request_definition_work for fields. AppRefiner checks the request now (refusing, with why, if it can't be done), " +
+                     "then answers at once with a ticket number; nothing changes yet. The developer sees the exact change in AppRefiner " +
+                     "and clicks Apply, which has AppRefiner make it in the database (all of it or none) and re-sync field:NAME into " +
+                     ".refs/ (or the project, if the field is in it), or declines it. The answer comes in ticketsClosed on a later call, " +
+                     "or ask list_tickets. Ask before writing code that needs the field, and don't submit that code until the ticket " +
+                     "is done. Create: type, size and at least one label. Update: any of size, description, labels (added or " +
+                     "updated by id, or deleted); the type can't change. Delete: only the field and reason; refused while any record has the " +
+                     "field (the answer names them), and on Apply the field's synced files are removed. Adding the field to a record, or " +
+                     "taking it off one, is still request_definition_work." +
+                     ChangedNote)]
+        public Task<string> RequestFieldChange(
+            [Description("The field name (upper case; letters, digits, _; at most 18 characters).")] string field,
+            [Description("\"create\" for a new field, \"update\" to change one, \"delete\" to remove one.")] string action,
+            [Description("Why the code needs it, in a sentence or two, for the developer.")] string reason,
+            [Description("Create only: char, long_char, number, signed_number, date, time or datetime.")] string? type = null,
+            [Description("char: length 1-254 (required on create). long_char: maximum length, 0 = no limit.")] int? length = null,
+            [Description("number/signed_number: integer positions (required on create). Integer plus decimal positions: 1-31.")] int? integerPositions = null,
+            [Description("number/signed_number: decimal positions (default 0 on create).")] int? decimalPositions = null,
+            [Description("The field's description.")] string? description = null,
+            [Description("Labels. Create: at least one. Update: each added or updated by id, or deleted with delete: true.")] FieldLabelArg[]? labels = null,
+            [Description("Session files that need this field (your code that uses it).")] string[]? files = null,
+            CancellationToken cancellation = default)
+        {
+            var args = new JsonObject { ["field"] = field, ["action"] = action, ["reason"] = reason };
+            if (type != null) args["type"] = type;
+            if (length != null) args["length"] = length;
+            if (integerPositions != null) args["integerPositions"] = integerPositions;
+            if (decimalPositions != null) args["decimalPositions"] = decimalPositions;
+            if (description != null) args["description"] = description;
+            if (labels != null)
+            {
+                args["labels"] = new JsonArray(labels.Where(l => l != null).Select(l =>
+                {
+                    var label = new JsonObject { ["id"] = l.Id };
+                    if (l.LongName != null) label["longName"] = l.LongName;
+                    if (l.ShortName != null) label["shortName"] = l.ShortName;
+                    if (l.Default == true) label["default"] = true;
+                    if (l.Delete == true) label["delete"] = true;
+                    return (JsonNode?)label;
+                }).ToArray());
+            }
+            if (files != null) args["files"] = new JsonArray(files.Select(f => (JsonNode?)f).ToArray());
+            return Forward(ConnectorProtocol.RequestFieldChange, args, ShortCall, cancellation);
+        }
+
         [McpServerTool(Name = ConnectorProtocol.ListTickets, ReadOnly = true, Idempotent = true),
-         Description("Your submit_changes and request_definition_work tickets: those still open (waiting, or deferred), and recently closed ones with the outcome " +
+         Description("Your submit_changes, request_definition_work and request_field_change tickets: those still open (waiting, or deferred), and recently closed ones with the outcome " +
                      "for each file (accepted, accepted with changes, declined with a reason, superseded), or the answer to each request. " +
                      "Changes no files; tickets listed here count as reported and won't come again in ticketsClosed." + ChangedNote)]
         public Task<string> ListTickets(CancellationToken cancellation) =>
