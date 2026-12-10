@@ -1,0 +1,40 @@
+/* GetField: read a field's properties and labels. No changes, no commit needed.
+   Returns "OK: <name>" followed by newline-separated "Key=Value" lines, or "ERR: ...".
+   Uses GetDefnFromDB (not GetDefn) so a field created earlier in the same session is found. */
+import %metadata:*;
+import %metadata:RecordFieldDefn:*;
+
+Function GetField(&fieldName As string) Returns string
+   Local %metadata:RecordFieldDefn:RecordFieldDefn_Manager &mgr = create %metadata:RecordFieldDefn:RecordFieldDefn_Manager();
+   Local %metadata:Key &key = create %metadata:Key(Key:Class_Field, &fieldName);
+   Local %metadata:RecordFieldDefn:RecordFieldDefn &defn;
+   Local %metadata:RecordFieldDefn:DBFldLabel &lbl;
+   Local integer &i;
+   Local string &nl = Char(10);
+   Local string &r;
+   try
+      &defn = &mgr.GetDefnFromDB(&key);
+      If &defn = Null Then
+         Return "ERR: field " | &fieldName | " not found";
+      End-If;
+      &r = "OK: " | &defn.FieldName | &nl;
+      &r = &r | "FieldName=" | &defn.FieldName | &nl;
+      &r = &r | "FieldType=" | &defn.FieldType | &nl;
+      &r = &r | "Length=" | &defn.Length | &nl;
+      &r = &r | "DecimalPos=" | &defn.DecimalPos | &nl;
+      &r = &r | "Format=" | &defn.Format | &nl;
+      &r = &r | "DescrLong=" | &defn.DescrLong | &nl;
+      &r = &r | "LastUpdOprId=" | &defn.LastUpdOprId | &nl;
+      &r = &r | "LastUpdDttm=" | &defn.LastUpdDttm | &nl;
+      For &i = 1 To &defn.Count_DBFldLabel
+         &lbl = &defn.Get_DBFldLabel(&i);
+         &r = &r | "Label=" | &lbl.LabelID | "|" | &lbl.LongName | "|" | &lbl.ShortName | "|default=" | &lbl.IsDefault | &nl;
+      End-For;
+      Return &r;
+   catch Exception &e
+      Return "ERR: " | &e.ToString();
+   end-try;
+End-Function;
+
+/* ---- call ---- */
+Local string &result = GetField("{{FIELDNAME}}");

@@ -1,0 +1,42 @@
+/* CreateField: create a new field (PSDBFIELD) with one default label.
+   Returns "OK: ..." or "ERR: ...".
+   &fieldType: 0 Char, 1 Long Char, 2 Number, 3 Signed Number, 4 Date, 5 Time, 6 DateTime, 8 Image, 9 ImageRef
+   &length:    stored length - see README "Length rules" (Number 4.2 = 7, Signed Number 4.2 = 8, Char 10 = 10)
+   Host must COMMIT after a successful run (SamCommit; CommitWork() fails under a bare CPCHost).
+   Verified live 2026-12-09 (8.63, EP92U058) for type 2. */
+import %metadata:*;
+import %metadata:RecordFieldDefn:*;
+
+Function CreateField(&fieldName As string, &fieldType As integer, &length As integer, &decimalPos As integer, &descrLong As string, &labelId As string, &longName As string, &shortName As string) Returns string
+   Local %metadata:RecordFieldDefn:RecordFieldDefn_Manager &mgr = create %metadata:RecordFieldDefn:RecordFieldDefn_Manager();
+   Local %metadata:RecordFieldDefn:RecordFieldDefn &defn;
+   Local %metadata:RecordFieldDefn:DBFldLabel &lbl;
+   Local integer &n;
+   try
+      /* Existence check via SQL, NOT GetDefn: a GetDefn miss is cached for the session and hides the new field afterwards. */
+      SQLExec("SELECT COUNT(*) FROM PSDBFIELD WHERE FIELDNAME = :1", &fieldName, &n);
+      If &n > 0 Then
+         Return "ERR: field " | &fieldName | " already exists";
+      End-If;
+      &defn = &mgr.CreateDefn();
+      &defn.FieldName = &fieldName;
+      &defn.FieldType = &fieldType;
+      &defn.Length = &length;
+      &defn.DecimalPos = &decimalPos;
+      &defn.DescrLong = &descrLong;
+      &lbl = &defn.Append_DBFldLabel(0); /* 0 = insert as first row; returns the new row */
+      &lbl.LabelID = &labelId;
+      &lbl.LongName = &longName;
+      &lbl.ShortName = &shortName;
+      &lbl.IsDefault = 1;
+      If &defn.SaveNewDefn() Then
+         Return "OK: created " | &fieldName;
+      End-If;
+      Return "ERR: SaveNewDefn returned False";
+   catch Exception &e
+      Return "ERR: " | &e.ToString();
+   end-try;
+End-Function;
+
+/* ---- call ---- */
+Local string &result = CreateField("{{FIELDNAME}}", {{FIELDTYPE}}, {{LENGTH}}, {{DECIMALPOS}}, "{{DESCRLONG}}", "{{LABELID}}", "{{LONGNAME}}", "{{SHORTNAME}}");

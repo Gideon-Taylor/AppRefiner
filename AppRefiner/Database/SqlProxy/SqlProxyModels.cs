@@ -6,6 +6,25 @@ namespace AppRefiner.Database.SqlProxy
         public string? DbType { get; init; }
     }
 
+    /// <summary>Outcome of <see cref="SqlProxy.ExecPeopleCode"/>.</summary>
+    public sealed class PeopleCodeRunResult
+    {
+        public SqlProxyStatus Status { get; init; }
+        public PeopleCodeRunStage Stage { get; init; }
+        public int EvalRc { get; init; }
+        /// <summary>1 = committed, 2 = rolled back, 0 = neither (no commit requested, or it failed).</summary>
+        public uint Committed { get; init; }
+        /// <summary>Compile error text or failure description.</summary>
+        public string Message { get; init; } = string.Empty;
+        /// <summary>Value the program left in &amp;result.</summary>
+        public string ResultText { get; init; } = string.Empty;
+
+        public bool Succeeded => Status == SqlProxyStatus.Ok && Stage == PeopleCodeRunStage.Done;
+        public bool ResultIsOk => Succeeded && ResultText.StartsWith("OK", StringComparison.Ordinal);
+        public bool WasCommitted => Committed == 1;
+        public bool WasRolledBack => Committed == 2;
+    }
+
     public sealed class SqlProxyBind
     {
         public SqlProxyValueType Type { get; init; }

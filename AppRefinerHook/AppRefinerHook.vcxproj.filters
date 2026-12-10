@@ -51,6 +51,9 @@
     <ClInclude Include="Resource.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="PeopleCodeRunner.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="SqlProxyProtocol.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -72,6 +75,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="dllmain.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="PeopleCodeRunner.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="SqlProxyIpc.cpp">

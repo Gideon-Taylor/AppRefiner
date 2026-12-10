@@ -24,6 +24,11 @@ enum class MsgType : uint32_t {
     ExecSql = 4,
     ExecSqlResult = 5,
     Error = 6,
+    // Compile + run a PeopleCode program on App Designer's UI thread (PeopleCodeRunner.h).
+    // Request:  u32 flags (kPcFlagCommitOnOk), wstring program
+    // Response: u32 status, u32 stage, i32 evalRc, u32 committed, wstring message, wstring resultText
+    ExecPeopleCode = 7,
+    ExecPeopleCodeResult = 8,
 };
 
 enum class Status : uint32_t {
