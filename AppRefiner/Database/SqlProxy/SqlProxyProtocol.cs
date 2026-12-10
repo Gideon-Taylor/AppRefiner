@@ -26,6 +26,30 @@ namespace AppRefiner.Database.SqlProxy
         ExecSql = 4,
         ExecSqlResult = 5,
         Error = 6,
+        /// <summary>Compile + run PeopleCode on App Designer's UI thread (hook PeopleCodeRunner.h).</summary>
+        ExecPeopleCode = 7,
+        ExecPeopleCodeResult = 8,
+    }
+
+    /// <summary>Flags for <see cref="SqlProxyMsgType.ExecPeopleCode"/> (hook kPcFlag*).</summary>
+    [Flags]
+    public enum PeopleCodeRunFlags : uint
+    {
+        None = 0,
+        /// <summary>Commit the session if &amp;result starts with "OK", otherwise roll back.</summary>
+        CommitOnOk = 0x1,
+    }
+
+    /// <summary>Where a PeopleCode run stopped (hook PcStage).</summary>
+    public enum PeopleCodeRunStage : uint
+    {
+        None = 0,
+        Resolve = 1,
+        Compile = 2,
+        Run = 3,
+        Result = 4,
+        Commit = 5,
+        Done = 6,
     }
 
     public enum SqlProxyStatus : uint

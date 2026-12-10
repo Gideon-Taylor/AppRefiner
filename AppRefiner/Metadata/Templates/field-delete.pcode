@@ -1,0 +1,32 @@
+/* DeleteField: delete a field definition (PSDBFIELD + labels).
+   Refuses if the field does not exist (DeleteDefn returns True for a missing field) or if any record
+   still uses it (PSRECFIELD), since DeleteDefn does not check either.
+   Returns "OK: ..." or "ERR: ...".
+   Host must COMMIT after a successful run. Verified live 2026-12-09. */
+import %metadata:*;
+import %metadata:RecordFieldDefn:*;
+
+Function DeleteField(&fieldName As string) Returns string
+   Local %metadata:RecordFieldDefn:RecordFieldDefn_Manager &mgr = create %metadata:RecordFieldDefn:RecordFieldDefn_Manager();
+   Local %metadata:Key &key = create %metadata:Key(Key:Class_Field, &fieldName);
+   Local integer &n, &uses;
+   try
+      SQLExec("SELECT COUNT(*) FROM PSDBFIELD WHERE FIELDNAME = :1", &fieldName, &n);
+      If &n = 0 Then
+         Return "ERR: field " | &fieldName | " not found";
+      End-If;
+      SQLExec("SELECT COUNT(*) FROM PSRECFIELD WHERE FIELDNAME = :1", &fieldName, &uses);
+      If &uses > 0 Then
+         Return "ERR: field " | &fieldName | " is used on " | &uses | " record(s)";
+      End-If;
+      If &mgr.DeleteDefn(&key) Then
+         Return "OK: deleted " | &fieldName;
+      End-If;
+      Return "ERR: DeleteDefn returned False";
+   catch Exception &e
+      Return "ERR: " | &e.ToString();
+   end-try;
+End-Function;
+
+/* ---- call ---- */
+Local string &result = DeleteField("{{FIELDNAME}}");

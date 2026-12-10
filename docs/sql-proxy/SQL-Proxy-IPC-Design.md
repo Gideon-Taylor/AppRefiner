@@ -222,6 +222,8 @@ struct ArSqlProxyFrameHeader {
 | 4 | `ExecSql` | AppRefiner → hook | Run one SELECT |
 | 5 | `ExecSqlResult` | hook → AppRefiner | Rows / status |
 | 6 | `Error` | hook → AppRefiner | Protocol or session error for a requestId |
+| 7 | `ExecPeopleCode` | AppRefiner → hook | Compile + run a PeopleCode program on the UI thread (see §8.3) |
+| 8 | `ExecPeopleCodeResult` | hook → AppRefiner | Stage, eval rc, commit outcome, `&result` text |
 
 ### 7.3 Status codes
 
@@ -313,6 +315,42 @@ Current `IDataManager` / `OraclePeopleSoftDataManager` data paths are read queri
 - Full SQL parsing, comment-stripping (`/* */`, `--`), or `WITH … SELECT` CTE support. If a future catalog query needs CTEs, extend the policy deliberately.
 
 ---
+
+
+### 8.3 `ExecPeopleCode` is not covered by this policy
+
+`ExecPeopleCode` (message 7) runs an arbitrary PeopleCode program in App Designer's session
+(`AppRefinerHook/PeopleCodeRunner.cpp`), and that program can change data: `%Metadata` saves, and also
+`SQLExec` with DML. It exists to create and change definitions (first use: the
+`Debug: Metadata - Create/Delete Test Field` commands with the templates in `AppRefiner/Metadata/Templates/`).
+It does **not** pass through `IsAllowedSelect`, so the SELECT-only rule above holds for `ExecSql` only.
+
+How it runs:
+- Same queue and UI-thread pump as `ExecSql`.
+- Compiles with `PcmParseEdit`, runs with `CPCHost(NULL)` + `PcmEvalEdit` (prog type 0x1B).
+- The program must set `&result`. The hook appends an epilogue that writes `&result` to a temp file, reads it back, and deletes it.
+- Request: `u32 flags`, `wstring program`. Response: `u32 status`, `u32 stage`, `i32 evalRc`, `u32 committed`, `wstring message`, `wstring resultText`.
+
+Transactions: `%Metadata` saves don't commit, and `CommitWork()` fails under a bare `CPCHost`. With flag
+`CommitOnOk` (0x1), the hook commits on the **`CPCHost`'s own SAM transaction** (`CPCHost::GetSamTran` → `SamCommit`)
+when `&result` starts with `OK`, and rolls back (`SamRollback`) otherwise. It then always runs `~CPCHost`.
+Committing through a separate cursor still commits the data, because commit is per connection, but it leaves the
+host's cursor open in a transaction. App Designer then reports "Illegal uncommitted SQL cursor detected. Close down
+all windows and reboot." (message 22,3); this happened in the first in-App-Designer test.
+Without the flag, the host is still destroyed, but nothing is explicitly committed or rolled back.
+Always pass `CommitOnOk` for programs that write.
+
+Known gaps:
+- The `PCMPROG` (and the compiled program it owns) is leaked per run; the `CPCHost` is destroyed and freed.
+- A runtime error that escapes the program skips the epilogue. That is reported as stage `Result` and, with `CommitOnOk`, rolled back.
+
+Callers and their gate:
+- The debug commands (`Commands/BuiltIn/DebugMetadataFieldCommands.cs`).
+- Code assist **field changes** (`CodeAssist/FieldChanges.cs`). The agent's `request_field_change` MCP tool only queues
+  a validated spec as a ticket. Nothing runs until the developer clicks **Apply** on it in the Definition Requests
+  window. The program is built only from the template functions, with the agent's values as escaped string
+  literals (`MetadataTemplates.Str`) and names restricted to letters, digits and `_`, so agent text never becomes
+  PeopleCode. The developer's click is the gate; there is no general "run this PeopleCode" path from the agent.
 
 ## 9. SAM execution (v1)
 

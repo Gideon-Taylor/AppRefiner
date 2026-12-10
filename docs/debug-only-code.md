@@ -13,6 +13,7 @@ a real feature (and drop the "Debug" naming and the marker).
 | File | What it is | Was gated |
 | --- | --- | --- |
 | `AppRefiner/Commands/BuiltIn/DebugProjectOperationCommands.cs` | Debug project commands: insert/remove item, open project, restore removed items, open definition, write code at event, auto-add parent packages, ... (`DebugProjectUi` above the marker was never gated; Generate Delta Projects uses it) | From the marker to end of file |
+| `AppRefiner/Commands/BuiltIn/DebugMetadataFieldCommands.cs` | Debug: Metadata - Create / Delete Test Field. Runs the %Metadata field templates in App Designer through the SQL proxy (`ExecPeopleCode`) and writes to the database (commits only if every step passes) | Never gated; new, added un-gated |
 | `AppRefiner/Commands/BuiltIn/DebugListOpenDefinitionsCommand.cs` | Lists definitions open in App Designer's editors | Whole file |
 | `AppRefiner/Commands/BuiltIn/DebugListProjectItemsCommand.cs` | Shows the open project's live items from the hook | Whole file |
 | `AppRefiner/Commands/BuiltIn/DebugOpenSequenceCommand.cs` | Probe for code assist Apply All: opens events in sequence | Whole file |

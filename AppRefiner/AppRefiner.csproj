@@ -26,6 +26,11 @@
     <EmbeddedResource Include="Themes\**\*.rgba" />
   </ItemGroup>
 
+  <!-- %Metadata PeopleCode templates run in App Designer via the SQL proxy (see Metadata/MetadataTemplates.cs) -->
+  <ItemGroup>
+    <EmbeddedResource Include="Metadata\Templates\*.pcode" LogicalName="MetadataTemplates.%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <!-- JSON Schemas for the YAML files project sync writes (see ProjectSync/SyncSchemas.cs) -->
   <ItemGroup>
     <EmbeddedResource Include="ProjectSync\Schemas\*.schema.json" LogicalName="ProjectSyncSchemas.%(Filename)%(Extension)" />

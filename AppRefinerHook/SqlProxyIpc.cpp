@@ -1,5 +1,6 @@
 #include "SqlProxyIpc.h"
 #include "SqlProxySam.h"
+#include "PeopleCodeRunner.h"
 #include "Common.h"
 
 #include <cstring>
@@ -17,6 +18,8 @@ struct WorkItem {
     MsgType msgType = MsgType::Ping;
     ExecRequest execRequest;
     ExecResult execResult;
+    PeopleCodeRequest pcRequest;
+    PeopleCodeResult pcResult;
     Status status = Status::Ok;
     std::wstring errorMessage;
     HANDLE doneEvent = nullptr;
@@ -277,6 +280,30 @@ bool ParseExecSql(const std::vector<uint8_t>& payload, ExecRequest& req, std::ws
     return true;
 }
 
+bool ParseExecPeopleCode(const std::vector<uint8_t>& payload, PeopleCodeRequest& req, std::wstring& err) {
+    PayloadReader r(payload);
+    if (!r.ReadU32(req.flags)) {
+        err = L"ExecPeopleCode: missing flags";
+        return false;
+    }
+    if (!r.ReadWString(req.program)) {
+        err = L"ExecPeopleCode: bad program text";
+        return false;
+    }
+    return true;
+}
+
+std::vector<uint8_t> BuildPeopleCodeResult(const PeopleCodeResult& r) {
+    PayloadWriter w;
+    w.WriteU32(static_cast<uint32_t>(r.status));
+    w.WriteU32(static_cast<uint32_t>(r.stage));
+    w.WriteI32(r.evalRc);
+    w.WriteU32(r.committed);
+    w.WriteWString(r.message);
+    w.WriteWString(r.resultText);
+    return w.Data();
+}
+
 std::vector<uint8_t> BuildPong(Status status) {
     PayloadWriter w;
     w.WriteU32(static_cast<uint32_t>(status));
@@ -350,6 +377,8 @@ void FailAllPending(Status status, const std::wstring& message) {
         item->errorMessage = message;
         item->execResult.status = status;
         item->execResult.errorMessage = message;
+        item->pcResult.status = status;
+        item->pcResult.message = message;
         if (item->doneEvent) {
             SetEvent(item->doneEvent);
         }
@@ -401,7 +430,7 @@ DWORD WINAPI IoThreadProc(LPVOID) {
             continue;
         }
 
-        if (type != MsgType::ExecSql) {
+        if (type != MsgType::ExecSql && type != MsgType::ExecPeopleCode) {
             WriteFrame(respHandle, MsgType::Error, hdr.requestId,
                        BuildError(Status::BadRequest, L"Unknown message type"));
             continue;
@@ -409,7 +438,7 @@ DWORD WINAPI IoThreadProc(LPVOID) {
 
         auto item = std::make_shared<WorkItem>();
         item->requestId = hdr.requestId;
-        item->msgType = MsgType::ExecSql;
+        item->msgType = type;
         item->doneEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!item->doneEvent) {
             WriteFrame(respHandle, MsgType::Error, hdr.requestId,
@@ -418,7 +447,10 @@ DWORD WINAPI IoThreadProc(LPVOID) {
         }
 
         std::wstring parseErr;
-        if (!ParseExecSql(payload, item->execRequest, parseErr)) {
+        const bool parsed = type == MsgType::ExecPeopleCode
+            ? ParseExecPeopleCode(payload, item->pcRequest, parseErr)
+            : ParseExecSql(payload, item->execRequest, parseErr);
+        if (!parsed) {
             WriteFrame(respHandle, MsgType::Error, hdr.requestId,
                        BuildError(Status::BadRequest, parseErr));
             CloseHandle(item->doneEvent);
@@ -433,16 +465,24 @@ DWORD WINAPI IoThreadProc(LPVOID) {
 
         WaitForSingleObject(item->doneEvent, INFINITE);
 
-        if (item->status != Status::Ok && item->execResult.status == Status::Ok) {
-            item->execResult.status = item->status;
-            item->execResult.errorMessage = item->errorMessage;
+        std::vector<uint8_t> resultPayload;
+        MsgType resultType;
+        if (type == MsgType::ExecPeopleCode) {
+            resultPayload = BuildPeopleCodeResult(item->pcResult);
+            resultType = MsgType::ExecPeopleCodeResult;
+        } else {
+            if (item->status != Status::Ok && item->execResult.status == Status::Ok) {
+                item->execResult.status = item->status;
+                item->execResult.errorMessage = item->errorMessage;
+            }
+            resultPayload = BuildExecResult(item->execResult);
+            resultType = MsgType::ExecSqlResult;
         }
-        auto resultPayload = BuildExecResult(item->execResult);
 
         CloseHandle(item->doneEvent);
         item->doneEvent = nullptr;
 
-        if (!WriteFrame(respHandle, MsgType::ExecSqlResult, hdr.requestId, resultPayload)) {
+        if (!WriteFrame(respHandle, resultType, hdr.requestId, resultPayload)) {
             break;
         }
     }
@@ -527,6 +567,9 @@ void HandlePump() {
         if (item->msgType == MsgType::ExecSql) {
             item->execResult = ExecuteSelect(item->execRequest);
             item->status = item->execResult.status;
+        } else if (item->msgType == MsgType::ExecPeopleCode) {
+            item->pcResult = ExecutePeopleCode(item->pcRequest);
+            item->status = item->pcResult.status;
         } else {
             item->status = Status::Ok;
         }

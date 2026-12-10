@@ -293,6 +293,66 @@ namespace AppRefiner.Database.SqlProxy
             }
         }
 
+        /// <summary>
+        /// Compiles and runs <paramref name="program"/> on App Designer's UI thread against its
+        /// signed-on session. The program must leave its outcome in a string variable named
+        /// <c>&amp;result</c>; the hook returns that value. Unlike <see cref="ExecSql"/> this is not
+        /// read-only: programs can write through %Metadata, which is why commit is explicit
+        /// (<see cref="PeopleCodeRunFlags.CommitOnOk"/>).
+        /// </summary>
+        public PeopleCodeRunResult ExecPeopleCode(
+            string program,
+            PeopleCodeRunFlags flags = PeopleCodeRunFlags.None,
+            CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            if (string.IsNullOrWhiteSpace(program))
+            {
+                return new PeopleCodeRunResult
+                {
+                    Status = SqlProxyStatus.BadRequest,
+                    Stage = PeopleCodeRunStage.Compile,
+                    Message = "Empty program",
+                };
+            }
+
+            lock (ioLock)
+            {
+                uint id = nextRequestId++;
+                var writer = new PayloadWriter();
+                writer.WriteUInt32((uint)flags);
+                writer.WriteWString(program);
+                WriteFrame(SqlProxyMsgType.ExecPeopleCode, id, writer.ToArray());
+                var (msgType, requestId, responsePayload) = ReadFrame(cancellationToken);
+                if (requestId != id)
+                {
+                    throw new InvalidOperationException($"SqlProxy.ExecPeopleCode: response id {requestId} != {id}");
+                }
+
+                if (msgType == SqlProxyMsgType.Error)
+                {
+                    var err = ReadErrorPayload(responsePayload);
+                    return new PeopleCodeRunResult { Status = err.status, Message = err.message };
+                }
+
+                if (msgType != SqlProxyMsgType.ExecPeopleCodeResult)
+                {
+                    throw new InvalidOperationException($"SqlProxy.ExecPeopleCode: unexpected msgType {msgType}");
+                }
+
+                var reader = new PayloadReader(responsePayload);
+                return new PeopleCodeRunResult
+                {
+                    Status = (SqlProxyStatus)reader.ReadUInt32(),
+                    Stage = (PeopleCodeRunStage)reader.ReadUInt32(),
+                    EvalRc = reader.ReadInt32(),
+                    Committed = reader.ReadUInt32(),
+                    Message = reader.ReadWString(),
+                    ResultText = reader.ReadWString(),
+                };
+            }
+        }
+
         public void Dispose()
         {
             if (disposed) return;
