@@ -88,6 +88,11 @@ namespace AppRefiner.CodeAssist.Connector
                         SyncFileAction.MovedToReferences),
                     ["keptYourChanges"] = FileList(report, SyncFileAction.KeptLocalChanges, SyncFileAction.KeptLocalDelete,
                         SyncFileAction.KeptStaleLocalChanges, SyncFileAction.KeptUnownedFile),
+                    ["conflicts"] = Array(report.Files
+                        .Where(f => f.Action == SyncFileAction.KeptLocalChanges && f.Detail == ProjectSyncEngine.ConflictDetail)
+                        .Select(f => f.Path).Take(MaxListed)),
+                    ["conflictNote"] = "conflicts: changed by you and in the database since the sync. Your version is kept and the database's " +
+                                       "isn't merged in, so your change would undo theirs: tell the developer.",
                     ["errors"] = Array(report.Errors.Take(MaxListed)),
                     ["warnings"] = Array(report.Warnings.Take(MaxListed)),
                     ["notSynced"] = report.Unsupported.Count + report.Missing.Count,
@@ -150,23 +155,58 @@ namespace AppRefiner.CodeAssist.Connector
                     session.Repository.CommitPaths(written, $"Fetched for the agent (get_definition): " +
                         $"{string.Join(", ", fetched.Where(f => f.Files.Count > 0).Select(f => f.Reference.Label))} ({DateTime.Now:yyyy-MM-dd HH:mm})");
 
+                // In the project: re-read into the session folder itself (your changes kept), not .refs/.
+                var refreshed = new Dictionary<ReferenceLoader.FetchedDefinition, RefreshedDefinition>();
+                foreach (var f in fetched.Where(f => f.Status == ReferenceStatus.InProject))
+                {
+                    try
+                    {
+                        refreshed[f] = ProjectRefresh.Refresh(session, f.Reference, state, dataManager);
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.LogException(ex, $"Connector: re-reading {f.Reference.Label} failed");
+                        refreshed[f] = new RefreshedDefinition { Note = $"re-reading it failed: {ex.Message}" };
+                    }
+                }
+                if (refreshed.Count > 0) session.RefreshWindow();
+
                 return new JsonObject
                 {
-                    ["definitions"] = Array(fetched.Select(f => new JsonObject
+                    ["definitions"] = Array(fetched.Select(f =>
                     {
-                        ["kind"] = ReferenceLoader.KindKey(f.Reference.Kind),
-                        ["name"] = f.Reference.Name,
-                        ["status"] = f.Status switch
+                        var entry = new JsonObject
+                        {
+                            ["kind"] = ReferenceLoader.KindKey(f.Reference.Kind),
+                            ["name"] = f.Reference.Name,
+                        };
+                        if (refreshed.TryGetValue(f, out var r))
+                        {
+                            entry["status"] = r.Files.Count + r.KeptYourChanges.Count + r.Conflicts.Count == 0
+                                ? "in the project: not re-read"
+                                : "in the project: re-read into the session folder (not .refs/)";
+                            entry["files"] = Array(r.Files);
+                            if (r.KeptYourChanges.Count > 0) entry["keptYourChanges"] = Array(r.KeptYourChanges);
+                            if (r.Conflicts.Count > 0)
+                            {
+                                entry["conflicts"] = Array(r.Conflicts);
+                                entry["conflictNote"] = "Changed by you and in the database since the sync: your version is kept, the " +
+                                                        "database's isn't merged in. Your change would undo theirs: tell the developer.";
+                            }
+                            entry["note"] = r.Note;
+                            return entry;
+                        }
+                        entry["status"] = f.Status switch
                         {
                             ReferenceStatus.Loaded => "fetched",
-                            ReferenceStatus.InProject => "in the project: read its files in the session folder",
                             ReferenceStatus.NotFound => "not found in the database",
                             ReferenceStatus.Filtered => "skipped by AppRefiner's sync filter",
                             ReferenceStatus.NotSupported => "can't be synced yet",
                             _ => "failed",
-                        },
-                        ["files"] = Array(f.Files),
-                        ["note"] = f.Note,
+                        };
+                        entry["files"] = Array(f.Files);
+                        entry["note"] = f.Note;
+                        return entry;
                     })),
                 };
             }
@@ -230,6 +270,28 @@ namespace AppRefiner.CodeAssist.Connector
             var items = ReviewPlanner.Plan(session, changed);
             if (items.FirstOrDefault(i => i.IsReference) is { } reference)
                 throw new ConnectorRefusal($"{reference.Path} is in .refs/, which is read-only context and never applied.", ConnectorProtocol.ErrorInvalid);
+
+            // Definition files AppRefiner applies itself (record.yaml...): refuse what Apply couldn't do.
+            var definitionProblems = new JsonArray();
+            var changedPaths = new HashSet<string>(changes.Select(c => c.Path), StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items.Where(i => i.Managed != null))
+            {
+                var plan = item.Managed!;
+                foreach (string problem in plan.Problems)
+                    definitionProblems.Add(new JsonObject { ["file"] = item.Path, ["problem"] = problem });
+                foreach (var waiting in plan.Waiting.Where(w => w.SatisfiedBy == null || !changedPaths.Contains(w.SatisfiedBy)))
+                    definitionProblems.Add(new JsonObject { ["file"] = item.Path, ["problem"] = waiting.Message +
+                        (waiting.SatisfiedBy != null ? $" Write {waiting.SatisfiedBy} and submit it too." : "") });
+            }
+            if (definitionProblems.Count > 0)
+            {
+                return new JsonObject
+                {
+                    ["submitted"] = false,
+                    ["why"] = "These definition changes can't be applied as written. Fix them, then submit again.",
+                    ["problems"] = definitionProblems,
+                };
+            }
 
             // The same check check_files runs: an error refuses the submission.
             var peopleCode = items.Where(i => i.Program != null && i.File.Change != FileChange.Deleted).Select(i => i.Path).ToList();
@@ -296,6 +358,9 @@ namespace AppRefiner.CodeAssist.Connector
                 var json = TicketFileJson(f);
                 var item = items.First(i => string.Equals(i.Path, f.Path, StringComparison.OrdinalIgnoreCase));
                 json["review"] = item.Target != null ? $"{item.ReadinessText}{(item.Reason != null ? ": " + item.Reason : "")}"
+                    : item.Managed != null ? $"applied to the database by AppRefiner when the developer clicks Apply ({item.ReadinessText}" +
+                                             $"{(item.Managed.Waiting.Count > 0 ? ": waits for " + string.Join(", ", item.Managed.Waiting.Select(w => w.Name)) : "")})" +
+                                             (item.Managed.AfterApply != null ? $"; then: {item.Managed.AfterApply}" : "")
                     : item.Category == ReviewCategory.Definition ? "made by hand in App Designer, then marked done" : "kept as you wrote it when marked done";
                 return json;
             }));
@@ -466,85 +531,6 @@ namespace AppRefiner.CodeAssist.Connector
         }
 
         /// <summary>
-        /// Queues a field create or change for the developer: a definition request whose Apply has AppRefiner
-        /// make it through %Metadata in App Designer (<see cref="FieldChanges.ApplyAsync"/>), then re-sync the
-        /// field. Checked now against the database; answers at once with the ticket, without waiting.
-        /// </summary>
-        public Task<JsonObject> RequestFieldChangeAsync(CodeAssistSession session, FieldChange change, string reason,
-            IReadOnlyList<string>? files, CancellationToken cancellation)
-        {
-            reason = reason.Trim();
-            if (reason.Length == 0 || reason.Length > MaxSummaryLength)
-                throw new ConnectorRefusal($"'reason' is required (why the code needs this), at most {MaxSummaryLength} characters.",
-                    ConnectorProtocol.ErrorInvalid);
-            var dataManager = session.AppDesigner.DataManager;
-            if (dataManager?.IsConnected != true)
-                throw new ConnectorRefusal("AppRefiner has no database connection, so it can't check the field. Ask the developer to connect.");
-
-            string field = (change.Field ?? string.Empty).Trim().ToUpperInvariant();
-            var open = session.Tickets.OpenRequests()
-                .Where(t => t.Request?.FieldChange is { } f && string.Equals(f.Field, field, StringComparison.OrdinalIgnoreCase)).ToList();
-            FieldChanges.CurrentField? current;
-            try
-            {
-                current = field.Length == 0 ? null : FieldChanges.ReadCurrent(dataManager, field);
-                // An update may follow a create still waiting to be applied.
-                int? pendingType = open.Select(t => t.Request!.FieldChange!)
-                    .Where(f => f.Action == FieldChange.Create && f.AppliedUtc == null && f.Type != null)
-                    .Select(f => (int?)FieldChanges.Types[f.Type!]).FirstOrDefault();
-                string action = (change.Action ?? string.Empty).Trim().ToLowerInvariant();
-                if (action == FieldChange.Create && pendingType != null)
-                    throw new ArgumentException($"An open request already creates {field}: change that one with action \"update\" once it's applied, or wait for its answer.");
-                if (action == FieldChange.Delete && pendingType != null)
-                    throw new ArgumentException($"{field} only exists as an open create request (ticket {open.First(t => t.Request!.FieldChange!.Action == FieldChange.Create).Id}): ask the developer to decline that instead.");
-                if (open.FirstOrDefault(t => t.Request!.FieldChange is { Action: FieldChange.Delete, AppliedUtc: null }) is { } deleting)
-                    throw new ArgumentException($"Ticket {deleting.Id} already asks to delete {field}; wait for its answer.");
-                FieldChanges.Validate(change, current, pendingType);
-                if (change.Action == FieldChange.Delete)
-                {
-                    var records = FieldChanges.RecordsUsing(dataManager, change.Field, 20);
-                    if (records.Count > 0)
-                        throw new ArgumentException($"{change.Field} is on {(records.Count >= 20 ? "20 or more" : records.Count.ToString())} record(s) " +
-                            $"({string.Join(", ", records.Take(10))}{(records.Count > 10 ? ", ..." : "")}). A field can only be deleted once no record uses it: " +
-                            "ask for it to be removed from those records first (request_definition_work).");
-                }
-            }
-            catch (ArgumentException ex)
-            {
-                throw new ConnectorRefusal(ex.Message, ConnectorProtocol.ErrorInvalid);
-            }
-
-            var dependent = new List<string>();
-            foreach (string file in files ?? System.Array.Empty<string>())
-            {
-                try { dependent.Add(SessionPaths.Relative(session.Root, file)); }
-                catch (ArgumentException ex) { throw new ConnectorRefusal(ex.Message, ConnectorProtocol.ErrorInvalid); }
-            }
-
-            var ticket = session.Tickets.CreateRequest(FieldChanges.Title(change), new DefinitionRequest
-            {
-                Reason = reason,
-                Steps = FieldChanges.Describe(change),
-                DependentFiles = dependent.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-                // A delete is checked by its own completion (the field must be gone), not by Done's verify.
-                Verify = change.Action == FieldChange.Delete ? new List<string>() : new List<string> { "field:" + change.Field },
-                CanDefer = true,
-                FieldChange = change,
-            });
-            Debug.Log($"Connector: field change {ticket.Id} for {session.ProjectName}: {ticket.Summary}");
-            session.ShowRequest(ticket);
-
-            var result = TicketJson(ticket);
-            result["note"] = $"Queued as ticket {ticket.Id}. The developer reviews it and clicks Apply (AppRefiner then makes the change in the " +
-                             (change.Action == FieldChange.Delete
-                                 ? $"database and removes the field's synced files) or declines it."
-                                 : $"database and re-syncs field:{change.Field}) or declines it.") +
-                             $" The answer comes in ticketsClosed on a later call, or ask " +
-                             "list_tickets. Don't submit code that needs this until the ticket is done.";
-            return Task.FromResult(result);
-        }
-
-        /// <summary>
         /// Lays out .sql files in the session folder the way sync writes SQL (AppRefiner's Format SQL),
         /// rewriting them in place, so the agent's SQL and the synced SQL diff cleanly.
         /// </summary>
@@ -644,7 +630,7 @@ namespace AppRefiner.CodeAssist.Connector
             var json = new JsonObject
             {
                 ["ticket"] = ticket.Id,
-                ["kind"] = ticket.Request == null ? "changes" : ticket.Request.FieldChange != null ? "field change" : "definition work",
+                ["kind"] = ticket.Request == null ? "changes" : "definition work",
                 ["summary"] = ticket.Summary,
                 ["state"] = !ticket.IsOpen ? "closed"
                     : ticket.Request?.Answer == RequestAnswer.Deferred ? "deferred by the developer" : "waiting for the developer",
@@ -662,12 +648,6 @@ namespace AppRefiner.CodeAssist.Connector
                 };
                 json["detail"] = request.Detail;
                 json["resynced"] = request.Synced.Count > 0 ? Array(request.Synced.Take(MaxListed)) : null;
-                if (request.FieldChange is { } field)
-                {
-                    json["change"] = Array(request.Steps);
-                    if (field.AppliedUtc != null) json["applied"] = field.AppliedUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
-                    if (field.ApplyLog != null) json["applyLog"] = field.ApplyLog;
-                }
             }
             else json["files"] = Array(ticket.Files.Select(TicketFileJson));
             return json;
@@ -728,6 +708,8 @@ namespace AppRefiner.CodeAssist.Connector
             if (kind == null || name.Length == 0)
                 throw new ConnectorRefusal($"'{text}' isn't kind:name. Kinds: " +
                     string.Join(", ", Enum.GetValues<ReferenceKind>().Select(ReferenceLoader.KindKey)) + ".", ConnectorProtocol.ErrorInvalid);
+            if (kind == ReferenceKind.Document && DefinitionReference.DocumentKeys(name) == null)
+                throw new ConnectorRefusal($"'{text}': a document is document:PACKAGE/DOCUMENT.VERSION, e.g. document:ZZ_PKG/OrderUri.v1.", ConnectorProtocol.ErrorInvalid);
             return new DefinitionReference(kind.Value, name);
         }
 

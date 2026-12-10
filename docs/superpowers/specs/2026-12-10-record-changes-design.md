@@ -1,7 +1,8 @@
-# Record changes from code assist (design)
+# Field and record changes from code assist (design)
 
-Status: design agreed 2026-12-10, %Metadata behaviour verified on EP92U058 (8.63) with three rolled-back probes.
-Not implemented yet.
+Status: implemented 2026-12-10 (`CodeAssist/Managed/`). The generated programs were run on EP92U058 (8.63),
+rolled back: create, update (move, remove, add subrecord, flags, label, prompt table), view with SQL, deletes.
+Not yet run from AppRefiner's review window end to end.
 
 ## Goal
 
@@ -18,21 +19,25 @@ The agent edits the file it already has and reads the schema for: `records/REC/r
 | Adds `records/NEW/record.yaml` | Create the record |
 | Edits `records/REC/record.yaml` | Change record properties and fields (field order = list order) |
 | Deletes `records/REC/record.yaml` | Delete the record |
-| Adds/edits `records/REC/view.sql` next to it | The view's SQL, applied into App Designer's SQL editor as today |
+| Adds `records/REC/view.sql` with a new view's `record.yaml` | The view's SQL, saved by the record's Apply |
+| Edits `records/REC/view.sql` of an existing view | Applied into App Designer's SQL editor as today |
 
-No new MCP tool. New fields themselves still come from `request_field_change`. The record only references them.
+No new MCP tool. Fields follow the same pattern (`fields/FIELD.yaml`, module `FieldDefinitionChanges`), which replaced
+the earlier `request_field_change` tool (removed 2026-12-10): a new field is submitted with the record that uses it.
 
 ### Submit (check)
 
 AppRefiner diffs the agent's `record.yaml` against the baseline (or nothing, for a new record). It produces an
 operation list, and refuses the submission with what to fix if:
 
-- a field doesn't exist (create it with `request_field_change` first), or a name is too long;
+- a field doesn't exist and isn't created by a `fields/FIELD.yaml` among the agent's changes, or a name is too long;
 - a key it can't apply changed: `indexes`, field `type` (a copy of the field definition), `peoplecode`, `raw`,
   `owner_id`, `query`;
-- a subrecord row was added or moved (see Findings), or a field was moved across a subrecord row;
-- the record type changes to or from a kind it doesn't handle (v1: `table`, `view`, `derived`; not `subrecord`,
-  `dynamic_view`, `query_view`, `temporary_table`);
+- an included subrecord doesn't exist or isn't a subrecord (RECTYPE 3), or a row switches between field and
+  subrecord;
+- a new record's type isn't one it creates (`table`, `view`, `derived`, `subrecord`), or an existing record's
+  type or name changes;
+- a new view has no `view.sql`;
 - delete: the record is used anywhere. Blockers:
   - a page field (PSPNLFIELD);
   - a component's search, add or override record;
@@ -47,9 +52,47 @@ list. **Apply** runs one %Metadata program (all-or-nothing, `CommitOnOk`), then 
 the file like a save read-back. The result says to **Build** the record in App Designer: %Metadata doesn't create
 or alter tables.
 
-The `view.sql` item stays Waiting ("record has no view SQL yet") until the record is applied. For a new view, Apply
-also writes a stub SQL definition, after which `view.sql` is Ready and applies into the SQL editor as today.
-Order: record first, then view SQL.
+For a new view, Apply saves the agent's `view.sql` as the view's generic SQL definition in the same program, and the
+read-back settles `view.sql` with the record. A missing field is not a refusal at submit when the agent's changes
+include its `fields/FIELD.yaml`: the record waits in review until the field is applied (a `ManagedDependency` names
+the file that satisfies it). Likewise a field delete waits for the agent's record changes that take it off records.
+
+### Fields (`FieldDefinitionChanges`)
+
+The file comparison becomes a `FieldChange` and reuses `FieldChanges` (validation, operation text, program from the
+field templates verified 2026-12-09). Create: type, `length` (the stored length; numbers count integer digits +
+decimals, +1 with decimals, +1 if signed), `decimals`, description, labels. Update: size, description, labels
+(add, change, delete, default). Refused: type change, rename, `translate_values` (no template yet), deleting the
+default label without naming another. Ignored with a note: format keys, `use_edit`, `owner_id`. Delete: refused
+while a record has the field, unless the agent's changes take it off those records (then it waits for them).
+`format` is optional in the field schema so a new file needn't carry it.
+
+## Modules: one class per definition type
+
+The shared part (`CodeAssist/Managed/`) knows nothing about records. A type implements `IManagedDefinition`:
+
+- `Kind`, `Owns(path)`: which file is the type's request (`records/REC/record.yaml`).
+- `ItemFor(path)`: the definition as a project item, for read-back and for adding a new one to the project.
+- `Plan(context)`: compares the agent's file with the baseline, checks the database, and returns a `ManagedPlan`:
+  the operations (what Apply will do, shown in review), `Problems` (refuse), `Waiting` (definitions that must exist
+  first, e.g. a field), `Warnings`, `AfterApply` (what the developer still does, e.g. Build), and the %Metadata
+  `Program`. Planning never changes anything.
+
+Registering a type in `ManagedDefinitions.All` is all it takes. The rest is shared:
+
+- review: `ReviewPlanner` gives the file a Definition item with the plan (ready, waiting, or can't apply);
+- submit: `submit_changes` refuses a plan with problems, or one waiting for a definition nobody asked for;
+- Apply: `ManagedApplier` plans again from the files and database as they are now, refuses if the definition was
+  saved in App Designer since the sync, runs the program (all or nothing), adds a new definition to the open
+  project, and settles the file through the Mark Done read-back (`ReviewResolver`);
+- read-back of a definition the agent created uses `ItemFor`, since it isn't in the sync manifest yet.
+
+Each type's programs are generated from its own helper template (`Metadata/Templates/<type>-helpers.pcode`) plus one
+generated function, with every literal escaped by `MetadataTemplates.Str`. Generated code checks its starting state
+(the record's rows are the synced ones) and its result (the rows came out as planned) before saving.
+
+Next types would follow the same shape: menus, components, pages. Each needs its probes first: what its manager
+fills in by itself, what delivered rows hold that %Metadata leaves at 0, and what its delete leaves behind.
 
 ## Verified %Metadata behaviour (EP92U058, 8.63, all in rolled-back transactions)
 
@@ -70,15 +113,27 @@ Manager `%Metadata:RecordDefn:RecordDefn_Manager`, key `Key(Key:Class_Record, na
   - `GetDefnToUpdate` returns **unexpanded** rows: the subrecord is one row, named by the subrecord.
   - `GetDefnFromDB` returns the subrecord's fields **expanded**. Don't use it for updates.
   - A no-change `UpdateDefn` keeps the subrecord row as it was (SUBRECORD = Y, USEEDIT 0, DEFGUICONTROL 0).
-  - No row property marks a subrecord, so we can't create or re-insert one. v1 leaves subrecord rows in place and
-    refuses edits that would move or add them.
+  - **`FieldType = 7` marks a subrecord row** (corrected 2026-12-09; the earlier "no row property" finding came
+    from looking at expanded `GetDefnFromDB` rows). Delivered subrecord rows read back from `GetDefnToUpdate` with
+    FieldType 7, Length 0, UseEdit 0, DefGUICtl 0. The native save (`pssys!rdmupd.cpp`, 8.61 `0x180436270`)
+    writes `SUBRECORD = (type == 7) ? 'Y' : 'N'`, the same rule App Designer itself uses.
+  - Verified on EP92U058 (probe5, rolled back): a row with only `FieldName = <subrecord>` and `FieldType = 7` works
+    through both `SaveNewDefn` (new record) and `GetDefnToUpdate` + `Append_Rft` + `UpdateDefn` (existing record).
+    Both wrote `SUBRECORD = 'Y'`, USEEDIT 0, DEFGUICONTROL 0, exactly like delivered rows; the key index was
+    regenerated.
+  - Live run 2026-12-10 (generated program, rolled back): appending ACV_CONFIG_SBR to an existing record with
+    `FieldType = 7` wrote SUBRECORD Y, USEEDIT 0, DEFGUICONTROL 0. Moving a subrecord row (delete + append) is the
+    same operation; not run separately yet.
+  - Not yet tested: a subrecord whose own fields are keys (does the "_" index include them?).
 - **`UseEdit` bit 0x800000 (8388608):** set ⇔ the row has no label override (LABEL_ID blank).
   - Delivered rows: 1,142,647 have the bit and no label, 37,140 have a label and no bit; 165 + 1 exceptions.
   - %Metadata does **not** maintain it, so Apply sets it when `label_id` is empty and clears it when set.
   - The other bits are the ones `record.yaml` decodes (Key 1 … AutoUpdate 32768).
 - **Defaults to set:** delivered rows have DEFGUICONTROL 99 and records BUILDSEQNO 1. Unset, %Metadata writes 0.
-- **Delete:** `DeleteDefn(key)` removes PSRECDEFN, PSRECFIELD, PSINDEXDEFN, PSKEYDEFN **and the view's SQL**
-  (PSSQLDEFN/PSSQLTEXTDEFN). As for fields, it returns True even for a record that doesn't exist, so check first.
+- **Delete:** `DeleteDefn(key)` removes PSRECDEFN, PSRECFIELD, PSINDEXDEFN and PSKEYDEFN, but **not the view's SQL**
+  (corrected 2026-12-10: the live run left PSSQLTEXTDEFN behind; probe 1 had deleted the SQL separately). Apply
+  deletes it with `SqlRepositoryDefn_Manager.DeleteDefn(Key(Class_Sql, name, Class_SqlType, "2"))`. As for fields,
+  `DeleteDefn` returns True even for a record that doesn't exist, so check first.
 - **View SQL stub:**
   - Manager `%Metadata:SqlRepositoryDefn`, key `Key(Key:Class_Sql, name, Key:Class_SqlType, "2")`.
   - `CreateDefn()`, `SqlId = name`, `SqlType = "2"`, then `Append_StmtT(0)` with `Market = "GBL"`,
@@ -92,10 +147,12 @@ Manager `%Metadata:RecordDefn:RecordDefn_Manager`, key `Key(Key:Class_Record, na
 
 - Whether App Designer opens a %Metadata-created record and view SQL without complaint. Check live once applied,
   as was done for fields.
-- Record properties beyond the basics (parent, related language, query security, audit record, set control
-  field): their property names are in the catalog but not exercised yet.
-- Rows that copy field-row properties: confirm every property `record.yaml` carries survives a reorder (copy
-  `UseEdit`, `UseEdit2`, `EditTable`, `DefRecName`, `DefFieldName`, `SetCntrlFld`, `LabelID`, `DefGUICtl`,
-  `TimeZoneUse`, `TimeZoneFieldName`, `CurrencyCtlUse`, `RelTmDtFieldName`, `CurCtlFieldName`).
+- Record properties beyond the description (parent, related language, query security, audit record, set control
+  field, long description): set through `ArSet` by their catalog names (`ParentRecName`, `RelLangRecName`,
+  `QrySecRecName`, `AuditRecName`, `SetCntrlFld`, `DescrLong`), not run live yet. A wrong name fails the Apply
+  cleanly ("no property X"), nothing saved.
+- A moved row keeps its properties through `ArStash`/`ArRestore` (GetFieldValue/SetFieldValue by name). The live run
+  moved DESCR with UseEdit and label intact; the time zone and currency properties weren't set on any moved row yet.
+- Adding the new record to the open project (`InsertProjectItemAsync`) after a create.
 
 Probe programs: `861/docs/metadata/record-probes/` (copies of the scratch probes).

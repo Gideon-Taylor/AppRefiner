@@ -38,6 +38,12 @@ namespace AppRefiner.Database.SqlProxy
         None = 0,
         /// <summary>Commit the session if &amp;result starts with "OK", otherwise roll back.</summary>
         CommitOnOk = 0x1,
+        /// <summary>
+        /// Run with the definition managers in patch mode (what Change Assistant uses), restored afterwards.
+        /// Needed for application package saves: in the normal mode a package save first deletes every row under
+        /// its PACKAGEROOT, so saving one level loses the rest of the tree; in patch mode it replaces only its own rows.
+        /// </summary>
+        PatchMode = 0x2,
     }
 
     /// <summary>Where a PeopleCode run stopped (hook PcStage).</summary>
@@ -50,6 +56,8 @@ namespace AppRefiner.Database.SqlProxy
         Result = 4,
         Commit = 5,
         Done = 6,
+        /// <summary>Patch mode was asked for but couldn't be set: nothing ran.</summary>
+        Mode = 7,
     }
 
     public enum SqlProxyStatus : uint

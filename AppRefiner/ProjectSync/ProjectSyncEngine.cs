@@ -347,8 +347,8 @@ namespace AppRefiner.ProjectSync
         /// </summary>
         /// <returns>The paths written (relative, forward slashes).</returns>
         /// <param name="keepLocal">
-        /// Paths of <paramref name="files"/> whose local file is left as it is (the save didn't change
-        /// them, so a pending local edit survives); the manifest still records the database's content.
+        /// Paths of <paramref name="files"/> whose local file is left as it is, or left deleted (the save didn't
+        /// change them, so a pending local edit survives); the manifest still records the database's content.
         /// </param>
         public static IReadOnlyList<string> RecordDefinition(string root, LiveProjectItem item, IReadOnlyList<SyncFile> files,
             IReadOnlySet<string>? keepLocal = null)
@@ -369,7 +369,7 @@ namespace AppRefiner.ProjectSync
             {
                 byte[] bytes = file.ToBytes();
                 string path = SyncPaths.Absolute(root, file.RelativePath);
-                if (keepLocal != null && keepLocal.Contains(file.RelativePath) && File.Exists(path))
+                if (keepLocal != null && keepLocal.Contains(file.RelativePath))
                 {
                     def.Files.Add(Entry(file.RelativePath, SyncManifest.Hash(bytes)));
                     written.Add(file.RelativePath);
@@ -400,6 +400,9 @@ namespace AppRefiner.ProjectSync
         }
 
         /// <summary>Writes one file if sync owns it; returns the manifest entry, or null if not owned.</summary>
+        /// <summary>The detail of a <see cref="SyncFileAction.KeptLocalChanges"/> whose definition was also changed in the database.</summary>
+        public const string ConflictDetail = "changed locally and in the database since the last sync; local version kept, database version not written";
+
         private static SyncedFileEntry? WriteFile(string root, SyncFile file, Dictionary<string, string> ownedHashes,
             SyncedDefinition? previousDef, SyncReport report)
         {
@@ -427,8 +430,11 @@ namespace AppRefiner.ProjectSync
                 }
                 if (owned)
                 {
-                    // Keep the last-synced hash so the file still reads as locally changed.
-                    report.Add(SyncFileAction.KeptLocalChanges, file.RelativePath, "changed since last sync; database version not written");
+                    // Keep the last-synced hash so the file still reads as locally changed. When the database's
+                    // version differs from what was synced too, both sides changed it: say so.
+                    report.Add(SyncFileAction.KeptLocalChanges, file.RelativePath, newHash != ownedHash
+                        ? ConflictDetail
+                        : "changed since last sync; database version not written");
                     return Entry(file.RelativePath, ownedHash!);
                 }
                 report.Add(SyncFileAction.KeptUnownedFile, file.RelativePath, "existing file not written by sync");

@@ -119,11 +119,11 @@ Each file belongs to exactly one App Designer definition, and its path identifie
   anything else that isn't a definition in `.docs/`.
 - Files under `.refs/` are read-only context; changes there are never applied.
 - How changes get into App Designer: the developer reviews each changed file. PeopleCode (`.pcode`)
-  is put into the program's App Designer editor for them to check and save. Definition YAML is
-  applied by hand, so treat it mainly as reference: when the code needs a definition changed or
-  created (a new field on a record, a new record, page or class), ask for it with the
-  `request_field_change` tool for a field itself, and `request_definition_work` for the rest (below),
-  when they're available; otherwise describe it in
+  is put into the program's App Designer editor for them to check and save. Fields and records are
+  applied by AppRefiner: see "Changing fields and records" below. Other definition YAML is applied by
+  hand, so treat it mainly as reference: when the code needs another definition changed or created (a
+  page, a class, a SQL object), ask for it with `request_definition_work` (below) when it's available;
+  otherwise describe it in
   `.docs/changes.md`, in the order it has to be done, listing the code files that depend on each change.
 - New definitions in `.docs/changes.md` must have names within the limits under "Names" above.
 - PeopleCode for a definition that doesn't exist yet (an event on a record that hasn't been created,
@@ -141,11 +141,102 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - In `record.yaml`, the flags under a field are decoded from `use_edit`; change the flags, not the number.
 - Values named `*_code` are stored codes not decoded yet; leave them as numbers.
 
+## Changing fields and records
+
+AppRefiner applies `fields/<FIELD>.yaml` and `records/<REC>/record.yaml` itself: when the developer
+clicks Apply in review, it makes the change in the database and reads the definition back. So edit,
+create or delete the file and submit it (`submit_changes`). A change it can't apply is refused at
+submit, with what to fix. Submit a new field with the record that uses it: review applies the field
+first. A field or record only in `.refs/` isn't in the project and `.refs/` is never applied: ask for
+it to be added to the project (`request_definition_work`) before changing it.
+
+Fields:
+
+- New field: create `fields/<FIELD>.yaml` with `field`, `type` (`char`, `long`, `number`,
+  `signed_number`, `date`, `time`, `datetime`), `length` (char, long, number), `decimals` (number),
+  `description` and `labels` (at least one: `id`, `long` up to 30, `short` up to 15, one `default: true`;
+  the field's name is the usual label id).
+- A number's `length` is the stored length: integer digits plus decimals, +1 if it has decimals, +1 if
+  signed (a signed 7.2 number is length 11). That's how synced fields show it.
+- Change a field: its `length` / `decimals`, `description` and `labels` (add, change, remove; another
+  label must be default before the default one goes). The type can't change. Records using a field
+  whose size changed need building (altering).
+- Delete a field: delete its file. It must be off every record first: remove it from their `record.yaml`
+  files and submit those with the delete.
+- Not applied: `translate_values` (refused: ask with `request_definition_work`), `format`,
+  `format_length`, `display_format`, `use_edit`, `owner_id`.
+
+Records:
+
+- New record: create `records/<REC>/record.yaml` (`record`, `type`, `description`, `fields`). Types:
+  `table`, `view`, `derived`, `subrecord`. A view also needs `records/<REC>/view.sql` (its SELECT),
+  submitted with it.
+- Change a record: the `fields` list order is the record's field order. You can add, remove and
+  reorder fields and subrecords (`subrecord: true`), and change a field's flags, `prompt_table`,
+  `default_value` / `default_from`, `set_control_field` and `label_id`, and the record's `description`,
+  `long_description` and related records.
+- Delete a record: delete its `record.yaml` (and `view.sql`). Refused while pages, components, other
+  records or record PeopleCode use it.
+- Every field on a record must exist, or be created by a `fields/<FIELD>.yaml` you submit too. A field's
+  `type` in `record.yaml` is only shown for reference: change the field's own file to change it.
+- Not applied from `record.yaml`: `indexes` other than the key index `_` (which follows the key
+  flags), `peoplecode`, `raw`, `owner_id`. Changing the record's type or name is refused.
+- After Apply the developer still builds the record (creates or alters the table) in App Designer.
+
+## Building a REST service
+
+AppRefiner also applies application classes (creating their packages), documents, messages, services,
+service operations, permission lists and roles, the same way: write the files, submit them, and the
+developer applies each in review. Submit everything together: an item whose dependency is in your
+other files waits for it, and review applies them in this order:
+
+1. `integration_broker/documents/<PKG>/<DOC>.<VER>.yaml`: `document`, `package`, `version`,
+   `description`, `elements` (each `name`, `type: string` (or `type_N` with a code copied from a synced
+   document), `length`, `required`, optional `values`). Flat documents only: compound and collection
+   elements are refused for now. Use one document for the URI parameters (each `{name}` in a URI
+   template is an element) and the JSON bodies, or several.
+2. `integration_broker/messages/<MSG>.yaml`: `message`, `description`, `versions` (each `version`,
+   `type: document` and `document: PKG/DOC.VER`, or `type: nonrowset`). Rowset messages are refused.
+3. The handler class: `app_packages/<PKG>/[<SUB>/]<Class>.pcode`. A new class's package and
+   subpackages are created first (Apply creates them, then the code is applied). Fetch a delivered
+   handler to copy its shape (`get_definition`); it implements `PS_PT:Integration:IRequestHandler`.
+4. `integration_broker/services/<SERVICE>.yaml`: `service`, `description`, `type: rest_provider`.
+5. `integration_broker/service_operations/<OP>.yaml`: `service_operation`, `service`, `description`,
+   `type: rest_provider`, `default_version`, `rest` (`method`, `uri_templates`, `uri_document:
+   MSG.VER`), `versions` (each `version` with `request` / `response` / `fault`: `message: MSG.VER`,
+   `content_type`, `status_code`), `handlers` (each `name` such as `REQUESTHDLR`, `type: on_request`,
+   `app_class: PKG:Class`, `method: OnRequest`; leave `implementation` out or write `ApplicationClass`).
+   A routing's `from: ~~ANY~~` means any node. One operation per method, named `<NAME>_<METHOD>`
+   (`ZZ_ORDER_GET`, `ZZ_ORDER_POST`), and every method's operation has the same `alias: <NAME>`
+   (`ZZ_ORDER`): the alias ties them into one REST resource. Without `alias`, Apply uses the name less
+   its `_<METHOD>` suffix. Without `routings`, Apply adds `<OP>_RT` from any node to the default local
+   node.
+6. `permission_lists/<CLASSID>.yaml`: `permission_list`, `description`, `service_operations` (each
+   `service_operation`, `full_access: true`). Without this nobody can call the operation.
+7. `roles/<ROLE>.yaml`: `role`, `description`, `permission_lists`. Static roles only. A user gets the
+   role in User Profiles (not from a file).
+
+A `status_code` must be one Integration Broker offers. Response: 200, 202, 204, 205, 206, 207, plus 201
+(POST only) or 203 (GET only). Fault: 400, 403, 404, 405, 406, 409, 410, 411, 412, 415, 416, 417, 422,
+423; there is no 500 or 401 (use 400 for a general failure). Apply refuses any other code.
+
+A `description` holds at most 30 characters (documents excepted); put more in `long_description`
+where the kind has one. Apply refuses a longer one.
+
+Each fact has one owner, and the copies are read-only: a service's `operations` (an operation's
+`service` puts it there), a document's `messages`, and an operation's `security` (permission lists
+grant access). After an Apply, AppRefiner re-reads the files it changed this way. Delete in reverse
+order: a role with users, a permission list a role still has, an operation a permission list grants,
+a service with operations, or a message an operation uses is refused. Not applied yet: renames,
+SOAP and REST consumer operations, removing a version, handler or routing from an operation, and a
+permission list's `pages`, `web_libraries` and `component_interfaces`; `can_start_application_server`
+and `allow_password_email` are refused.
+
 ## AppRefiner tools
 
 While the developer's code assist session is open, AppRefiner offers MCP tools (server `apprefiner`,
-set up by `.mcp.json` here). None of them saves anything to the database (`request_field_change` only
-queues a change for the developer to apply).
+set up by `.mcp.json` here). None of them saves anything to the database: a submitted definition file
+is only applied when the developer clicks Apply.
 
 - `status`: the project, database and App Designer as AppRefiner sees them, and the files you have
   changed so far. Call it first.
@@ -153,31 +244,32 @@ queues a change for the developer to apply).
   changed files first. Errors mean the change would be rejected; warnings never do. Run it on every
   `.pcode` file you change before you finish.
 - `get_definition`: fetches definitions into `.refs/` (`kind:name`, e.g. `record:PSOPRDEFN`,
-  `app_class:PKG:Class`). Definitions outside the project aren't synced up front: fetch the classes,
+  `app_class:PKG:Class`, `document:PKG/DOC.VER`). Definitions outside the project aren't synced up front: fetch the classes,
   records, SQL and so on that you need to read (a class the code calls, its base class, a record's
-  fields) before relying on them.
+  fields) before relying on them. A definition that's in the project is re-read from the database into
+  its project files instead (not `.refs/`): use it to get a fresh copy, or the files of something added
+  to the project after the sync. Files you changed are never overwritten.
 - `find_definitions`: searches the database by name prefix (`ZZ_`, with `%` or `*` as wildcards) and/or
   description, per kind (field, record, page, component, sql, ...). Each match is a `kind:name` for
   `get_definition`. Use it to find what exists before naming something new or guessing a name.
-- `sync_project`: re-reads what was saved in App Designer since the last sync. Your changes are kept.
+- `sync_project`: re-reads what was saved in App Designer since the last sync, and definitions added to
+  the project since. Use it when definitions may have changed without you knowing (the developer worked
+  in App Designer). Your changes are kept. `conflicts` lists files you changed that were changed in the
+  database too: your version would undo theirs, so tell the developer.
 - `submit_changes`: asks the developer to accept files you changed, with a short summary. It's refused
   if `check_files` finds errors or someone saved the file in App Designer since your baseline (it then
   gives you the saved version to merge). Otherwise it waits up to a minute for the answer: accepted,
   accepted with changes (re-read the file) or declined with a reason. The developer watches your changes
   in AppRefiner's review window while you work, so submit each piece as soon as it's ready (files that
   belong together in one call) rather than everything at the end, and carry on with the next piece.
-- `request_definition_work`: asks the developer for App Designer work you can't do in files (a new
-  field, a record change, a new SQL object, adding a definition to the project). Write ordered steps a
+- `request_definition_work`: asks the developer for App Designer work you can't do in files (a new SQL
+  object, a page or component change, adding a definition to the project). Fields and records are
+  files: change those instead. Write ordered steps a
   developer follows in App Designer, one request per piece of work, with the reason, the definitions
   to check when it's done (`verify`, as `get_definition` takes them) and your files that depend on it.
   The developer answers done (AppRefiner checks the database and re-syncs those definitions, listing
   the files to re-read), later, or declined. Ask before writing the code that needs it, and don't
   submit that code until the request is done.
-- `request_field_change`: queues a new field (type, size, labels), a change to one (size, description,
-  labels) or a field's deletion (refused while any record has it) for the developer to apply; use it instead of `request_definition_work` for fields. It answers
-  at once with a ticket number. When the developer applies it, AppRefiner makes the change in the
-  database and re-syncs `field:NAME` (or removes its files, for a delete); the answer comes in
-  `ticketsClosed`. Adding the field to a record, or taking it off one, is still `request_definition_work`.
 - `list_tickets`: your submissions and requests still open, and recent answers.
 - `format_sql`: lays out `.sql` files the way SQL is synced, rewriting them in place. Run it on SQL you
   changed before submitting it, then re-read the file.

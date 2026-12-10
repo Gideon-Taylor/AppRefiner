@@ -25,9 +25,18 @@
 // (~CPCHost), so its cursor does not linger: a lingering host cursor triggers App Designer's
 // "Illegal uncommitted SQL cursor detected" (message 22,3).
 
+//
+// Patch mode: with kPcFlagPatchMode the runner switches the definition managers into the mode
+// Change Assistant uses (psmgr StartPatch: MgrGetCntrl(2)->vfn[18](1)) for the run, then puts the
+// previous mode back. In that mode an application package save (pssys apmupd) replaces only the
+// saved package's own PSPACKAGEDEFN row and classes; in the normal mode it first deletes every
+// row under the PACKAGEROOT, so saving a subpackage (or a root) on its own loses the rest of the
+// tree. Live-checked on 8.63 (2026-12-10); vtable slots 11/18/19 are the same in 8.60-8.63.
+
 namespace ArSqlProxy {
 
 constexpr uint32_t kPcFlagCommitOnOk = 0x1;
+constexpr uint32_t kPcFlagPatchMode = 0x2;
 
 enum class PcStage : uint32_t {
     None = 0,
@@ -36,6 +45,7 @@ enum class PcStage : uint32_t {
     Run = 3,      // PcmEvalEdit faulted or returned non-zero
     Result = 4,   // &result file missing / unreadable
     Commit = 5,   // SamCommit / SamRollback failed
+    Mode = 7,     // patch mode requested but couldn't be set
     Done = 6,
 };
 

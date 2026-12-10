@@ -4,7 +4,7 @@
   "description": "fields/<FIELD>.yaml. One field definition (PSDBFIELD, PSDBFLDLABL, PSXLATITEM). Record-specific settings (key, required, prompt table...) are in records/<REC>/record.yaml.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["field", "type", "format"],
+  "required": ["field", "type"],
   "properties": {
     "field": { "type": "string", "pattern": "^[A-Z0-9_#@$]+$" },
     "type": {
@@ -13,9 +13,9 @@
         { "type": "string", "pattern": "^fieldtype_[0-9]+$" }
       ]
     },
-    "length": { "type": "integer", "description": "Character length, or total digits for number types. Only for char, long, number, signed_number." },
+    "length": { "type": "integer", "description": "Stored length. char: 1-254. long: 0 = no limit. number and signed_number: integer digits + decimals, +1 if it has decimals, +1 if signed (a signed 7.2 number is 11)." },
     "decimals": { "type": "integer", "description": "Decimal places; number and signed_number only." },
-    "format": { "type": "integer", "description": "Raw PSDBFIELD.FORMAT (field format family, e.g. upper case, mixed case, phone, SSN)." },
+    "format": { "type": "integer", "description": "Raw PSDBFIELD.FORMAT (field format family, e.g. upper case, mixed case, phone, SSN). Shown for reference; not applied from the file." },
     "format_length": { "type": "integer" },
     "display_format": { "type": "string" },
     "description": { "type": "string", "description": "Long description." },

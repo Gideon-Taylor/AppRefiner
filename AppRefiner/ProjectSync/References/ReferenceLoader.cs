@@ -393,6 +393,8 @@ namespace AppRefiner.ProjectSync.References
                     return PageSyncHandler.SubjectFor(reference.Name);
                 case ReferenceKind.Query:
                     return QuerySyncHandler.SubjectFor(reference.Name);
+                case ReferenceKind.Document:
+                    return GenericDefinitions.Document.SubjectFor(DocumentKeys(reference));
                 default:
                     return SyncSubject.Definition(DefinitionOwnerType.Field, reference.Name);
             }
@@ -438,6 +440,8 @@ namespace AppRefiner.ProjectSync.References
                     return new PageSyncHandler().Export(reference.Name, dataManager);
                 case ReferenceKind.Query:
                     return new QuerySyncHandler().Export(reference.Name, string.Empty, dataManager);
+                case ReferenceKind.Document:
+                    return GenericDefinitions.Document.Export(DocumentKeys(reference), dataManager);
                 default:
                     return Array.Empty<SyncFile>();
             }
@@ -469,6 +473,11 @@ namespace AppRefiner.ProjectSync.References
             lastFetchNote = $"no {market} market; loaded {name}.{actual}";
             return handler.Export(name, actual, dataManager);
         }
+
+        /// <summary>A document reference's keys; refuses a name that isn't PACKAGE/DOCUMENT.VERSION.</summary>
+        private static string[] DocumentKeys(DefinitionReference reference) =>
+            DefinitionReference.DocumentKeys(reference.Name)
+            ?? throw new ArgumentException($"document:{reference.Name} isn't PACKAGE/DOCUMENT.VERSION (e.g. document:ZZ_PKG/OrderUri.v1).");
 
         private static GenericDefinitionSyncHandler GenericHandler(ReferenceKind kind) => kind switch
         {
@@ -562,6 +571,50 @@ namespace AppRefiner.ProjectSync.References
             return null;
         }
 
+        /// <summary>
+        /// The project items a reference that's in the project stands for: a record or field by its key in the open
+        /// project (it may not be synced yet), anything else by the synced definition that wrote its file(s).
+        /// </summary>
+        public static List<LiveProjectItem> ProjectItemsFor(DefinitionReference reference, SyncManifest manifest, LiveProjectState? state)
+        {
+            var found = new List<LiveProjectItem>();
+            (int Type, PSCLASSID Key)? byKey = reference.Kind switch
+            {
+                ReferenceKind.Record => (ProjectObjectType.Record, PSCLASSID.RECORD),
+                ReferenceKind.Field => (ProjectObjectType.Field, PSCLASSID.FIELD),
+                _ => null,
+            };
+            // As ProjectKeyValues reads them: the key of that class, else the first key.
+            static string? KeyValue(IReadOnlyList<LiveProjectKey> keys, PSCLASSID keyClass)
+            {
+                if (keys.Count == 0) return null;
+                var key = keys.FirstOrDefault(x => x.ClassId == (int)keyClass);
+                return (key.ClassId == 0 ? keys[0] : key).Value?.Trim();
+            }
+            if (byKey is { } k && state != null)
+            {
+                found.AddRange(state.Items.Where(i => i.ObjectType == k.Type &&
+                    string.Equals(KeyValue(i.Keys, k.Key), reference.Name, StringComparison.OrdinalIgnoreCase)));
+                if (found.Count > 0) return found;
+            }
+            foreach (var definition in manifest.Definitions)
+            {
+                bool matches = byKey is { } key
+                    ? definition.ObjectType == key.Type && string.Equals(
+                        KeyValue(definition.Keys.Select(x => new LiveProjectKey(x.ClassId, x.Value)).ToList(), key.Key),
+                        reference.Name, StringComparison.OrdinalIgnoreCase)
+                    : IsInProject(reference, new HashSet<string>(definition.Files.Select(f => f.Path), StringComparer.OrdinalIgnoreCase));
+                if (!matches) continue;
+                found.Add(new LiveProjectItem
+                {
+                    ObjectType = definition.ObjectType,
+                    ObjectTypeName = definition.TypeName,
+                    Keys = definition.Keys.Select(x => new LiveProjectKey(x.ClassId, x.Value)).ToList(),
+                });
+            }
+            return found;
+        }
+
         /// <summary>Whether the project already has the file(s) this reference would be written as.</summary>
         private static bool IsInProject(DefinitionReference reference, HashSet<string> projectPaths)
         {
@@ -605,6 +658,8 @@ namespace AppRefiner.ProjectSync.References
                     return projectPaths.Contains(PageSyncHandler.PathFor(reference.Name));
                 case ReferenceKind.Query:
                     return projectPaths.Contains(QuerySyncHandler.PathFor(reference.Name, string.Empty, ".yaml"));
+                case ReferenceKind.Document:
+                    return projectPaths.Contains(GenericDefinitions.Document.PathFor(DocumentKeys(reference)));
                 case ReferenceKind.Image:
                 {
                     // The extension depends on the image format.

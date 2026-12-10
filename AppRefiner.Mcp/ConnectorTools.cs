@@ -7,29 +7,10 @@ using System.Text.Json.Nodes;
 
 namespace AppRefiner.Mcp
 {
-    /// <summary>A field label in request_field_change.</summary>
-    public sealed class FieldLabelArg
-    {
-        [Description("The label id (letters, digits, _; at most 18). A field's main label usually has the field's name.")]
-        public required string Id { get; set; }
-
-        [Description("Long name, at most 30 characters. Required unless delete.")]
-        public string? LongName { get; set; }
-
-        [Description("Short name, at most 15 characters. Required unless delete.")]
-        public string? ShortName { get; set; }
-
-        [Description("Make this the field's default label. On create, the first label is the default when none is marked.")]
-        public bool? Default { get; set; }
-
-        [Description("Update only: remove this label (a field's only label can't be removed).")]
-        public bool? Delete { get; set; }
-    }
-
     /// <summary>
     /// The connector's tools. Each one forwards to AppRefiner and returns its answer as JSON; every
     /// rule (which session, which files, the checks) is AppRefiner's. None of them saves anything
-    /// to the database: request_field_change only queues a change that the developer applies.
+    /// to the database: a submitted field or record file is only applied when the developer clicks Apply.
     /// </summary>
     [McpServerToolType]
     public sealed class ConnectorTools
@@ -71,7 +52,9 @@ namespace AppRefiner.Mcp
         [McpServerTool(Name = ConnectorProtocol.SyncProject),
          Description("Re-sync the project's definitions in the session folder from the database (not .refs/: use get_definition for those), " +
                      "reading only what was saved since the last sync. Files you changed are kept, never overwritten (listed as keptYourChanges). " +
-                     "Use it after the developer says they changed definitions in App Designer. Needs this session's project open in App Designer. " +
+                     "Also picks up definitions added to the project. Use it when definitions may have changed without you knowing (the developer " +
+                     "worked in App Designer). 'conflicts' lists files you changed that the database changed too: your version would undo " +
+                     "theirs, so tell the developer. Needs this session's project open in App Designer. " +
                      "Reads the database; writes only the session folder." + ChangedNote)]
         public Task<string> SyncProject(CancellationToken cancellation) =>
             Forward(ConnectorProtocol.SyncProject, null, SyncCall, cancellation);
@@ -82,8 +65,9 @@ namespace AppRefiner.Mcp
                      "Each is 'kind:name': app_class:PKG:SUB:Class, function_library:REC.FIELD.Event, record:NAME, field:NAME, sql:NAME, " +
                      "html:NAME, page:NAME, component:NAME.MARKET, message_catalog_entry:SET.NUMBER, app_engine:NAME, role:NAME, " +
                      "permission_list:NAME, service:NAME, service_operation:NAME, message:NAME, menu:NAME, job_definition:NAME, queue:NAME, " +
-                     "image:NAME, query:NAME. A definition already in the project isn't fetched (read its project files). " +
-                     "Up to 25 per call. Reads the database; writes only .refs/." + ChangedNote)]
+                     "image:NAME, query:NAME. A definition that's in the project is re-read into its project files instead of .refs/ " +
+                     "(a fresh copy, or one added to the project after the sync); files you changed are kept, and 'conflicts' lists any the " +
+                     "database changed too. Up to 25 per call. Reads the database; writes only the session folder." + ChangedNote)]
         public Task<string> GetDefinition(
             [Description("The definitions, each 'kind:name', e.g. [\"record:PSOPRDEFN\", \"app_class:PTCS_UTIL:Logger\"].")] string[] definitions,
             CancellationToken cancellation = default) =>
@@ -127,7 +111,10 @@ namespace AppRefiner.Mcp
         }
 
         [McpServerTool(Name = ConnectorProtocol.SubmitChanges),
-         Description("Ask the developer to accept changed files. AppRefiner checks them first: PeopleCode errors (as check_files) " +
+         Description("Ask the developer to accept changed files. A field's fields/FIELD.yaml or a record's records/REC/record.yaml (created, " +
+                     "edited or deleted) is applied to the database by AppRefiner when the developer clicks Apply; a change it can't apply is " +
+                     "refused, with why. Submit a new field with the record that uses it. " +
+                     "AppRefiner checks them first: PeopleCode errors (as check_files) " +
                      "or a save in App Designer since your baseline refuse the submission, with what to fix (submitted: false). " +
                      "Otherwise it opens a ticket and shows the change in the developer's review window, then waits up to a minute. " +
                      "The answer per file: accepted (saved in App Designer as you wrote it, or marked done), accepted with changes " +
@@ -159,8 +146,8 @@ namespace AppRefiner.Mcp
                 ShortCall, cancellation);
 
         [McpServerTool(Name = ConnectorProtocol.RequestDefinitionWork),
-         Description("Ask the developer for App Designer work you can't do in files: a new field, record or field changes, a new " +
-                     "SQL object, adding a definition to the project, a page or component change... Write it as ordered steps a " +
+         Description("Ask the developer for App Designer work you can't do in files (fields and records are files: " +
+                     "edit them and submit_changes): a new SQL object, adding a definition to the project, a page or component change... Write it as ordered steps a " +
                      "developer follows in App Designer, bundled into one request per piece of work, with why the code needs it. " +
                      "AppRefiner shows it to the developer, who answers done, later or declined, then waits up to a minute. On done, " +
                      "AppRefiner checks that each 'verify' definition exists in the database and re-syncs it (project definitions " +
@@ -189,55 +176,8 @@ namespace AppRefiner.Mcp
             return Forward(ConnectorProtocol.RequestDefinitionWork, args, ShortCall, cancellation);
         }
 
-        [McpServerTool(Name = ConnectorProtocol.RequestFieldChange),
-         Description("Queue a new field, a change to an existing field, or a field's deletion, for the developer to apply. Use this rather than " +
-                     "request_definition_work for fields. AppRefiner checks the request now (refusing, with why, if it can't be done), " +
-                     "then answers at once with a ticket number; nothing changes yet. The developer sees the exact change in AppRefiner " +
-                     "and clicks Apply, which has AppRefiner make it in the database (all of it or none) and re-sync field:NAME into " +
-                     ".refs/ (or the project, if the field is in it), or declines it. The answer comes in ticketsClosed on a later call, " +
-                     "or ask list_tickets. Ask before writing code that needs the field, and don't submit that code until the ticket " +
-                     "is done. Create: type, size and at least one label. Update: any of size, description, labels (added or " +
-                     "updated by id, or deleted); the type can't change. Delete: only the field and reason; refused while any record has the " +
-                     "field (the answer names them), and on Apply the field's synced files are removed. Adding the field to a record, or " +
-                     "taking it off one, is still request_definition_work." +
-                     ChangedNote)]
-        public Task<string> RequestFieldChange(
-            [Description("The field name (upper case; letters, digits, _; at most 18 characters).")] string field,
-            [Description("\"create\" for a new field, \"update\" to change one, \"delete\" to remove one.")] string action,
-            [Description("Why the code needs it, in a sentence or two, for the developer.")] string reason,
-            [Description("Create only: char, long_char, number, signed_number, date, time or datetime.")] string? type = null,
-            [Description("char: length 1-254 (required on create). long_char: maximum length, 0 = no limit.")] int? length = null,
-            [Description("number/signed_number: integer positions (required on create). Integer plus decimal positions: 1-31.")] int? integerPositions = null,
-            [Description("number/signed_number: decimal positions (default 0 on create).")] int? decimalPositions = null,
-            [Description("The field's description.")] string? description = null,
-            [Description("Labels. Create: at least one. Update: each added or updated by id, or deleted with delete: true.")] FieldLabelArg[]? labels = null,
-            [Description("Session files that need this field (your code that uses it).")] string[]? files = null,
-            CancellationToken cancellation = default)
-        {
-            var args = new JsonObject { ["field"] = field, ["action"] = action, ["reason"] = reason };
-            if (type != null) args["type"] = type;
-            if (length != null) args["length"] = length;
-            if (integerPositions != null) args["integerPositions"] = integerPositions;
-            if (decimalPositions != null) args["decimalPositions"] = decimalPositions;
-            if (description != null) args["description"] = description;
-            if (labels != null)
-            {
-                args["labels"] = new JsonArray(labels.Where(l => l != null).Select(l =>
-                {
-                    var label = new JsonObject { ["id"] = l.Id };
-                    if (l.LongName != null) label["longName"] = l.LongName;
-                    if (l.ShortName != null) label["shortName"] = l.ShortName;
-                    if (l.Default == true) label["default"] = true;
-                    if (l.Delete == true) label["delete"] = true;
-                    return (JsonNode?)label;
-                }).ToArray());
-            }
-            if (files != null) args["files"] = new JsonArray(files.Select(f => (JsonNode?)f).ToArray());
-            return Forward(ConnectorProtocol.RequestFieldChange, args, ShortCall, cancellation);
-        }
-
         [McpServerTool(Name = ConnectorProtocol.ListTickets, ReadOnly = true, Idempotent = true),
-         Description("Your submit_changes, request_definition_work and request_field_change tickets: those still open (waiting, or deferred), and recently closed ones with the outcome " +
+         Description("Your submit_changes and request_definition_work tickets: those still open (waiting, or deferred), and recently closed ones with the outcome " +
                      "for each file (accepted, accepted with changes, declined with a reason, superseded), or the answer to each request. " +
                      "Changes no files; tickets listed here count as reported and won't come again in ticketsClosed." + ChangedNote)]
         public Task<string> ListTickets(CancellationToken cancellation) =>

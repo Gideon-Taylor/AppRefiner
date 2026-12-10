@@ -346,11 +346,12 @@ Known gaps:
 
 Callers and their gate:
 - The debug commands (`Commands/BuiltIn/DebugMetadataFieldCommands.cs`).
-- Code assist **field changes** (`CodeAssist/FieldChanges.cs`). The agent's `request_field_change` MCP tool only queues
-  a validated spec as a ticket. Nothing runs until the developer clicks **Apply** on it in the Definition Requests
-  window. The program is built only from the template functions, with the agent's values as escaped string
-  literals (`MetadataTemplates.Str`) and names restricted to letters, digits and `_`, so agent text never becomes
-  PeopleCode. The developer's click is the gate; there is no general "run this PeopleCode" path from the agent.
+- Code assist **managed definitions** (`CodeAssist/Managed/`: fields and records so far). The agent only edits files
+  (`fields/FIELD.yaml`, `records/REC/record.yaml`) and submits them. Nothing runs until the developer clicks
+  **Apply** on the change in the review window, after confirming the listed operations. The program is built only
+  from the template functions plus generated calls, with the agent's values as escaped string literals
+  (`MetadataTemplates.Str`) and names restricted to letters, digits and `_`, so agent text never becomes PeopleCode.
+  The developer's click is the gate; there is no general "run this PeopleCode" path from the agent.
 
 ## 9. SAM execution (v1)
 

@@ -945,13 +945,20 @@ private:
         // Slot 2 really is "insert": pstls!TlsInsertIntoProject ends with
         //   call [rax+18h] (IPSDevEnv::GetProject) ... then IPSProject vfn[2], either
         //   "call [r9+10h]" (8.60/8.61) or "mov r9,[rcx+10h] ; call r9" (8.62).
+        //   8.63 is built with Control Flow Guard: "mov rax,[rax+18h]" / "mov rax,[rcx+10h]", each
+        //   followed by a call through the CFG dispatch thunk (same slots).
         if (!insertHook_) { FailWrite("missing pstls!TlsInsertIntoProject"); return false; }
         static const uint8_t callGetProject[] = {0xFF, 0x50, 0x18};
         static const uint8_t callInsertA[]    = {0x41, 0xFF, 0x51, 0x10};
         static const uint8_t callInsertB[]    = {0x4C, 0x8B, 0x49, 0x10};
-        if (!Contains(insertHook_, 0xC0, callGetProject, sizeof(callGetProject)) ||
-            (!Contains(insertHook_, 0xC0, callInsertA, sizeof(callInsertA)) &&
-             !Contains(insertHook_, 0xC0, callInsertB, sizeof(callInsertB)))) {
+        static const uint8_t cfgGetProject[]  = {0x48, 0x8B, 0x40, 0x18};  // 8.63: mov rax,[rax+18h]
+        static const uint8_t cfgInsert[]      = {0x48, 0x8B, 0x41, 0x10};  // 8.63: mov rax,[rcx+10h]
+        const bool getProjectOk = Contains(insertHook_, 0xC0, callGetProject, sizeof(callGetProject)) ||
+                                  Contains(insertHook_, 0xC0, cfgGetProject, sizeof(cfgGetProject));
+        const bool insertOk = Contains(insertHook_, 0xC0, callInsertA, sizeof(callInsertA)) ||
+                              Contains(insertHook_, 0xC0, callInsertB, sizeof(callInsertB)) ||
+                              Contains(insertHook_, 0xC0, cfgInsert, sizeof(cfgInsert));
+        if (!getProjectOk || !insertOk) {
             FailWrite("TlsInsertIntoProject shape changed (insert slot unverified)"); return false;
         }
 

@@ -1,4 +1,5 @@
 using AppRefiner.CodeAssist;
+using AppRefiner.CodeAssist.Managed;
 using AppRefiner.Properties;
 using DiffPlex;
 using DiffPlex.DiffBuilder;
@@ -40,6 +41,10 @@ namespace AppRefiner.Dialogs
         private readonly Button refreshButton = new();
         private readonly Button closeButton = new();
         private readonly Button requestsButton = new();
+        private readonly Button agentButton = new();
+
+        /// <summary>The session is ending anyway (its window is closing): close without asking.</summary>
+        private bool sessionEnding;
         private readonly ToolTip toolTip = new();
         private List<ReviewItem> items = new();
         private bool busy;
@@ -218,7 +223,11 @@ namespace AppRefiner.Dialogs
             rejectButton.Click += (s, e) => Reject();
             doneButton.Click += async (s, e) => await MarkDoneAsync();
 
-            Style(closeButton, "Close", new Point(0, y), 90, Color.FromArgb(100, 100, 100));
+            Style(closeButton, "End Session", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
+            var agent = AgentLauncher.FromSettings();
+            Style(agentButton, agent == CodingAgent.None ? "Open Folder" : $"Open in {AgentLauncher.NameOf(agent)}", new Point(0, y), 150,
+                Color.FromArgb(100, 100, 100));
+            agentButton.Click += (s, e) => session.Window?.LaunchAgent();
             Style(refreshButton, "Check Again", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
             Style(applyAllButton, "Apply All Ready", new Point(0, y), 140, Color.FromArgb(100, 100, 100));
             applyAllButton.Click += async (s, e) =>
@@ -227,7 +236,7 @@ namespace AppRefiner.Dialogs
             closeButton.Click += (s, e) => Close();
             Style(requestsButton, "Requests", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
             requestsButton.Click += (s, e) => session.Window?.OpenRequests();
-            bottom.Controls.AddRange(new Control[] { applyButton, rejectButton, doneButton, applyAllButton, refreshButton, requestsButton, closeButton });
+            bottom.Controls.AddRange(new Control[] { applyButton, rejectButton, doneButton, applyAllButton, refreshButton, requestsButton, agentButton, closeButton });
             bottom.Resize += (s, e) => LayoutRightButtons(bottom);
             layout.Controls.Add(bottom, 0, 2);
             layout.SetColumnSpan(bottom, 2);
@@ -236,6 +245,8 @@ namespace AppRefiner.Dialogs
             toolTip.SetToolTip(rejectButton, "Put the file back as it was synced (the agent's version is lost)");
             toolTip.SetToolTip(doneButton, "Handled in App Designer and saved: read it back from the database. Notes are kept as the agent wrote them");
             toolTip.SetToolTip(applyAllButton, "Apply every ready change that isn't applied yet");
+            toolTip.SetToolTip(closeButton, "Close review and end the code assist session (the agent's AppRefiner tools stop until the next session)");
+            toolTip.SetToolTip(agentButton, "Open the coding agent on the session folder again (if you closed it)");
             toolTip.SetToolTip(refreshButton, "Look for changes and check readiness again (after creating a record a change is waiting for, say)");
 
             Controls.Add(layout);
@@ -246,7 +257,7 @@ namespace AppRefiner.Dialogs
         private void LayoutRightButtons(Panel bottom)
         {
             int x = bottom.ClientSize.Width;
-            foreach (var b in new[] { closeButton, refreshButton, applyAllButton, requestsButton })
+            foreach (var b in new[] { closeButton, agentButton, refreshButton, applyAllButton, requestsButton })
             {
                 x -= b.Width;
                 b.Left = x;
@@ -605,6 +616,15 @@ namespace AppRefiner.Dialogs
         private async Task ApplyAsync(IReadOnlyList<ReviewItem> toApply)
         {
             if (busy || toApply.Count == 0) return;
+            if (toApply.Any(i => i.Managed != null))
+            {
+                await ApplyManagedAsync(toApply.Where(i => i.Managed != null).ToList());
+                // Definitions first: what the code goes into may only exist now, so plan the rest again.
+                var rest = toApply.Where(i => i.Managed == null).Select(i => i.Path).ToList();
+                if (rest.Count == 0) return;
+                toApply = items.Where(i => rest.Contains(i.Path) && i.CanApply).ToList();
+                if (toApply.Count == 0) return;
+            }
             var applied = new List<string>();
             var failures = new List<string>();
             var notes = new List<string>();
@@ -671,6 +691,67 @@ namespace AppRefiner.Dialogs
             if (failures.Count > 1)
             {
                 using var dialog = new TextViewDialog(string.Join("\r\n\r\n", failures), "Not Applied", Handle);
+                dialog.ShowDialog(this);
+            }
+        }
+
+        /// <summary>
+        /// Definition files AppRefiner applies itself (<see cref="ManagedApplier"/>): asks once, then makes each change in
+        /// the database and reads it back. These are saved changes, not editor changes: there's no undo in App Designer.
+        /// </summary>
+        private async Task ApplyManagedAsync(List<ReviewItem> toApply)
+        {
+            var question = new StringBuilder(toApply.Count == 1
+                ? $"Apply {toApply[0].Managed!.Display} to the database now?"
+                : $"Apply these {toApply.Count} definition changes to the database now?");
+            foreach (var item in toApply)
+            {
+                question.Append($"\n\n{item.Managed!.Display}:");
+                foreach (string op in item.Managed.Operations.Take(12)) question.Append($"\n  - {op}");
+                if (item.Managed.Operations.Count > 12) question.Append($"\n  ... {item.Managed.Operations.Count - 12} more");
+            }
+            question.Append("\n\nThis saves the definitions (it isn't an unsaved editor change). Open App Designer windows on them show the old version: close them first.");
+            if (!Confirm(question.ToString())) return;
+
+            var messages = new List<string>();
+            var logs = new List<string>();
+            bool anyApplied = false;
+            var waitingBefore = items.Where(i => i.Managed != null && i.Readiness == Readiness.Waiting).Select(i => i.Path).ToHashSet();
+            try
+            {
+                for (int i = 0; i < toApply.Count; i++)
+                {
+                    var item = toApply[i];
+                    SetBusy(true, $"Applying {item.Managed!.Display}{(toApply.Count > 1 ? $" ({i + 1} of {toApply.Count})" : "")}...");
+                    ManagedApplyResult result;
+                    try
+                    {
+                        result = await Task.Run(() => ManagedApplier.ApplyAsync(session, item));
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.LogException(ex, $"CodeAssist: applying {item.Path} failed");
+                        result = new ManagedApplyResult(false, $"{item.Managed.Display}: {ex.Message}");
+                    }
+                    anyApplied |= result.Applied;
+                    messages.Add(result.Message);
+                    if (!result.Applied && result.Log is { Length: > 0 } log) logs.Add($"{item.Managed.Display}:\r\n{log.Replace("\n", "\r\n")}");
+                    if (!result.Applied) break; // later ones may depend on this one
+                }
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
+            if (IsDisposed) return;
+            if (anyApplied) await LoadAsync(toApply[0].Path);
+            // A record waiting for a field this applied is ready now.
+            int nowReady = items.Count(i => waitingBefore.Contains(i.Path) && i.CanApply && i.Status == ReviewStatus.Pending);
+            if (nowReady > 0) messages.Add($"{nowReady} change{(nowReady == 1 ? " that was" : "s that were")} waiting for this {(nowReady == 1 ? "is" : "are")} ready now: apply {(nowReady == 1 ? "it" : "them")} next.");
+            resultLabel.Text = string.Join(" ", messages);
+            if (logs.Count > 0 || messages.Count > 1)
+            {
+                using var dialog = new TextViewDialog(string.Join("\r\n\r\n", messages.Concat(logs)), "Apply", Handle);
                 dialog.ShowDialog(this);
             }
         }
@@ -933,8 +1014,28 @@ namespace AppRefiner.Dialogs
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             // Mid-apply App Designer is being driven; let it finish.
-            if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+            if (busy && e.CloseReason == CloseReason.UserClosing && !sessionEnding)
+            {
+                e.Cancel = true;
+                base.OnFormClosing(e);
+                return;
+            }
+            // Closing review ends the session: ask first if the agent's changes aren't all handled.
+            if (!sessionEnding && e.CloseReason == CloseReason.UserClosing)
+            {
+                int open = items.Count(i => i.Status != ReviewStatus.Done);
+                if (open > 0 && !Confirm($"{open} change(s) from the agent haven't been reviewed. They stay in the folder; the next " +
+                                         "session for this project will ask what to do with them. End the session?"))
+                    e.Cancel = true;
+            }
             base.OnFormClosing(e);
+        }
+
+        /// <summary>The session window is closing (the session ends anyway): close without asking.</summary>
+        public void CloseForSessionEnd()
+        {
+            sessionEnding = true;
+            Close();
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)

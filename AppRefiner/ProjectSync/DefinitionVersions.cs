@@ -231,6 +231,8 @@ namespace AppRefiner.ProjectSync
                 case ReferenceKind.Menu: return new[] { (Menus, new[] { name }) };
                 case ReferenceKind.Page: return new[] { (Pages, new[] { name }) };
                 case ReferenceKind.Query: return new[] { (Queries, new[] { name }) };
+                case ReferenceKind.Document:
+                    return DefinitionReference.DocumentKeys(name) is { } documentKeys ? new[] { (Documents, documentKeys) } : null;
                 case ReferenceKind.Component:
                     // COMPONENT.MARKET; the loader may fall back to another market, so match the name only.
                     return new[] { (Components, new[] { name.Split('.')[0] }) };

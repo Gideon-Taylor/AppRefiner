@@ -6,9 +6,8 @@ namespace AppRefiner.Dialogs
     /// <summary>
     /// The agent's open definition requests (request_definition_work): App Designer work it can't do
     /// itself, as ordered steps. The developer does the work in App Designer and answers Done (checked
-    /// against the database and re-synced), Later (stays listed here) or Decline. A field change
-    /// (request_field_change) has Apply instead of Done: AppRefiner makes it through %Metadata, then
-    /// checks and re-syncs as Done does. Non-modal, owned by App Designer, on AppRefiner's UI thread.
+    /// against the database and re-synced), Later (stays listed here) or Decline. Non-modal, owned by
+    /// App Designer, on AppRefiner's UI thread.
     /// </summary>
     public class DefinitionRequestsWindow : Form
     {
@@ -21,7 +20,6 @@ namespace AppRefiner.Dialogs
         private readonly Button laterButton = new();
         private readonly Button declineButton = new();
         private readonly Button closeButton = new();
-        private readonly ToolTip toolTip = new();
         private List<Ticket> requests = new();
         private bool busy;
 
@@ -52,7 +50,7 @@ namespace AppRefiner.Dialogs
 
             var caption = new Label
             {
-                Text = "App Designer work the agent needs: do it and save, then click Done. Field changes: check them, then Apply.",
+                Text = "App Designer work the agent needs. Do it in App Designer and save, then click Done.",
                 Location = new Point(20, 40),
                 Size = new Size(width - 40, 18),
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point),
@@ -85,6 +83,7 @@ namespace AppRefiner.Dialogs
             declineButton.Click += (s, e) => Decline();
             closeButton.Click += (s, e) => Close();
 
+            var toolTip = new ToolTip();
             toolTip.SetToolTip(doneButton, "The work is done and saved: AppRefiner checks the database and re-syncs what changed for the agent");
             toolTip.SetToolTip(laterButton, "Not now: the request stays open here, and the agent is told it's deferred");
             toolTip.SetToolTip(declineButton, "This won't be done: tell the agent why");
@@ -126,7 +125,6 @@ namespace AppRefiner.Dialogs
             foreach (var ticket in requests)
             {
                 string state = ticket.Request!.Answer == RequestAnswer.Deferred ? "later" : "waiting";
-                if (ticket.Request.FieldChange is { } field) state = field.AppliedUtc != null ? "applied, not re-synced" : $"field change, {state}";
                 requestList.Items.Add($"#{ticket.Id}  {ticket.Summary}  ({state})");
             }
             requestList.EndUpdate();
@@ -157,26 +155,10 @@ namespace AppRefiner.Dialogs
             text.AppendLine("Why:");
             text.AppendLine(request.Reason);
             text.AppendLine();
-            if (request.FieldChange is { } field)
-            {
-                text.AppendLine(field.AppliedUtc == null
-                    ? "Apply has AppRefiner make this change in the database (through %Metadata in App Designer, saved only if every step works):"
-                    : $"Applied {field.AppliedUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}; Done re-checks and re-syncs it:");
-                foreach (string step in request.Steps) text.AppendLine($"  - {step}");
-                if (field.ApplyLog != null)
-                {
-                    text.AppendLine();
-                    text.AppendLine("Last apply:");
-                    foreach (string line in field.ApplyLog.Split('\n')) text.AppendLine($"  {line}");
-                }
-            }
-            else
-            {
-                text.AppendLine("Steps in App Designer:");
-                for (int i = 0; i < request.Steps.Count; i++)
-                    text.AppendLine($"  {i + 1}. {request.Steps[i]}");
-            }
-            if (request.FieldChange == null && request.Verify.Count > 0)
+            text.AppendLine("Steps in App Designer:");
+            for (int i = 0; i < request.Steps.Count; i++)
+                text.AppendLine($"  {i + 1}. {request.Steps[i]}");
+            if (request.Verify.Count > 0)
             {
                 text.AppendLine();
                 text.AppendLine("On Done, AppRefiner checks these are in the database and re-syncs them:");
@@ -201,11 +183,6 @@ namespace AppRefiner.Dialogs
         private void UpdateButtons()
         {
             var request = Selected?.Request;
-            bool apply = request?.FieldChange is { AppliedUtc: null };
-            doneButton.Text = apply ? "Apply" : "Done";
-            toolTip.SetToolTip(doneButton, apply
-                ? "AppRefiner makes this field change in the database (all of it or none), then re-syncs the field for the agent"
-                : "The work is done and saved: AppRefiner checks the database and re-syncs what changed for the agent");
             doneButton.Enabled = !busy && request != null;
             declineButton.Enabled = !busy && request != null;
             laterButton.Enabled = !busy && request != null && request.CanDefer && request.Answer != RequestAnswer.Deferred;
@@ -217,14 +194,11 @@ namespace AppRefiner.Dialogs
             if (ticket == null || busy) return;
             busy = true;
             UpdateButtons();
-            bool fieldChange = ticket.Request?.FieldChange != null;
-            statusLabel.Text = fieldChange && ticket.Request!.FieldChange!.AppliedUtc == null
-                ? "Applying the field change in App Designer..."
-                : "Checking the database and re-syncing...";
+            statusLabel.Text = "Checking the database and re-syncing...";
             RequestDoneResult result;
             try
             {
-                result = await Task.Run(() => fieldChange ? FieldChanges.ApplyAsync(session, ticket) : DefinitionRequests.DoneAsync(session, ticket));
+                result = await Task.Run(() => DefinitionRequests.DoneAsync(session, ticket));
             }
             catch (Exception ex)
             {
