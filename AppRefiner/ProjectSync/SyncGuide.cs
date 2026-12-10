@@ -122,7 +122,8 @@ Each file belongs to exactly one App Designer definition, and its path identifie
   is put into the program's App Designer editor for them to check and save. Definition YAML is
   applied by hand, so treat it mainly as reference: when the code needs a definition changed or
   created (a new field on a record, a new record, page or class), ask for it with the
-  `request_definition_work` tool (below) when it's available; otherwise describe it in
+  `request_field_change` tool for a field itself, and `request_definition_work` for the rest (below),
+  when they're available; otherwise describe it in
   `.docs/changes.md`, in the order it has to be done, listing the code files that depend on each change.
 - New definitions in `.docs/changes.md` must have names within the limits under "Names" above.
 - PeopleCode for a definition that doesn't exist yet (an event on a record that hasn't been created,
@@ -143,7 +144,8 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 ## AppRefiner tools
 
 While the developer's code assist session is open, AppRefiner offers MCP tools (server `apprefiner`,
-set up by `.mcp.json` here). None of them saves anything to the database.
+set up by `.mcp.json` here). None of them saves anything to the database (`request_field_change` only
+queues a change for the developer to apply).
 
 - `status`: the project, database and App Designer as AppRefiner sees them, and the files you have
   changed so far. Call it first.
@@ -154,6 +156,9 @@ set up by `.mcp.json` here). None of them saves anything to the database.
   `app_class:PKG:Class`). Definitions outside the project aren't synced up front: fetch the classes,
   records, SQL and so on that you need to read (a class the code calls, its base class, a record's
   fields) before relying on them.
+- `find_definitions`: searches the database by name prefix (`ZZ_`, with `%` or `*` as wildcards) and/or
+  description, per kind (field, record, page, component, sql, ...). Each match is a `kind:name` for
+  `get_definition`. Use it to find what exists before naming something new or guessing a name.
 - `sync_project`: re-reads what was saved in App Designer since the last sync. Your changes are kept.
 - `submit_changes`: asks the developer to accept files you changed, with a short summary. It's refused
   if `check_files` finds errors or someone saved the file in App Designer since your baseline (it then
@@ -168,7 +173,12 @@ set up by `.mcp.json` here). None of them saves anything to the database.
   The developer answers done (AppRefiner checks the database and re-syncs those definitions, listing
   the files to re-read), later, or declined. Ask before writing the code that needs it, and don't
   submit that code until the request is done.
-- `list_tickets`: your submissions and definition requests still open, and recent answers.
+- `request_field_change`: queues a new field (type, size, labels), a change to one (size, description,
+  labels) or a field's deletion (refused while any record has it) for the developer to apply; use it instead of `request_definition_work` for fields. It answers
+  at once with a ticket number. When the developer applies it, AppRefiner makes the change in the
+  database and re-syncs `field:NAME` (or removes its files, for a delete); the answer comes in
+  `ticketsClosed`. Adding the field to a record, or taking it off one, is still `request_definition_work`.
+- `list_tickets`: your submissions and requests still open, and recent answers.
 - `format_sql`: lays out `.sql` files the way SQL is synced, rewriting them in place. Run it on SQL you
   changed before submitting it, then re-read the file.
 

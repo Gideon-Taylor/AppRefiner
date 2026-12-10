@@ -57,6 +57,9 @@ namespace AppRefiner.CodeAssist.Connector
         /// <summary>A response line longer than this is refused by the client.</summary>
         public const int MaxResponseBytes = 32 * 1024 * 1024;
 
+        /// <summary>The most matches find_definitions returns per kind.</summary>
+        public const int MaxFindPerKind = 500;
+
         /// <summary>The most definitions one get_definition call fetches.</summary>
         public const int MaxDefinitionsPerCall = 25;
 
@@ -73,9 +76,11 @@ namespace AppRefiner.CodeAssist.Connector
         public const string ListTickets = "list_tickets";
         public const string FormatSql = "format_sql";
         public const string RequestDefinitionWork = "request_definition_work";
+        public const string RequestFieldChange = "request_field_change";
+        public const string FindDefinitions = "find_definitions";
 
         /// <summary>Every tool the connector answers. There is no other.</summary>
-        public static readonly IReadOnlyList<string> Tools = new[] { Status, SyncProject, GetDefinition, CheckFiles, SubmitChanges, ListTickets, FormatSql, RequestDefinitionWork };
+        public static readonly IReadOnlyList<string> Tools = new[] { Status, SyncProject, GetDefinition, CheckFiles, SubmitChanges, ListTickets, FormatSql, RequestDefinitionWork, RequestFieldChange, FindDefinitions };
 
         /// <summary>
         /// The pipe's name for a Windows account: per user, so two people on one machine (a shared

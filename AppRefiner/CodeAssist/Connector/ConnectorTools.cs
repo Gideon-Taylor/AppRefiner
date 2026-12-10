@@ -1,4 +1,5 @@
 using AppRefiner.Commands.BuiltIn;
+using AppRefiner.Database.Models;
 using AppRefiner.ProjectSync;
 using AppRefiner.ProjectSync.References;
 using PeopleCodeParser.SelfHosted.Compilation;
@@ -369,6 +370,180 @@ namespace AppRefiner.CodeAssist.Connector
             return result;
         }
 
+        /// <summary>What find_definitions searches: its kind key (as get_definition takes it) and the open-target types behind it.</summary>
+        private static readonly (string Kind, OpenTargetType[] Types)[] FindKinds =
+        {
+            ("field", new[] { OpenTargetType.Field }),
+            ("record", new[] { OpenTargetType.Record }),
+            ("page", new[] { OpenTargetType.Page, OpenTargetType.PageFluid }),
+            ("component", new[] { OpenTargetType.Component }),
+            ("sql", new[] { OpenTargetType.SQL }),
+            ("html", new[] { OpenTargetType.HTML }),
+            ("image", new[] { OpenTargetType.Image }),
+            ("menu", new[] { OpenTargetType.Menu }),
+            ("message", new[] { OpenTargetType.Message }),
+            ("app_engine", new[] { OpenTargetType.AppEngineProgram }),
+            ("app_class", new[] { OpenTargetType.ApplicationClass }),
+        };
+
+        public const int DefaultFindPerKind = 100;
+
+        /// <summary>
+        /// Searches the database for definitions by name (a prefix: "ZZ_" finds ZZ_..., % or * as wildcards,
+        /// _ literal) and/or description (contains), through the open-definition search. Each match is a
+        /// 'kind:name' get_definition takes. Changes nothing.
+        /// </summary>
+        public Task<JsonObject> FindDefinitionsAsync(CodeAssistSession session, IReadOnlyList<string>? kinds, string? name, string? description,
+            int? limit, CancellationToken cancellation)
+        {
+            name = name?.Trim() ?? string.Empty;
+            description = description?.Trim() ?? string.Empty;
+            if (name.Length == 0 && description.Length == 0)
+                throw new ConnectorRefusal("Give 'name' (a prefix, e.g. \"ZZ_\"), 'description' (text it contains), or both.", ConnectorProtocol.ErrorInvalid);
+            if (name.Trim('%', '*').Length == 0 && description.Length == 0)
+                throw new ConnectorRefusal("'name' needs at least one character besides wildcards.", ConnectorProtocol.ErrorInvalid);
+            int perKind = limit ?? DefaultFindPerKind;
+            if (perKind < 1 || perKind > ConnectorProtocol.MaxFindPerKind)
+                throw new ConnectorRefusal($"'limit' is 1 to {ConnectorProtocol.MaxFindPerKind} per kind.", ConnectorProtocol.ErrorInvalid);
+
+            var selected = new List<(string Kind, OpenTargetType[] Types)>();
+            foreach (string kind in kinds ?? FindKinds.Select(k => k.Kind).ToList())
+            {
+                var match = FindKinds.FirstOrDefault(k => string.Equals(k.Kind, kind.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (match.Kind == null)
+                    throw new ConnectorRefusal($"find_definitions can't search '{kind}'. Kinds: {string.Join(", ", FindKinds.Select(k => k.Kind))}.",
+                        ConnectorProtocol.ErrorInvalid);
+                if (!selected.Contains(match)) selected.Add(match);
+            }
+
+            var dataManager = session.AppDesigner.DataManager;
+            if (dataManager?.IsConnected != true)
+                throw new ConnectorRefusal("AppRefiner has no database connection. Ask the developer to connect.");
+
+            string pattern = name.Replace('*', '%');
+            var groups = new JsonArray();
+            int total = 0;
+            bool anyTruncated = false;
+            foreach (var (kind, types) in selected)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                // One more than asked for, to tell whether there were more.
+                var options = new OpenTargetSearchOptions(types, perKind + 1, sortByDate: false, pattern, description);
+                var found = dataManager.GetOpenTargets(options)
+                    .Where(t => t.Name.Trim().Length > 0)
+                    .GroupBy(t => t.Name.Trim(), StringComparer.OrdinalIgnoreCase).Select(g => g.First())
+                    .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (found.Count == 0) continue;
+                bool truncated = found.Count > perKind;
+                anyTruncated |= truncated;
+                var shown = found.Take(perKind).ToList();
+                total += shown.Count;
+                groups.Add(new JsonObject
+                {
+                    ["kind"] = kind,
+                    ["count"] = shown.Count,
+                    ["truncated"] = truncated ? true : null,
+                    ["matches"] = Array(shown.Select(t => (JsonNode?)new JsonObject
+                    {
+                        ["definition"] = kind + ":" + t.Name.Trim(),
+                        ["description"] = string.IsNullOrWhiteSpace(t.Description) ? null : t.Description.Trim(),
+                    })),
+                });
+            }
+
+            var result = new JsonObject
+            {
+                ["searched"] = Array(selected.Select(k => k.Kind)),
+                ["total"] = total,
+                ["results"] = groups,
+            };
+            if (anyTruncated)
+                result["note"] = $"Some kinds have more matches than shown ({perKind} each): narrow 'name', or raise 'limit' (at most {ConnectorProtocol.MaxFindPerKind}).";
+            else if (total == 0)
+                result["note"] = "Nothing matched. 'name' is a prefix (use % or * for anything before or between, e.g. \"%STATUS\"); 'description' is text it contains.";
+            return Task.FromResult(result);
+        }
+
+        /// <summary>
+        /// Queues a field create or change for the developer: a definition request whose Apply has AppRefiner
+        /// make it through %Metadata in App Designer (<see cref="FieldChanges.ApplyAsync"/>), then re-sync the
+        /// field. Checked now against the database; answers at once with the ticket, without waiting.
+        /// </summary>
+        public Task<JsonObject> RequestFieldChangeAsync(CodeAssistSession session, FieldChange change, string reason,
+            IReadOnlyList<string>? files, CancellationToken cancellation)
+        {
+            reason = reason.Trim();
+            if (reason.Length == 0 || reason.Length > MaxSummaryLength)
+                throw new ConnectorRefusal($"'reason' is required (why the code needs this), at most {MaxSummaryLength} characters.",
+                    ConnectorProtocol.ErrorInvalid);
+            var dataManager = session.AppDesigner.DataManager;
+            if (dataManager?.IsConnected != true)
+                throw new ConnectorRefusal("AppRefiner has no database connection, so it can't check the field. Ask the developer to connect.");
+
+            string field = (change.Field ?? string.Empty).Trim().ToUpperInvariant();
+            var open = session.Tickets.OpenRequests()
+                .Where(t => t.Request?.FieldChange is { } f && string.Equals(f.Field, field, StringComparison.OrdinalIgnoreCase)).ToList();
+            FieldChanges.CurrentField? current;
+            try
+            {
+                current = field.Length == 0 ? null : FieldChanges.ReadCurrent(dataManager, field);
+                // An update may follow a create still waiting to be applied.
+                int? pendingType = open.Select(t => t.Request!.FieldChange!)
+                    .Where(f => f.Action == FieldChange.Create && f.AppliedUtc == null && f.Type != null)
+                    .Select(f => (int?)FieldChanges.Types[f.Type!]).FirstOrDefault();
+                string action = (change.Action ?? string.Empty).Trim().ToLowerInvariant();
+                if (action == FieldChange.Create && pendingType != null)
+                    throw new ArgumentException($"An open request already creates {field}: change that one with action \"update\" once it's applied, or wait for its answer.");
+                if (action == FieldChange.Delete && pendingType != null)
+                    throw new ArgumentException($"{field} only exists as an open create request (ticket {open.First(t => t.Request!.FieldChange!.Action == FieldChange.Create).Id}): ask the developer to decline that instead.");
+                if (open.FirstOrDefault(t => t.Request!.FieldChange is { Action: FieldChange.Delete, AppliedUtc: null }) is { } deleting)
+                    throw new ArgumentException($"Ticket {deleting.Id} already asks to delete {field}; wait for its answer.");
+                FieldChanges.Validate(change, current, pendingType);
+                if (change.Action == FieldChange.Delete)
+                {
+                    var records = FieldChanges.RecordsUsing(dataManager, change.Field, 20);
+                    if (records.Count > 0)
+                        throw new ArgumentException($"{change.Field} is on {(records.Count >= 20 ? "20 or more" : records.Count.ToString())} record(s) " +
+                            $"({string.Join(", ", records.Take(10))}{(records.Count > 10 ? ", ..." : "")}). A field can only be deleted once no record uses it: " +
+                            "ask for it to be removed from those records first (request_definition_work).");
+                }
+            }
+            catch (ArgumentException ex)
+            {
+                throw new ConnectorRefusal(ex.Message, ConnectorProtocol.ErrorInvalid);
+            }
+
+            var dependent = new List<string>();
+            foreach (string file in files ?? System.Array.Empty<string>())
+            {
+                try { dependent.Add(SessionPaths.Relative(session.Root, file)); }
+                catch (ArgumentException ex) { throw new ConnectorRefusal(ex.Message, ConnectorProtocol.ErrorInvalid); }
+            }
+
+            var ticket = session.Tickets.CreateRequest(FieldChanges.Title(change), new DefinitionRequest
+            {
+                Reason = reason,
+                Steps = FieldChanges.Describe(change),
+                DependentFiles = dependent.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                // A delete is checked by its own completion (the field must be gone), not by Done's verify.
+                Verify = change.Action == FieldChange.Delete ? new List<string>() : new List<string> { "field:" + change.Field },
+                CanDefer = true,
+                FieldChange = change,
+            });
+            Debug.Log($"Connector: field change {ticket.Id} for {session.ProjectName}: {ticket.Summary}");
+            session.ShowRequest(ticket);
+
+            var result = TicketJson(ticket);
+            result["note"] = $"Queued as ticket {ticket.Id}. The developer reviews it and clicks Apply (AppRefiner then makes the change in the " +
+                             (change.Action == FieldChange.Delete
+                                 ? $"database and removes the field's synced files) or declines it."
+                                 : $"database and re-syncs field:{change.Field}) or declines it.") +
+                             $" The answer comes in ticketsClosed on a later call, or ask " +
+                             "list_tickets. Don't submit code that needs this until the ticket is done.";
+            return Task.FromResult(result);
+        }
+
         /// <summary>
         /// Lays out .sql files in the session folder the way sync writes SQL (AppRefiner's Format SQL),
         /// rewriting them in place, so the agent's SQL and the synced SQL diff cleanly.
@@ -469,7 +644,7 @@ namespace AppRefiner.CodeAssist.Connector
             var json = new JsonObject
             {
                 ["ticket"] = ticket.Id,
-                ["kind"] = ticket.Request == null ? "changes" : "definition work",
+                ["kind"] = ticket.Request == null ? "changes" : ticket.Request.FieldChange != null ? "field change" : "definition work",
                 ["summary"] = ticket.Summary,
                 ["state"] = !ticket.IsOpen ? "closed"
                     : ticket.Request?.Answer == RequestAnswer.Deferred ? "deferred by the developer" : "waiting for the developer",
@@ -487,6 +662,12 @@ namespace AppRefiner.CodeAssist.Connector
                 };
                 json["detail"] = request.Detail;
                 json["resynced"] = request.Synced.Count > 0 ? Array(request.Synced.Take(MaxListed)) : null;
+                if (request.FieldChange is { } field)
+                {
+                    json["change"] = Array(request.Steps);
+                    if (field.AppliedUtc != null) json["applied"] = field.AppliedUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+                    if (field.ApplyLog != null) json["applyLog"] = field.ApplyLog;
+                }
             }
             else json["files"] = Array(ticket.Files.Select(TicketFileJson));
             return json;
