@@ -170,8 +170,9 @@ namespace AppRefiner.CodeAssist
         /// Makes <paramref name="files"/> (the definition as the database has it, exported the way sync writes it) the baseline of
         /// the definition's files, through the session repository and the sync manifest like any read-back: the agent's pending
         /// files stay on disk as they are (now changes against the fresh baseline), files the agent didn't change are written
-        /// as the database has them. No files (the definition is gone) takes the item's file out of the baseline. The caller
-        /// holds <c>session.ResyncLock</c>.
+        /// as the database has them. No files (the definition is gone) takes the item's file out of the baseline. When the new
+        /// baseline is the agent's file (both absent, or equal) the save did everything: the item is settled (ticket included)
+        /// and leaves review. The caller holds <c>session.ResyncLock</c>.
         /// </summary>
         public static ResolveResult Rebaseline(CodeAssistSession session, ReviewItem item, LiveProjectItem liveItem, IReadOnlyList<SyncFile> files)
         {
@@ -193,6 +194,20 @@ namespace AppRefiner.CodeAssist
             bool moved = repository.CommitContent(baselines,
                 $"Re-read after a save that committed before the Apply failed: {item.Path} ({DateTime.Now:yyyy-MM-dd HH:mm})");
             Debug.Log($"CodeAssist: re-baselined {item.Path} from the database ({files.Count} file(s); baseline {(moved ? "moved" : "unchanged")})");
+
+            // The save did everything (a check after it failed): the agent's file is the new baseline, so the item leaves review.
+            // Settle it like Mark Done would, rather than let it vanish with its ticket open.
+            string full = SyncPaths.Absolute(session.Root, item.Path);
+            byte[]? disk = File.Exists(full) ? File.ReadAllBytes(full) : null;
+            byte[]? now = baselines[item.Path];
+            if (disk == null ? now == null : now != null && disk.AsSpan().SequenceEqual(now))
+            {
+                PruneMarks(session);
+                session.Tickets.Settle(item.Path, TicketOutcome.Accepted, "saved; a check after the save failed, the read-back matches your version");
+                return new ResolveResult(true, disk == null
+                    ? $"Read {item.Path} back: it's deleted in the database too, so there's nothing left to apply."
+                    : $"Read {item.Path} back: the database has the agent's version in full, so there's nothing left to apply.");
+            }
             return new ResolveResult(true, moved
                 ? $"Re-read {item.Path} from the database as its new baseline (the agent's version is kept): applying again only does what's still missing."
                 : $"{item.Path}'s baseline already matches the database (the agent's version is kept).");

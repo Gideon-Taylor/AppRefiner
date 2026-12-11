@@ -94,7 +94,7 @@ namespace AppRefiner.CodeAssist.Managed
 
             string log = CombinedLog(first, second);
             if (Outcome(plan.Display, first, second, plan.SecondProgram != null) is { } failed)
-                return SelfCommitOutcome(plan.SelfCommits, plan.Display, first, failed) with { SubmittedText = plan.SubmittedText };
+                return SelfCommitOutcome(plan.SelfCommits, plan.Display, FailedRun(first, second), failed) with { SubmittedText = plan.SubmittedText };
 
             if (!plan.SettlesFile)
             {
@@ -296,8 +296,12 @@ namespace AppRefiner.CodeAssist.Managed
         /// <summary>
         /// One run of a %Metadata program: committed (every step returned OK), why not, and its log. <paramref name="StepsRan"/>
         /// is false when the run itself failed (compile, execute, time-out), so the log may not say how far it got.
+        /// <paramref name="CommitFailed"/>: every step returned OK but the run wasn't committed.
         /// </summary>
-        public sealed record RunOutcome(bool Ok, string Why, string Log, bool StepsRan = true);
+        public sealed record RunOutcome(bool Ok, string Why, string Log, bool StepsRan = true, bool CommitFailed = false);
+
+        /// <summary>The run whose failure the result reports: the first, unless it committed and a second run failed.</summary>
+        public static RunOutcome FailedRun(RunOutcome first, RunOutcome? second) => first.Ok && second != null ? second : first;
 
         /// <summary>
         /// What a self-committing type's program returns for a failure after its save (pages, content references): "ERR: " then
@@ -312,7 +316,8 @@ namespace AppRefiner.CodeAssist.Managed
         /// and sets <see cref="ManagedApplyResult.ChangedDatabase"/> and <see cref="ManagedApplyResult.SelfCommitted"/> (review
         /// re-baselines the item). Any other ERR came before the save (the programs check and look up everything first): nothing
         /// changed, the result stands. A run that stopped without step output (<see cref="RunOutcome.StepsRan"/> false) can't say:
-        /// not re-baselined (the stale check on the next Apply catches a save), but the message says to check. Other types and
+        /// not re-baselined (the stale check on the next Apply catches a save), but the message says to check; the same for a run
+        /// whose steps all returned OK but that wasn't committed (<see cref="RunOutcome.CommitFailed"/>). Other types and
         /// compile errors come back unchanged.
         /// </summary>
         public static ManagedApplyResult SelfCommitOutcome(bool selfCommits, string display, RunOutcome run, ManagedApplyResult failed)
@@ -325,7 +330,7 @@ namespace AppRefiner.CodeAssist.Managed
                     ChangedDatabase = true,
                     SelfCommitted = true,
                 };
-            if (!run.StepsRan)
+            if (!run.StepsRan || run.CommitFailed)
                 return failed with
                 {
                     Message = $"{failed.Message} Its save commits by itself, so it may have saved before the run stopped: " +
@@ -334,16 +339,21 @@ namespace AppRefiner.CodeAssist.Managed
             return failed;
         }
 
-        /// <summary>What failed after the save, from the first step that returned "ERR: <see cref="SavedMarker"/> ...", or null.</summary>
+        /// <summary>
+        /// What failed after the save, from the first step whose own result (after the ScriptBuilder log line's "(expect OK): ")
+        /// is "ERR: <see cref="SavedMarker"/> ...", or null. The marker quoted inside another message doesn't count.
+        /// </summary>
         private static string? SavedThenFailed(string log)
         {
-            string marker = "ERR: " + SavedMarker;
-            int at = log.IndexOf(marker, StringComparison.Ordinal);
-            if (at < 0) return null;
-            string rest = log[(at + marker.Length)..];
-            int end = rest.IndexOf('\n');
-            rest = (end < 0 ? rest : rest[..end]).Trim().TrimEnd('.');
-            return rest.Length > 0 ? rest : "a step after it failed";
+            const string Marker = "(expect OK): ERR: " + SavedMarker;
+            foreach (string line in log.Split('\n'))
+            {
+                int at = line.IndexOf(Marker, StringComparison.Ordinal);
+                if (at < 0) continue;
+                string rest = line[(at + Marker.Length)..].Trim().TrimEnd('.');
+                return rest.Length > 0 ? rest : "a step after it failed";
+            }
+            return null;
         }
 
         private static RunOutcome Run(SqlProxy proxy, ManagedPlan plan, string program, string path, string what) =>
@@ -365,8 +375,11 @@ namespace AppRefiner.CodeAssist.Managed
             if (result.Message.Length > 0) log += (log.Length > 0 ? "\n" : "") + result.Message;
             Debug.Log($"CodeAssist: apply {path}{what} log:\n{log}");
             bool ok = result.ResultIsOk && result.WasCommitted;
-            string why = ok ? "" : !result.Succeeded ? $"the run failed at {result.Stage} ({result.Status})" : "a step didn't return OK, so nothing was saved (rolled back)";
-            return new RunOutcome(ok, why, log, result.Succeeded);
+            bool commitFailed = result.Succeeded && result.ResultIsOk && !result.WasCommitted;
+            string why = ok ? "" : !result.Succeeded ? $"the run failed at {result.Stage} ({result.Status})"
+                : commitFailed ? "every step returned OK, but the run wasn't committed"
+                : "a step didn't return OK, so nothing was saved (rolled back)";
+            return new RunOutcome(ok, why, log, result.Succeeded, commitFailed);
         }
 
         /// <summary>Both runs' logs (one run: just its log).</summary>
