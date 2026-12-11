@@ -103,8 +103,8 @@ namespace AppRefiner.CodeAssist.Managed
                 plan.Problems.Add("service_operations: an operation is listed twice.");
 
             // Page access: rows keyed by menu / bar / component (menu item) / page.
-            var oldPages = PageRows(oldDoc.Pages, new List<string>());
-            var newPages = PageRows(after.Pages, plan.Problems);
+            var oldPages = PageRows(oldDoc.Pages, null, plan.Problems);
+            var newPages = PageRows(after.Pages, oldDoc.Pages, plan.Problems);
             var addPages = newPages.Values.Where(r => !oldPages.ContainsKey(r.Key)).ToList();
             var removePages = oldPages.Values.Where(r => !newPages.ContainsKey(r.Key)).ToList();
             var changePages = newPages.Values.Where(r => oldPages.TryGetValue(r.Key, out var o) && (o.DisplayOnly != r.DisplayOnly || o.Actions != r.Actions)).ToList();
@@ -164,45 +164,66 @@ namespace AppRefiner.CodeAssist.Managed
         private static string MenuPath(string menu) => SyncPaths.Relative("menus", menu, "menu.yaml");
 
         /// <summary>
-        /// The file's page rows by key. <c>actions</c> and <c>authorized_actions</c> must agree when both are given; with only
-        /// one (authorized_actions 0 counts as not given) that one is used. Bad rows and duplicates go to <paramref name="problems"/>.
+        /// The file's page rows by key. With <paramref name="baseline"/> null these are the synced rows: taken as they are
+        /// (raw authorized_actions, which can carry bits above 8 that <c>actions</c> doesn't show), never checked or dropped.
+        /// Otherwise only rows the agent added, or whose <c>actions</c> / <c>authorized_actions</c> differ from the synced
+        /// row, are checked: <c>actions</c> must agree with <c>authorized_actions &amp; 15</c> when both are given (with only
+        /// one, authorized_actions 0 counting as not given, that one is used), and bits above 8 must be the synced row's,
+        /// which are carried over. Bad rows and duplicates go to <paramref name="problems"/>.
         /// </summary>
-        private static Dictionary<string, PageRow> PageRows(List<PageAccessDocument> list, List<string> problems)
+        private static Dictionary<string, PageRow> PageRows(List<PageAccessDocument> list, List<PageAccessDocument>? baseline, List<string> problems)
         {
+            static string U(string? v) => (v ?? "").Trim().ToUpperInvariant();
+            static string KeyOf(PageAccessDocument p) => $"{U(p.Menu)}.{U(p.Bar)}.{U(p.Component)}.{U(p.Page)}";
+            static string ActionList(PageAccessDocument p) => string.Join(",", (p.Actions ?? new()).Select(a => a.Trim().ToLowerInvariant()).OrderBy(a => a));
+            var synced = new Dictionary<string, PageAccessDocument>();
+            foreach (var b in baseline ?? new()) synced.TryAdd(KeyOf(b), b);
+
             var rows = new Dictionary<string, PageRow>();
             foreach (var p in list)
             {
-                string U(string? v) => (v ?? "").Trim().ToUpperInvariant();
                 string menu = U(p.Menu), bar = U(p.Bar), item = U(p.Component), page = U(p.Page);
                 string where = $"{menu}.{bar}.{item}.{page}";
+                int actions = p.AuthorizedActions;
+                if (baseline == null)
+                {
+                    var raw = new PageRow(menu, bar, item, page, p.DisplayOnly ?? false, actions);
+                    rows.TryAdd(raw.Key, raw);
+                    continue;
+                }
                 if (menu.Length == 0 || bar.Length == 0 || item.Length == 0 || page.Length == 0)
                 {
                     problems.Add($"pages: {where} needs menu, bar, component and page.");
                     continue;
                 }
-                int decoded = 0;
-                bool known = true;
-                foreach (string action in p.Actions ?? new())
+                synced.TryGetValue(where, out var before);
+                bool touched = before == null || before.AuthorizedActions != p.AuthorizedActions || ActionList(before) != ActionList(p);
+                if (touched)
                 {
-                    int bit = Array.IndexOf(PageActionNames, action.Trim().ToLowerInvariant());
-                    if (bit < 0) { problems.Add($"pages: {where} has unknown action {action} (use {string.Join(", ", PageActionNames)})."); known = false; }
-                    else decoded |= 1 << bit;
-                }
-                if (!known) continue;
-                int actions = p.AuthorizedActions;
-                if ((p.Actions?.Count ?? 0) > 0)
-                {
-                    if (actions != 0 && actions != decoded)
+                    int high = (before?.AuthorizedActions ?? 0) & ~15;
+                    int decoded = 0;
+                    bool known = true;
+                    foreach (string action in p.Actions ?? new())
                     {
-                        problems.Add($"pages: {where} has actions [{string.Join(", ", p.Actions!)}] ({decoded}) but authorized_actions {actions}. Change both together.");
+                        int bit = Array.IndexOf(PageActionNames, action.Trim().ToLowerInvariant());
+                        if (bit < 0) { problems.Add($"pages: {where} has unknown action {action} (use {string.Join(", ", PageActionNames)})."); known = false; }
+                        else decoded |= 1 << bit;
+                    }
+                    if (!known) continue;
+                    if ((p.Actions?.Count ?? 0) > 0)
+                    {
+                        if (actions != 0 && (actions & 15) != decoded)
+                        {
+                            problems.Add($"pages: {where} has actions [{string.Join(", ", p.Actions!)}] ({decoded}) but authorized_actions {actions}. Change both together.");
+                            continue;
+                        }
+                        if (actions == 0) actions = decoded | high;
+                    }
+                    if ((actions & ~15) != high)
+                    {
+                        problems.Add($"pages: {where} authorized_actions {actions} isn't a combination of 1, 2, 4 and 8.");
                         continue;
                     }
-                    actions = decoded;
-                }
-                if (actions < 0 || actions > 15)
-                {
-                    problems.Add($"pages: {where} authorized_actions {actions} isn't a combination of 1, 2, 4 and 8.");
-                    continue;
                 }
                 var row = new PageRow(menu, bar, item, page, p.DisplayOnly ?? false, actions);
                 if (!rows.TryAdd(row.Key, row)) problems.Add($"pages: {where} is listed twice.");
@@ -246,14 +267,22 @@ namespace AppRefiner.CodeAssist.Managed
                 return;
             }
 
-            bool onComponent = ManagedSql.Rows(dm, "PSPNLGROUP", new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market })
-                .Any(r => Same(ManagedSql.Text(r, "ITEMNAME"), row.Page) || Same(ManagedSql.Text(r, "PNLNAME"), row.Page));
-            if (onComponent) return;
+            // PSAUTHITEM.PNLITEMNAME is the component's item name (PSPNLGROUP.ITEMNAME), which can differ from the page name.
+            var pageRows = ManagedSql.Rows(dm, "PSPNLGROUP", new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market });
+            if (pageRows.Any(r => Same(ManagedSql.Text(r, "ITEMNAME"), row.Page))) return;
             string componentPath = ComponentSyncHandler.PathFor(component, market);
             string? componentYaml = context.IsChanged(componentPath) ? context.ReadFile(componentPath) : null;
-            bool agentAdds = componentYaml != null && ManagedSql.TryParse(componentYaml, out ComponentDocument? doc, out _) &&
-                (doc!.Pages ?? new()).Any(p => Same(p.ItemName, row.Page) || Same(p.Page, row.Page));
-            if (agentAdds)
+            var agentPages = componentYaml != null && ManagedSql.TryParse(componentYaml, out ComponentDocument? doc, out _) ? doc!.Pages ?? new() : null;
+            static string ItemNameOf(ComponentPageDocument p) => string.IsNullOrWhiteSpace(p.ItemName) ? p.Page : p.ItemName;
+            bool agentAdds = agentPages != null && agentPages.Any(p => Same(ItemNameOf(p), row.Page));
+            var itemNames = (agentPages != null
+                    ? agentPages.Where(p => Same(p.Page, row.Page)).Select(p => ItemNameOf(p).Trim().ToUpperInvariant())
+                    : pageRows.Where(r => Same(ManagedSql.Text(r, "PNLNAME"), row.Page)).Select(r => ManagedSql.Text(r, "ITEMNAME").ToUpperInvariant()))
+                .Distinct().ToList();
+            if (!agentAdds && itemNames.Count > 0)
+                plan.Problems.Add($"pages: page {row.Page} is on component {component}.{market} as item {string.Join(" / ", itemNames)}; page access names the item. " +
+                                  $"Write page: {itemNames[0]}.");
+            else if (agentAdds)
                 AddWaiting(plan, new ManagedDependency("component", $"{component}.{market}", $"Page {row.Page} isn't on component {component}.{market} yet: apply {componentPath} first.", componentPath));
             else
                 plan.Problems.Add($"pages: page {row.Page} isn't on component {component}.{market} (menu item {row.Menu}.{row.Bar}.{row.Item}). " +
@@ -273,7 +302,7 @@ namespace AppRefiner.CodeAssist.Managed
             if (ManagedSql.Exists(context.DataManager, "PSOPERATION", new[] { "IB_OPERATIONNAME" }, op)) return;
             string path = ServiceOperationChanges.PathFor(op);
             if (context.IsChanged(path) && context.ReadFile(path) != null)
-                plan.Waiting.Add(new ManagedDependency("service operation", op, $"Service operation {op} doesn't exist yet: apply {path} first.", path));
+                AddWaiting(plan, new ManagedDependency("service operation", op, $"Service operation {op} doesn't exist yet: apply {path} first.", path));
             else
                 plan.Problems.Add($"Service operation {op} doesn't exist. Create it ({path}) in the same changes, or fix the name.");
         }
@@ -388,6 +417,8 @@ namespace AppRefiner.CodeAssist.Managed
             }
             foreach (var row in addPages)
             {
+                f.Append($"      If ArPageAccessCount({S(name)}, {S(row.Menu)}, {S(row.Bar)}, {S(row.Item)}, {S(row.Page)}, \"\") > 0 Then\n" +
+                         $"         Return \"ERR: permission list {name} already has page {row.Key} (re-sync the permission list)\";\n      End-If;\n");
                 f.Append("      &row = &d.Append_Ait(&d.Count_Ait);\n");
                 f.Append($"      SecSet(&row, \"MenuName\", {S(row.Menu)});\n");
                 f.Append($"      SecSet(&row, \"BarName\", {S(row.Bar)});\n");
