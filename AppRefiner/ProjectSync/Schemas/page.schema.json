@@ -295,7 +295,7 @@
           "description": "Image definition shown on a push button. Not created or changed from a file."
         },
         "style": {
-          "description": "How a push button looks: button (a push button, the default when left out) or hyperlink (link text). Set on a new button and changed on an existing one. code_N is one of App Designer's other types (an action widget, or a button or link with an image) and is only shown: it isn't set from a file.",
+          "description": "How a push button looks: button (a push button) or hyperlink (link text). Left out: a new button is a button; an existing one keeps its style. Set on a new button and changed on an existing one. code_N is one of the other stored types (App Designer's other button types, not mapped) and is only shown: it isn't set from a file.",
           "anyOf": [
             {
               "enum": [

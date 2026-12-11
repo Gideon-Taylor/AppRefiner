@@ -6,9 +6,9 @@ namespace AppRefiner.CodeAssist.Managed
     /// <summary>
     /// The label a bound page control shows when its file gives no <c>label:</c>: the one lookup Apply (<see cref="PageChanges"/>)
     /// and the layout tools (layout_page, preview_page) share. The record field's label id (the agent's
-    /// <c>records/REC/record.yaml</c> <c>label_id</c>, else PSRECFIELD / PSRECFIELDDB.LABEL_ID) picks among the field's labels;
+    /// <c>records/REC/record.yaml</c> <c>label_id</c> when it gives one, else PSRECFIELD / PSRECFIELDDB.LABEL_ID) picks among the field's labels;
     /// without one, the field's default label. The labels are the agent's <c>fields/FIELD.yaml</c> when there is one (a new field
-    /// isn't in the database yet, and a changed one is about to be), else PSDBFLDLABL. The long name is the label; null when
+    /// isn't in the database yet, and a changed one is about to be) when it has a long label, else PSDBFLDLABL. The long name is the label; null when
     /// nothing reads. Each answer is cached for the life of the instance.
     /// </summary>
     public sealed class PageFieldLabels
@@ -47,7 +47,8 @@ namespace AppRefiner.CodeAssist.Managed
                 var labels = field.Labels.Where(l => l != null && (l.Long ?? "").Trim().Length > 0).ToList();
                 var pick = (labelId.Length > 0 ? labels.FirstOrDefault(l => Same(l.Id, labelId)) : null)
                            ?? labels.FirstOrDefault(l => l.Default == true) ?? labels.FirstOrDefault();
-                return pick?.Long.Trim();
+                if (pick != null) return pick.Long.Trim();
+                // No usable long label in the file: the database's, if it has the field.
             }
             var row = (labelId.Length > 0 ? Row("PSDBFLDLABL", new[] { "FIELDNAME", "LABEL_ID" }, new[] { fld, labelId }) : null)
                       ?? Row("PSDBFLDLABL", new[] { "FIELDNAME", "DEFAULT_LABEL" }, new[] { fld, "1" });
@@ -58,8 +59,10 @@ namespace AppRefiner.CodeAssist.Managed
         private string LabelId(string rec, string fld)
         {
             if (rec.Length == 0) return "";
-            if (Agent<RecordDocument>(RecordSyncHandler.PathFor(rec)) is { } record)
-                return (record.Fields.FirstOrDefault(f => f != null && Same(f.Name, fld))?.LabelId ?? "").Trim().ToUpperInvariant();
+            // The agent's record file's label_id when it gives one; else the database's (a file without label_id says nothing).
+            if (Agent<RecordDocument>(RecordSyncHandler.PathFor(rec)) is { } record
+                && (record.Fields.FirstOrDefault(f => f != null && Same(f.Name, fld))?.LabelId ?? "").Trim() is { Length: > 0 } fileId)
+                return fileId.ToUpperInvariant();
             var rf = Row("PSRECFIELD", new[] { "RECNAME", "FIELDNAME" }, new[] { rec, fld })
                      ?? Row("PSRECFIELDDB", new[] { "RECNAME", "FIELDNAME" }, new[] { rec, fld });
             return rf == null ? "" : ManagedSql.Text(rf, "LABEL_ID").Trim().ToUpperInvariant();

@@ -449,9 +449,12 @@ The defaults had it at 1, the commonest value on delivered rows, which is the hy
   settled (only PIA HTML was looked at, not App Designer's dialog).
 - The label and size conventions are the same for both looks: DSPLFORMAT 540672 and LBLTYPE 3 are the commonest for
   each. On custom-size rows the median is 104 x 24 for a button and 66 x 22 for a hyperlink; a new one keeps 93 x 22.
-- So: `PageControlDefaults` makes a new button `PbDisplayType` 0. page.yaml has `style:` on a `push_button`: left out
-  or `button` is 0, `hyperlink` is 1. Sync always writes it, like `action` (`button`, `hyperlink`, `code_N` for 2-5),
-  so a file that says `style: button` reads back unchanged. Create and edit set it; anything else (`code_N`, `action_widget`) is refused with a problem. The
+- So: `PageControlDefaults` makes a new button `PbDisplayType` 0. page.yaml has `style:` on a `push_button`: `button` is 0,
+  `hyperlink` is 1. Left out, a new button is a button and an existing one keeps its style (an edit only changes a
+  style the file gives that differs from the stored PBDISPLAYTYPE). Sync writes `style: hyperlink` for 1 and
+  `style: code_N` for the other stored types (2-5, not mapped), and leaves it out for a button. A pending edit whose
+  baseline predates `style:` gets the stale-baseline refusal only for a page with a hyperlink or code_N button, worded
+  as "sync now writes style:, or it changed in the database" (`ManagedApplier.OnlySyncFormatAdditions`). Create and edit set it; anything else (`code_N`, `action_widget`) is refused with a problem. The
   read-back checks each new button's PBDISPLAYTYPE and each changed style. preview_page draws a hyperlink as blue,
   underlined link text.
 - Live (EP92U058, generated programs, `--commit`): `ZZ_BT_PG` created with one button and one `style: hyperlink`

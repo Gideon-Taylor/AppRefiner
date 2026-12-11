@@ -220,6 +220,30 @@ namespace AppRefiner.CodeAssist.Managed
             }
         }
 
+        /// <summary>Keys sync started writing after files were first synced (page.yaml <c>style:</c> on a hyperlink, 2026-12-11).</summary>
+        private static readonly string[] SyncFormatAdditions = { "style" };
+
+        /// <summary>
+        /// Whether <paramref name="current"/> (the definition as sync writes it now) differs from <paramref name="baseline"/> (as
+        /// it was synced) only by keys sync has started writing since (<see cref="SyncFormatAdditions"/>): every baseline value is
+        /// still there and the same. Such a difference may be the newer sync format rather than a database change: the baseline
+        /// bytes don't carry the database state, so it can't be re-exported to tell.
+        /// </summary>
+        public static bool OnlySyncFormatAdditions(string baseline, string current) =>
+            YamlDefaults.FilledIn(baseline, current) is { Count: > 0 } added
+            && added.All(path => SyncFormatAdditions.Any(key => path == key || path.EndsWith("." + key, StringComparison.Ordinal)));
+
+        /// <summary>The stale-baseline message: a sync format difference (see <see cref="OnlySyncFormatAdditions"/>) says so.</summary>
+        public static string StaleText(string display, string? baseline, string? current)
+        {
+            if (baseline != null && current != null && OnlySyncFormatAdditions(baseline, current))
+                return $"{display} as AppRefiner syncs it now has keys its synced copy doesn't (style:): AppRefiner's sync now writes them, " +
+                       "or the definition changed in the database. Either way the agent's version is based on the older copy. Ask the agent " +
+                       "to get it again (get_definition) and redo the change.";
+            return $"{display} was changed in the database since it was synced, so the agent's " +
+                   "version is based on an old one. Ask the agent to get it again (get_definition) and redo the change.";
+        }
+
         /// <summary>
         /// The stale-baseline check: a message if the definition changed in the database since it was synced (the agent's
         /// version is based on an old one), else null. <paramref name="database"/> is what the database has now (its file
@@ -231,8 +255,7 @@ namespace AppRefiner.CodeAssist.Managed
             database = known ? current : null;
             byte[]? baseline = session.Repository.BaselineContent(item.Path);
             if (known && (current == null || baseline == null || !current.AsSpan().SequenceEqual(baseline)))
-                return $"{display} was changed in the database since it was synced, so the agent's " +
-                       "version is based on an old one. Ask the agent to get it again (get_definition) and redo the change.";
+                return StaleText(display, baseline == null ? null : ReviewPlanner.Decode(baseline), current == null ? null : ReviewPlanner.Decode(current));
             return null;
         }
 
