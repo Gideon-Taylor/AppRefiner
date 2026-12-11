@@ -5,7 +5,7 @@ using System.Data;
 namespace AppRefiner.CodeAssist.Managed
 {
     /// <summary>Lookups and YAML reading shared by the managed types.</summary>
-    internal static class ManagedSql
+    public static class ManagedSql
     {
         /// <summary>
         /// Rows of <paramref name="table"/> whose <paramref name="columns"/> equal <paramref name="values"/>. The SQL proxy can

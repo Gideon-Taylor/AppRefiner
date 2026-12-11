@@ -51,7 +51,7 @@ longer name, so code that refers to one has to be rewritten.
 | `app_packages/<PKG>/<SUB...>/<Class>.pcode` | Application class PeopleCode |
 | `records/<REC>/<FIELD>.<Event>.pcode` | Record field PeopleCode (FieldFormula on WEBLIB_/FUNCLIB_ records holds iScripts and function libraries) |
 | `pages/<PAGE>/<Event>.pcode` | Page PeopleCode |
-| `pages/<PAGE>/page.yaml` | Page: its controls as a tree (fields, grids and columns, buttons and where they go, names for GetGrid / GetPageField), and the components that use it with where it sits in each one's buffer. Layout isn't included |
+| `pages/<PAGE>/page.yaml` | Page: its controls as a tree (fields, grids and columns, buttons and where they go, names for GetGrid / GetPageField), and the components that use it with where it sits in each one's buffer. Each control has `at: [left, top]` and `size: [width, height]` in absolute page pixels |
 | `pages/<PAGE>/layout.txt` | Approximate ASCII sketch of the page as a user sees it (group boxes, grids by tab, labels, buttons), drawn from App Designer positions. For orientation only; generated, never applied |
 | `components/<COMP>.<MARKET>/[<REC>/][<FIELD>.]<Event>.pcode` | Component, component record and component record field PeopleCode |
 | `components/<COMP>.<MARKET>/component.yaml` | Component: properties, pages, and its structure (the component buffer: records and fields at each scroll level, with the PeopleCode path to each scroll's rowset) |

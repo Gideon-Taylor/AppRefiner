@@ -86,10 +86,18 @@ namespace AppRefiner.ProjectSync
                         Check(valueNode, additional, root, childPath, errors);
                 }
             }
-            else if (node is YamlSequenceNode sequence && s.TryGetProperty("items", out var items))
+            else if (node is YamlSequenceNode sequence)
             {
-                int i = 0;
-                foreach (var item in sequence.Children) Check(item, items, root, $"{path}[{i++}]", errors);
+                int count = sequence.Children.Count;
+                if (s.TryGetProperty("minItems", out var min) && min.TryGetInt32(out int least) && count < least)
+                    errors.Add($"{Where(path)}: needs at least {least} item(s), has {count}");
+                if (s.TryGetProperty("maxItems", out var max) && max.TryGetInt32(out int most) && count > most)
+                    errors.Add($"{Where(path)}: takes at most {most} item(s), has {count}");
+                if (s.TryGetProperty("items", out var items))
+                {
+                    int i = 0;
+                    foreach (var item in sequence.Children) Check(item, items, root, $"{path}[{i++}]", errors);
+                }
             }
         }
 
