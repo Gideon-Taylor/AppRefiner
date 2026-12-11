@@ -734,7 +734,8 @@ namespace AppRefiner.Dialogs
                 if (!editorResult.Applied)
                     return $"{display} doesn't compile: {compile.Message}. Putting it into the editor failed: {editorResult.Message}";
                 string? submitted = result.SubmittedText ?? item.Managed.SubmittedText;
-                if (editorResult.Editor is { } editor && submitted != null) EditorApplier.SelectCompileError(editor, submitted, compile);
+                // A stub's compile offsets don't refer to the text in the editor: the message alone says what's wrong.
+                if (!result.NoSelection && editorResult.Editor is { } editor && submitted != null) EditorApplier.SelectCompileError(editor, submitted, compile);
                 string? note = await RecordEditorApplyAsync(item, editorResult, ReviewState.Load(session.Root));
                 return $"{result.Message} Save it there once it's fixed; AppRefiner reads it back.{(note != null ? " " + note : "")}";
             }
@@ -755,6 +756,9 @@ namespace AppRefiner.Dialogs
         private async Task ApplyManagedAsync(List<ReviewItem> selected, bool all)
         {
             var scope = new HashSet<string>(selected.Select(i => i.Path), StringComparer.OrdinalIgnoreCase);
+            // A member of a Ready cycle can't go without the others: take the whole cycle, so the confirmation lists every member.
+            foreach (var item in selected.Where(i => i.Managed is { CycleWith.Count: > 0 } && i.CanApply))
+                scope.UnionWith(item.Managed!.CycleWith);
             IReadOnlyList<ReviewItem> follow = all
                 ? ApplyOrder.WillFollow(items, items.Where(i => i.Managed != null && i.Status == ReviewStatus.Pending)
                     .Select(i => i.Path).ToHashSet(StringComparer.OrdinalIgnoreCase))
@@ -829,10 +833,22 @@ namespace AppRefiner.Dialogs
                                 cycleResult = new ManagedApplyResult(false, $"{names}: {ex.Message}");
                             }
                             Debug.Log($"CodeAssist: apply cycle {names}: {cycleResult.Applied} {cycleResult.Message}");
-                            reload |= cycleResult.Applied || cycleResult.ChangedDatabase || cycleResult.Compile != null;
+                            var memberResults = cycleResult.Members ?? Array.Empty<(string Path, ManagedApplyResult Result)>();
+                            reload |= cycleResult.Applied || cycleResult.ChangedDatabase || memberResults.Any(r => r.Result.Applied || r.Result.Compile != null);
                             if (!cycleResult.Applied && cycleResult.Log is { Length: > 0 } cycleLog) logs.Add($"{names}:\r\n{cycleLog.Replace("\n", "\r\n")}");
                             messages.Add(cycleResult.Message);
-                            if (!cycleResult.Applied) failed.UnionWith(members.Select(m => m.Path));
+                            if (!cycleResult.Applied)
+                            {
+                                // Members saved in full stay applied; the rest failed (what depends on them isn't attempted).
+                                failed.UnionWith(members.Where(m => !memberResults.Any(r => r.Path.Equals(m.Path, StringComparison.OrdinalIgnoreCase) && r.Result.Applied))
+                                    .Select(m => m.Path));
+                                foreach (var (path, memberResult) in memberResults)
+                                {
+                                    if (memberResult.Compile is not { } memberCompile) continue;
+                                    var member = members.FirstOrDefault(m => m.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+                                    if (member != null) messages.Add(await ApplyToEditorAfterCompileErrorAsync(member, memberResult, memberCompile));
+                                }
+                            }
                             continue;
                         }
 
@@ -886,15 +902,11 @@ namespace AppRefiner.Dialogs
         }
 
         /// <summary>
-        /// Classes that import each other (<see cref="ApplyOrder.MarkCycles"/>), applied as one unit: new classes created
-        /// empty, all but one saved as a stub, then each in full. Not built yet: nothing is applied.
+        /// Classes that import each other (<see cref="ApplyOrder.MarkCycles"/>), applied as one unit by <see cref="CycleApplier"/>
+        /// (off the UI thread): new classes created empty, all but one saved as a stub, then each in full.
         /// </summary>
-        private Task<ManagedApplyResult> ApplyCycleAsync(IReadOnlyList<ReviewItem> members)
-        {
-            string names = string.Join(", ", members.Select(m => m.Managed!.Name));
-            return Task.FromResult(new ManagedApplyResult(false,
-                $"{names} import each other and have to be applied together; applying classes that import each other comes next. Nothing was applied."));
-        }
+        private Task<ManagedApplyResult> ApplyCycleAsync(IReadOnlyList<ReviewItem> members) =>
+            Task.Run(() => CycleApplier.ApplyAsync(session, members));
 
         private void Reject()
         {
