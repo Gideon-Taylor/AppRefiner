@@ -16,9 +16,10 @@ database and rewrites it on every sync. This file (`AGENTS.md`) is generated and
 every sync too, so don't edit it; edit nothing in `.apprefiner/` either. If `.docs/AGENTS.md`
 exists, read it as well: it holds the developer's own instructions for this project.
 
-Before writing code, read the sections below on names and on changing things: the developer
-creates every new definition by hand in App Designer, so a change that needs a definition
-PeopleTools can't create (a name that's too long, for one) can't be applied at all.
+Before writing code, read the sections below on names and on changing things: every new
+definition is made in App Designer (by AppRefiner from your file, or by the developer), so a change
+that needs a definition PeopleTools can't create (a name that's too long, for one) can't be applied
+at all.
 
 """;
 
@@ -119,16 +120,16 @@ Each file belongs to exactly one App Designer definition, and its path identifie
   anything else that isn't a definition in `.docs/`.
 - Files under `.refs/` are read-only context; changes there are never applied.
 - How changes get into App Designer: the developer reviews each changed file. PeopleCode (`.pcode`)
-  is put into the program's App Designer editor for them to check and save. Fields and records are
-  applied by AppRefiner: see "Changing fields and records" below. Other definition YAML is applied by
-  hand, so treat it mainly as reference: when the code needs another definition changed or created (a
-  page, a class), ask for it with `request_definition_work` (below) when it's available;
-  otherwise describe it in
+  is put into the program's App Designer editor for them to check and save. AppRefiner applies fields,
+  records, SQL objects, pages, components, menus, content references, permission lists, roles and the
+  REST kinds itself: see the sections below. Other definition YAML is applied by hand, so treat it
+  mainly as reference: when the code needs another definition changed or created, ask for it with
+  `request_definition_work` (below) when it's available; otherwise describe it in
   `.docs/changes.md`, in the order it has to be done, listing the code files that depend on each change.
 - New definitions in `.docs/changes.md` must have names within the limits under "Names" above.
 - PeopleCode for a definition that doesn't exist yet (an event on a record that hasn't been created,
-  a method of a class not created in its package yet) waits until the developer creates that
-  definition, so list it in `.docs/changes.md` too.
+  a method of a class not created in its package yet) waits until that definition exists. When no
+  file of yours creates it, list it in `.docs/changes.md` too.
 - Comments belong inside PeopleCode, SQL and HTML, where they survive the round trip. The YAML
   files are regenerated whole from the definition, so comments added to them are lost.
 - File paths inside the files (`file:`, `view_sql`, `schema:`, `peoplecode`...) are relative to the
@@ -238,8 +239,51 @@ grant access). After an Apply, AppRefiner re-reads the files it changed this way
 order: a role with users, a permission list a role still has, an operation a permission list grants,
 a service with operations, or a message an operation uses is refused. Not applied yet: renames,
 SOAP and REST consumer operations, removing a version, handler or routing from an operation, and a
-permission list's `pages`, `web_libraries` and `component_interfaces`; `can_start_application_server`
-and `allow_password_email` are refused.
+permission list's `web_libraries` and `component_interfaces`; `can_start_application_server` and
+`allow_password_email` are refused.
+
+## Building a classic component
+
+AppRefiner applies classic pages, components, menus, content references and permission list page
+access too. Write the files, submit them together, and the developer applies each in review. An item
+whose dependency is in your other files waits for it. Review applies them in this order:
+
+1. `fields/<FIELD>.yaml` for each new field, and `records/<REC>/record.yaml` for the record the page
+   shows (see "Changing fields and records"). A derived work record (`type: derived`) needs no build.
+   A push button is bound to a field of a record, like any other control.
+2. `pages/<PAGE>/page.yaml`: `page`, `description`, `controls`. A control is a map whose first key is
+   its type. `edit_box`, `drop_down`, `long_edit`, `check_box`, `radio_button` and `push_button` take
+   `REC.FIELD`; `static_text` takes its text; `group_box` and `frame` a label. A `grid` (its
+   `columns:`) or `scroll_area` (its `controls:`) takes `record:` and holds the next scroll level down.
+   `group_box` and `frame` hold `controls:` at the same level. Also `subpage`, `secondary_page` and
+   `horizontal_rule`. `label:` replaces the field's label. Leave `level` out: nesting sets it.
+3. `records/<REC>/<FIELD>.FieldChange.pcode`: a push button's code (its `action` is `peoplecode` when
+   left out). It waits in review until the record has the field. Run `check_files` on it.
+4. `components/<COMP>.<MARKET>/component.yaml`: `component`, `market`, `description`, `search_record`
+   (`INSTALLATION` when the component has no keys), `actions` (at least one) and `pages` (each `page`
+   and `label`). Leave `structure`, `subpages` and `secondary_pages` out: they come from the pages.
+5. `menus/<MENU>/menu.yaml`: an item in a bar (`item`, `label`, `component`, `market`). Add it to an
+   existing menu, or make a new one (`menu`, `label`, `bars`).
+6. `permission_lists/<CLASSID>.yaml`: `pages` rows (`menu`, `bar`, `component`: the menu item's name,
+   `page`: the page's item name on the component, `actions` and `authorized_actions`: 1 add,
+   2 update/display, 4 update/display all, 8 correction). Users get it through a role
+   (`roles/<ROLE>.yaml`).
+7. `portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml`: `content_reference`, `portal`, `label`,
+   `target` (`type: component`, `menu`, `component`, `market`) and `security` (`permission_lists:` or
+   `roles:`, at least one). Folders aren't created from files: put it in an existing folder's
+   directory. Submit says where a folder is if the path is wrong. A portal has one content reference
+   per component URL.
+
+Positions: `at: [left, top]` and `size: [width, height]` are App Designer pixels, absolute on the page
+(not relative to a group box). Both are optional on a new control. A missing `size` comes from the type
+(an edit box's width from the field's length). A missing `at` puts the control 8 px below the one before
+it in the same list, at the same left edge; the first one goes at 8, 8 on the page, or inside its
+container. Grid columns have no `at`; give `size: [width, 15]` or nothing.
+
+Edits: existing page controls can be moved, resized, relabelled and deleted, and new ones added anywhere.
+Existing controls, component pages and menu items keep their order. Read the schemas for what else is
+refused. Deletes go in reverse order: a page a component uses, a component a menu opens, or a menu item
+a permission list or content reference names is refused while that use stays.
 
 ## AppRefiner tools
 
@@ -271,9 +315,9 @@ is only applied when the developer clicks Apply.
   accepted with changes (re-read the file) or declined with a reason. The developer watches your changes
   in AppRefiner's review window while you work, so submit each piece as soon as it's ready (files that
   belong together in one call) rather than everything at the end, and carry on with the next piece.
-- `request_definition_work`: asks the developer for App Designer work you can't do in files (a page or
-  component change, adding a definition to the project). Fields, records and SQL objects are files:
-  change those instead. Write ordered steps a
+- `request_definition_work`: asks the developer for App Designer work you can't do in files (a change
+  a file refuses, adding a definition to the project). The kinds AppRefiner applies are files: change
+  those instead. Write ordered steps a
   developer follows in App Designer, one request per piece of work, with the reason, the definitions
   to check when it's done (`verify`, as `get_definition` takes them) and your files that depend on it.
   The developer answers done (AppRefiner checks the database and re-syncs those definitions, listing

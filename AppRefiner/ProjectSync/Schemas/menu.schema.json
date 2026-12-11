@@ -1,28 +1,29 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PeopleSoft menu",
-  "description": "menus/<MENU>/menu.yaml (PSMENUDEFN, PSMENUITEM). Menu item PeopleCode is in <BAR>.<ITEM>.<Event>.pcode beside it. Transfer(..., MenuName.X, BarName.Y, ItemName.Z, ...) and permission list page access name a menu item by menu, bar and item; the item opens its component.",
+  "description": "menus/<MENU>/menu.yaml (PSMENUDEFN, PSMENUITEM). Menu item PeopleCode is in <BAR>.<ITEM>.<Event>.pcode beside it. Transfer(..., MenuName.X, BarName.Y, ItemName.Z, ...) and permission list page access name a menu item by menu, bar and item; the item opens its component. AppRefiner applies this file: create (standard menus), edit and delete. A new menu needs a label. An item's component must exist, or be created by your component file in the same changes (then it waits for it). An item or menu with menu PeopleCode, or one a permission list or content reference outside your changes still names, isn't removed.",
   "type": "object",
   "additionalProperties": false,
   "required": ["menu"],
   "properties": {
-    "menu": { "type": "string" },
-    "label": { "type": "string" },
-    "description": { "type": "string" },
+    "menu": { "type": "string", "description": "Not renamed from a file." },
+    "label": { "type": "string", "description": "Required on a new menu. At most 30 characters." },
+    "description": { "type": "string", "description": "At most 30 characters." },
     "long_description": { "type": "string" },
     "type": {
+      "description": "A new menu is standard (leave it out, or write standard). Not changed on an existing menu.",
       "anyOf": [
         { "enum": ["standard", "popup"] },
         { "type": "string", "pattern": "^code_" }
       ]
     },
     "group": { "type": "string", "description": "Menu group (classic navigation)." },
-    "group_order": { "type": "integer" },
-    "menu_order": { "type": "integer" },
+    "group_order": { "type": "integer", "description": "9999 when left out on a new menu." },
+    "menu_order": { "type": "integer", "description": "9999 when left out on a new menu." },
     "group_separator": { "const": true },
     "menu_separator": { "const": true },
-    "installed": { "type": "boolean" },
-    "owner_id": { "type": "string" },
+    "installed": { "type": "boolean", "description": "true when left out on a new menu." },
+    "owner_id": { "type": "string", "description": "Read-only." },
     "bars": {
       "type": "array",
       "items": {
@@ -31,26 +32,28 @@
         "required": ["bar"],
         "properties": {
           "bar": { "type": "string", "examples": ["USE"] },
-          "label": { "type": "string", "description": "As stored; & marks the keyboard accelerator.", "examples": ["&Use"] },
+          "label": { "type": "string", "description": "As stored; & marks the keyboard accelerator. At most 10 characters; the bar name when left out.", "examples": ["&Use"] },
           "items": {
             "type": "array",
+            "description": "A new item needs item, label and component. Existing items keep their order; new ones can go anywhere in the bar.",
             "items": {
               "type": "object",
               "additionalProperties": false,
               "required": ["item"],
               "properties": {
                 "item": { "type": "string", "description": "Menu item name (ItemName.X). Usually the component's name, but not always." },
-                "label": { "type": "string" },
+                "label": { "type": "string", "description": "At most 30 characters." },
                 "type": {
+                  "description": "Only component items are added from a file; an item's type isn't changed.",
                   "anyOf": [
                     { "enum": ["component"] },
                     { "type": "string", "pattern": "^code_" }
                   ]
                 },
                 "component": { "type": "string", "description": "The component the item opens (see components/<COMP>.<MARKET>/component.yaml)." },
-                "market": { "type": "string", "examples": ["GBL"] },
+                "market": { "type": "string", "examples": ["GBL"], "description": "GBL when left out." },
                 "search_record": { "type": "string", "description": "Search record override for this item." },
-                "transfer_count": { "type": "integer" }
+                "transfer_count": { "type": "integer", "description": "Read-only." }
               }
             }
           }

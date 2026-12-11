@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Portal registry content reference",
-  "description": "portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml (PSPRSMDEFN and its child tables), in its parent folder. Values named *_code are stored codes not decoded yet.",
+  "description": "portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml (PSPRSMDEFN and its child tables), in its parent folder. Values named *_code are stored codes not decoded yet. AppRefiner applies this file: create (component targets only), edit and delete. Writable: label, description, sequence, public, hidden, security, attributes and a component target. Folders aren't created from files: a new content reference goes in an existing folder's directory. Its component, a menu item that opens it, and its permission lists and roles must exist, or be created by your files in the same changes (then it waits for them). To move it to another folder, move the file.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -21,18 +21,19 @@
     },
     "label": {
       "type": "string",
-      "description": "Label shown in navigation."
+      "description": "Label shown in navigation. Required; at most 30 characters."
     },
     "description": {
-      "type": "string"
+      "type": "string",
+      "description": "At most 254 characters. The label when left out on a new one."
     },
     "parent": {
       "type": "string",
-      "description": "Parent folder's object name (PORTAL_PRNTOBJNAME); matches the folder this file sits in."
+      "description": "Parent folder's object name (PORTAL_PRNTOBJNAME); matches the folder this file sits in. To change it, move the file."
     },
     "sequence": {
       "type": "integer",
-      "description": "Sort order within the parent folder."
+      "description": "Sort order within the parent folder. Left out on a new one: after the folder's last entry."
     },
     "public": {
       "const": true
@@ -42,24 +43,29 @@
       "description": "Hidden from portal navigation."
     },
     "effective_date": {
-      "type": "string"
+      "type": "string",
+      "description": "Read-only."
     },
     "expires": {
-      "type": "string"
+      "type": "string",
+      "description": "Read-only."
     },
     "fluid_mode_code": {
-      "type": "integer"
+      "type": "integer",
+      "description": "Read-only."
     },
     "product": {
-      "type": "string"
+      "type": "string",
+      "description": "Read-only (a new one takes its folder's)."
     },
     "template_name": {
-      "type": "string"
+      "type": "string",
+      "description": "Read-only."
     },
     "link_to": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Content reference link: the entry this one points at.",
+      "description": "Content reference link: the entry this one points at. Read-only.",
       "properties": {
         "portal": {
           "type": "string"
@@ -70,10 +76,12 @@
       }
     },
     "owner_id": {
-      "type": "string"
+      "type": "string",
+      "description": "Read-only."
     },
     "security": {
       "type": "object",
+      "description": "Who can see it: at least one permission list or role.",
       "additionalProperties": false,
       "properties": {
         "permission_lists": {
@@ -90,7 +98,7 @@
         },
         "cascade": {
           "const": true,
-          "description": "Folder security cascades to its children."
+          "description": "Folder security cascades to its children. Folders only; not applied here."
         }
       }
     },
@@ -111,7 +119,7 @@
     "tile": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Fluid tile settings; absent = default 1x1 tile.",
+      "description": "Fluid tile settings; absent = default 1x1 tile. Read-only.",
       "properties": {
         "width": {
           "type": "integer"
@@ -139,7 +147,7 @@
     "target": {
       "type": "object",
       "additionalProperties": false,
-      "description": "What the content reference opens. iscript: iscript; component: menu, component, market; otherwise url.",
+      "description": "What the content reference opens. iscript: iscript; component: menu, component, market; otherwise url. A new one is a component target (type: component, or left out) with menu and component; market is GBL when left out. A portal has one content reference per component URL. Only a component target is changed; the other keys are read-only.",
       "properties": {
         "type": {
           "$ref": "#/definitions/url_type"
