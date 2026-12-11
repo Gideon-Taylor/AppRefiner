@@ -97,6 +97,12 @@ namespace AppRefiner.CodeAssist.Managed
                 if (MovedTo(context, portal, name) is { } moved)
                     return ManagedPlan.Refused(this, display, context.Action,
                         $"Folder {display} moved to {moved}: folders aren't moved from files. Put {context.Path} back (and its directory's files); move its content references one at a time instead.");
+                // A file the agent adds (or edits) in the folder's directory would be left without its folder.
+                var adding = context.ListFiles(Up(context.Path))
+                    .Where(f => !SamePath(f, context.Path) && context.IsChanged(f) && context.ReadFile(f) != null).ToList();
+                if (adding.Count > 0)
+                    plan.Problems.Add($"Folder {display} is deleted, but your changes add or edit {string.Join(", ", adding.Take(5))}{(adding.Count > 5 ? $" and {adding.Count - 5} more" : "")} in it. " +
+                                      "Move those files to another folder's directory, or keep the folder.");
                 CheckChildren(plan, context, portal, name);
                 if (plan.Problems.Count > 0) return plan;
                 plan.Operations.Add($"Delete portal folder {display}");
@@ -185,7 +191,8 @@ namespace AppRefiner.CodeAssist.Managed
                 ReadOnly(plan, "product", N(old.Product), N(after.Product));
                 ReadOnly(plan, "template_name", N(old.TemplateName), N(after.TemplateName));
                 ReadOnly(plan, "usage", N(oldFolder.Usage), N(afterDoc.Usage));
-                ReadOnly(plan, "security: cascade", old.Security?.Cascade, after.Security?.Cascade);
+                // Cascade is per row; the file shows one flag (any row). With no rows left there's nothing to cascade.
+                if (Perms(after, null).Count > 0) ReadOnly(plan, "security: cascade", old.Security?.Cascade, after.Security?.Cascade);
             }
 
             // Plain keys.
@@ -199,16 +206,20 @@ namespace AppRefiner.CodeAssist.Managed
             bool seqChanged = !isNew && after.Sequence != null && after.Sequence != old.Sequence;
             int? seq = isNew ? after.Sequence ?? NextSequence(dm, portal, parent) : seqChanged ? after.Sequence : null;
             bool isPublic = after.Public == true, publicChanged = isNew || isPublic != (old.Public == true);
+            if (!isNew && publicChanged && OddPublic(dbRow!) is { } code) plan.Problems.Add(OddPublicProblem(code));
 
-            // Security: a folder nobody is given shows to administrators only.
+            // Security: a folder nobody is given isn't shown to its content's users (seen only as VP1, an administrator, who sees it anyway).
             var oldPerms = Perms(old, null);
             var newPerms = Perms(after, plan.Problems);
             var addPerms = newPerms.Where(p => !oldPerms.Any(o => o.Key == p.Key)).ToList();
             var removePerms = oldPerms.Where(o => !newPerms.Any(p => p.Key == o.Key)).ToList();
             if (newPerms.Count == 0 && !isPublic && (isNew || publicChanged || removePerms.Count > 0))
-                plan.Problems.Add("security: give at least one permission list or role (permission_lists: / roles:), or public: true; otherwise only administrators see the folder. " +
-                                  "Give it the permission lists of the content references in it.");
+                plan.Problems.Add("security: give at least one permission list or role (permission_lists: / roles:), or public: true: navigation shows a folder only to " +
+                                  "users it gives access to. Give it the permission lists of the content references in it.");
             foreach (var p in addPerms) RequirePerm(plan, context, p);
+            if (!isNew && old.Security?.Cascade == true && addPerms.Count + removePerms.Count > 0)
+                plan.Warnings.Add($"security: this folder's security cascades (IsCascade) to what's in it. {string.Join(", ", addPerms.Select(p => p.Display).Concat(removePerms.Select(p => p.Display)))} " +
+                                  "changes without cascade: added rows don't cascade and removed rows stop cascading. Check the security of what's in it.");
 
             // Attributes, with hidden as the PORTAL_HIDE_FROM_NAV system attribute.
             var oldAttrs = Attrs(old, null);
@@ -240,6 +251,9 @@ namespace AppRefiner.CodeAssist.Managed
             if (isNew && product.Length == 0) product = "PT";
             if (isNew && (product.Length > 10 || BadName(product))) plan.Problems.Add($"product: {product} isn't a product code (A-Z, 0-9 and _, at most 10 characters).");
             if (plan.Problems.Count > 0) return plan;
+            // Navigation reaches it only through the folders above it: they must give its lists too (or be public).
+            if (!isPublic && (isNew || addPerms.Count > 0))
+                CheckChainSecurity(plan, context, portal, parents, isNew ? newPerms : addPerms, $"folder {name}");
 
             if (isNew) plan.Operations.Add($"Create portal folder {display} in folder {parent} (product {product})");
             if (labelChanged) plan.Operations.Add($"Label: {label}");
@@ -264,6 +278,58 @@ namespace AppRefiner.CodeAssist.Managed
             bool? Public, string? Product, List<Perm> AddPerms, List<Perm> RemovePerms, List<Attr> RemoveAttrs, List<Attr> AddAttrs, bool? Visible);
 
         // ------------------------------------------------------------------ checks
+
+        /// <summary>
+        /// PORTAL_ISPUBLIC when it's neither 0 nor 1 (2 on most delivered entries: 1,646 EMPLOYEE folders and 12,236 content
+        /// references; no translate values on EP92U058), else null. The file's <c>public</c> can't say it, so it isn't changed.
+        /// </summary>
+        internal static string? OddPublic(DataRow row) => ManagedSql.Text(row, "PORTAL_ISPUBLIC").Trim() is var code && code.Length > 0 && code != "0" && code != "1" ? code : null;
+
+        internal static string OddPublicProblem(string code) =>
+            $"public: PORTAL_ISPUBLIC is {code} here (not 0 or 1; 2 is what most delivered entries have), so public: isn't changed from files. Put it back; change it in PIA if needed.";
+
+        /// <summary>Whether PORTAL_ISPUBLIC marks the entry public (1, or the public bit of an odd value).</summary>
+        private static bool IsPublicCode(DataRow row) => int.TryParse(ManagedSql.Text(row, "PORTAL_ISPUBLIC").Trim(), out int v) && (v & 1) == 1;
+
+        /// <summary>
+        /// Warns, per folder of <paramref name="folders"/> (the chain below the root, from the top down to the entry's parent), for the
+        /// lists and roles of <paramref name="perms"/> that folder neither gives nor makes moot by being public: navigation reaches the
+        /// entry only through every folder above it. The agent's changed <c>_folder.yaml</c> counts over the database; a folder being
+        /// deleted or not found is left to its own plan.
+        /// </summary>
+        internal static void CheckChainSecurity(ManagedPlan plan, ManagedContext context, string portal, IReadOnlyList<string> folders,
+            IReadOnlyList<Perm> perms, string what)
+        {
+            if (perms.Count == 0) return;
+            var dm = context.DataManager;
+            for (int i = folders.Count - 1; i >= 0; i--)
+            {
+                string folder = folders[i];
+                string file = PathFor(portal, folders.Take(i).ToList(), folder);
+                bool isPublic;
+                HashSet<string> keys;
+                if (context.IsChanged(file))
+                {
+                    if (context.ReadFile(file) is not { } yaml || !ManagedSql.TryParse(yaml, out PortalFolderDocument? doc, out _)) continue;
+                    var entry = doc!.AsEntry();
+                    isPublic = entry.Public == true;
+                    keys = Perms(entry, null).Select(p => p.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                }
+                else
+                {
+                    var row = EntryRow(dm, portal, "F", folder);
+                    if (row == null) continue;
+                    isPublic = IsPublicCode(row);
+                    keys = ManagedSql.Rows(dm, "PSPRSMPERM", new[] { "PORTAL_NAME", "PORTAL_REFTYPE", "PORTAL_OBJNAME" }, new[] { portal, "F", folder }, 2000)
+                        .Select(r => $"{ManagedSql.Text(r, "PORTAL_PERMTYPE").Trim()}.{ManagedSql.Text(r, "PORTAL_PERMNAME").Trim()}").ToHashSet(StringComparer.OrdinalIgnoreCase);
+                }
+                if (isPublic) continue;
+                var missing = perms.Where(p => !keys.Contains(p.Key)).Select(p => p.Display).ToList();
+                if (missing.Count > 0)
+                    plan.Warnings.Add($"Folder {folder} doesn't give {string.Join(", ", missing)}: users who reach {what} only through {(missing.Count == 1 ? "it" : "them")} " +
+                                      $"won't see it in navigation. Add {(missing.Count == 1 ? "it" : "them")} to {file} (security:), or make that folder public.");
+            }
+        }
 
         /// <summary>The directory a project path is in.</summary>
         private static string Up(string path)
@@ -366,8 +432,10 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append("   try\n      &secErr = \"\";\n");
             // Every check comes before the save: it commits, and the manager's errors are popups.
             f.Append(c.IsNew
-                ? $"      If ArFolderCount({P}, {N}, \"\", \"\") > 0 Then\n         Return \"ERR: folder {display} already exists\";\n      End-If;\n"
-                : $"      If ArFolderCount({P}, {N}, \"\", \"\") = 0 Then\n         Return \"ERR: folder {display} isn't in PSPRSMDEFN\";\n      End-If;\n");
+                ? $"      If ArFolderCount({P}, {N}, \"\", \"\") > 0 Then\n         Return \"ERR: folder {display} already exists (nothing was saved)\";\n      End-If;\n" +
+                  $"      If SecCount2(\"PSPRSMDEFN\", \"PORTAL_NAME = :1 AND PORTAL_REFTYPE = 'C' AND PORTAL_OBJNAME = :2\", {P}, {N}) > 0 Then\n" +
+                  $"         Return \"ERR: portal {c.Portal} has a content reference named {c.Name} (nothing was saved)\";\n      End-If;\n"
+                : $"      If ArFolderCount({P}, {N}, \"\", \"\") = 0 Then\n         Return \"ERR: folder {display} isn't in PSPRSMDEFN (nothing was saved)\";\n      End-If;\n");
             if (c.Parent != null)
                 f.Append($"      If ArFolderCount({P}, {S(c.Parent)}, \"\", \"\") = 0 Then\n         Return \"ERR: folder {c.Parent} isn't in portal {c.Portal} (nothing was saved)\";\n      End-If;\n");
             foreach (var p in c.AddPerms)
@@ -397,7 +465,7 @@ namespace AppRefiner.CodeAssist.Managed
             else
             {
                 f.Append($"      &d = &m.GetDefnToUpdate({Key(c.Portal, c.Name)});\n");
-                f.Append($"      If None(&d) Then\n         Return \"ERR: GetDefnToUpdate (folder {display}) returned nothing\";\n      End-If;\n");
+                f.Append($"      If None(&d) Then\n         Return \"ERR: GetDefnToUpdate (folder {display}) returned nothing (nothing was saved)\";\n      End-If;\n");
                 if (c.Label != null) f.Append($"      SecSet(&d, \"LabelName\", {S(c.Label)});\n");
                 if (c.Description != null) f.Append($"      SecSet(&d, \"Descr\", {S(c.Description)});\n");
                 if (c.Sequence != null) f.Append($"      SecSet(&d, \"SeqNum\", {c.Sequence});\n");
@@ -457,7 +525,7 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append("   Local %metadata:PortalRegStructDefn:PortalRegStructDefn_Manager &m = create %metadata:PortalRegStructDefn:PortalRegStructDefn_Manager();\n");
             f.Append("   Local boolean &saved = False;\n");
             f.Append("   try\n");
-            f.Append($"      If ArFolderCount({P}, {N}, \"\", \"\") = 0 Then\n         Return \"ERR: folder {display} isn't in PSPRSMDEFN\";\n      End-If;\n");
+            f.Append($"      If ArFolderCount({P}, {N}, \"\", \"\") = 0 Then\n         Return \"ERR: folder {display} isn't in PSPRSMDEFN (nothing was deleted)\";\n      End-If;\n");
             // Checked here too, before anything is destroyed: the folder must be empty.
             f.Append($"      If ArFolderChildren({P}, {N}) > 0 Then\n         Return \"ERR: folder {display} still holds \" | ArFolderChildren({P}, {N}) | \" folders or content references (nothing was deleted)\";\n      End-If;\n");
             f.Append($"      If Not &m.DeleteDefn({Key(portal, name)}) Then\n         Return \"ERR: DeleteDefn (folder {display}) returned False\";\n      End-If;\n");
