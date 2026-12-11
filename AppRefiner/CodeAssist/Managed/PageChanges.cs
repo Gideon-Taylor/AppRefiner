@@ -52,6 +52,8 @@ namespace AppRefiner.CodeAssist.Managed
         /// <summary>PSRECFIELD.USEEDIT bits that give a drop-down its values: translate 512, Y/N 8192, prompt table 16384.</summary>
         private const int TableEditBits = 512 | 8192 | 16384;
 
+        private const int TranslateEditBit = 512;
+
         /// <summary>FIELDUSE flags the file shows (OR'ed into <c>Use</c>).</summary>
         private const int DisplayOnlyBit = 1, InvisibleBit = 2, DisplayControlBit = 8, RelatedBit = 16;
 
@@ -661,9 +663,16 @@ namespace AppRefiner.CodeAssist.Managed
                         n.Rec = parts[0];
                         n.Fld = parts[1];
                         RequireField(plan, context, lookups, n.Rec, n.Fld, where);
-                        if (f.Type == "drop_down" && lookups.TableEdit(n.Rec, n.Fld) == false)
-                            plan.Warnings.Add($"{where}: {n.Rec}.{n.Fld} has no translate, Y/N or prompt table edit, so the drop-down list has no values " +
-                                              "and PIA stops with \"No table edit specified for recfield of Drop Down List\". Give the field a table edit, or use an edit_box.");
+                        if (f.Type == "drop_down" && lookups.TableEditBits(n.Rec, n.Fld) is int edits)
+                        {
+                            if ((edits & TableEditBits) == 0)
+                                plan.Warnings.Add($"{where}: {n.Rec}.{n.Fld} has no translate, Y/N or prompt table edit, so the drop-down list has no values " +
+                                                  "and PIA stops with \"No table edit specified for recfield of Drop Down List\". Give the field a table edit " +
+                                                  $"(translate_table_edit: true on {n.Fld} in records/{n.Rec}/record.yaml, with its translate_values in fields/{n.Fld}.yaml), or use an edit_box.");
+                            else if ((edits & TableEditBits) == TranslateEditBit && lookups.HasTranslateValues(n.Fld) == false)
+                                plan.Warnings.Add($"{where}: {n.Rec}.{n.Fld} has a translate table edit but {n.Fld} has no translate values, so the drop-down list is empty. " +
+                                                  $"Add translate_values to fields/{n.Fld}.yaml.");
+                        }
                     }
                 }
                 else if (f.Type is "grid" or "scroll_area")
@@ -1704,14 +1713,47 @@ namespace AppRefiner.CodeAssist.Managed
 
             public bool FieldOnRecord(string rec, string fld) => RecField(rec, fld) != null;
 
-            /// <summary>Whether the field has a translate, Y/N or prompt table edit; null when that isn't known.</summary>
-            public bool? TableEdit(string rec, string fld)
+            /// <summary>
+            /// The record field's table edit bits (translate 512, Y/N 8192, prompt 16384; others masked off); null when that isn't known.
+            /// The agent's changed record.yaml wins over the database: it's what the record will be once applied.
+            /// </summary>
+            public int? TableEditBits(string rec, string fld)
             {
+                if (AgentRecord(rec) is { } agent)
+                {
+                    var f = agent.Fields.FirstOrDefault(x => U(x.Name) == fld);
+                    if (f != null)
+                        return ((f.TranslateTableEdit == true ? 512 : 0) | (f.YesNoTableEdit == true ? 8192 : 0) | (f.PromptTableEdit == true ? 16384 : 0) |
+                                (f.UseEdit ?? 0)) & PageChanges.TableEditBits;
+                }
                 if (RecField(rec, fld) is { } row)
-                    return int.TryParse(ManagedSql.Text(row, "USEEDIT"), out int useEdit) ? (useEdit & TableEditBits) != 0 : null;
-                var f = AgentRecord(rec)?.Fields.FirstOrDefault(x => U(x.Name) == fld);
-                return f == null ? null : f.TranslateTableEdit == true || f.YesNoTableEdit == true || f.PromptTableEdit == true || ((f.UseEdit ?? 0) & TableEditBits) != 0;
+                    return int.TryParse(ManagedSql.Text(row, "USEEDIT"), out int useEdit) ? useEdit & PageChanges.TableEditBits : null;
+                return null;
             }
+
+            /// <summary>
+            /// Whether the field has translate values: the agent's changed fields/FIELD.yaml when there is one (what it will have once
+            /// applied), else PSXLATITEM. Null when that isn't known.
+            /// </summary>
+            public bool? HasTranslateValues(string fld) => Cached($"xl|{fld}", () =>
+            {
+                string path = FieldSyncHandler.PathFor(fld);
+                if (context.IsChanged(path))
+                {
+                    string? yaml = context.ReadFile(path);
+                    if (yaml == null) return (bool?)false;
+                    return ManagedSql.TryParse(yaml, out FieldDocument? doc, out _) && doc != null ? doc.TranslateValues?.Count > 0 : null;
+                }
+                try
+                {
+                    return FieldTranslates.Count(Dm, fld) > 0;
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogException(ex, $"CodeAssist: reading the translate values of {fld}");
+                    return null;
+                }
+            });
 
             /// <summary>PSRECDEFN.RECTYPE, or null when the record isn't in the database.</summary>
             public int? RecordType(string rec) => Cached($"rt|{rec}", () =>

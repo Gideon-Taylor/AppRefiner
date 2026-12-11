@@ -114,8 +114,8 @@ namespace AppRefiner.ProjectSync.Handlers
         public string Type { get; set; } = string.Empty;
         public int? Length { get; set; }
         public int? Decimals { get; set; }
-        /// <summary>PSDBFIELD.FORMAT, raw.</summary>
-        public int Format { get; set; }
+        /// <summary>PSDBFIELD.FORMAT, raw (the sync always writes it; null when a new file leaves it out).</summary>
+        public int? Format { get; set; }
         public int? FormatLength { get; set; }
         public string? DisplayFormat { get; set; }
         [YamlMember(ScalarStyle = ScalarStyle.Literal)]

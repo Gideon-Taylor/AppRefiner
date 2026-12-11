@@ -35,6 +35,15 @@ namespace AppRefiner.CodeAssist
         public string? Description { get; set; }
 
         public List<FieldLabelChange> Labels { get; set; } = new();
+
+        /// <summary>PSDBFIELD.FORMAT (<see cref="FieldChanges.FormatNames"/>); a create without it gets 0, upper case.</summary>
+        public int? Format { get; set; }
+
+        /// <summary>PSDBFIELD.OBJECTOWNERID; "" clears it on an update.</summary>
+        public string? OwnerId { get; set; }
+
+        /// <summary>The field's translate values change (TranslateDefn), saved last.</summary>
+        public Managed.TranslateChange? Translates { get; set; }
     }
 
     public sealed class FieldLabelChange
@@ -77,6 +86,51 @@ namespace AppRefiner.CodeAssist
             ["time"] = 5,
             ["datetime"] = 6,
         };
+
+        /// <summary>
+        /// PSDBFIELD.FORMAT codes offered from a field file, as App Designer's Field Format list. Checked against delivered fields
+        /// on EP92U058 (8.63): EMPLID 0, NAME 1, PHONE_WORK 2 (length 12), ZIP 3, SSN 4, DESCR 6, ACCESSPSWD 7, ACH_RECORD_SIZE 8,
+        /// SDK_SIN 9, REMIT_PHONE 10, BILL_TO_POSTAL 11, DTTM_STAMP 12; 14 (custom, needs a display format) isn't offered. The
+        /// manager stores any number (99 saved), so the file is checked here.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<int, string> FormatNames = new Dictionary<int, string>
+        {
+            [0] = "upper case",
+            [1] = "name",
+            [2] = "phone number (North America)",
+            [3] = "postal code (North America)",
+            [4] = "SSN",
+            [6] = "mixed case",
+            [7] = "raw binary",
+            [8] = "numbers",
+            [9] = "SIN",
+            [10] = "phone number (international)",
+            [11] = "postal code (international)",
+            [12] = "seconds",
+            [13] = "microseconds",
+        };
+
+        /// <summary>The formats a field type (PSDBFIELD.FIELDTYPE) can have, from what delivered fields of that type use.</summary>
+        public static IReadOnlyList<int> FormatsFor(int fieldType) => fieldType switch
+        {
+            0 => new[] { 0, 1, 2, 3, 4, 6, 8, 9, 10, 11 },
+            1 or 2 or 3 => new[] { 0, 7 },
+            5 or 6 => new[] { 0, 12, 13 },
+            _ => new[] { 0 },
+        };
+
+        /// <summary>A format for messages: "6 (mixed case)".</summary>
+        public static string FormatText(int format) => FormatNames.TryGetValue(format, out var n) ? $"{format} ({n})" : format.ToString();
+
+        /// <summary>Null if <paramref name="format"/> is offered for the type, else the problem.</summary>
+        public static string? CheckFormat(int fieldType, int format)
+        {
+            var allowed = FormatsFor(fieldType);
+            if (allowed.Contains(format)) return null;
+            string typeName = Types.FirstOrDefault(t => t.Value == fieldType).Key ?? $"type {fieldType}";
+            return $"format: {format} isn't offered for a {typeName} field: use {string.Join(", ", allowed.Select(FormatText))}" +
+                   (format == 14 ? " (custom formats need a display format family: set those in App Designer)" : "") + ".";
+        }
 
         /// <summary>The type words a field file uses for the types that can be created.</summary>
         private const string TypeList = "char, long, number, signed_number, date, time, datetime";
@@ -172,8 +226,9 @@ namespace AppRefiner.CodeAssist
                 throw new ArgumentException($"Field {change.Field} doesn't exist.");
             ValidateSize(change, type.Value, creating: false);
             if (change.Length == null && change.IntegerPositions == null && change.DecimalPositions == null &&
-                change.Description == null && change.Labels.Count == 0)
-                throw new ArgumentException("Nothing to change: a size, the description or labels.");
+                change.Description == null && change.Labels.Count == 0 && change.Format == null && change.OwnerId == null &&
+                (change.Translates == null || change.Translates.Empty))
+                throw new ArgumentException("Nothing to change: a size, the description, labels, format, owner id or translate values.");
         }
 
         private static void ValidateSize(FieldChange change, int type, bool creating)
@@ -239,7 +294,7 @@ namespace AppRefiner.CodeAssist
             var lines = new List<string>();
             if (change.Action == FieldChange.Delete)
             {
-                lines.Add($"Delete field {change.Field} and its labels (refused if any record uses it)");
+                lines.Add($"Delete field {change.Field}, its labels and translate values (refused if any record uses it)");
                 return lines;
             }
             if (change.Action == FieldChange.Create)
@@ -247,7 +302,8 @@ namespace AppRefiner.CodeAssist
                 lines.Add($"Create field {change.Field}, type {change.Type}" +
                           (change.Type is "number" or "signed_number"
                               ? $", {change.IntegerPositions} integer and {change.DecimalPositions ?? 0} decimal positions"
-                              : change.Length is { } l ? $", length {(l == 0 && change.Type == "long_char" ? "0 (no limit)" : l)}" : ""));
+                              : change.Length is { } l ? $", length {(l == 0 && change.Type == "long_char" ? "0 (no limit)" : l)}" : "") +
+                          $", format {FormatText(change.Format ?? 0)}" + (string.IsNullOrEmpty(change.OwnerId) ? "" : $", owner id {change.OwnerId}"));
             }
             else
             {
@@ -258,6 +314,8 @@ namespace AppRefiner.CodeAssist
                         change.IntegerPositions is { } i ? $"integer positions to {i}" : null,
                         change.DecimalPositions is { } d ? $"decimal positions to {d}" : null,
                     }.Where(p => p != null)));
+                if (change.Format is { } format) lines.Add($"Set {change.Field}'s format to {FormatText(format)}");
+                if (change.OwnerId != null) lines.Add(change.OwnerId.Length == 0 ? $"Clear {change.Field}'s owner id" : $"Set {change.Field}'s owner id to {change.OwnerId}");
             }
             if (change.Description != null)
                 lines.Add($"{(change.Action == FieldChange.Create ? "Description" : "Set the description to")}: {change.Description.Replace("\n", " / ")}");
@@ -268,6 +326,7 @@ namespace AppRefiner.CodeAssist
                     : $"{(change.Action == FieldChange.Create ? "Label" : "Add or update label")} {label.Id}: \"{label.LongName}\" / \"{label.ShortName}\"" +
                       (label.Default ? " (default)" : ""));
             }
+            if (change.Translates != null) lines.AddRange(Managed.FieldTranslates.Describe(change.Translates));
             return lines;
         }
 
@@ -297,7 +356,8 @@ namespace AppRefiner.CodeAssist
                 var first = change.Labels.First(l => l.Default);
                 templates.Add(MetadataTemplates.FieldCreate);
                 script.Step($"create {change.Field}",
-                    $"CreateField({name}, {type}, {length}, {decimals}, {S(change.Description)}, {S(first.Id)}, {S(first.LongName)}, {S(first.ShortName)})");
+                    $"CreateField({name}, {type}, {length}, {decimals}, {S(change.Description)}, {S(first.Id)}, {S(first.LongName)}, {S(first.ShortName)}, " +
+                    $"{change.Format ?? 0}, {S(change.OwnerId)})");
                 foreach (var label in change.Labels.Where(l => l != first))
                 {
                     templates.Add(MetadataTemplates.FieldLabelUpsert);
@@ -316,6 +376,8 @@ namespace AppRefiner.CodeAssist
                     if (current.IsNumber) { props.Add("\"DecimalPos\""); values.Add(decimals.ToString()); }
                 }
                 if (change.Description != null) { props.Add("\"DescrLong\""); values.Add(S(change.Description)); }
+                if (change.Format != null) { props.Add("\"Format\""); values.Add(change.Format.Value.ToString()); }
+                if (change.OwnerId != null) { props.Add("\"ObjectOwnerId\""); values.Add(S(change.OwnerId)); }
                 if (props.Count > 0)
                 {
                     templates.Add(MetadataTemplates.FieldUpdate);
@@ -334,9 +396,36 @@ namespace AppRefiner.CodeAssist
                     script.Step($"delete label {label.Id}", $"DeleteFieldLabel({name}, {S(label.Id)})");
                 }
             }
+            string functions = "";
+            if (change.Format != null || !string.IsNullOrEmpty(change.OwnerId))
+            {
+                functions += FieldIsFunction;
+                script.Step($"check {change.Field}'s format / owner id", $"ArFieldIs({name}, {change.Format ?? -1}, {S(change.OwnerId)})");
+            }
             script.Step($"read {change.Field}", $"GetField({name})");
-            return MetadataTemplates.BuildProgram(templates, script.Build());
+            if (change.Translates is { Empty: false } translates)
+            {
+                // Last: an update's UpdateDefn may commit by itself, so it runs only when every step before it passed.
+                functions += Managed.FieldTranslates.Function(change.Field, translates);
+                script.Step($"translate values of {change.Field}", Managed.FieldTranslates.Call);
+            }
+            return MetadataTemplates.BuildProgram(new[] { "RecordFieldDefn", "TranslateDefn" }, templates, functions + script.Build());
         }
+
+        /// <summary>Read-back of PSDBFIELD.FORMAT (-1: not checked) and OBJECTOWNERID ("": not checked).</summary>
+        private const string FieldIsFunction =
+            "Function ArFieldIs(&fld As string, &format As integer, &owner As string) Returns string\n" +
+            "   Local integer &n;\n" +
+            "   If &format >= 0 Then\n" +
+            "      SQLExec(\"SELECT COUNT(*) FROM PSDBFIELD WHERE FIELDNAME = :1 AND FORMAT = :2\", &fld, &format, &n);\n" +
+            "      If &n = 0 Then\n         Return \"ERR: PSDBFIELD \" | &fld | \" doesn't have format \" | &format | \" after the save\";\n      End-If;\n" +
+            "   End-If;\n" +
+            "   If All(&owner) Then\n" +
+            "      SQLExec(\"SELECT COUNT(*) FROM PSDBFIELD WHERE FIELDNAME = :1 AND OBJECTOWNERID = :2\", &fld, &owner, &n);\n" +
+            "      If &n = 0 Then\n         Return \"ERR: PSDBFIELD \" | &fld | \" doesn't have owner id \" | &owner | \" after the save\";\n      End-If;\n" +
+            "   End-If;\n" +
+            "   Return \"OK: \" | &fld | \" format and owner id as given\";\n" +
+            "End-Function;\n\n";
 
         /// <summary>
         /// PSDBFIELD LENGTH and DECIMALPOS. Number: integer + decimal positions, +1 for the point when there

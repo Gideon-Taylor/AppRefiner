@@ -94,7 +94,7 @@ namespace AppRefiner.Commands.BuiltIn
 
             var script = new MetadataTemplates.ScriptBuilder()
                 // Number, 4 integer + 2 decimal positions -> LENGTH 7 (includes the decimal point)
-                .Step("CreateField", $"CreateField({f}, 2, 7, 2, \"AppRefiner template test\", {f}, \"AR Field Test\", \"Test\")")
+                .Step("CreateField", $"CreateField({f}, 2, 7, 2, \"AppRefiner template test\", {f}, \"AR Field Test\", \"Test\", 0, \"\")")
                 .Step("GetField", $"GetField({f})")
                 // 6.3 -> LENGTH 9
                 .Step("UpdateField", $"UpdateField({f}, CreateArray(\"Length\", \"DecimalPos\", \"DescrLong\"), CreateArrayAny(9, 3, \"AppRefiner template test (updated)\"))")
@@ -104,7 +104,7 @@ namespace AppRefiner.Commands.BuiltIn
                 .Step("UpsertFieldLabel third", $"UpsertFieldLabel({f}, {tmp}, \"AR Field Test Tmp\", \"Test Tmp\", False)")
                 .Step("DeleteFieldLabel", $"DeleteFieldLabel({f}, {tmp})")
                 .Step("DeleteFieldLabel missing", $"DeleteFieldLabel({f}, \"NOPE\")", expectOk: false)
-                .Step("CreateField duplicate", $"CreateField({f}, 0, 10, 0, \"dup\", \"X\", \"X\", \"X\")", expectOk: false)
+                .Step("CreateField duplicate", $"CreateField({f}, 0, 10, 0, \"dup\", \"X\", \"X\", \"X\", 0, \"\")", expectOk: false)
                 .Step("GetField", $"GetField({f})");
 
             return MetadataTemplates.BuildProgram(
