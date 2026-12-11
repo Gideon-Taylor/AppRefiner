@@ -92,6 +92,19 @@ namespace AppRefiner.CodeAssist.Managed
             text != null && text.Contains("Local any &arStub;", StringComparison.OrdinalIgnoreCase) &&
             text.Contains("Return &arStub;", StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// Whether <paramref name="databaseText"/> (the program's text in the database now) is still the stub
+        /// <paramref name="entry"/> recorded: a function stub by its shape (<see cref="LooksLikeStub"/>), any stub by its text
+        /// (line endings and trailing blanks aside). Null (no program) or anything else isn't: someone saved over it, or it
+        /// was deleted, and the entry is stale.
+        /// </summary>
+        public static bool IsStillStub(Entry entry, string? databaseText)
+        {
+            if (string.IsNullOrEmpty(databaseText)) return false;
+            static string Norm(string t) => t.Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd();
+            return LooksLikeStub(databaseText) || Norm(databaseText) == Norm(entry.StubText);
+        }
+
         /// <summary>The review warning for a program an interrupted Apply left as a stub.</summary>
         public static string Warning(Entry entry) =>
             $"{entry.Program} was left as a stub in the database by an interrupted Apply (its declarations or function headers only, " +

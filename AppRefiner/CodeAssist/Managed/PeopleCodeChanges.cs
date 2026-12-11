@@ -48,7 +48,9 @@ namespace AppRefiner.CodeAssist.Managed
             // An added file must not replace a program someone already has (the save would take GetDefnToUpdate). A class
             // created empty by an earlier Apply has no program yet, so it still counts as new.
             // Its own stub, left by an interrupted cycle Apply, isn't someone's program: saving it in full is the fix.
-            bool ownStub = context.Action == ManagedAction.Create && context.InterruptedStub(context.Path);
+            // Only while the database text is still that stub: a program someone saved since is refused like any other.
+            bool ownStub = context.Action == ManagedAction.Create && context.InterruptedStub(context.Path) is { } journaled &&
+                           StubJournal.IsStillStub(journaled, DeclaredFunctions.ProgramText(dm, program));
             if (context.Action == ManagedAction.Create && !ownStub && ProgramExists(dm, program))
             {
                 var refused = new ManagedPlan(this, name, context.Action);

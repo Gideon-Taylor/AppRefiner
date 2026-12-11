@@ -180,13 +180,19 @@ namespace AppRefiner.CodeAssist.Managed
         /// of the others among those, ties in path order. When every member is a function program (<see cref="Member.Needs"/>),
         /// a member whose database version already gives everything the others declare from it isn't stubbed either.
         /// </summary>
-        public static (string FullFirst, List<string> Stubs) Order(IReadOnlyList<Member> members)
+        public static (string FullFirst, List<string> Stubs) Order(IReadOnlyList<Member> members) => Order(members, stubAll: false);
+
+        /// <summary>
+        /// <see cref="Order(IReadOnlyList{Member})"/>; <paramref name="stubAll"/>: every member but the first is stubbed, whatever
+        /// its database version covers (the fallback after a save the database versions should have covered didn't compile).
+        /// </summary>
+        public static (string FullFirst, List<string> Stubs) Order(IReadOnlyList<Member> members, bool stubAll)
         {
             var sorted = members.OrderBy(m => m.Path, Paths).ToList();
             var candidates = sorted.Any(m => !m.IsAdded) ? sorted.Where(m => !m.IsAdded).ToList() : sorted;
             var first = candidates.Select(m => (Member: m, Uses: Uses(m, sorted))).OrderBy(x => x.Uses).First().Member;
             bool known = sorted.All(m => m.Needs != null);
-            bool NeedsStub(Member m) => !known || m.IsAdded ||
+            bool NeedsStub(Member m) => stubAll || !known || m.IsAdded ||
                 sorted.Any(o => o != m && o.Needs!.Any(n => Paths.Equals(n.FromPath, m.Path) && !DatabaseCovers(m, n.Function)));
             return (first.Path, sorted.Where(m => m != first && NeedsStub(m)).Select(m => m.Path).ToList());
         }
@@ -220,7 +226,10 @@ namespace AppRefiner.CodeAssist.Managed
         /// </summary>
         public static List<Step> Steps(IReadOnlyList<Member> members) => Steps(members, allowNoStub: true);
 
-        /// <summary><see cref="Steps(IReadOnlyList{Member})"/>; <paramref name="allowNoStub"/> false always takes the stub route.</summary>
+        /// <summary>
+        /// <see cref="Steps(IReadOnlyList{Member})"/>; <paramref name="allowNoStub"/> false is the fallback: the stub route, with
+        /// every member but the first stubbed (what the database versions seemed to cover didn't compile).
+        /// </summary>
         public static List<Step> Steps(IReadOnlyList<Member> members, bool allowNoStub)
         {
             var sorted = members.OrderBy(m => m.Path, Paths).ToList();
@@ -231,7 +240,7 @@ namespace AppRefiner.CodeAssist.Managed
                 steps.AddRange(plain.Select(p => new Step(p, StepKind.Full)));
                 return steps;
             }
-            var (fullFirst, stubs) = Order(sorted);
+            var (fullFirst, stubs) = Order(sorted, stubAll: !allowNoStub);
             steps.AddRange(stubs.Select(p => new Step(p, StepKind.Stub)));
             steps.Add(new Step(fullFirst, StepKind.Full));
             steps.AddRange(sorted.Where(m => !Paths.Equals(m.Path, fullFirst)).Select(m => new Step(m.Path, StepKind.Full)));
@@ -252,8 +261,11 @@ namespace AppRefiner.CodeAssist.Managed
                 foreach (var group in m.Needs!.Where(n => !full.Contains(n.FromPath) && byPath.ContainsKey(n.FromPath)).GroupBy(n => n.FromPath, Paths))
                 {
                     var from = byPath[group.Key];
-                    var now = from.IsNew || (from.NoProgramBefore && from.DatabaseText == null) ? new HashSet<string>() : DeclaredFunctions.Defines(from.DatabaseText ?? "");
-                    var missing = group.Select(n => n.Function).Where(f => !now.Contains(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    // Defined now (put back, or none) with the parameter count the new version has, which is what the saved member calls.
+                    var now = from.IsNew || (from.NoProgramBefore && from.DatabaseText == null) ? new Dictionary<string, int>() : DeclaredFunctions.Signatures(from.DatabaseText);
+                    var wanted = DeclaredFunctions.Signatures(from.Text);
+                    var missing = group.Select(n => n.Function).Where(f => !now.TryGetValue(f, out int had) || (wanted.TryGetValue(f, out int want) && had != want))
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     if (missing.Count > 0)
                         gaps.Add($"{m.QualifiedClass} now declares {(missing.Count == 1 ? "Function" : "Functions")} {string.Join(", ", missing)}, " +
                                  $"which {from.QualifiedClass} doesn't define until it is applied.");
@@ -476,8 +488,7 @@ namespace AppRefiner.CodeAssist.Managed
                 {
                     try
                     {
-                        Restore(proxy, members, byPath, stubbed, fullSaved, logs, restored, restoreNotes);
-                        foreach (string path in restored) StubJournal.Remove(session.Root, path);
+                        Restore(session.Root, proxy, members, byPath, stubbed, fullSaved, logs, restored, restoreNotes);
                     }
                     catch (Exception ex)
                     {
@@ -551,7 +562,7 @@ namespace AppRefiner.CodeAssist.Managed
         /// another stubbed member's old members) is tried again once the others are back. Adds what was put back to
         /// <paramref name="restored"/>, and a note for each one that couldn't be.
         /// </summary>
-        private static void Restore(SqlProxy proxy, IReadOnlyList<Member> members, Dictionary<string, Prepared> prepared,
+        private static void Restore(string root, SqlProxy proxy, IReadOnlyList<Member> members, Dictionary<string, Prepared> prepared,
             List<string> stubbed, List<string> fullSaved, List<string> logs, List<string> restored, List<string> notes)
         {
             var pending = RestorePlan(members, stubbed, fullSaved);
@@ -571,7 +582,12 @@ namespace AppRefiner.CodeAssist.Managed
                     string program = RestoreProgram(p.Keys, p.Plan.Name, kind == RestoreKind.SaveDatabaseText ? p.Member.DatabaseText : null);
                     var run = ManagedApplier.RunProgram(proxy, program, p.Plan.PatchMode, path, " (cycle: restore)", $"Restore {p.Plan.Display}");
                     logs.Add($"Restore {p.Plan.Name} ({(kind == RestoreKind.SaveDatabaseText ? "database text" : "delete the stub's program")}):\n{run.Log}");
-                    if (run.Ok) restored.Add(path);
+                    if (run.Ok)
+                    {
+                        restored.Add(path);
+                        // Each as it's put back: a later restore that throws mustn't leave this one recorded as a stub.
+                        StubJournal.Remove(root, path);
+                    }
                     else again.Add((path, kind));
                 }
                 pending = again;

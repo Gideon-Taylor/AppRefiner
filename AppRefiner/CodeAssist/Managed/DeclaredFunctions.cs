@@ -142,6 +142,9 @@ namespace AppRefiner.CodeAssist.Managed
             return exists;
         }
 
+        /// <summary>A program's text in the database (cached in a review pass), or null when it's missing or couldn't be read.</summary>
+        public static string? ProgramText(IDataManager dm, ProgramKeys keys) => DatabaseText(dm, keys);
+
         /// <summary>The database text of a program that exists (cached in a pass), or null when it's missing or couldn't be read.</summary>
         private static string? DatabaseText(IDataManager dm, ProgramKeys keys)
         {

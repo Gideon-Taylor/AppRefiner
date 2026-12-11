@@ -175,10 +175,16 @@ namespace AppRefiner.CodeAssist
                     item = PlanOne(session, paths, dataManager, change, open, changed);
                     item.Status = state.StatusOf(session.Root, change.Path);
                     // An interrupted cycle Apply left this program as a stub in the database.
-                    if (stubs.FirstOrDefault(s => string.Equals(s.Path, change.Path, StringComparison.OrdinalIgnoreCase)) is { } stub)
+                    if (stubs.FirstOrDefault(s => string.Equals(s.Path, change.Path, StringComparison.OrdinalIgnoreCase)) is { } stub &&
+                        item.Program is { } stubbedProgram && dataManager?.IsConnected == true)
                     {
-                        item.Warnings.Add(CodeAssist.Managed.StubJournal.Warning(stub));
-                        if (item.Readiness == Readiness.Ready) item.Readiness = Readiness.ReadyWithWarnings;
+                        // Only while the database still has that stub: an entry someone saved over (or deleted) is stale.
+                        if (CodeAssist.Managed.StubJournal.IsStillStub(stub, CodeAssist.Managed.DeclaredFunctions.ProgramText(dataManager, stubbedProgram)))
+                        {
+                            item.Warnings.Add(CodeAssist.Managed.StubJournal.Warning(stub));
+                            if (item.Readiness == Readiness.Ready) item.Readiness = Readiness.ReadyWithWarnings;
+                        }
+                        else CodeAssist.Managed.StubJournal.Remove(session.Root, change.Path);
                     }
                 }
                 catch (AgentFileBusyException ex)

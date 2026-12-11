@@ -71,10 +71,11 @@ namespace AppRefiner.CodeAssist.Managed
         public Func<string, bool> IsChanged { get; }
 
         /// <summary>
-        /// Whether a file's program was left as a stub in the database by an interrupted cycle Apply (<see cref="StubJournal"/>):
-        /// an added program then exists already, but it's AppRefiner's own stub, not someone's code. Default: never.
+        /// A file's stub journal entry (<see cref="StubJournal"/>): its program may have been left as a stub in the database by
+        /// an interrupted cycle Apply. An added program then exists already; it's AppRefiner's own stub, not someone's code,
+        /// only if the database text is still that stub (<see cref="StubJournal.IsStillStub"/>). Default: none.
         /// </summary>
-        public Func<string, bool> InterruptedStub { get; init; } = _ => false;
+        public Func<string, StubJournal.Entry?> InterruptedStub { get; init; } = _ => null;
 
         /// <summary>The files now in a project folder (project-relative, forward slashes, all levels below it).</summary>
         public Func<string, IReadOnlyList<string>> ListFiles { get; }
@@ -273,7 +274,7 @@ namespace AppRefiner.CodeAssist.Managed
                 // Read once per session; the default is the review window's choice (remembered per database).
                 Tablespaces = () => session.Tablespaces(dataManager),
                 DefaultTablespace = () => session.DefaultTablespace(dataManager),
-                InterruptedStub = path => StubJournal.Find(session.Root, path) != null,
+                InterruptedStub = path => StubJournal.Find(session.Root, path),
             });
         }
     }
