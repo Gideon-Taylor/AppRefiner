@@ -29,6 +29,8 @@ namespace AppRefiner.CodeAssist.Connector
             string? portal, int? limit, CancellationToken cancellation);
         Task<JsonObject> LayoutPageAsync(CodeAssistSession session, string file, CancellationToken cancellation);
         Task<JsonObject> PreviewPageAsync(CodeAssistSession session, string file, CancellationToken cancellation);
+        Task<JsonObject> GetSignatureAsync(CodeAssistSession session, string kind, string name, string? member, string? evt,
+            CancellationToken cancellation);
     }
 
     /// <summary>
@@ -52,6 +54,7 @@ namespace AppRefiner.CodeAssist.Connector
             [ConnectorProtocol.FindDefinitions] = new[] { "kinds", "name", "description", "portal", "limit" },
             [ConnectorProtocol.LayoutPage] = new[] { "file" },
             [ConnectorProtocol.PreviewPage] = new[] { "file" },
+            [ConnectorProtocol.GetSignature] = new[] { "kind", "name", "member", "event" },
         };
 
         private readonly IConnectorBackend backend;
@@ -97,6 +100,8 @@ namespace AppRefiner.CodeAssist.Connector
                         OptionalText(args, "name"), OptionalText(args, "description"), OptionalText(args, "portal"), Int(args, "limit"), cancellation).ConfigureAwait(false),
                     ConnectorProtocol.LayoutPage => await backend.LayoutPageAsync(session, Text(args, "file"), cancellation).ConfigureAwait(false),
                     ConnectorProtocol.PreviewPage => await backend.PreviewPageAsync(session, Text(args, "file"), cancellation).ConfigureAwait(false),
+                    ConnectorProtocol.GetSignature => await backend.GetSignatureAsync(session, Text(args, "kind"), Text(args, "name"),
+                        OptionalText(args, "member"), OptionalText(args, "event"), cancellation).ConfigureAwait(false),
                     _ => await backend.CheckFilesAsync(session, Strings(args, "files", required: false), cancellation).ConfigureAwait(false),
                 };
 

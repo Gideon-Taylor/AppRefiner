@@ -79,10 +79,11 @@ namespace AppRefiner.CodeAssist.Connector
         public const string FindDefinitions = "find_definitions";
         public const string LayoutPage = "layout_page";
         public const string PreviewPage = "preview_page";
+        public const string GetSignature = "get_signature";
 
         /// <summary>Every tool the connector answers. There is no other.</summary>
         public static readonly IReadOnlyList<string> Tools = new[] { Status, SyncProject, GetDefinition, CheckFiles, SubmitChanges, ListTickets, FormatSql, RequestDefinitionWork, FindDefinitions,
-            LayoutPage, PreviewPage };
+            LayoutPage, PreviewPage, GetSignature };
 
         /// <summary>
         /// The pipe's name for a Windows account: per user, so two people on one machine (a shared

@@ -115,6 +115,13 @@ namespace AppRefiner.CodeAssist
                 ? program.Display
                 : string.Join(".", program.Pairs.Select(p => p.Value));
 
+        /// <summary>
+        /// The agent's changed project programs by qualified name (deleted ones map to null), as check_files
+        /// overlays them on the database: get_signature reads classes and record programs from here first.
+        /// </summary>
+        public static Dictionary<string, string?> PendingPrograms(CodeAssistSession session) =>
+            Overlay(session, new ProgramPaths(session.Root), session.Repository.Changes());
+
         /// <summary>Changed project programs by qualified name; deleted ones map to null. .refs/ is never overlaid.</summary>
         private static Dictionary<string, string?> Overlay(CodeAssistSession session, ProgramPaths programs, IEnumerable<ChangedFile> changes)
         {

@@ -594,6 +594,18 @@ namespace AppRefiner.CodeAssist.Connector
         }
 
         /// <summary>
+        /// The signature of a builtin function, a builtin object's method or property, an app class's members, or a
+        /// function a record program defines (<see cref="SignatureLookup"/>): the agent's changed files first, then the
+        /// database. Builtins need no database. Changes nothing.
+        /// </summary>
+        public Task<JsonObject> GetSignatureAsync(CodeAssistSession session, string kind, string name, string? member, string? evt,
+            CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            return Task.FromResult(SignatureLookup.Get(kind, name, member, evt, new SessionSignatureSources(session)));
+        }
+
+        /// <summary>
         /// Fills the missing <c>at</c> / <c>size</c> of a page file's controls (<see cref="PageLayoutHelper.Layout"/>: labels
         /// measured, bound controls lined up after the widest label, one per row, group boxes sized to hold them) and writes
         /// them into the agent's file in place, as format_sql does: a change in the session folder like the agent's own,
