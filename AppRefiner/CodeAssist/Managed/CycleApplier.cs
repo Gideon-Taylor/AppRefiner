@@ -11,8 +11,9 @@ namespace AppRefiner.CodeAssist.Managed
     /// way a developer does it by hand: every new class is created empty first, every member but one is saved as a stub
     /// (<see cref="ClassStub"/>: its declarations with empty bodies), the one with the fewest uses of the others is saved
     /// in full, then the rest in full. Each step is its own committed run. If a step fails, no class is left as a stub:
-    /// a stubbed existing class gets its pre-Apply database text back, a stubbed new class loses its program (the empty
-    /// class stays). Members saved in full before the failure stay saved and settle as usual.
+    /// a stubbed existing class gets its pre-Apply database text back (one whose text couldn't be read is left, and said so:
+    /// never deleted), a stubbed new class loses its program (the empty class stays). Members saved in full before the
+    /// failure stay saved and settle as usual. A run that throws (pipe or protocol error) is a failed step like any other.
     /// </summary>
     public static class CycleApplier
     {
@@ -20,9 +21,11 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>
         /// One member: its file, its qualified class name (PKG:SUB:Class), the text to save (LF), whether Apply creates the
-        /// class, and what the database had before the Apply (null for a new class, or no program).
+        /// class, and what the database had before the Apply (null for a new class, no program, or when it couldn't be read).
+        /// <paramref name="NoProgramBefore"/>: an existing class known to have had no program (an added file whose class was
+        /// created empty earlier), so restoring it deletes the stub's program.
         /// </summary>
-        public sealed record Member(string Path, string QualifiedClass, string Text, bool IsNew, string? DatabaseText);
+        public sealed record Member(string Path, string QualifiedClass, string Text, bool IsNew, string? DatabaseText, bool NoProgramBefore = false);
 
         public enum StepKind
         {
@@ -40,8 +43,10 @@ namespace AppRefiner.CodeAssist.Managed
         {
             /// <summary>An existing class: save its pre-Apply database text again.</summary>
             SaveDatabaseText,
-            /// <summary>A new class (or no program before): delete its program, leaving the empty class.</summary>
+            /// <summary>A new class (or one known to have had no program): delete its program, leaving the empty class.</summary>
             DeleteProgram,
+            /// <summary>An existing class whose earlier code couldn't be read: left as a stub (never deleted), and said so.</summary>
+            CantRestore,
         }
 
         /// <summary>
@@ -88,14 +93,18 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>
         /// After a failure: every member that is still a stub (stubbed, not saved in full since), in path order, and how it's
-        /// put back: an existing class's database text saved again, or the program of a new class (or one that had none) deleted.
+        /// put back: an existing class's database text saved again, or the program of a new class (or one known to have had
+        /// none) deleted. An existing class without its database text is never deleted: its code couldn't be read.
         /// </summary>
         public static List<(string Path, RestoreKind Kind)> RestorePlan(IReadOnlyList<Member> members, IEnumerable<string> stubbed, IEnumerable<string> fullSaved)
         {
             var stub = new HashSet<string>(stubbed, Paths);
             var full = new HashSet<string>(fullSaved, Paths);
             return members.Where(m => stub.Contains(m.Path) && !full.Contains(m.Path)).OrderBy(m => m.Path, Paths)
-                .Select(m => (m.Path, !m.IsNew && m.DatabaseText != null ? RestoreKind.SaveDatabaseText : RestoreKind.DeleteProgram))
+                .Select(m => (m.Path, m.IsNew ? RestoreKind.DeleteProgram
+                    : m.DatabaseText != null ? RestoreKind.SaveDatabaseText
+                    : m.NoProgramBefore ? RestoreKind.DeleteProgram
+                    : RestoreKind.CantRestore))
                 .ToList();
         }
 
@@ -167,7 +176,9 @@ namespace AppRefiner.CodeAssist.Managed
                         else database = ReviewResolver.DatabaseFile(session, item, dataManager).Content;
                     }
                     string qualified = string.Join(":", AppClassChanges.Packages(keys).Append(keys.Value(PSCLASSID.APPLICATION_CLASS)));
-                    var member = new Member(item.Path, qualified, plan.SubmittedText, isNew, database == null ? null : ReviewPlanner.Decode(database));
+                    // An added file of an existing class: planning refused it if the class had a program, so it has none.
+                    var member = new Member(item.Path, qualified, plan.SubmittedText, isNew, database == null ? null : ReviewPlanner.Decode(database),
+                        NoProgramBefore: !isNew && plan.Action == ManagedAction.Create);
                     prepared.Add(new Prepared(item, plan, member, keys));
                 }
 
@@ -184,57 +195,90 @@ namespace AppRefiner.CodeAssist.Managed
                     var p = byPath[step.Path];
                     string display = p.Plan.Display;
                     n++;
-                    if (step.Kind == StepKind.Create)
+                    try
                     {
-                        var created = ManagedApplier.RunProgram(proxy, p.Plan.Program!, p.Plan.PatchMode, step.Path, " (cycle: create)", $"Create {display}");
-                        logs.Add($"Run {n} (create {p.Plan.Name}):\n{created.Log}");
-                        if (!created.Ok)
+                        if (step.Kind == StepKind.Create)
                         {
-                            (failedPath, failedResult) = (step.Path, new ManagedApplyResult(false, $"{display} not applied: creating the class failed ({created.Why}).", created.Log));
-                            break;
+                            var created = ManagedApplier.RunProgram(proxy, p.Plan.Program!, p.Plan.PatchMode, step.Path, " (cycle: create)", $"Create {display}");
+                            logs.Add($"Run {n} (create {p.Plan.Name}):\n{created.Log}");
+                            if (!created.Ok)
+                            {
+                                (failedPath, failedResult) = (step.Path, new ManagedApplyResult(false, $"{display} not applied: creating the class failed ({created.Why}).", created.Log));
+                                break;
+                            }
+                            changed = true;
+                            continue;
                         }
-                        changed = true;
-                        continue;
-                    }
 
-                    string text = p.Member.Text;
-                    if (step.Kind == StepKind.Stub)
-                    {
-                        string? stub = ClassStub.Build(text);
-                        if (stub == null)
+                        string text = p.Member.Text;
+                        if (step.Kind == StepKind.Stub)
                         {
-                            (failedPath, failedResult) = (step.Path, new ManagedApplyResult(false,
-                                $"{display} not applied: AppRefiner couldn't make its stub (its parser reports errors in the class)."));
-                            break;
+                            string? stub = ClassStub.Build(text);
+                            if (stub == null)
+                            {
+                                (failedPath, failedResult) = (step.Path, new ManagedApplyResult(false,
+                                    $"{display} not applied: AppRefiner couldn't make its stub (its parser reports errors in the class)."));
+                                break;
+                            }
+                            text = stub;
                         }
-                        text = stub;
-                    }
-                    string what = step.Kind == StepKind.Stub ? "stub" : "full";
-                    var saved = ManagedApplier.RunProgram(proxy, PeopleCodeSave.BuildSaveProgram(p.Keys, p.Plan.Name, text), p.Plan.PatchMode,
-                        step.Path, $" (cycle: {what})", $"Save {display} ({what})");
-                    logs.Add($"Run {n} ({(step.Kind == StepKind.Stub ? "stub of" : "save")} {p.Plan.Name}):\n{saved.Log}");
-                    if (saved.Ok)
-                    {
-                        changed = true;
-                        (step.Kind == StepKind.Stub ? stubbed : fullSaved).Add(step.Path);
-                        continue;
-                    }
+                        string what = step.Kind == StepKind.Stub ? "stub" : "full";
+                        // An added file: its first save adds the program, so it refuses one that appeared since planning.
+                        bool expectNew = p.Plan.Action == ManagedAction.Create && !stubbed.Contains(step.Path, Paths);
+                        var saved = ManagedApplier.RunProgram(proxy, PeopleCodeSave.BuildSaveProgram(p.Keys, p.Plan.Name, text, expectNew), p.Plan.PatchMode,
+                            step.Path, $" (cycle: {what})", $"Save {display} ({what})");
+                        logs.Add($"Run {n} ({(step.Kind == StepKind.Stub ? "stub of" : "save")} {p.Plan.Name}):\n{saved.Log}");
+                        if (saved.Ok)
+                        {
+                            changed = true;
+                            (step.Kind == StepKind.Stub ? stubbed : fullSaved).Add(step.Path);
+                            continue;
+                        }
 
-                    if (PeopleCodeSave.ParseCompileError(saved.Log) is { } compile)
-                    {
-                        failedResult = step.Kind == StepKind.Stub
-                            ? new ManagedApplyResult(false, $"{display}'s stub (its declarations, with empty bodies) doesn't compile: {compile.Message}. " +
-                                  "The class is in the editor to fix (the compiler's position refers to the stub, so nothing is selected).", saved.Log)
-                                  { Compile = compile, NoSelection = true, SubmittedText = p.Plan.SubmittedText }
-                            : new ManagedApplyResult(false, $"{display} doesn't compile: {compile.Message}. It's in the editor to fix.", saved.Log)
-                                  { Compile = compile, SubmittedText = p.Plan.SubmittedText };
+                        if (PeopleCodeSave.ParseCompileError(saved.Log) is { } compile)
+                        {
+                            failedResult = step.Kind == StepKind.Stub
+                                ? new ManagedApplyResult(false, $"{display}'s stub (its declarations, with empty bodies) doesn't compile: {compile.Message}. " +
+                                      "The class is in the editor to fix (the compiler's position refers to the stub, so nothing is selected).", saved.Log)
+                                      { Compile = compile, NoSelection = true, SubmittedText = p.Plan.SubmittedText }
+                                : new ManagedApplyResult(false, $"{display} doesn't compile: {compile.Message}. It's in the editor to fix.", saved.Log)
+                                      { Compile = compile, SubmittedText = p.Plan.SubmittedText };
+                        }
+                        else if (PeopleCodeSave.IsAlreadyExists(saved.Log))
+                            failedResult = new ManagedApplyResult(false, $"{display} not applied: it already exists in the database (created since review " +
+                                "checked it). Get it (get_definition) and edit that instead.", saved.Log);
+                        else failedResult = new ManagedApplyResult(false, $"{display} not applied: {saved.Why}.", saved.Log);
+                        failedPath = step.Path;
+                        break;
                     }
-                    else failedResult = new ManagedApplyResult(false, $"{display} not applied: {saved.Why}.", saved.Log);
-                    failedPath = step.Path;
-                    break;
+                    catch (Exception ex)
+                    {
+                        // A pipe or protocol error: this step failed (whatever ran before it stays committed); put the stubs back.
+                        Debug.LogException(ex, $"CodeAssist: cycle step {step.Kind} of {step.Path} failed");
+                        logs.Add($"Run {n} ({step.Kind} {p.Plan.Name}): failed: {ex.Message}");
+                        // Whether this run committed is unknown: count it as a change (review plans again), and put a stub
+                        // that may have been saved back too (saving the old text again, or deleting a missing program, is harmless).
+                        changed = true;
+                        if (step.Kind == StepKind.Stub) stubbed.Add(step.Path);
+                        (failedPath, failedResult) = (step.Path, new ManagedApplyResult(false, $"{display} not applied: running it failed ({ex.Message})."));
+                        break;
+                    }
                 }
 
-                if (failedPath != null) Restore(proxy, members, byPath, stubbed, fullSaved, logs, restored, restoreNotes);
+                if (failedPath != null)
+                {
+                    try
+                    {
+                        Restore(proxy, members, byPath, stubbed, fullSaved, logs, restored, restoreNotes);
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.LogException(ex, "CodeAssist: putting the cycle's stubs back failed");
+                        var left = RestorePlan(members, stubbed, fullSaved).Where(r => !restored.Contains(r.Path, Paths)).Select(r => byPath[r.Path].Plan.Display).ToList();
+                        restoreNotes.Add($"Putting the stubs back failed ({ex.Message})." +
+                            (left.Count > 0 ? $" Still a stub in the database: {string.Join(", ", left)}. Fix {(left.Count == 1 ? "it" : "them")} in App Designer (the old version is the synced file)." : ""));
+                    }
+                }
             }
             finally
             {
@@ -246,10 +290,19 @@ namespace AppRefiner.CodeAssist.Managed
             {
                 var p = prepared.First(x => Paths.Equals(x.Member.Path, path));
                 var notes = new List<string>();
-                if (p.Plan.Action == ManagedAction.Create)
-                    notes.AddRange(await ManagedApplier.AddProgramToProjectAsync(session, path, p.Plan.Display, p.Keys).ConfigureAwait(false));
-                var settled = await ReviewResolver.MarkDoneAsync(session, p.Item).ConfigureAwait(false);
-                if (!settled.Resolved) notes.Add($"Reading it back didn't settle it: {settled.Message}");
+                try
+                {
+                    if (p.Plan.Action == ManagedAction.Create)
+                        notes.AddRange(await ManagedApplier.AddProgramToProjectAsync(session, path, p.Plan.Display, p.Keys).ConfigureAwait(false));
+                    var settled = await ReviewResolver.MarkDoneAsync(session, p.Item).ConfigureAwait(false);
+                    if (!settled.Resolved) notes.Add($"Reading it back didn't settle it: {settled.Message}");
+                }
+                catch (Exception ex)
+                {
+                    // Saved all the same: don't lose that with the exception.
+                    Debug.LogException(ex, $"CodeAssist: settling {path} after the cycle failed");
+                    notes.Add($"Settling it failed ({ex.Message}): Mark Done reads it back.");
+                }
                 results[path] = new ManagedApplyResult(true, $"Applied: {p.Plan.Display}. {string.Join(" ", notes)}".Trim());
             }
             if (failedPath != null && failedResult != null) results[failedPath] = failedResult with { ChangedDatabase = changed };
@@ -297,6 +350,13 @@ namespace AppRefiner.CodeAssist.Managed
                 foreach (var (path, kind) in pending)
                 {
                     var p = prepared[path];
+                    if (kind == RestoreKind.CantRestore)
+                    {
+                        Debug.Log($"CodeAssist: couldn't put {path} back after the cycle failed: its earlier code couldn't be read; left as a stub");
+                        notes.Add($"Couldn't restore {p.Plan.Display}: its earlier code couldn't be read, so it's left as a stub in the database. " +
+                                  "Fix it in App Designer (its old version is the synced file).");
+                        continue;
+                    }
                     string program = RestoreProgram(p.Keys, p.Plan.Name, kind == RestoreKind.SaveDatabaseText ? p.Member.DatabaseText : null);
                     var run = ManagedApplier.RunProgram(proxy, program, p.Plan.PatchMode, path, " (cycle: restore)", $"Restore {p.Plan.Display}");
                     logs.Add($"Restore {p.Plan.Name} ({(kind == RestoreKind.SaveDatabaseText ? "database text" : "delete the stub's program")}):\n{run.Log}");

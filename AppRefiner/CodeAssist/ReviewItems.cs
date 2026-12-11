@@ -63,6 +63,13 @@ namespace AppRefiner.CodeAssist
         /// <summary>Waiting only because the program is open in an App Designer editor (close it, check again). Review-only: never part of <see cref="Managed"/>'s plan.</summary>
         public bool WaitingOnEditor { get; set; }
 
+        /// <summary>The program is open in an App Designer editor (whatever else it's waiting on). Review-only, like <see cref="WaitingOnEditor"/>.</summary>
+        public bool OpenInEditor { get; set; }
+
+        /// <summary>Why a change open in an App Designer editor waits.</summary>
+        public static string OpenEditorReason(string display) =>
+            $"{display} is open in App Designer. Close it there (save or discard your edits first), then check again.";
+
         /// <summary>Pending, applied into App Designer, or done (see <see cref="ReviewState"/>).</summary>
         public ReviewStatus Status { get; set; }
 
@@ -264,13 +271,14 @@ namespace AppRefiner.CodeAssist
             CheckCode(dataManager, session, change, text, item);
             if (item.Readiness == Readiness.Ready && item.Warnings.Count > 0) item.Readiness = Readiness.ReadyWithWarnings;
 
-            // Last: an open editor holds the program, so it can't be saved until the developer closes it.
-            if ((item.Readiness == Readiness.Ready || item.Readiness == Readiness.ReadyWithWarnings) &&
-                open.Value is { } defs && OpenEditors.IsOpenIn(program, defs))
+            // Last: an open editor holds the program, so it can't be saved until the developer closes it. Known even when it
+            // waits on something else: a class waiting on its cycle partner becomes Ready later (ApplyOrder.MarkCycles), which checks this.
+            item.OpenInEditor = open.Value is { } defs && OpenEditors.IsOpenIn(program, defs);
+            if ((item.Readiness == Readiness.Ready || item.Readiness == Readiness.ReadyWithWarnings) && item.OpenInEditor)
             {
                 item.Readiness = Readiness.Waiting;
                 item.WaitingOnEditor = true;
-                item.Reason = $"{program.Display} is open in App Designer. Close it there (save or discard your edits first), then check again.";
+                item.Reason = ReviewItem.OpenEditorReason(program.Display);
             }
             return item;
         }

@@ -11,12 +11,13 @@ namespace AppRefiner.CodeAssist
         private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
 
         /// <summary>
-        /// Strongly connected groups (two or more) of pending managed items whose Waiting edges (<c>SatisfiedBy</c>) point at
-        /// each other, each sorted by path; the groups in order of their first path.
+        /// Strongly connected groups (two or more) of managed items not done (pending, or applied into the editor after a
+        /// member didn't compile) whose Waiting edges (<c>SatisfiedBy</c>) point at each other, each sorted by path; the groups
+        /// in order of their first path.
         /// </summary>
         public static List<List<string>> Cycles(IReadOnlyList<ReviewItem> items)
         {
-            var nodes = items.Where(i => i.Managed != null && i.Status == ReviewStatus.Pending)
+            var nodes = items.Where(i => i.Managed != null && i.Status != ReviewStatus.Done)
                 .GroupBy(i => i.Path, Paths).ToDictionary(g => g.Key, g => g.First(), Paths);
             List<string> Edges(string path) => nodes[path].Managed!.Waiting
                 .Select(w => w.SatisfiedBy).Where(s => s != null && nodes.ContainsKey(s)).Select(s => nodes[s!].Path)
@@ -74,9 +75,10 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>
         /// For each cycle whose members wait on nothing outside it, and that nothing else stops (no problems, not open in an
-        /// editor, pending, something to apply): drops the in-cycle Waiting, fills <c>CycleWith</c> with the other members and
+        /// editor, not done, something to apply): drops the in-cycle Waiting, fills <c>CycleWith</c> with the other members and
         /// makes each member Ready (with warnings, if it has any). A cycle where any member also waits on something outside it
-        /// stays Waiting until that's applied.
+        /// stays Waiting until that's applied. A cycle with a member open in an editor stays Waiting, and the open members
+        /// wait on the editor (<see cref="ReviewItem.WaitingOnEditor"/>: close it, check again).
         /// </summary>
         public static void MarkCycles(IReadOnlyList<ReviewItem> items)
         {
@@ -85,8 +87,21 @@ namespace AppRefiner.CodeAssist
             {
                 var inGroup = new HashSet<string>(group, Paths);
                 var members = group.Select(p => byPath[p]).ToList();
+                var open = members.Where(m => m.OpenInEditor).ToList();
+                if (open.Count > 0)
+                {
+                    // Saving under an open editor would be overwritten or refused: wait for it to be closed (review only, not the plan).
+                    foreach (var m in open.Where(m => m.Readiness == Readiness.Waiting && m.Managed!.Problems.Count == 0))
+                    {
+                        m.WaitingOnEditor = true;
+                        // Keep what else it waits on (outside the cycle); its partners don't need saying.
+                        bool outside = m.Managed!.Waiting.Any(w => w.SatisfiedBy == null || !inGroup.Contains(w.SatisfiedBy));
+                        m.Reason = ReviewItem.OpenEditorReason(m.Program?.Display ?? m.Managed.Name) + (outside && m.Reason != null ? " " + m.Reason : "");
+                    }
+                    continue;
+                }
                 bool unblocked = members.All(m =>
-                    m.Managed!.Problems.Count == 0 && m.Managed.Program != null && !m.WaitingOnEditor && m.Status == ReviewStatus.Pending &&
+                    m.Managed!.Problems.Count == 0 && m.Managed.Program != null && !m.WaitingOnEditor && m.Status != ReviewStatus.Done &&
                     m.Managed.Waiting.All(w => w.SatisfiedBy != null && inGroup.Contains(w.SatisfiedBy)));
                 if (!unblocked) continue;
                 foreach (var m in members)
@@ -152,7 +167,7 @@ namespace AppRefiner.CodeAssist
             var cycleOf = new Dictionary<string, List<string>>(Paths);
             foreach (var group in Cycles(items))
                 foreach (string p in group) cycleOf[p] = group;
-            var candidates = inScope.Values.Where(i => i.Status == ReviewStatus.Pending && i.Readiness == Readiness.Waiting &&
+            var candidates = inScope.Values.Where(i => i.Status != ReviewStatus.Done && i.Readiness == Readiness.Waiting &&
                                                        !i.WaitingOnEditor && i.Managed!.Problems.Count == 0 && i.Managed.Waiting.Count > 0).ToList();
             var candidatePaths = new HashSet<string>(candidates.Select(c => c.Path), Paths);
             var follow = new List<ReviewItem>();
@@ -178,6 +193,21 @@ namespace AppRefiner.CodeAssist
                 }
             }
             return follow.OrderBy(i => i.Path, Paths).ToList();
+        }
+
+        /// <summary>
+        /// <paramref name="scope"/> plus every member of a cycle (<see cref="Cycles"/>, Ready or not) that has a member in it:
+        /// a member can't be saved without the others, so applying one offers the whole cycle (an applied member included, say
+        /// one that went into the editor after it didn't compile).
+        /// </summary>
+        public static HashSet<string> WithCycles(IReadOnlyList<ReviewItem> items, IEnumerable<string> scope)
+        {
+            var result = new HashSet<string>(scope, Paths);
+            foreach (var item in items.Where(i => i.Managed is { CycleWith.Count: > 0 } && result.Contains(i.Path)).ToList())
+                result.UnionWith(item.Managed!.CycleWith);
+            foreach (var group in Cycles(items))
+                if (group.Any(result.Contains)) result.UnionWith(group);
+            return result;
         }
 
         private static bool Contains(ISet<string> set, string path) => set.Contains(path) || set.Any(s => Paths.Equals(s, path));
