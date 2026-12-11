@@ -202,12 +202,42 @@ namespace AppRefiner.CodeAssist.Managed
                 return plan;
             }
             bool exists = ManagedSql.Exists(context.DataManager, "PSPNLDEFN", new[] { "PNLNAME" }, name);
-            return context.Action switch
+            var result = context.Action switch
             {
                 ManagedAction.Delete => PlanDelete(plan, context, name, exists),
                 ManagedAction.Create => PlanCreate(plan, context, name, exists, after!),
                 _ => PlanUpdate(plan, context, name, exists, before!, after!),
             };
+            if (ReferenceEquals(result, plan) && plan.Problems.Count == 0 && context.Action != ManagedAction.Delete && after != null)
+                LayoutWarnings(plan, context, before, after);
+            return result;
+        }
+
+        /// <summary>
+        /// <see cref="PageLayoutHelper.Check"/> on the agent's page as warnings (overlaps, controls outside the page, labels running
+        /// into controls, controls outside their group box), so an agent that never calls preview_page still hears of them. A new
+        /// page is checked as Apply will place it; an edit as written (controls without <c>at</c> aren't checked), leaving out
+        /// what the baseline already had.
+        /// </summary>
+        private static void LayoutWarnings(ManagedPlan plan, ManagedContext context, PageDocument? before, PageDocument after)
+        {
+            try
+            {
+                var lookups = new Lookups(context);
+                Func<string, int?> length = f => lookups.KnownFieldLength(f) is int l && l > 0 ? l : null;
+                Func<string, int> width = t => PageLayoutHelper.MeasureText(t, after.StyleSheet);
+                var now = PageLayoutHelper.Check(context.Action == ManagedAction.Create ? PageLayoutHelper.PlaceLikeApply(after, length) : after, width);
+                var already = before == null ? new HashSet<string>() : PageLayoutHelper.Check(before, width).ToHashSet(StringComparer.Ordinal);
+                foreach (string problem in now.Where(p => !already.Contains(p)))
+                {
+                    string warning = "controls: " + problem;
+                    if (!plan.Warnings.Contains(warning)) plan.Warnings.Add(warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, "Pages: the layout check failed");
+            }
         }
 
         /// <summary>layout.txt is generated from the page and never applied: a change to it is refused, unless it goes with the page's delete.</summary>

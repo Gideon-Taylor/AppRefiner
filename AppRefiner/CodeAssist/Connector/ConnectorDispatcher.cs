@@ -27,6 +27,8 @@ namespace AppRefiner.CodeAssist.Connector
             IReadOnlyList<string>? files, IReadOnlyList<string>? verify, bool canDefer, CancellationToken cancellation);
         Task<JsonObject> FindDefinitionsAsync(CodeAssistSession session, IReadOnlyList<string>? kinds, string? name, string? description,
             int? limit, CancellationToken cancellation);
+        Task<JsonObject> LayoutPageAsync(CodeAssistSession session, string file, CancellationToken cancellation);
+        Task<JsonObject> PreviewPageAsync(CodeAssistSession session, string file, CancellationToken cancellation);
     }
 
     /// <summary>
@@ -48,6 +50,8 @@ namespace AppRefiner.CodeAssist.Connector
             [ConnectorProtocol.FormatSql] = new[] { "files" },
             [ConnectorProtocol.RequestDefinitionWork] = new[] { "title", "reason", "steps", "files", "verify", "canDefer" },
             [ConnectorProtocol.FindDefinitions] = new[] { "kinds", "name", "description", "limit" },
+            [ConnectorProtocol.LayoutPage] = new[] { "file" },
+            [ConnectorProtocol.PreviewPage] = new[] { "file" },
         };
 
         private readonly IConnectorBackend backend;
@@ -91,6 +95,8 @@ namespace AppRefiner.CodeAssist.Connector
                         Strings(args, "verify", required: false), Bool(args, "canDefer", true), cancellation).ConfigureAwait(false),
                     ConnectorProtocol.FindDefinitions => await backend.FindDefinitionsAsync(session, Strings(args, "kinds", required: false),
                         OptionalText(args, "name"), OptionalText(args, "description"), Int(args, "limit"), cancellation).ConfigureAwait(false),
+                    ConnectorProtocol.LayoutPage => await backend.LayoutPageAsync(session, Text(args, "file"), cancellation).ConfigureAwait(false),
+                    ConnectorProtocol.PreviewPage => await backend.PreviewPageAsync(session, Text(args, "file"), cancellation).ConfigureAwait(false),
                     _ => await backend.CheckFilesAsync(session, Strings(args, "files", required: false), cancellation).ConfigureAwait(false),
                 };
 
