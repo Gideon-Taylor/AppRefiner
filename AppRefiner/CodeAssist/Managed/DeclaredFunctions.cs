@@ -74,19 +74,82 @@ namespace AppRefiner.CodeAssist.Managed
         }
 
         /// <summary>The functions <paramref name="text"/> defines (with a body), case-insensitive. Empty if it can't be parsed.</summary>
-        public static HashSet<string> Defines(string text)
+        public static HashSet<string> Defines(string text) => new(Signatures(text).Keys, StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The functions <paramref name="text"/> defines (with a body) and their parameter counts, case-insensitive (the compiler
+        /// checks a call's argument count against the declared program's function). Empty if it can't be parsed.
+        /// </summary>
+        public static Dictionary<string, int> Signatures(string? text)
         {
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(text)) return result;
             try
             {
                 foreach (var f in Parse(text, out _)?.Functions ?? Enumerable.Empty<FunctionNode>())
-                    if (f.FunctionType == FunctionType.UserDefined && f.IsImplementation && !string.IsNullOrWhiteSpace(f.Name)) names.Add(f.Name.Trim());
+                    if (f.FunctionType == FunctionType.UserDefined && f.IsImplementation && !string.IsNullOrWhiteSpace(f.Name)) result[f.Name.Trim()] = f.Parameters.Count;
             }
             catch (Exception ex)
             {
                 Debug.Log($"DeclaredFunctions: couldn't parse: {ex.Message}");
             }
-            return names;
+            return result;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="old"/> (a program's database text) already defines each of <paramref name="functions"/> with
+        /// the parameter count <paramref name="current"/> (its new text) gives it: code compiled against the old version then
+        /// compiles against the new one too.
+        /// </summary>
+        public static bool Covers(string? old, string current, IEnumerable<string> functions)
+        {
+            var before = Signatures(old);
+            var now = Signatures(current);
+            return functions.All(f => before.TryGetValue(f, out int n) && now.TryGetValue(f, out int m) && n == m);
+        }
+
+        [ThreadStatic] private static Dictionary<string, (bool Exists, string? Text)>? pass;
+
+        /// <summary>
+        /// Caches database reads (whether a program exists, its text) until disposed: one review pass
+        /// (<see cref="ReviewPlanner.Plan"/>) reads each program once. Nested passes share the outer one. Outside a pass
+        /// every read goes to the database (Apply plans again just before it saves).
+        /// </summary>
+        public static IDisposable Pass()
+        {
+            if (pass != null) return new PassScope(false);
+            pass = new Dictionary<string, (bool, string?)>(StringComparer.OrdinalIgnoreCase);
+            return new PassScope(true);
+        }
+
+        private sealed class PassScope : IDisposable
+        {
+            private bool owner;
+            public PassScope(bool owner) => this.owner = owner;
+            public void Dispose()
+            {
+                if (owner) pass = null;
+                owner = false;
+            }
+        }
+
+        private static bool Exists(IDataManager dm, ProgramKeys keys)
+        {
+            string key = "exists|" + keys.Display;
+            if (pass != null && pass.TryGetValue(key, out var hit)) return hit.Exists;
+            bool exists = PeopleCodeChanges.ProgramExists(dm, keys);
+            if (pass != null) pass[key] = (exists, null);
+            return exists;
+        }
+
+        /// <summary>The database text of a program that exists (cached in a pass), or null when it's missing or couldn't be read.</summary>
+        private static string? DatabaseText(IDataManager dm, ProgramKeys keys)
+        {
+            string key = "text|" + keys.Display;
+            if (pass != null && pass.TryGetValue(key, out var hit)) return hit.Text;
+            string? text = ReadDatabaseProgram(dm, keys);
+            if (pass != null) pass[key] = (text != null, text);
+            return text;
         }
 
         private static bool Same(ProgramKeys a, ProgramKeys b) =>
@@ -127,6 +190,10 @@ namespace AppRefiner.CodeAssist.Managed
                                           "PeopleCode doesn't compile until it does: ask the agent to add it there or fix the Declare Function line.");
                         continue;
                     }
+                    // The database version already defines them (same parameter counts): this compiles against it now, so it
+                    // needn't wait. Programs that already declare each other then don't become a cycle (stubbed over live code)
+                    // just because both are edited.
+                    if (Exists(context.DataManager, first.Keys) && Covers(DatabaseText(context.DataManager, first.Keys), pending, functions)) continue;
                     plan.Waiting.Add(new ManagedDependency("PeopleCode function", $"{first.Record}.{first.Field}.{first.Event}",
                         $"Waits for {path} (it defines {string.Join(", ", functions)}); applied after it.", path));
                     continue;
@@ -134,14 +201,14 @@ namespace AppRefiner.CodeAssist.Managed
 
                 var added = functions.Where(f => !old.Contains($"{f}|{path}")).ToList();
                 if (added.Count == 0) continue;
-                if (!PeopleCodeChanges.ProgramExists(context.DataManager, first.Keys))
+                if (!Exists(context.DataManager, first.Keys))
                 {
                     plan.Waiting.Add(new ManagedDependency("PeopleCode function", $"{first.Record}.{first.Field}.{first.Event}",
                         $"{first.Program} doesn't exist, and this declares {FunctionList(added)} from it: PeopleCode doesn't compile until that " +
                         $"program exists and defines {(added.Count == 1 ? "it" : "them")}. Create it in App Designer (or ask the agent to write {path})."));
                     continue;
                 }
-                string? text = ReadDatabaseProgram(context.DataManager, first.Keys);
+                string? text = DatabaseText(context.DataManager, first.Keys);
                 if (string.IsNullOrEmpty(text)) continue; // exists; its text couldn't be read: the save itself will say
                 var have = Defines(text);
                 var lacking = added.Where(f => !have.Contains(f)).ToList();
@@ -168,12 +235,14 @@ namespace AppRefiner.CodeAssist.Managed
             string record = program.Value(PSCLASSID.RECORD), field = program.Value(PSCLASSID.FIELD), evt = program.Value(PSCLASSID.METHOD);
             string ownPath = PathFor(record, field, evt);
 
-            var rows = context.DataManager.QueryRecordRows("PSPCMNAME", string.Empty, new[] { "RECNAME", "REFNAME" }, new[] { record, field }, 500);
+            const int MaxRows = 500;
+            var rows = context.DataManager.QueryRecordRows("PSPCMNAME", string.Empty, new[] { "RECNAME", "REFNAME" }, new[] { record, field }, MaxRows);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var declarers = new List<string>();
             var removedNames = new List<string>();
             int read = 0;
-            bool cut = false;
+            // At the row limit there may be more programs than were read.
+            bool cut = rows.Rows.Count >= MaxRows;
             foreach (System.Data.DataRow row in rows.Rows)
             {
                 var pairs = new List<(PSCLASSID Id, string Value)>();
@@ -196,7 +265,7 @@ namespace AppRefiner.CodeAssist.Managed
                     break;
                 }
                 read++;
-                string? text = ReadDatabaseProgram(context.DataManager, keys);
+                string? text = DatabaseText(context.DataManager, keys);
                 if (string.IsNullOrEmpty(text)) continue;
                 var uses = Declarations(text).Where(d => d.Record.Equals(record, StringComparison.OrdinalIgnoreCase) &&
                     d.Field.Equals(field, StringComparison.OrdinalIgnoreCase) && d.Event.Equals(evt, StringComparison.OrdinalIgnoreCase) &&
@@ -209,7 +278,7 @@ namespace AppRefiner.CodeAssist.Managed
             if (declarers.Count == 0) return null;
             return $"Removes {FunctionList(removedNames)}, which {string.Join(", ", declarers)} declare{(declarers.Count == 1 ? "s" : "")} " +
                    $"(Declare Function ... PeopleCode {record}.{field} {evt}): {(declarers.Count == 1 ? "it fails" : "they fail")} when run, and won't save again until it's back." +
-                   (cut ? $" Only the first {MaxDeclarersRead} programs that refer to {record}.{field} were read." : "");
+                   (cut ? $" Not every program that refers to {record}.{field} was read (at most {MaxDeclarersRead})." : "");
         }
 
         private static string FunctionList(IReadOnlyList<string> functions) =>

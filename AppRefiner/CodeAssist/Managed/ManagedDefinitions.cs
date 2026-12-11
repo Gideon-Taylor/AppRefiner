@@ -70,6 +70,12 @@ namespace AppRefiner.CodeAssist.Managed
         /// <summary>Whether the agent changed (added, edited or deleted) another project file.</summary>
         public Func<string, bool> IsChanged { get; }
 
+        /// <summary>
+        /// Whether a file's program was left as a stub in the database by an interrupted cycle Apply (<see cref="StubJournal"/>):
+        /// an added program then exists already, but it's AppRefiner's own stub, not someone's code. Default: never.
+        /// </summary>
+        public Func<string, bool> InterruptedStub { get; init; } = _ => false;
+
         /// <summary>The files now in a project folder (project-relative, forward slashes, all levels below it).</summary>
         public Func<string, IReadOnlyList<string>> ListFiles { get; }
 
@@ -267,6 +273,7 @@ namespace AppRefiner.CodeAssist.Managed
                 // Read once per session; the default is the review window's choice (remembered per database).
                 Tablespaces = () => session.Tablespaces(dataManager),
                 DefaultTablespace = () => session.DefaultTablespace(dataManager),
+                InterruptedStub = path => StubJournal.Find(session.Root, path) != null,
             });
         }
     }

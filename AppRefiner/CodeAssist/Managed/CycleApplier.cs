@@ -35,7 +35,35 @@ namespace AppRefiner.CodeAssist.Managed
             /// (its qualified and bare class name; <see cref="QualifiedClass"/> is then PKG:SUB:Class).
             /// </summary>
             public IReadOnlyList<string>? Names { get; init; }
+
+            /// <summary>
+            /// For a program that isn't a class: the functions it declares from the other members (<see cref="FunctionNeeds"/>),
+            /// which decide whether it can be saved in full before them. Null for a class (what it needs isn't known: stubs).
+            /// </summary>
+            public IReadOnlyList<FunctionNeed>? Needs { get; init; }
+
+            /// <summary>No program in the database before this Apply (a new class, or an added program).</summary>
+            public bool IsAdded => IsNew || NoProgramBefore;
         }
+
+        /// <summary>A function a member declares from another member's program (its path).</summary>
+        public sealed record FunctionNeed(string FromPath, string Function);
+
+        /// <summary>The functions <paramref name="text"/> declares from the programs at <paramref name="memberPaths"/>, in order, once each.</summary>
+        public static List<FunctionNeed> FunctionNeeds(string text, IEnumerable<string> memberPaths)
+        {
+            var members = new HashSet<string>(memberPaths, Paths);
+            return DeclaredFunctions.Declarations(text).Where(d => members.Contains(d.Path))
+                .Select(d => new FunctionNeed(members.First(m => Paths.Equals(m, d.Path)), d.Function))
+                .Distinct().ToList();
+        }
+
+        /// <summary>
+        /// Whether <paramref name="from"/>'s database version (as it is before the Apply) already gives <paramref name="function"/>
+        /// with the parameter count its new text has: a member that declares it compiles against the database version.
+        /// </summary>
+        private static bool DatabaseCovers(Member from, string function) =>
+            !from.IsAdded && DeclaredFunctions.Covers(from.DatabaseText, from.Text, new[] { function });
 
         public enum StepKind
         {
@@ -113,7 +141,7 @@ namespace AppRefiner.CodeAssist.Managed
                 int start = f.FirstToken.SourceSpan.Start.Index, end = f.LastToken.SourceSpan.End.Index;
                 if (start < 0 || end > text.Length || end <= start) return null;
                 int i = end;
-                while (i < text.Length && (text[i] == ' ' || text[i] == '\t')) i++;
+                while (i < text.Length && char.IsWhiteSpace(text[i])) i++;
                 if (i < text.Length && text[i] == ';') end = i + 1;
                 // The line break after it too, so no blank line is left.
                 if (end < text.Length && text[end] == '\r') end++;
@@ -146,28 +174,91 @@ namespace AppRefiner.CodeAssist.Managed
                 : "they depend on each other: imported classes and declared functions";
         }
 
-        /// <summary>The member saved in full first (fewest uses of the others; ties in path order) and the stubbed rest, in path order.</summary>
+        /// <summary>
+        /// The member saved in full first and the stubbed rest, in path order. The first is an existing member when there is
+        /// one (a new program is stubbed rather than live code; an existing one only when every member exists), fewest uses
+        /// of the others among those, ties in path order. When every member is a function program (<see cref="Member.Needs"/>),
+        /// a member whose database version already gives everything the others declare from it isn't stubbed either.
+        /// </summary>
         public static (string FullFirst, List<string> Stubs) Order(IReadOnlyList<Member> members)
         {
             var sorted = members.OrderBy(m => m.Path, Paths).ToList();
-            var first = sorted.Select(m => (Member: m, Uses: Uses(m, sorted))).OrderBy(x => x.Uses).First().Member;
-            return (first.Path, sorted.Where(m => m != first).Select(m => m.Path).ToList());
+            var candidates = sorted.Any(m => !m.IsAdded) ? sorted.Where(m => !m.IsAdded).ToList() : sorted;
+            var first = candidates.Select(m => (Member: m, Uses: Uses(m, sorted))).OrderBy(x => x.Uses).First().Member;
+            bool known = sorted.All(m => m.Needs != null);
+            bool NeedsStub(Member m) => !known || m.IsAdded ||
+                sorted.Any(o => o != m && o.Needs!.Any(n => Paths.Equals(n.FromPath, m.Path) && !DatabaseCovers(m, n.Function)));
+            return (first.Path, sorted.Where(m => m != first && NeedsStub(m)).Select(m => m.Path).ToList());
         }
 
         /// <summary>
-        /// The runs, in order: create each new class, stub every member but the full-first one, save that one in full, then
+        /// An order in which every member can be saved in full with no stub, or null: each member's declarations from the
+        /// others are given by a member saved before it or by the other's database version (<see cref="DatabaseCovers"/>).
+        /// Only for function programs (every member has <see cref="Member.Needs"/>); greedy, in path order.
+        /// </summary>
+        public static List<string>? NoStubOrder(IReadOnlyList<Member> members)
+        {
+            if (members.Any(m => m.Needs == null)) return null;
+            var byPath = members.ToDictionary(m => m.Path, Paths);
+            var left = members.OrderBy(m => m.Path, Paths).ToList();
+            var saved = new List<string>();
+            while (left.Count > 0)
+            {
+                var next = left.FirstOrDefault(m => m.Needs!.All(n => saved.Contains(n.FromPath, Paths) ||
+                    (byPath.TryGetValue(n.FromPath, out var from) && DatabaseCovers(from, n.Function))));
+                if (next == null) return null;
+                saved.Add(next.Path);
+                left.Remove(next);
+            }
+            return saved;
+        }
+
+        /// <summary>
+        /// The runs, in order. With a <see cref="NoStubOrder"/>: create each new class, then each member in full in that order.
+        /// Otherwise: create each new class, stub the members <see cref="Order"/> says, save the full-first one in full, then
         /// the rest in full (each group in path order).
         /// </summary>
-        public static List<Step> Steps(IReadOnlyList<Member> members)
+        public static List<Step> Steps(IReadOnlyList<Member> members) => Steps(members, allowNoStub: true);
+
+        /// <summary><see cref="Steps(IReadOnlyList{Member})"/>; <paramref name="allowNoStub"/> false always takes the stub route.</summary>
+        public static List<Step> Steps(IReadOnlyList<Member> members, bool allowNoStub)
         {
             var sorted = members.OrderBy(m => m.Path, Paths).ToList();
-            var (fullFirst, stubs) = Order(sorted);
             var steps = new List<Step>();
             steps.AddRange(sorted.Where(m => m.IsNew).Select(m => new Step(m.Path, StepKind.Create)));
+            if (allowNoStub && NoStubOrder(sorted) is { } plain)
+            {
+                steps.AddRange(plain.Select(p => new Step(p, StepKind.Full)));
+                return steps;
+            }
+            var (fullFirst, stubs) = Order(sorted);
             steps.AddRange(stubs.Select(p => new Step(p, StepKind.Stub)));
             steps.Add(new Step(fullFirst, StepKind.Full));
-            steps.AddRange(stubs.Select(p => new Step(p, StepKind.Full)));
+            steps.AddRange(sorted.Where(m => !Paths.Equals(m.Path, fullFirst)).Select(m => new Step(m.Path, StepKind.Full)));
             return steps;
+        }
+
+        /// <summary>
+        /// After a failure: for each member saved in full, the functions it declares from a member not saved in full whose
+        /// database text (as it is now: its earlier version put back, or none) doesn't define them. "A now declares Function F,
+        /// which B doesn't define until it is applied." Classes (no <see cref="Member.Needs"/>) aren't checked.
+        /// </summary>
+        public static List<string> DeclarationGaps(IReadOnlyList<Member> members, IEnumerable<string> fullSaved)
+        {
+            var full = new HashSet<string>(fullSaved, Paths);
+            var byPath = members.ToDictionary(m => m.Path, Paths);
+            var gaps = new List<string>();
+            foreach (var m in members.Where(m => full.Contains(m.Path) && m.Needs != null).OrderBy(m => m.Path, Paths))
+                foreach (var group in m.Needs!.Where(n => !full.Contains(n.FromPath) && byPath.ContainsKey(n.FromPath)).GroupBy(n => n.FromPath, Paths))
+                {
+                    var from = byPath[group.Key];
+                    var now = from.IsNew || (from.NoProgramBefore && from.DatabaseText == null) ? new HashSet<string>() : DeclaredFunctions.Defines(from.DatabaseText ?? "");
+                    var missing = group.Select(n => n.Function).Where(f => !now.Contains(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    if (missing.Count > 0)
+                        gaps.Add($"{m.QualifiedClass} now declares {(missing.Count == 1 ? "Function" : "Functions")} {string.Join(", ", missing)}, " +
+                                 $"which {from.QualifiedClass} doesn't define until it is applied.");
+                }
+            return gaps;
         }
 
         /// <summary>
@@ -261,8 +352,16 @@ namespace AppRefiner.CodeAssist.Managed
                     var member = new Member(item.Path, qualified, plan.SubmittedText, isNew, database == null ? null : ReviewPlanner.Decode(database),
                         NoProgramBefore: !isNew && plan.Action == ManagedAction.Create)
                     { Names = isClass ? null : DeclaredFunctions.Defines(plan.SubmittedText).ToList() };
+                    // Left as a stub by an interrupted Apply: what it had before that stub is what restoring puts back.
+                    if (StubJournal.Find(session.Root, item.Path) is { } journaled)
+                        member = member with { DatabaseText = journaled.DatabaseText, NoProgramBefore = !isNew && journaled.NoProgramBefore };
                     prepared.Add(new Prepared(item, plan, member, keys));
                 }
+                // What each function program declares from the others decides whether a stub is needed at all.
+                var memberPaths = prepared.Select(p => p.Member.Path).ToList();
+                for (int i = 0; i < prepared.Count; i++)
+                    if (prepared[i].Member.Names != null)
+                        prepared[i] = prepared[i] with { Member = prepared[i].Member with { Needs = FunctionNeeds(prepared[i].Member.Text, memberPaths) } };
 
                 var open = OpenEditors.Read(session.AppDesigner);
                 foreach (var p in prepared)
@@ -272,8 +371,11 @@ namespace AppRefiner.CodeAssist.Managed
                 var byPath = prepared.ToDictionary(p => p.Member.Path, Paths);
                 var members = prepared.Select(p => p.Member).ToList();
                 int n = 0;
-                foreach (var step in Steps(members))
+                var steps = Steps(members);
+                bool noStub = !steps.Any(st => st.Kind == StepKind.Stub);
+                for (int at = 0; at < steps.Count; at++)
                 {
+                    var step = steps[at];
                     var p = byPath[step.Path];
                     string display = p.Plan.Display;
                     n++;
@@ -293,6 +395,8 @@ namespace AppRefiner.CodeAssist.Managed
                         }
 
                         string text = p.Member.Text;
+                        // Already recorded as a stub (an earlier step of this Apply, or an interrupted Apply): its program is AppRefiner's own.
+                        bool journaledBefore = StubJournal.Find(session.Root, step.Path) != null;
                         if (step.Kind == StepKind.Stub)
                         {
                             string? stub = StubFor(p.Keys, text);
@@ -303,10 +407,14 @@ namespace AppRefiner.CodeAssist.Managed
                                 break;
                             }
                             text = stub;
+                            // Recorded first: if the Apply is interrupted the stub is known (review warns, applying again saves it in full).
+                            StubJournal.Add(session.Root, new StubJournal.Entry(step.Path, display, p.Member.DatabaseText,
+                                p.Member.IsNew || p.Member.NoProgramBefore, stub));
                         }
                         string what = step.Kind == StepKind.Stub ? "stub" : "full";
-                        // An added file: its first save adds the program, so it refuses one that appeared since planning.
-                        bool expectNew = p.Plan.Action == ManagedAction.Create && !stubbed.Contains(step.Path, Paths);
+                        // An added file: its first save adds the program, so it refuses one that appeared since planning (not
+                        // its own stub, from this Apply or an interrupted one).
+                        bool expectNew = p.Plan.Action == ManagedAction.Create && !stubbed.Contains(step.Path, Paths) && !journaledBefore;
                         var saved = ManagedApplier.RunProgram(proxy, PeopleCodeSave.BuildSaveProgram(p.Keys, p.Plan.Name, text, expectNew), p.Plan.PatchMode,
                             step.Path, $" (cycle: {what})", $"Save {display} ({what})");
                         logs.Add($"Run {n} ({(step.Kind == StepKind.Stub ? "stub of" : "save")} {p.Plan.Name}):\n{saved.Log}");
@@ -314,10 +422,27 @@ namespace AppRefiner.CodeAssist.Managed
                         {
                             changed = true;
                             (step.Kind == StepKind.Stub ? stubbed : fullSaved).Add(step.Path);
+                            if (step.Kind == StepKind.Full) StubJournal.Remove(session.Root, step.Path);
                             continue;
                         }
 
-                        if (PeopleCodeSave.ParseCompileError(saved.Log) is { } compile)
+                        var compileError = PeopleCodeSave.ParseCompileError(saved.Log);
+                        // No stub was needed by the database versions, but the first save didn't compile after all (nothing was
+                        // saved): take the stub route instead.
+                        if (noStub && compileError != null && fullSaved.Count == 0 && at == steps.FindIndex(st => st.Kind == StepKind.Full))
+                        {
+                            logs.Add("The first save didn't compile against the others' database versions: applying with a stub instead.");
+                            steps = Steps(members, allowNoStub: false);
+                            noStub = false;
+                            at = steps.FindIndex(st => st.Kind != StepKind.Create) - 1;
+                            continue;
+                        }
+                        // A stub save that failed some other way may have committed: put it back like a saved stub.
+                        if (step.Kind == StepKind.Stub && compileError == null && !PeopleCodeSave.IsAlreadyExists(saved.Log)) stubbed.Add(step.Path);
+                        // Nothing saved: forget the entry this Apply wrote (one from an interrupted Apply stays: that stub is still there).
+                        else if (step.Kind == StepKind.Stub && !journaledBefore) StubJournal.Remove(session.Root, step.Path);
+
+                        if (compileError is { } compile)
                         {
                             failedResult = step.Kind == StepKind.Stub
                                 ? new ManagedApplyResult(false, $"{display}'s stub (its declarations or function headers, with empty bodies) doesn't compile: {compile.Message}. " +
@@ -352,6 +477,7 @@ namespace AppRefiner.CodeAssist.Managed
                     try
                     {
                         Restore(proxy, members, byPath, stubbed, fullSaved, logs, restored, restoreNotes);
+                        foreach (string path in restored) StubJournal.Remove(session.Root, path);
                     }
                     catch (Exception ex)
                     {
@@ -393,24 +519,26 @@ namespace AppRefiner.CodeAssist.Managed
 
             string log = string.Join("\n\n", logs);
             string why = Why(prepared.Count > 0 ? prepared.Select(p => (ProgramKeys?)p.Keys) : cycle.Select(i => i.Program));
-            var plannedStubs = prepared.Count > 0 ? Order(prepared.Select(p => p.Member).ToList()).Stubs : new List<string>();
-            string stubWho = string.Join(", ", prepared.Where(p => plannedStubs.Contains(p.Member.Path, Paths)).Select(p => p.Plan.Name));
+            string stubWho = string.Join(", ", prepared.Where(p => stubbed.Contains(p.Member.Path, Paths)).Select(p => p.Plan.Name));
+            string how = stubWho.Length > 0 ? $"{stubWho} saved as a stub first, then each in full"
+                : "no stub needed: the database versions already had what each save needed";
             var ordered = prepared.Select(p => (p.Member.Path, results[p.Member.Path])).ToList();
 
             if (failedPath == null)
             {
                 string memberNotes = string.Join(" ", ordered.Select(o => o.Item2.Message));
-                return new ManagedApplyResult(true,
-                    $"Applied {names} as a cycle ({why}): {stubWho} saved as a stub first, then each in full. {memberNotes}".Trim(), log)
+                return new ManagedApplyResult(true, $"Applied {names} as a cycle ({why}): {how}. {memberNotes}".Trim(), log)
                     { Members = ordered };
             }
 
-            var message = new StringBuilder($"{names}: {why}, so they were applied as a cycle ({stubWho} to be saved as a stub first). ");
+            var message = new StringBuilder($"{names}: {why}, so they were applied as a cycle ({how}). ");
             // A compile failure's own message comes with the editor; anything else is said here.
             message.Append(failedResult!.Compile == null ? failedResult.Message : $"{Find(prepared, failedPath).Plan.Name} didn't compile.").Append(' ');
             if (restored.Count > 0) message.Append($"Put back as before (no stub left): {string.Join(", ", restored.Select(r => Find(prepared, r).Plan.Name))}. ");
             foreach (string note in restoreNotes) message.Append(note).Append(' ');
             if (fullSaved.Count > 0) message.Append($"Saved in full and kept: {string.Join(", ", fullSaved.Select(f => Find(prepared, f).Plan.Name))}. ");
+            // A member saved in full may now declare a function another member, put back or not saved, doesn't define yet.
+            foreach (string gap in DeclarationGaps(prepared.Select(p => p.Member).ToList(), fullSaved)) message.Append(gap).Append(' ');
             var notApplied = ordered.Where(o => !o.Item2.Applied && !Paths.Equals(o.Path, failedPath)).Select(o => Find(prepared, o.Path).Plan.Name).ToList();
             if (notApplied.Count > 0) message.Append($"Not applied: {string.Join(", ", notApplied)}.");
             return new ManagedApplyResult(false, message.ToString().Trim(), log) { ChangedDatabase = changed, Members = ordered };
