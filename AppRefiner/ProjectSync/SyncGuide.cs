@@ -122,7 +122,7 @@ Each file belongs to exactly one App Designer definition, and its path identifie
   is put into the program's App Designer editor for them to check and save. Fields and records are
   applied by AppRefiner: see "Changing fields and records" below. Other definition YAML is applied by
   hand, so treat it mainly as reference: when the code needs another definition changed or created (a
-  page, a class, a SQL object), ask for it with `request_definition_work` (below) when it's available;
+  page, a class), ask for it with `request_definition_work` (below) when it's available;
   otherwise describe it in
   `.docs/changes.md`, in the order it has to be done, listing the code files that depend on each change.
 - New definitions in `.docs/changes.md` must have names within the limits under "Names" above.
@@ -182,6 +182,15 @@ Records:
 - Not applied from `record.yaml`: `indexes` other than the key index `_` (which follows the key
   flags), `peoplecode`, `raw`, `owner_id`. Changing the record's type or name is refused.
 - After Apply the developer still builds the record (creates or alters the table) in App Designer.
+
+SQL objects (`sql/`) are applied by AppRefiner too:
+
+- New SQL object: create `sql/<NAME>.sql` (the statement; names A-Z, 0-9 and _). It's the GBL statement for
+  every platform. A market or platform variant is `sql/<NAME>.<MARKET>.sql`, `sql/<NAME>.<PLATFORM>.sql` or
+  `sql/<NAME>.<MARKET>.<PLATFORM>.sql` (platforms as synced, e.g. `ORACLE`, `MSSQL`, `DB2UNIX`).
+- Change a statement: edit its file. The text is saved as you write it.
+- Delete a variant: delete its file. Delete the SQL object: delete `sql/<NAME>.sql` and its variant files.
+  Refused while stored PeopleCode uses `SQL.<NAME>`, unless your changes to that code remove the use.
 
 ## Building a REST service
 
@@ -262,9 +271,9 @@ is only applied when the developer clicks Apply.
   accepted with changes (re-read the file) or declined with a reason. The developer watches your changes
   in AppRefiner's review window while you work, so submit each piece as soon as it's ready (files that
   belong together in one call) rather than everything at the end, and carry on with the next piece.
-- `request_definition_work`: asks the developer for App Designer work you can't do in files (a new SQL
-  object, a page or component change, adding a definition to the project). Fields and records are
-  files: change those instead. Write ordered steps a
+- `request_definition_work`: asks the developer for App Designer work you can't do in files (a page or
+  component change, adding a definition to the project). Fields, records and SQL objects are files:
+  change those instead. Write ordered steps a
   developer follows in App Designer, one request per piece of work, with the reason, the definitions
   to check when it's done (`verify`, as `get_definition` takes them) and your files that depend on it.
   The developer answers done (AppRefiner checks the database and re-syncs those definitions, listing

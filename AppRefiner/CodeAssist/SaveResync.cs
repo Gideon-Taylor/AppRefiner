@@ -361,7 +361,7 @@ namespace AppRefiner.CodeAssist
                 _ => null,
             };
             if (path == null || !File.Exists(SyncPaths.Absolute(root, path))) return null;
-            return TextDefinition.FromPath(path, out _)?.ToItem();
+            return TextDefinition.FromPath(path, out _)?.ToItem() ?? Managed.ManagedDefinitions.For(path)?.ItemFor(path);
         }
 
         /// <summary>
