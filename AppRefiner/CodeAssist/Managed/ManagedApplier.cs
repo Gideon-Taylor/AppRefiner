@@ -562,7 +562,7 @@ namespace AppRefiner.CodeAssist.Managed
         /// Whether an agent-deleted <paramref name="candidate"/> goes with the applied delete of <paramref name="path"/>: a file in
         /// the same folder that isn't another definition of the kind, except for SQL objects (all in <c>sql/</c>), where only the
         /// deleted object's own variant files do, and a removed variant takes no other file; and content references, which take
-        /// only their own files (not the other crefs, subfolders or _folder.yaml of their folder).
+        /// only their own files (not the other crefs, subfolders or _folder.yaml of their folder); and portal folders, which take none.
         /// </summary>
         public static bool SettlesWithDelete(ManagedPlan plan, string path, string candidate)
         {
@@ -575,6 +575,8 @@ namespace AppRefiner.CodeAssist.Managed
             }
             string folder = path[..(path.LastIndexOf('/') + 1)];
             if (!candidate.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) return false;
+            // A folder is deleted only once it is empty: its directory's other files are its children's, settled by their own applies.
+            if (plan.Type is PortalFolderChanges) return false;
             if (plan.Type is ContentReferenceChanges)
             {
                 // Content references share their folder with other crefs, subfolders and _folder.yaml: only the cref's own files.

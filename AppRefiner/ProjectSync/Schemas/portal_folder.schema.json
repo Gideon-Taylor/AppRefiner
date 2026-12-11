@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Portal registry folder",
-  "description": "portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml (PSPRSMDEFN and its child tables). Folders nest on disk like the portal; the root folder is not a level.",
+  "description": "portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml (PSPRSMDEFN and its child tables). Folders nest on disk like the portal; the root folder is not a level (a folder right under portal_registry/<PORTAL> is in PORTAL_ROOT_OBJECT). AppRefiner applies this file: create, edit and delete. A new folder is a new directory with this file in it, inside its parent folder's directory; the parent must exist or be created by your own _folder.yaml in the same changes (then it waits for it). It needs folder, portal, label, and security (permission lists or roles: give it those of the content references you put in it) or public: true. Writable: label, description, sequence, public, hidden, security (not cascade) and attributes. Delete the file to delete the folder: refused while it still holds folders or content references your changes don't delete. Folders aren't moved: parent and the directory stay where they are. The root folder isn't changed.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -11,7 +11,7 @@
   "properties": {
     "folder": {
       "type": "string",
-      "description": "Folder object name (PORTAL_OBJNAME); also this file's folder name."
+      "description": "Folder object name (PORTAL_OBJNAME); also this file's directory name. A-Z, 0-9 and _, at most 30 characters; not a name a content reference in the portal has."
     },
     "portal": {
       "type": "string",
@@ -21,25 +21,26 @@
     },
     "label": {
       "type": "string",
-      "description": "Label shown in navigation."
+      "description": "Label shown in navigation (at most 30 characters). Required."
     },
     "description": {
       "type": "string"
     },
     "parent": {
       "type": "string",
-      "description": "Parent folder's object name (PORTAL_PRNTOBJNAME); matches the folder this file sits in."
+      "description": "Parent folder's object name (PORTAL_PRNTOBJNAME); matches the folder whose directory this folder's directory is in. Optional on a new folder; can't be changed (folders aren't moved)."
     },
     "sequence": {
       "type": "integer",
-      "description": "Sort order within the parent folder."
+      "description": "Sort order within the parent folder; a new folder without one goes after the parent's highest."
     },
     "public": {
-      "const": true
+      "const": true,
+      "description": "Everyone sees the folder (PORTAL_ISPUBLIC 1); a new folder needs this or security."
     },
     "hidden": {
       "const": true,
-      "description": "Hidden from portal navigation."
+      "description": "Hidden from portal navigation (the PORTAL_HIDE_FROM_NAV system attribute)."
     },
     "effective_date": {
       "type": "string"
@@ -51,7 +52,8 @@
       "type": "integer"
     },
     "product": {
-      "type": "string"
+      "type": "string",
+      "description": "Product code; a new folder gets its parent's when left out. Read-only after."
     },
     "template_name": {
       "type": "string"
@@ -90,13 +92,13 @@
         },
         "cascade": {
           "const": true,
-          "description": "Folder security cascades to its children."
+          "description": "Folder security cascades to its children. Read-only."
         }
       }
     },
     "attributes": {
       "type": "object",
-      "description": "Content reference attributes, name: value.",
+      "description": "Folder attributes, name: value (system attributes such as PORTAL_IS_FOLDER_NAV and user attributes).",
       "additionalProperties": {
         "type": "string"
       }
@@ -138,7 +140,7 @@
     },
     "usage": {
       "type": "string",
-      "description": "Raw PORTAL_CREF_USGT."
+      "description": "Raw PORTAL_CREF_USGT. Read-only."
     }
   },
   "definitions": {

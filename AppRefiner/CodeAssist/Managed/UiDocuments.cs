@@ -300,6 +300,42 @@ namespace AppRefiner.CodeAssist.Managed
         public ContentReferenceTileDocument? Tile { get; set; }
     }
 
+    /// <summary>A portal folder's <c>_folder.yaml</c>: the content reference keys with <c>folder</c> for the name (and no target).</summary>
+    public sealed class PortalFolderDocument
+    {
+        public string Folder { get; set; } = string.Empty;
+        public string? Portal { get; set; }
+        public string? Label { get; set; }
+        public string? Description { get; set; }
+        public string? Parent { get; set; }
+        public int? Sequence { get; set; }
+        public bool? Public { get; set; }
+        public bool? Hidden { get; set; }
+        public string? Product { get; set; }
+        public string? TemplateName { get; set; }
+        public ContentReferenceSecurityDocument? Security { get; set; }
+        public Dictionary<string, string>? Attributes { get; set; }
+        public Dictionary<string, string>? AttributeLabels { get; set; }
+
+        // Read-only.
+        public string? EffectiveDate { get; set; }
+        public string? Expires { get; set; }
+        public int? FluidModeCode { get; set; }
+        public ContentReferenceLinkDocument? LinkTo { get; set; }
+        public string? OwnerId { get; set; }
+        public ContentReferenceTileDocument? Tile { get; set; }
+        public string? Usage { get; set; }
+
+        /// <summary>The same values as a content reference document, for the rules both share (security, attributes).</summary>
+        public ContentReferenceDocument AsEntry() => new()
+        {
+            ContentReference = Folder, Portal = Portal, Label = Label, Description = Description, Parent = Parent, Sequence = Sequence,
+            Public = Public, Hidden = Hidden, Product = Product, TemplateName = TemplateName, Security = Security, Attributes = Attributes,
+            AttributeLabels = AttributeLabels, EffectiveDate = EffectiveDate, Expires = Expires, FluidModeCode = FluidModeCode, LinkTo = LinkTo,
+            OwnerId = OwnerId, Tile = Tile,
+        };
+    }
+
     public sealed class ContentReferenceSecurityDocument
     {
         public List<string>? PermissionLists { get; set; }
