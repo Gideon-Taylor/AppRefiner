@@ -278,9 +278,10 @@ namespace AppRefiner.CodeAssist.Managed
         /// before it in the file, at that control's level; the first one listed inside a grid or scroll area after that container's
         /// last member, one level down; after a container the file has left, after that container's last member, at its level; a
         /// new first control first, at level 0. A scroll action button must land inside its scroll's rows: it takes the scroll's level.
+        /// A control that replaces a deleted one in the same place (a rebind) takes the deleted row's place and level.
         /// </summary>
         private static void Arrange(ManagedPlan plan, List<Slot> slots, IReadOnlyList<FlatControl> after, Dictionary<PageControlDocument, NewControl> added,
-            Func<FlatControl, int> existingSlot)
+            Func<FlatControl, int> existingSlot, Func<FlatControl, StoredRow?>? replaces = null)
         {
             int SlotOf(FlatControl f) => added.TryGetValue(f.Doc, out var n) ? slots.FindIndex(s => ReferenceEquals(s.Added, n)) : existingSlot(f);
             foreach (var f in after)
@@ -289,7 +290,13 @@ namespace AppRefiner.CodeAssist.Managed
                 int pos, level;
                 var prev = f.Index > 0 ? after[f.Index - 1] : null;
                 var container = NearestScroll(after, f);
-                if (prev == null)
+                if (replaces?.Invoke(f) is { } old)
+                {
+                    pos = slots.FindLastIndex(x => x.Stored != null && x.Stored.Num < old.Num) + 1;
+                    while (pos < slots.Count && slots[pos].Added != null) pos++; // new controls listed before it, put there already
+                    level = old.Level;
+                }
+                else if (prev == null)
                     (pos, level) = (0, 0);
                 else
                 {
@@ -934,6 +941,7 @@ namespace AppRefiner.CodeAssist.Managed
             if (ManagedSql.Normalize(after.LongDescription) is var longDescr && longDescr != ManagedSql.Normalize(before.LongDescription))
             {
                 header.Add(("DescrLong", S(longDescr)));
+                headerCheck.Add(("DESCRLONG", longDescr));
                 headerOps.Add("long description");
             }
             string styleSheet = U(after.StyleSheet);
@@ -966,6 +974,7 @@ namespace AppRefiner.CodeAssist.Managed
             if ((after.DeferredProcessing ?? false) != (before.DeferredProcessing ?? false))
             {
                 header.Add(("DeferProcMode", after.DeferredProcessing == true ? "1" : "0"));
+                headerCheck.Add(("DEFERPROC", after.DeferredProcessing == true ? "1" : "0"));
                 headerOps.Add($"deferred processing {(after.DeferredProcessing == true ? "on" : "off")}");
             }
             if ((after.OwnerId ?? "").Trim() != (before.OwnerId ?? "").Trim() || Usage(after) != Usage(before))
@@ -982,6 +991,12 @@ namespace AppRefiner.CodeAssist.Managed
             if (plan.Problems.Count > 0) return plan;
 
             var stored = StoredRows(context.DataManager, name);
+            if (stored.Where((s, i) => s.Num != i + 1).FirstOrDefault() is { } gap)
+            {
+                plan.Problems.Add($"Page {name}'s field numbers aren't 1 to {stored.Count} in order (row {gap.Num} is field {stored.IndexOf(gap) + 1}), so its rows can't be " +
+                                  "edited by number. Open and save the page in App Designer to renumber it, then re-sync it.");
+                return plan;
+            }
             var storedOf = MatchStored(plan, name, beforeFlat, stored);
             if (plan.Problems.Count > 0) return plan;
             var pairs = MatchFiles(beforeFlat, afterFlat); // after index -> before index
@@ -1034,9 +1049,9 @@ namespace AppRefiner.CodeAssist.Managed
                 {
                     var members = new List<StoredRow>();
                     for (int k = stored.IndexOf(s) + 1; k < stored.Count && (stored[k].Level > s.Level || stored[k].Level == s.Level && !IsScrollType(stored[k].Type)); k++)
-                        if (!deleted.Contains(stored[k]) && !stored[k].Spacer) members.Add(stored[k]);
+                        if (!deleted.Contains(stored[k])) members.Add(stored[k]);
                     if (members.Count > 0)
-                        plan.Problems.Add($"controls: deleting {s.Display} would leave its columns / controls ({string.Join(", ", members.Take(5).Select(m => m.Display))}" +
+                        plan.Problems.Add($"controls: deleting {s.Display} would leave its columns / controls ({string.Join(", ", members.Take(5).Select(m => m.Spacer ? $"an empty static text the file doesn't show (row {m.Num}; delete it in App Designer)" : m.Display))}" +
                                           $"{(members.Count > 5 ? ", ..." : "")}) without their scroll. Delete them too, or keep it (a grid or scroll area isn't rebound or renamed from a file).");
                 }
                 foreach (var o in survivors.Where(o => o.HasAssoc && o.Assoc + 1 == s.Num))
@@ -1060,7 +1075,21 @@ namespace AppRefiner.CodeAssist.Managed
             // ---- field order: the existing rows as they stay, then each new one where it goes
             var slots = survivors.Select(s => new Slot { Stored = s, Level = s.Level, Type = s.Type }).ToList();
             int ExistingSlot(FlatControl f) => beforeOf.TryGetValue(f.Index, out int b) ? slots.FindIndex(s => ReferenceEquals(s.Stored, storedOf[b])) : -1;
-            Arrange(plan, slots, afterFlat, added, ExistingSlot);
+            // A new control in the place of a deleted one of the same type (same control before it, same scroll): a rebind. It goes
+            // where the deleted row was, not after the container's last member (a grid's first column stays first).
+            var replacedBy = new Dictionary<int, int>(); // after index -> before index
+            foreach (var f in newFlat.Where(f => !IsScroll(f.Type)))
+            {
+                var prevA = f.Index > 0 ? afterFlat[f.Index - 1] : null;
+                int prevMapped = prevA == null ? -1 : beforeOf.TryGetValue(prevA.Index, out int pb) ? pb : replacedBy.TryGetValue(prevA.Index, out int rb) ? rb : -2;
+                var ascroll = NearestScroll(afterFlat, f);
+                int scrollMapped = ascroll == null ? -1 : beforeOf.TryGetValue(ascroll.Index, out int sb) ? sb : -2;
+                var b = beforeFlat.FirstOrDefault(b => !afterOf.ContainsKey(b.Index) && !replacedBy.ContainsValue(b.Index) && b.Type == f.Type && b.IsColumn == f.IsColumn
+                    && (b.Index > 0 ? b.Index - 1 : -1) == prevMapped && (NearestScroll(beforeFlat, b)?.Index ?? -1) == scrollMapped);
+                if (b != null) replacedBy[f.Index] = b.Index;
+            }
+            StoredRow? Replaces(FlatControl f) => replacedBy.TryGetValue(f.Index, out int b) ? storedOf[b] : null;
+            Arrange(plan, slots, afterFlat, added, ExistingSlot, Replaces);
             Associate(plan, slots, afterFlat, added, ExistingSlot);
 
             // Associations of existing rows: a changed related_to / scroll, or the stored target when rows shift around it.
@@ -1079,6 +1108,8 @@ namespace AppRefiner.CodeAssist.Managed
                         continue;
                     }
                     int t = added.TryGetValue(target.Doc, out var tn) ? slots.FindIndex(x => ReferenceEquals(x.Added, tn)) : ExistingSlot(target);
+                    if (ch.AssocKind == "related" && target.Doc.DisplayControl != true)
+                        plan.Warnings.Add($"controls: {ch.After.Display}: related_to {ch.AssocName} should be a display_control: true.");
                     if (ch.AssocKind == "scroll" && !(slots.IndexOf(slot) > t && slots.IndexOf(slot) <= LastMember(slots, t)))
                         plan.Problems.Add($"controls: {ch.After.Display}: scroll: {ch.AssocName} isn't the scroll this button sits in (its rows don't change). Delete the button and add it right after {target.Value}.");
                     repoint[s] = t;
@@ -1701,7 +1732,7 @@ namespace AppRefiner.CodeAssist.Managed
             "      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n";
 
         private const string ReadBackSql =
-            "SELECT FIELDTYPE, RECNAME, FIELDNAME, FIELDLEFT, FIELDTOP, FIELDRIGHT, FIELDBOTTOM, ASSOCFIELDNUM FROM PSPNLFIELD WHERE PNLNAME = :1 ORDER BY FIELDNUM";
+            "SELECT FIELDTYPE, RECNAME, FIELDNAME, FIELDLEFT, FIELDTOP, FIELDRIGHT, FIELDBOTTOM, ASSOCFIELDNUM, OCCURSLEVEL FROM PSPNLFIELD WHERE PNLNAME = :1 ORDER BY FIELDNUM";
 
         private static string Functions() =>
             "Function ArPageCount(&page As string) Returns integer\n" +
@@ -1710,10 +1741,10 @@ namespace AppRefiner.CodeAssist.Managed
             "   Return &n;\n" +
             "End-Function;\n\n" +
             // The next PSPNLFIELD row of the read-back cursor against what is expected: "" when it matches, else what differs.
-            "Function ArRowIs(&q As SQL, &k As integer, &type As integer, &rec As string, &fld As string, &l As integer, &t As integer, &rt As integer, &bt As integer, &as As integer) Returns string\n" +
-            "   Local integer &ft, &fl, &ftop, &fr, &fb, &fa;\n" +
+            "Function ArRowIs(&q As SQL, &k As integer, &type As integer, &rec As string, &fld As string, &l As integer, &t As integer, &rt As integer, &bt As integer, &as As integer, &lvl As integer) Returns string\n" +
+            "   Local integer &ft, &fl, &ftop, &fr, &fb, &fa, &fv;\n" +
             "   Local string &rn, &fn;\n" +
-            "   If Not &q.Fetch(&ft, &rn, &fn, &fl, &ftop, &fr, &fb, &fa) Then\n" +
+            "   If Not &q.Fetch(&ft, &rn, &fn, &fl, &ftop, &fr, &fb, &fa, &fv) Then\n" +
             "      Return \"PSPNLFIELD has \" | (&k - 1) | \" rows, not all that were expected\";\n" +
             "   End-If;\n" +
             "   If &ft <> &type Or RTrim(&rn) <> &rec Or RTrim(&fn) <> &fld Then\n" +
@@ -1722,15 +1753,18 @@ namespace AppRefiner.CodeAssist.Managed
             "   If &fl <> &l Or &ftop <> &t Or &fr <> &rt Or &fb <> &bt Then\n" +
             "      Return \"PSPNLFIELD row \" | &k | \" (\" | &rec | \".\" | &fld | \") is at \" | &fl | \",\" | &ftop | \",\" | &fr | \",\" | &fb | \", not \" | &l | \",\" | &t | \",\" | &rt | \",\" | &bt;\n" +
             "   End-If;\n" +
+            "   If &fv <> &lvl Then\n" +
+            "      Return \"PSPNLFIELD row \" | &k | \" (\" | &rec | \".\" | &fld | \") is at scroll level \" | &fv | \", not \" | &lvl;\n" +
+            "   End-If;\n" +
             "   If &fa <> &as Then\n" +
             "      Return \"PSPNLFIELD row \" | &k | \" (\" | &rec | \".\" | &fld | \") points at row \" | (&fa + 1) | \", not row \" | (&as + 1);\n" +
             "   End-If;\n" +
             "   Return \"\";\n" +
             "End-Function;\n\n" +
             "Function ArMoreRows(&q As SQL) Returns boolean\n" +
-            "   Local integer &ft, &fl, &ftop, &fr, &fb, &fa;\n" +
+            "   Local integer &ft, &fl, &ftop, &fr, &fb, &fa, &fv;\n" +
             "   Local string &rn, &fn;\n" +
-            "   Return &q.Fetch(&ft, &rn, &fn, &fl, &ftop, &fr, &fb, &fa);\n" +
+            "   Return &q.Fetch(&ft, &rn, &fn, &fl, &ftop, &fr, &fb, &fa, &fv);\n" +
             "End-Function;\n\n";
 
         /// <summary>Edit-only helpers: a loaded row is the expected control; a Use bit on or off (PeopleCode has no bit operators).</summary>
@@ -1738,6 +1772,10 @@ namespace AppRefiner.CodeAssist.Managed
             "Function ArPftIs(&row As object, &type As integer, &rec As string, &fld As string) Returns boolean\n" +
             "   If SecGet(&row, \"FieldType\") <> String(&type) Or SecGet(&row, \"RecName\") <> &rec Or SecGet(&row, \"FieldName\") <> &fld Then\n      Return False;\n   End-If;\n" +
             "   Return True;\n" +
+            "End-Function;\n\n" +
+            "Function ArHasBit(&u As number, &bit As number) Returns boolean\n" +
+            "   If Mod(Int(&u / &bit), 2) = 1 Then\n      Return True;\n   End-If;\n" +
+            "   Return False;\n" +
             "End-Function;\n\n" +
             "Function ArBit(&u As number, &bit As number, &on As boolean) Returns number\n" +
             "   Local boolean &has = False;\n" +
@@ -1748,7 +1786,7 @@ namespace AppRefiner.CodeAssist.Managed
             "End-Function;\n\n";
 
         /// <summary>A row the read-back expects.</summary>
-        private readonly record struct Expected(int Type, string Rec, string Fld, int Left, int Top, int Right, int Bottom, int Assoc);
+        private readonly record struct Expected(int Type, string Rec, string Fld, int Left, int Top, int Right, int Bottom, int Assoc, int Level);
 
         /// <summary>Compares the page's PSPNLFIELD rows, in FIELDNUM order, with <paramref name="rows"/>; on a difference returns "ERR: " + prefix + what differs + suffix.</summary>
         private static void ReadBack(StringBuilder f, string P, IReadOnlyList<Expected> rows, string prefix, string suffix)
@@ -1757,14 +1795,14 @@ namespace AppRefiner.CodeAssist.Managed
             for (int k = 0; k < rows.Count; k++)
             {
                 var r = rows[k];
-                f.Append($"      &msg = ArRowIs(&q, {k + 1}, {r.Type}, {S(r.Rec)}, {S(r.Fld)}, {r.Left}, {r.Top}, {r.Right}, {r.Bottom}, {r.Assoc});\n");
+                f.Append($"      &msg = ArRowIs(&q, {k + 1}, {r.Type}, {S(r.Rec)}, {S(r.Fld)}, {r.Left}, {r.Top}, {r.Right}, {r.Bottom}, {r.Assoc}, {r.Level});\n");
                 f.Append($"      If All(&msg) Then\n         &q.Close();\n         Return \"ERR: {prefix}\" | &msg | \"{suffix}\";\n      End-If;\n");
             }
             f.Append($"      If ArMoreRows(&q) Then\n         &q.Close();\n         Return \"ERR: {prefix}PSPNLFIELD has more than the {rows.Count} rows expected{suffix}\";\n      End-If;\n");
             f.Append("      &q.Close();\n");
         }
 
-        private static Expected ExpectedOf(NewControl c) => new(c.FieldType, c.Rec, c.Fld, c.Left, c.Top, c.Right, c.Bottom, Math.Max(0, c.Assoc));
+        private static Expected ExpectedOf(NewControl c) => new(c.FieldType, c.Rec, c.Fld, c.Left, c.Top, c.Right, c.Bottom, Math.Max(0, c.Assoc), c.Level);
 
         /// <summary>One new control on <paramref name="row"/> (just appended): its PnlFldID, every property in order, and a scroll area's child rows.</summary>
         private static void EmitControl(StringBuilder f, string row, NewControl c, string pnlFldId)
@@ -1853,12 +1891,12 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append("Function ArEditPage() Returns string\n");
             f.Append("   Local %metadata:PageDefn:PageDefn_Manager &m = create %metadata:PageDefn:PageDefn_Manager();\n");
             f.Append("   Local %metadata:PageDefn:PageDefn &d;\n");
-            f.Append("   Local object &row, &sa, &sub;\n   Local SQL &q;\n   Local string &msg, &v1, &v2, &v3, &v4;\n   Local number &max;\n   Local boolean &ok;\n   Local boolean &saved = False;\n");
+            f.Append("   Local object &row, &sa, &sub;\n   Local SQL &q;\n   Local string &msg, &v1, &v2, &v3, &v4, &v5, &v6;\n   Local number &max, &use;\n   Local boolean &ok;\n   Local boolean &saved = False;\n");
             f.Append("   try\n      &secErr = \"\";\n");
 
             // The page as planned: every row (type, binding, position, association), before anything is touched.
             f.Append($"      If ArPageCount({P}) = 0 Then\n         Return \"ERR: page {name} doesn't exist ({Nothing})\";\n      End-If;\n");
-            ReadBack(f, P, stored.Select(s => new Expected(s.Type, s.Rec, s.Fld, s.Left, s.Top, s.Right, s.Bottom, s.Assoc)).ToList(),
+            ReadBack(f, P, stored.Select(s => new Expected(s.Type, s.Rec, s.Fld, s.Left, s.Top, s.Right, s.Bottom, s.Assoc, s.Level)).ToList(),
                 $"page {name} changed since this was planned: ", $" ({Nothing})");
             var added = slots.Where(x => x.Added != null).Select(x => x.Added!).ToList();
             Prechecks(f, added.Concat(changes.Where(c => c.Sets.Any(s => s.Name == "SubPnlName" || s.Name == "RecName")).Select(c => new NewControl(c.After)
@@ -1929,8 +1967,8 @@ namespace AppRefiner.CodeAssist.Managed
                     var ch = changeOf.TryGetValue(s, out var cc) ? cc : null;
                     int assoc = repoint.TryGetValue(s, out int a) ? a : s.Assoc;
                     expected.Add(ch != null
-                        ? new Expected(s.Type, s.Rec, s.Fld, ch.Left, ch.Top, ch.Right, ch.Bottom, assoc)
-                        : new Expected(s.Type, s.Rec, s.Fld, s.Left, s.Top, s.Right, s.Bottom, assoc));
+                        ? new Expected(s.Type, s.Rec, s.Fld, ch.Left, ch.Top, ch.Right, ch.Bottom, assoc, slot.Level)
+                        : new Expected(s.Type, s.Rec, s.Fld, s.Left, s.Top, s.Right, s.Bottom, assoc, slot.Level));
                 }
             }
             ReadBack(f, P, expected, $"{Saved} ", $" (UpdateDefn returned \" | &ok | \")");
@@ -1940,13 +1978,27 @@ namespace AppRefiner.CodeAssist.Managed
                 f.Append($"      SQLExec(\"SELECT LBLTEXT FROM PSPNLFIELD WHERE PNLNAME = :1 AND FIELDNUM = :2\", {P}, {k}, &v1);\n");
                 f.Append($"      If RTrim(&v1) <> {S(ch.Label!)} Then\n         Return \"ERR: {Saved} row {k}'s label is '\" | RTrim(&v1) | \"', not \" | {S(ch.Label!)};\n      End-If;\n");
             }
+            // Each Use bit the edit turned on or off, that bit only (the manager's Use carries bits FIELDUSE doesn't store, 16384).
+            foreach (var ch in changes.Where(c => c.Bits.Count > 0))
+            {
+                int k = slots.FindIndex(x => ReferenceEquals(x.Stored, ch.Row)) + 1;
+                f.Append($"      SQLExec(\"SELECT FIELDUSE FROM PSPNLFIELD WHERE PNLNAME = :1 AND FIELDNUM = :2\", {P}, {k}, &use);\n");
+                foreach (var (bit, on) in ch.Bits)
+                    f.Append($"      If ArHasBit(&use, {bit}) <> {(on ? "True" : "False")} Then\n         Return \"ERR: {Saved} row {k}'s FIELDUSE \" | &use | \" has bit {bit} {(on ? "off" : "on")}, not {(on ? "on" : "off")}\";\n      End-If;\n");
+            }
             if (headerCheck.Count > 0)
             {
-                f.Append($"      SQLExec(\"SELECT DESCR, PANELRIGHT, PANELBOTTOM, STYLESHEETNAME FROM PSPNLDEFN WHERE PNLNAME = :1\", {P}, &v1, &v2, &v3, &v4);\n");
+                f.Append($"      SQLExec(\"SELECT DESCR, PANELRIGHT, PANELBOTTOM, STYLESHEETNAME, DESCRLONG, DEFERPROC FROM PSPNLDEFN WHERE PNLNAME = :1\", {P}, &v1, &v2, &v3, &v4, &v5, &v6);\n");
                 foreach (var (column, value) in headerCheck)
                 {
-                    string v = column switch { "DESCR" => "&v1", "PANELRIGHT" => "&v2", "PANELBOTTOM" => "&v3", _ => "&v4" };
-                    f.Append($"      If RTrim({v}) <> {S(value)} Then\n         Return \"ERR: {Saved} PSPNLDEFN.{column} is '\" | RTrim({v}) | \"', not \" | {S(value)};\n      End-If;\n");
+                    string v = column switch { "DESCR" => "&v1", "PANELRIGHT" => "&v2", "PANELBOTTOM" => "&v3", "DESCRLONG" => "&v5", "DEFERPROC" => "&v6", _ => "&v4" };
+                    string cond = column switch
+                    {
+                        "PANELRIGHT" or "PANELBOTTOM" or "DEFERPROC" => $"Value({v}) <> {value}",
+                        "DESCRLONG" => $"Substitute(RTrim({v}), Char(13), \"\") <> {S(value.Replace("\r", ""))}",
+                        _ => $"RTrim({v}) <> {S(value)}",
+                    };
+                    f.Append($"      If {cond} Then\n         Return \"ERR: {Saved} PSPNLDEFN.{column} is '\" | RTrim({v}) | \"', not \" | {S(value)};\n      End-If;\n");
                 }
             }
             var summary = new List<string>();
