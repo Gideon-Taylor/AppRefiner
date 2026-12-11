@@ -41,14 +41,24 @@ namespace AppRefiner.Commands.BuiltIn
         {
             var proxy = DebugMetadataUi.GetProxy(appDesigner, out string failure);
             if (proxy == null) return failure;
+            return RunStages(proxy, title, null);
+        }
 
+        /// <summary>Builds every stage program and hands it to <paramref name="sink"/> instead of running it (offline compile checks).</summary>
+        internal static void DumpPrograms(Action<string, string> sink) => RunStages(null, "dump", sink);
+
+        private static string RunStages(SqlProxy? proxy, string title, Action<string, string>? sink)
+        {
             var report = new StringBuilder();
+            string lastError = "";
             bool Stage(string name, string body)
             {
                 string program = MetadataTemplates.BuildProgram(new[] { "AppPackageDefn", "PeopleCodeProgram" },
                     new[] { MetadataTemplates.AppPackageHelpers }, Functions + body);
+                if (sink != null) { sink(name, program); return true; }
+                lastError = "";
                 var sw = Stopwatch.StartNew();
-                PeopleCodeRunResult r = proxy.ExecPeopleCode(program, PeopleCodeRunFlags.CommitOnOk | PeopleCodeRunFlags.PatchMode);
+                PeopleCodeRunResult r = proxy!.ExecPeopleCode(program, PeopleCodeRunFlags.CommitOnOk | PeopleCodeRunFlags.PatchMode);
                 sw.Stop();
                 string tran = r.WasCommitted ? "committed" : r.WasRolledBack ? "rolled back" : "no commit/rollback";
                 Debug.Log($"{title} [{name}]: status={r.Status} stage={r.Stage} {tran} result={r.ResultText} message={r.Message}");
@@ -60,6 +70,12 @@ namespace AppRefiner.Commands.BuiltIn
                     foreach (string line in r.ResultText.Replace("\r\n", "\n").TrimEnd('\n').Split('\n'))
                         report.AppendLine("   " + line);
                 if (r.Stage == PeopleCodeRunStage.Compile) Debug.Log($"{title} [{name}] program:\n{program}");
+                if (!r.ResultIsOk)
+                {
+                    // first failing step line ("n label (expect OK): ERR ..."), else the message or the first result line
+                    string[] lines = r.ResultText.Replace("\r\n", "\n").Split('\n');
+                    lastError = lines.FirstOrDefault(l => l.Contains("): ERR")) ?? (r.Message.Length > 0 ? r.Message : lines[0]);
+                }
                 return r.ResultIsOk;
             }
 
@@ -115,7 +131,7 @@ namespace AppRefiner.Commands.BuiltIn
             void Probe(string stageName, string probe, string body)
             {
                 bool ok = Stage(stageName, body);
-                report.AppendLine($"PROBE {probe}: {(ok ? "OK" : "ERR (details above)")}");
+                report.AppendLine($"PROBE {probe}: {(ok ? "OK" : "ERR " + lastError.Trim())}");
                 report.AppendLine();
             }
 
@@ -363,7 +379,7 @@ Function PcRoundTrip(&what As string, &i1 As integer, &v1 As string, &i2 As inte
       Return ""ERR: save "" | &what | "": "" | &s | "" (cleanup: "" | &x | "")"";
    End-If;
    If Left(&x, 2) <> ""OK"" Then
-      Return ""ERR: delete "" | &what | "": "" | &x;
+      Return ""ERR: delete "" | &what | "": "" | &x | "" -- THE PROGRAM MAY STILL EXIST: delete the PeopleCode of ["" | &what | ""] by hand in App Designer"";
    End-If;
    Return ""OK: "" | &what | "": "" | &s | ""; "" | &x;
 End-Function;
@@ -373,7 +389,7 @@ Function PcProbeKind(&kind As string) Returns string
    Local string &a, &b;
    Local boolean &found;
    If &kind = ""record"" Then
-      &found = SQLExec(""SELECT A.RECNAME, A.FIELDNAME FROM PSRECFIELD A WHERE A.RECNAME LIKE 'PS%' AND NOT EXISTS (SELECT 'X' FROM PSPCMPROG P WHERE P.OBJECTID1 = 1 AND P.OBJECTVALUE1 = A.RECNAME AND P.OBJECTID2 = 2 AND P.OBJECTVALUE2 = A.FIELDNAME)"", &a, &b);
+      &found = SQLExec(""SELECT A.RECNAME, A.FIELDNAME FROM PSRECFIELD A, PSRECDEFN D WHERE D.RECNAME = A.RECNAME AND D.RECTYPE = 0 AND A.RECNAME NOT LIKE 'PS%' AND NOT EXISTS (SELECT 'X' FROM PSPCMPROG P WHERE P.OBJECTID1 = 1 AND P.OBJECTVALUE1 = A.RECNAME AND P.OBJECTID2 = 2 AND P.OBJECTVALUE2 = A.FIELDNAME) ORDER BY A.RECNAME, A.FIELDNAME"", &a, &b);
       If Not &found Or
             None(&a) Then
          Return ""ERR: no candidate"";
@@ -381,7 +397,7 @@ Function PcProbeKind(&kind As string) Returns string
       Return PcRoundTrip(""record field "" | &a | ""."" | &b | "" FieldChange"", 1, &a, 2, &b, 12, ""FieldChange"", 0, """");
    End-If;
    If &kind = ""component"" Then
-      &found = SQLExec(""SELECT G.PNLGRPNAME, G.MARKET FROM PSPNLGRPDEFN G WHERE NOT EXISTS (SELECT 'X' FROM PSPCMPROG P WHERE P.OBJECTID1 = 10 AND P.OBJECTVALUE1 = G.PNLGRPNAME)"", &a, &b);
+      &found = SQLExec(""SELECT G.PNLGRPNAME, G.MARKET FROM PSPNLGRPDEFN G WHERE G.PNLGRPNAME NOT LIKE 'PT%' AND G.PNLGRPNAME NOT LIKE 'PS%' AND NOT EXISTS (SELECT 'X' FROM PSPCMPROG P WHERE P.OBJECTID1 = 10 AND P.OBJECTVALUE1 = G.PNLGRPNAME) ORDER BY G.PNLGRPNAME, G.MARKET"", &a, &b);
       If Not &found Or
             None(&a) Then
          Return ""ERR: no candidate"";
@@ -389,7 +405,7 @@ Function PcProbeKind(&kind As string) Returns string
       Return PcRoundTrip(""component "" | &a | "" market "" | &b | "" PreBuild"", 10, &a, 39, &b, 12, ""PreBuild"", 0, """");
    End-If;
    If &kind = ""page"" Then
-      &found = SQLExec(""SELECT D.PNLNAME FROM PSPNLDEFN D WHERE NOT EXISTS (SELECT 'X' FROM PSPCMPROG P WHERE P.OBJECTID1 = 9 AND P.OBJECTVALUE1 = D.PNLNAME)"", &a);
+      &found = SQLExec(""SELECT D.PNLNAME FROM PSPNLDEFN D WHERE D.PNLTYPE = 0 AND D.PNLNAME NOT LIKE 'PT%' AND D.PNLNAME NOT LIKE 'PS%' AND NOT EXISTS (SELECT 'X' FROM PSPCMPROG P WHERE P.OBJECTID1 = 9 AND P.OBJECTVALUE1 = D.PNLNAME) ORDER BY D.PNLNAME"", &a);
       If Not &found Or
             None(&a) Then
          Return ""ERR: no candidate"";
