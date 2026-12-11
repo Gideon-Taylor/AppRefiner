@@ -75,7 +75,8 @@ namespace AppRefiner.CodeAssist.Managed
                 }
                 DateOnly date = DefaultEffDt;
                 string dateText = (doc.EffectiveDate ?? string.Empty).Trim();
-                if (dateText.Length > 0 && (!DateOnly.TryParseExact(dateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date) || date.Year < 1900))
+                // The synced baseline (lenient) keeps whatever date the database has; the agent's rows are 1900-01-01 or later.
+                if (dateText.Length > 0 && (!DateOnly.TryParseExact(dateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date) || !lenient && date.Year < 1900))
                 {
                     problems.Add($"{at}: effective_date {dateText} isn't a date (YYYY-MM-DD, 1900-01-01 or later).");
                     continue;
@@ -140,9 +141,9 @@ namespace AppRefiner.CodeAssist.Managed
         public static bool Exists(IDataManager dataManager, string field) =>
             HasRow(dataManager, "PSXLATDEFN", field) || HasRow(dataManager, "PSXLATITEM", field);
 
-        /// <summary>How many PSXLATITEM rows the field has (up to <paramref name="max"/>).</summary>
-        public static int Count(IDataManager dataManager, string field, int max = 1) =>
-            dataManager.QueryRecordRows("PSXLATITEM", string.Empty, new[] { "FIELDNAME" }, new[] { field }, max).Rows.Cast<DataRow>()
+        /// <summary>How many active PSXLATITEM rows (EFF_STATUS A) the field has (up to <paramref name="max"/>): what a drop-down can list.</summary>
+        public static int ActiveCount(IDataManager dataManager, string field, int max = 1) =>
+            dataManager.QueryRecordRows("PSXLATITEM", string.Empty, new[] { "FIELDNAME", "EFF_STATUS" }, new[] { field, "A" }, max).Rows.Cast<DataRow>()
                 .Count(r => string.Equals(r["FIELDNAME"]?.ToString()?.Trim(), field, StringComparison.OrdinalIgnoreCase));
 
         private static bool HasRow(IDataManager dataManager, string table, string field) =>
@@ -150,19 +151,37 @@ namespace AppRefiner.CodeAssist.Managed
             dataManager.QueryRecordRows(table, string.Empty, new[] { "FIELDNAME" }, new[] { field }, 1).Rows.Cast<DataRow>()
                 .Any(r => string.Equals(r["FIELDNAME"]?.ToString()?.Trim(), field, StringComparison.OrdinalIgnoreCase));
 
+        /// <summary>
+        /// One line per row change. A removed row and an added row of the same value (a new effective date) read as a move;
+        /// the program still deletes one row and appends the other.
+        /// </summary>
         public static List<string> Describe(TranslateChange change)
         {
             var lines = new List<string>();
-            foreach (var r in change.Remove) lines.Add($"Remove translate value {r.Value} ({r.Date})");
+            var removed = change.Remove.ToList();
+            var added = change.Add.ToList();
+            foreach (var r in change.Remove)
+            {
+                var to = added.FirstOrDefault(a => a.Value == r.Value);
+                if (to == null) continue;
+                removed.Remove(r);
+                added.Remove(to);
+                lines.Add($"Move translate value {r.Value} from {r.Date} to {to.Date}: \"{to.LongName}\" / \"{to.ShortName}\", {to.StatusWord}");
+            }
+            foreach (var r in removed) lines.Add($"Remove translate value {r.Value} ({r.Date})");
             foreach (var (_, r) in change.Change) lines.Add($"Change translate value {r.Value} ({r.Date}): \"{r.LongName}\" / \"{r.ShortName}\", {r.StatusWord}");
-            foreach (var r in change.Add) lines.Add($"Add translate value {r.Value} ({r.Date}, {r.StatusWord}): \"{r.LongName}\" / \"{r.ShortName}\"");
+            foreach (var r in added) lines.Add($"Add translate value {r.Value} ({r.Date}, {r.StatusWord}): \"{r.LongName}\" / \"{r.ShortName}\"");
             return lines;
         }
 
         /// <summary>The plan's warnings: a removed value may still be stored in data (not checked: that would mean searching every table using the field).</summary>
         public static IEnumerable<string> Warnings(string field, TranslateChange change)
         {
-            if (change.Remove.Count == 0) yield break;
+            // Only values left with no row at all: a value moved to another date (or with another date row kept) is still there.
+            var gone = change.Remove.Where(r => !change.Expected.Any(e => e.Value == r.Value)).ToList();
+            if (gone.Count == 0) yield break;
+            change = new TranslateChange { IsNew = change.IsNew };
+            change.Remove.AddRange(gone);
             string values = string.Join(", ", change.Remove.Select(r => $"{r.Value} ({r.Date})"));
             string stored = string.Join(", ", change.Remove.Select(r => r.Value).Distinct());
             yield return $"Removing translate value{(change.Remove.Count > 1 ? "s" : "")} {values} of {field} deletes the row{(change.Remove.Count > 1 ? "s" : "")}, " +

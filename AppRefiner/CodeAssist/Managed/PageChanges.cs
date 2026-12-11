@@ -670,7 +670,7 @@ namespace AppRefiner.CodeAssist.Managed
                                                   "and PIA stops with \"No table edit specified for recfield of Drop Down List\". Give the field a table edit " +
                                                   $"(translate_table_edit: true on {n.Fld} in records/{n.Rec}/record.yaml, with its translate_values in fields/{n.Fld}.yaml), or use an edit_box.");
                             else if ((edits & TableEditBits) == TranslateEditBit && lookups.HasTranslateValues(n.Fld) == false)
-                                plan.Warnings.Add($"{where}: {n.Rec}.{n.Fld} has a translate table edit but {n.Fld} has no translate values, so the drop-down list is empty. " +
+                                plan.Warnings.Add($"{where}: {n.Rec}.{n.Fld} has a translate table edit but {n.Fld} has no active translate values, so the drop-down list is empty. " +
                                                   $"Add translate_values to fields/{n.Fld}.yaml.");
                         }
                     }
@@ -1742,11 +1742,15 @@ namespace AppRefiner.CodeAssist.Managed
                 {
                     string? yaml = context.ReadFile(path);
                     if (yaml == null) return (bool?)false;
-                    return ManagedSql.TryParse(yaml, out FieldDocument? doc, out _) && doc != null ? doc.TranslateValues?.Count > 0 : null;
+                    // Only active rows show in the list (status left out = active).
+                    return ManagedSql.TryParse(yaml, out FieldDocument? doc, out _) && doc != null
+                        ? doc.TranslateValues?.Any(t => string.IsNullOrWhiteSpace(t.Status) || t.Status.Trim().Equals("active", StringComparison.OrdinalIgnoreCase) ||
+                                                        t.Status.Trim().Equals("A", StringComparison.OrdinalIgnoreCase)) == true
+                        : null;
                 }
                 try
                 {
-                    return FieldTranslates.Count(Dm, fld) > 0;
+                    return FieldTranslates.ActiveCount(Dm, fld) > 0;
                 }
                 catch (Exception ex)
                 {

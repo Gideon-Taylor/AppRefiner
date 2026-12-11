@@ -744,6 +744,7 @@ by value + `effective_date`); `effective_date` (1900-01-01) and `status` (active
 | Create | `CreateDefn` + `FieldName` + `Append_Fvt(Count)` rows + `SaveNewDefn` = True. Doesn't commit by itself. A `FieldValue` longer than 4 throws "Failed to set value". |
 | Update | `GetDefnToUpdate`; in-place edits (names, status, even `EffDt`), `Delete_Fvt(i)`, `Append_Fvt` all persist through `UpdateDefn`. GetDefnToUpdate on a field without values returns None (then CreateDefn + SaveNewDefn works in the same session). |
 | Self-commit | `UpdateDefn` **commits when it's the run's first write** (append, date change, delete, name-only change each survived `--hostrollback`), but not when a field save came first in the same run (a field create + UpdateDefn both rolled back). SaveNewDefn and DeleteDefn don't commit. |
+| Create rolls back | A generated create (CreateField + values) with its translate read-back forced to fail, run with host rollback (what CommitOnOk does on ERR): a fresh session shows no PSDBFIELD, PSXLATITEM or PSXLATDEFN row, so creates aren't marked self-committing. |
 | Remove all | `UpdateDefn` with no rows left = True and removes the PSXLATDEFN row too. `DeleteDefn` also removes rows and PSXLATDEFN. |
 | Field delete | `RecordFieldDefn` DeleteDefn removes the field's PSXLATITEM and PSXLATDEFN rows too. |
 | Deleted row object | After `Delete_Fvt(i)` the row object is "no longer valid": read a row's key before deleting (found by the first live run of the generated program). |
