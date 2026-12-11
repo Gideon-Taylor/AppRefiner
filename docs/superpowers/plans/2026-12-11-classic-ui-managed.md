@@ -260,6 +260,32 @@ descriptions; `SyncGuide` (find it with `grep -rn "Building a REST service" AppR
 - [ ] Test: harness asserts the guide text contains "Building a classic component" and each schema still parses as JSON.
 - [ ] Implement; ALL PASS; commit.
 
+### Task 10b: Page layout tools (`layout_page`, `preview_page`) and submit-time layout warnings
+
+**Files:** Create `AppRefiner/CodeAssist/Managed/PageLayoutHelper.cs` (pure layout and checks over `PageDocument`);
+register the two tools where `find_definitions` is defined (`AppRefiner/CodeAssist/Connector/ConnectorTools.cs`,
+`ConnectorProtocol.cs`, and `AppRefiner.Mcp/ConnectorTools.cs` — follow the existing tool's full path);
+modify `PageChanges.cs` (warnings) and `PageLayoutSketch.cs` (render from a `PageDocument`). Test:
+`scratchpad/rec2/PageLayoutTests.cs`.
+
+**Interfaces — Produces:**
+- `public static PageDocument PageLayoutHelper.Layout(PageDocument doc, Func<string, int> textWidthPx, Func<string, int?> fieldLength)`
+  — fills `at`/`size` only where missing, per spec "Layout help from AppRefiner".
+- `public static IReadOnlyList<string> PageLayoutHelper.Check(PageDocument doc, Func<string, int> textWidthPx)` —
+  overlap, out-of-page, label collision, outside-group-box messages, naming controls by type and value.
+- `public static int PageLayoutHelper.MeasureText(string text, string? styleSheet)` — GDI measurement
+  (`TextRenderer.MeasureText`) with the page font, MS Sans Serif 8 pt fallback.
+
+- [ ] Failing tests (fake `textWidthPx` = 6 px per char): three edit boxes with labels "Name", "Description",
+      "ID" and no `at` → all three share one left edge = 8 + 6*len("Description") + gap, tops increase by
+      row height, no overlaps; a control that has `at` is kept and the others avoid it; a group box with two
+      children grows to contain them; `Check` reports two controls at the same rectangle as an overlap and a
+      control at x = page width as outside the page.
+- [ ] Implement; wire the tools (input: page file path; `layout_page` writes the agent's file through the same
+      path the agent's edits take and returns summary + sketch; `preview_page` returns sketch + `Check` list);
+      PageChanges adds `Check` results as warnings.
+- [ ] ALL PASS; full solution build clean; commit.
+
 ### Task 11: End to end (needs the developer)
 
 - [ ] Build; ask the developer to restart App Designer with the new AppRefiner, then run a session where the agent
