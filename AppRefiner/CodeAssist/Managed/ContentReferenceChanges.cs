@@ -9,9 +9,10 @@ namespace AppRefiner.CodeAssist.Managed
 {
     /// <summary>
     /// Content references from <c>portal_registry/&lt;PORTAL&gt;/&lt;FOLDER&gt;/.../&lt;CREF&gt;.yaml</c> (PortalRegStructDefn,
-    /// <c>Key(98, portal, 100, "C", 101, name)</c>): create (component targets only), delete, and changes to the label,
+    /// <c>Key(98, portal, 100, "C", 101, name)</c>): create (component and iScript targets), delete, and changes to the label,
     /// description, sequence, public, hidden, security (<c>Permission</c> rows), attributes (<c>SysAttr</c> / <c>Attr</c> rows)
-    /// and the component target. A file moved to another folder (deleted in one, added in the other) is one update of
+    /// and the target (a component, URL type UPGE, <c>c/MENU.COMP.MKT</c>; or an iScript, USCR, <c>s/REC.FIELD.EVENT.FUNCTION</c>,
+    /// see <see cref="WebLibraries"/>; one can be switched to the other). URL and other target types stay as they are. A file moved to another folder (deleted in one, added in the other) is one update of
     /// <c>PrntObjName</c>, applied by the added file. The manager's save commits the whole open transaction and its errors
     /// are modal popups (spike, 8.63), so planning checks everything it can, and each program runs its own checks and
     /// lookups before its one save and reads back after it.
@@ -90,6 +91,9 @@ namespace AppRefiner.CodeAssist.Managed
         {
             public string Url => $"c/{Menu}.{Component}.{Market}";
         }
+
+        /// <summary>PSPRSMDEFN.PORTAL_CREF_URLT of a component and an iScript target.</summary>
+        public const string ComponentUrlType = "UPGE", IScriptUrlType = "USCR";
 
         public ManagedPlan Plan(ManagedContext context)
         {
@@ -205,8 +209,6 @@ namespace AppRefiner.CodeAssist.Managed
                 ReadOnly(plan, "security: cascade", old.Security?.Cascade, after.Security?.Cascade);
                 var ot = old.Target ?? new ContentReferenceTargetDocument();
                 var nt = after.Target;
-                ReadOnly(plan, "target: type", N(ot.Type), N(nt.Type));
-                ReadOnly(plan, "target: iscript", N(ot.Iscript), N(nt.Iscript));
                 ReadOnly(plan, "target: url", N(ot.Url), N(nt.Url));
                 ReadOnly(plan, "target: node", N(ot.Node), N(nt.Node));
                 ReadOnly(plan, "target: template", N(ot.Template), N(nt.Template));
@@ -215,29 +217,48 @@ namespace AppRefiner.CodeAssist.Managed
                 ReadOnly(plan, "target: parameters", N(ot.Parameters), N(nt.Parameters));
             }
 
-            // Target: component targets only.
-            Target? oldTarget = TargetOf(old), newTarget = null;
+            // Target: a component (UPGE) or an iScript (USCR); other types (URLs, homepages) stay as they are.
             var t = after.Target;
-            bool componentType = string.IsNullOrWhiteSpace(t.Type) || t.Type.Trim().Equals("component", StringComparison.OrdinalIgnoreCase);
+            string oldKind = KindOf(isNew ? null : old.Target), newKind = KindOf(t);
+            Target? oldTarget = TargetOf(old), newTarget = null;
+            WebLibraries.IScript? oldScript = ScriptOf(old), newScript = null;
+            const string Supported = "only component targets (type: component, with menu, component and market) and iScript targets " +
+                                     "(type: iscript, iscript: RECORD.FIELD.EVENT.FUNCTION)";
             if (isNew)
             {
-                if (!componentType || !string.IsNullOrWhiteSpace(t.Iscript) || !string.IsNullOrWhiteSpace(t.Url))
-                    plan.Problems.Add("target: only component targets (type: component, with menu, component and market) are created from a file.");
-                else if (U(t.Menu).Length == 0 || U(t.Component).Length == 0)
+                if (newKind == "other")
+                    plan.Problems.Add($"target: {Supported} are created from a file.");
+                else if (newKind == "component" && (U(t.Menu).Length == 0 || U(t.Component).Length == 0))
                     plan.Problems.Add("target: a new content reference needs menu: and component: (market: defaults to GBL).");
                 if (!string.IsNullOrWhiteSpace(t.Parameters)) plan.Problems.Add("target: parameters aren't supported on a new content reference. Leave them out.");
                 foreach (var (key, value, standard) in new[] { ("node", t.Node, "LOCAL_NODE"), ("template", t.Template, "HTML"), ("usage", t.Usage, "TARG"), ("storage", t.Storage, "RMTE") })
                     if (!string.IsNullOrWhiteSpace(value) && !Same(value, standard))
                         plan.Warnings.Add($"target: {key} {value.Trim()} isn't applied: a new content reference gets {standard}.");
             }
+            else if ((oldKind == "other" || newKind == "other") && !SameTarget(old.Target, t))
+                plan.Problems.Add($"target: {Supported} can be changed from a file. Put the target back.");
+            if (newKind == "component" && (!string.IsNullOrWhiteSpace(t.Iscript) || !string.IsNullOrWhiteSpace(t.Url)))
+                plan.Problems.Add("target: a component target has menu:, component: and market: only. Leave out iscript: and url: (or make it type: iscript).");
+            if (newKind == "iscript" && (U(t.Menu).Length > 0 || U(t.Component).Length > 0 || !string.IsNullOrWhiteSpace(t.Market) || !string.IsNullOrWhiteSpace(t.Url)))
+                plan.Problems.Add("target: an iScript target has iscript: only. Leave out menu:, component:, market: and url:.");
             if (plan.Problems.Count > 0) return plan;
-            if (componentType && (U(t.Menu).Length > 0 || U(t.Component).Length > 0))
+            if (newKind == "component" && (U(t.Menu).Length > 0 || U(t.Component).Length > 0))
                 newTarget = new Target(U(t.Menu), U(t.Component), Market(t.Market));
-            if (!isNew && oldTarget == null && newTarget != null && !SameTarget(old.Target, t))
-                plan.Problems.Add("target: only a component target can be changed from a file. Put the target back.");
-            if (oldTarget != null && (newTarget == null || newTarget.Menu.Length == 0 || newTarget.Component.Length == 0))
-                plan.Problems.Add("target: give menu: and component: (only component targets are supported).");
-            bool targetChanged = newTarget != null && (isNew || oldTarget != null && newTarget != oldTarget);
+            if (!isNew && oldKind != "other" && newKind == "component" && (newTarget == null || newTarget.Menu.Length == 0 || newTarget.Component.Length == 0))
+                plan.Problems.Add("target: give menu: and component: (or an iScript: type: iscript, iscript: RECORD.FIELD.EVENT.FUNCTION).");
+            if (newKind == "iscript")
+            {
+                string text = (t.Iscript ?? "").Trim();
+                var parts = text.Split('.');
+                if (oldScript != null && text == oldScript.Key) newScript = oldScript;
+                else if (parts.Length != 4)
+                    plan.Problems.Add($"target: iscript {(text.Length == 0 ? "(blank)" : text)} must be RECORD.FIELD.EVENT.FUNCTION, e.g. WEBLIB_X.ISCRIPT1.FieldFormula.IScript_Y.");
+                else newScript = WebLibraries.Parse("target: iscript", parts[0], parts[1], parts[2], parts[3], plan.Problems);
+            }
+            bool targetChanged = newTarget != null && (isNew || oldKind != "other" && newTarget != oldTarget);
+            bool scriptChanged = newScript != null && (isNew || newScript != oldScript);
+            // A switch between the two kinds also sets the URL type.
+            bool switched = !isNew && (targetChanged || scriptChanged) && oldKind != newKind;
             if (targetChanged)
             {
                 foreach (var (key, value) in new[] { ("menu", newTarget!.Menu), ("component", newTarget.Component), ("market", newTarget.Market) })
@@ -246,12 +267,23 @@ namespace AppRefiner.CodeAssist.Managed
                 if (NameLimits.TooLong(Database.PSCLASSID.COMPONENT, newTarget.Component) is { } c) plan.Problems.Add(c);
                 if (newTarget.Market.Length > 3) plan.Problems.Add($"target: market {newTarget.Market} holds at most 3 characters.");
             }
+            // An iScript URL can carry parameters (?X=1) that sync doesn't write: changing the target would drop them.
+            if (!isNew && dbRow != null && (targetChanged || scriptChanged) && ManagedSql.Text(dbRow, "PORTAL_URLTEXT") is var dbUrl && dbUrl.Contains('?'))
+                plan.Problems.Add($"target: the content reference's URL is {dbUrl}; its parameters aren't in the file, and changing the target would drop them. " +
+                                  "Put the target back (the developer changes it in PIA).");
             if (plan.Problems.Count > 0) return plan;
             if (targetChanged)
             {
                 RequireTarget(plan, context, newTarget!);
                 CheckUrl(plan, context, portal, name, newTarget!);
             }
+            if (scriptChanged)
+            {
+                WebLibraries.RequireProgram(plan, context, newScript!, "target");
+                CheckUrl(plan, context, portal, name, new[] { newScript!.Record, newScript.Field, newScript.Event, newScript.Function }, newScript.Url,
+                    doc => ScriptOf(doc) == newScript);
+            }
+            string? newUrl = targetChanged ? newTarget!.Url : scriptChanged ? newScript!.Url : null;
 
             // Plain keys.
             string label = ManagedSql.Normalize(after.Label), description = ManagedSql.Normalize(after.Description);
@@ -273,6 +305,16 @@ namespace AppRefiner.CodeAssist.Managed
             var addPerms = newPerms.Where(p => !oldPerms.Any(o => o.Key == p.Key)).ToList();
             var removePerms = oldPerms.Where(o => !newPerms.Any(p => p.Key == o.Key)).ToList();
             foreach (var p in addPerms) RequirePerm(plan, context, p);
+            // The link only works for users whose permission lists also grant the iScript (web library access).
+            if (newScript != null && (scriptChanged || addPerms.Count + removePerms.Count > 0) && newPerms.Count > 0)
+            {
+                var classes = newPerms.Where(p => p.Type == "P").Select(p => p.Name).ToList();
+                foreach (var role in newPerms.Where(p => p.Type == "R"))
+                    classes.AddRange(ManagedSql.Rows(dm, "PSROLECLASS", new[] { "ROLENAME" }, new[] { role.Name }, 200).Select(r => ManagedSql.Text(r, "CLASSID")));
+                if (!WebLibraries.Granted(context, classes.Distinct(StringComparer.OrdinalIgnoreCase), newScript))
+                    plan.Warnings.Add($"No permission list in security: grants the iScript {newScript.Key}, so the link would say \"not authorized\". " +
+                                      $"Add it to a list's web_libraries: (permission_lists/<LIST>.yaml) in the same changes.");
+            }
 
             // Attributes, with hidden as the PORTAL_HIDE_FROM_NAV system attribute.
             var oldAttrs = Attrs(old, null);
@@ -298,7 +340,7 @@ namespace AppRefiner.CodeAssist.Managed
             if (plan.Problems.Count > 0) return plan;
 
             bool parentChanged = isMove;
-            bool anything = isNew || parentChanged || labelChanged || descriptionChanged || seqChanged || publicChanged || targetChanged
+            bool anything = isNew || parentChanged || labelChanged || descriptionChanged || seqChanged || publicChanged || targetChanged || scriptChanged
                             || addPerms.Count + removePerms.Count + addAttrs.Count + removeAttrs.Count > 0;
             if (!anything) return plan;
 
@@ -307,14 +349,14 @@ namespace AppRefiner.CodeAssist.Managed
             if (isNew && product.Length == 0) product = "PT";
             string templateName = isNew ? (string.IsNullOrWhiteSpace(after.TemplateName) ? "DEFAULT_TEMPLATE" : after.TemplateName.Trim()) : "";
 
-            if (isNew) plan.Operations.Add($"Create content reference {display} in folder {parent} (opens {newTarget!.Url}; product {product})");
+            if (isNew) plan.Operations.Add($"Create content reference {display} in folder {parent} (opens {newUrl}; product {product})");
             if (parentChanged) plan.Operations.Add($"Move to folder {parent} (from {U(old.Parent)})");
             if (labelChanged && !isNew) plan.Operations.Add($"Label: {label}");
             if (isNew) plan.Operations.Add($"Label: {label}");
             if (descriptionChanged && !isNew) plan.Operations.Add($"Description: {(description.Length > 0 ? description : "(blank)")}");
             if (seqChanged || isNew && after.Sequence != null) plan.Operations.Add($"Sequence: {seq}");
             if (publicChanged && !isNew || isNew && isPublic) plan.Operations.Add($"Public: {(isPublic ? "yes" : "no")}");
-            if (targetChanged && !isNew) plan.Operations.Add($"Opens {newTarget!.Url}");
+            if (newUrl != null && !isNew) plan.Operations.Add($"Opens {newUrl}");
             if (oldHidden != newHidden || isNew && newHidden) plan.Operations.Add($"Hidden from navigation: {(newHidden ? "yes" : "no")}");
             foreach (var p in addPerms) plan.Operations.Add($"Security: add {p.Display}");
             foreach (var p in removePerms) plan.Operations.Add($"Security: remove {p.Display}");
@@ -325,7 +367,11 @@ namespace AppRefiner.CodeAssist.Managed
             var change = new CrefChange(isNew, portal, name, isNew || parentChanged ? parent : null,
                 labelChanged || isNew ? label : null, descriptionChanged ? description : null, seq, publicChanged ? isPublic : null,
                 targetChanged ? newTarget : null, isNew ? product : null, isNew ? templateName : null,
-                addPerms, removePerms, removeAttrs, addAttrs, oldHidden != newHidden || isNew ? !newHidden : null);
+                addPerms, removePerms, removeAttrs, addAttrs, oldHidden != newHidden || isNew ? !newHidden : null)
+            {
+                Script = scriptChanged ? newScript : null,
+                UrlType = isNew || switched ? (newKind == "iscript" ? IScriptUrlType : ComponentUrlType) : null,
+            };
             plan.Program = SaveProgram(change);
             return plan;
         }
@@ -333,7 +379,14 @@ namespace AppRefiner.CodeAssist.Managed
         /// <summary>What a save program sets; null = unchanged.</summary>
         private sealed record CrefChange(bool IsNew, string Portal, string Name, string? Parent, string? Label, string? Description, int? Sequence,
             bool? Public, Target? Target, string? Product, string? TemplateName, List<Perm> AddPerms, List<Perm> RemovePerms,
-            List<Attr> RemoveAttrs, List<Attr> AddAttrs, bool? Visible);
+            List<Attr> RemoveAttrs, List<Attr> AddAttrs, bool? Visible)
+        {
+            /// <summary>The new iScript target (null = unchanged or a component).</summary>
+            public WebLibraries.IScript? Script { get; init; }
+
+            /// <summary>PORTAL_CREF_URLT to set: on a create, and when the target switches between a component and an iScript.</summary>
+            public string? UrlType { get; init; }
+        }
 
         // ------------------------------------------------------------------ lookups
 
@@ -378,15 +431,23 @@ namespace AppRefiner.CodeAssist.Managed
                 Parent = ManagedSql.Text(row, "PORTAL_PRNTOBJNAME"),
                 Sequence = int.TryParse(ManagedSql.Text(row, "PORTAL_SEQ_NUM"), out int seq) ? seq : null,
                 Public = ManagedSql.Text(row, "PORTAL_ISPUBLIC") == "1" ? true : null,
-                Target = ManagedSql.Text(row, "PORTAL_CREF_URLT") == "UPGE"
-                    ? new ContentReferenceTargetDocument
+                Target = ManagedSql.Text(row, "PORTAL_CREF_URLT") switch
+                {
+                    ComponentUrlType => new ContentReferenceTargetDocument
                     {
                         Type = "component",
                         Menu = ManagedSql.Text(row, "PORTAL_URI_SEG1"),
                         Component = ManagedSql.Text(row, "PORTAL_URI_SEG2"),
                         Market = ManagedSql.Text(row, "PORTAL_URI_SEG3"),
-                    }
-                    : new ContentReferenceTargetDocument { Type = ManagedSql.Text(row, "PORTAL_CREF_URLT").ToLowerInvariant() },
+                    },
+                    // As the sync writes it (CuratedFormats.PortalEntry).
+                    IScriptUrlType => new ContentReferenceTargetDocument
+                    {
+                        Type = "iscript",
+                        Iscript = string.Join(".", new[] { "PORTAL_URI_SEG1", "PORTAL_URI_SEG2", "PORTAL_URI_SEG3", "PORTAL_URI_SEG4" }.Select(c => ManagedSql.Text(row, c))),
+                    },
+                    var other => new ContentReferenceTargetDocument { Type = other.ToLowerInvariant() },
+                },
             };
             var perms = ManagedSql.Rows(dm, "PSPRSMPERM", new[] { "PORTAL_NAME", "PORTAL_REFTYPE", "PORTAL_OBJNAME" }, new[] { portal, "C", name }, 2000);
             doc.Security = new ContentReferenceSecurityDocument
@@ -449,13 +510,18 @@ namespace AppRefiner.CodeAssist.Managed
         /// The URL c/MENU.COMP.MKT must be unused in the portal (the manager's "Duplicate key" popup otherwise). Rows with the same
         /// URI segments but another URL (e.g. a ?pslnkid= link) or none don't count (as in the program's ArUrlUser). A user the agent deletes or points elsewhere: waits for that file.
         /// </summary>
-        private static void CheckUrl(ManagedPlan plan, ManagedContext context, string portal, string self, Target target)
+        private static void CheckUrl(ManagedPlan plan, ManagedContext context, string portal, string self, Target target) =>
+            CheckUrl(plan, context, portal, self, new[] { target.Menu, target.Component, target.Market }, target.Url, doc => TargetOf(doc) == target);
+
+        /// <summary>The same for any URL: rows of the portal with these URI segments and this URL text; <paramref name="uses"/> says if a file still opens it.</summary>
+        private static void CheckUrl(ManagedPlan plan, ManagedContext context, string portal, string self, string[] segments, string targetUrl,
+            Func<ContentReferenceDocument, bool> uses)
         {
             var dm = context.DataManager;
-            var rows = ManagedSql.Rows(dm, "PSPRSMDEFN", new[] { "PORTAL_NAME", "PORTAL_URI_SEG1", "PORTAL_URI_SEG2", "PORTAL_URI_SEG3" },
-                    new[] { portal, target.Menu, target.Component, target.Market }, 200)
+            var columns = new[] { "PORTAL_NAME" }.Concat(segments.Select((_, i) => $"PORTAL_URI_SEG{i + 1}")).ToArray();
+            var rows = ManagedSql.Rows(dm, "PSPRSMDEFN", columns, new[] { portal }.Concat(segments).ToArray(), 200)
                 .Where(r => !Same(ManagedSql.Text(r, "PORTAL_OBJNAME"), self))
-                .Where(r => ManagedSql.Text(r, "PORTAL_URLTEXT") is var url && Same(url, target.Url));
+                .Where(r => ManagedSql.Text(r, "PORTAL_URLTEXT") is var url && Same(url, targetUrl));
             foreach (var row in rows)
             {
                 string other = ManagedSql.Text(row, "PORTAL_OBJNAME").ToUpperInvariant();
@@ -465,13 +531,13 @@ namespace AppRefiner.CodeAssist.Managed
                 paths.AddRange(context.ListFiles(SyncPaths.Relative(Root, portal)).Where(f => f.EndsWith(fileName, StringComparison.OrdinalIgnoreCase) && !SamePath(f, otherPath)));
                 string? changedPath = paths.FirstOrDefault(context.IsChanged);
                 bool stillUses = paths.Any(p => context.ReadFile(p) is { } yaml && ManagedSql.TryParse(yaml, out ContentReferenceDocument? doc, out _)
-                    && TargetOf(doc!) == target);
+                    && uses(doc!));
                 if (changedPath != null && !stillUses)
                     AddWaiting(plan, new ManagedDependency("content reference", $"{portal}.{other}",
-                        $"Content reference {portal}/{other} still opens {target.Url}: apply {changedPath} first.", changedPath));
+                        $"Content reference {portal}/{other} still opens {targetUrl}: apply {changedPath} first.", changedPath));
                 else
-                    plan.Problems.Add($"target: {target.Url} is already used by content reference {portal}/{other} ({otherPath}); a URL can be used once per portal. " +
-                                      "Open another component, or change or delete that content reference in the same changes.");
+                    plan.Problems.Add($"target: {targetUrl} is already used by content reference {portal}/{other} ({otherPath}); a URL can be used once per portal. " +
+                                      "Open another target, or change or delete that content reference in the same changes.");
             }
         }
 
@@ -565,6 +631,23 @@ namespace AppRefiner.CodeAssist.Managed
             return new Target(U(t.Menu), U(t.Component), Market(t.Market));
         }
 
+        /// <summary>"component" (type component, or no type and no iscript:), "iscript", or "other" (a URL, homepage..., or no target).</summary>
+        private static string KindOf(ContentReferenceTargetDocument? t)
+        {
+            if (t == null) return "other";
+            string type = (t.Type ?? "").Trim().ToLowerInvariant();
+            if (type.Length == 0) return string.IsNullOrWhiteSpace(t.Iscript) ? "component" : "iscript";
+            return type is "component" or "iscript" ? type : "other";
+        }
+
+        /// <summary>The iScript a synced target names (as stored, not checked), or null.</summary>
+        private static WebLibraries.IScript? ScriptOf(ContentReferenceDocument doc)
+        {
+            if (KindOf(doc.Target) != "iscript") return null;
+            var parts = (doc.Target!.Iscript ?? "").Trim().Split('.');
+            return parts.Length == 4 ? new WebLibraries.IScript(U(parts[0]), U(parts[1]), parts[2].Trim(), parts[3].Trim()) : null;
+        }
+
         private static bool SameTarget(ContentReferenceTargetDocument? a, ContentReferenceTargetDocument? b) =>
             System.Text.Json.JsonSerializer.Serialize(a) == System.Text.Json.JsonSerializer.Serialize(b);
 
@@ -614,6 +697,26 @@ namespace AppRefiner.CodeAssist.Managed
             "   End-While;\n" +
             "   &arSql.Close();\n" +
             "   Return \"\";\n" +
+            "End-Function;\n\n" +
+            // The cref (other than &self) whose URL is the iScript's s/REC.FIELD.EVENT.FUNCTION, or "".
+            "Function ArIScriptUrlUser(&portal As string, &self As string, &rec As string, &fld As string, &evt As string, &fn As string) Returns string\n" +
+            "   Local SQL &arSql = CreateSQL(\"SELECT PORTAL_OBJNAME, PORTAL_URLTEXT FROM PSPRSMDEFN WHERE PORTAL_NAME = :1 AND PORTAL_URI_SEG1 = :2 AND PORTAL_URI_SEG2 = :3 AND PORTAL_URI_SEG3 = :4 AND PORTAL_URI_SEG4 = :5 AND PORTAL_OBJNAME <> :6\", &portal, &rec, &fld, &evt, &fn, &self);\n" +
+            "   Local string &arObj, &arUrl;\n" +
+            "   Local string &arWant = Upper(\"s/\" | &rec | \".\" | &fld | \".\" | &evt | \".\" | &fn);\n" +
+            "   While &arSql.Fetch(&arObj, &arUrl)\n" +
+            "      If Upper(RTrim(&arUrl)) = &arWant Then\n" +
+            "         &arSql.Close();\n" +
+            "         Return RTrim(&arObj);\n" +
+            "      End-If;\n" +
+            "   End-While;\n" +
+            "   &arSql.Close();\n" +
+            "   Return \"\";\n" +
+            "End-Function;\n\n" +
+            // The web library program (record field PeopleCode) an iScript is in.
+            "Function ArWebProgramCount(&rec As string, &fld As string, &evt As string) Returns integer\n" +
+            "   Local integer &n;\n" +
+            "   SQLExec(\"SELECT COUNT(*) FROM PSPCMPROG WHERE OBJECTID1 = 1 AND OBJECTVALUE1 = :1 AND OBJECTID2 = 2 AND OBJECTVALUE2 = :2 AND OBJECTVALUE3 = :3\", &rec, &fld, &evt, &n);\n" +
+            "   Return &n;\n" +
             "End-Function;\n\n" +
             // PSPRSMDEFN rows for the cref plus an extra condition: with &val, &extra uses :3 for it.
             "Function ArCrefCount(&portal As string, &name As string, &extra As string, &val As string) Returns integer\n" +
@@ -677,6 +780,13 @@ namespace AppRefiner.CodeAssist.Managed
                 f.Append($"      If SecCount2(\"PSMENUITEM\", \"MENUNAME = :1 AND PNLGRPNAME = :2 AND {marketIs}\", {S(t.Menu)}, {S(t.Component)}) = 0 Then\n" +
                          $"         Return \"ERR: no item of menu {t.Menu} opens {t.Component}.{t.Market} (nothing was saved)\";\n      End-If;\n");
             }
+            if (c.Script is { } ps)
+            {
+                f.Append($"      &user = ArIScriptUrlUser({P}, {N}, {S(ps.Record)}, {S(ps.Field)}, {S(ps.Event)}, {S(ps.Function)});\n");
+                f.Append($"      If All(&user) Then\n         Return \"ERR: \" | {S(ps.Url)} | \" is already used by content reference \" | &user | \" (nothing was saved)\";\n      End-If;\n");
+                f.Append($"      If ArWebProgramCount({S(ps.Record)}, {S(ps.Field)}, {S(ps.Event)}) = 0 Then\n" +
+                         $"         Return \"ERR: web library program \" | {S(ps.Program)} | \" doesn't exist (apply its PeopleCode first; nothing was saved)\";\n      End-If;\n");
+            }
             foreach (var p in c.AddPerms)
                 f.Append(p.Type == "R"
                     ? $"      If SecCount1(\"PSROLEDEFN\", \"ROLENAME = :1\", {S(p.Name)}) = 0 Then\n         Return \"ERR: role {p.Name.Replace("\"", "")} doesn't exist (nothing was saved)\";\n      End-If;\n"
@@ -697,17 +807,14 @@ namespace AppRefiner.CodeAssist.Managed
                 f.Append("      SecSet(&d, \"CrefUsageType\", \"TARG\");\n");
                 f.Append("      SecSet(&d, \"CrefTemplateType\", \"HTML\");\n");
                 f.Append("      SecSet(&d, \"CrefStorageType\", \"RMTE\");\n");
-                f.Append("      SecSet(&d, \"CrefURLType\", \"UPGE\");\n");
+                f.Append($"      SecSet(&d, \"CrefURLType\", {S(c.UrlType!)});\n");
                 f.Append($"      SecSet(&d, \"TemplateName\", {S(c.TemplateName!)});\n");
                 f.Append("      SecSet(&d, \"EffectiveDate\", %Date);\n");
                 f.Append("      SecSet(&d, \"CreationDate\", %Date);\n");
                 f.Append("      SecSet(&d, \"OperID\", %OperatorId);\n");
                 f.Append($"      SecSet(&d, \"Product\", {S(c.Product!)});\n");
                 f.Append($"      SecSet(&d, \"IsPublic\", {(c.Public == true ? 1 : 0)});\n");
-                f.Append($"      SecSet(&d, \"URISeg1\", {S(c.Target!.Menu)});\n");
-                f.Append($"      SecSet(&d, \"URISeg2\", {S(c.Target.Component)});\n");
-                f.Append($"      SecSet(&d, \"URISeg3\", {S(c.Target.Market)});\n");
-                f.Append($"      SecSet(&d, \"URLLogical\", {S(c.Target.Url)});\n");
+                AppendTarget(f, c);
                 f.Append($"      SecSet(&d, \"IsVisible\", {B(c.Visible ?? true)});\n");
             }
             else
@@ -719,13 +826,8 @@ namespace AppRefiner.CodeAssist.Managed
                 if (c.Description != null) f.Append($"      SecSet(&d, \"Descr\", {S(c.Description)});\n");
                 if (c.Sequence != null) f.Append($"      SecSet(&d, \"SeqNum\", {c.Sequence});\n");
                 if (c.Public != null) f.Append($"      SecSet(&d, \"IsPublic\", {(c.Public.Value ? 1 : 0)});\n");
-                if (c.Target is { } nt)
-                {
-                    f.Append($"      SecSet(&d, \"URISeg1\", {S(nt.Menu)});\n");
-                    f.Append($"      SecSet(&d, \"URISeg2\", {S(nt.Component)});\n");
-                    f.Append($"      SecSet(&d, \"URISeg3\", {S(nt.Market)});\n");
-                    f.Append($"      SecSet(&d, \"URLLogical\", {S(nt.Url)});\n");
-                }
+                if (c.UrlType != null) f.Append($"      SecSet(&d, \"CrefURLType\", {S(c.UrlType)});\n");
+                AppendTarget(f, c);
                 if (c.Visible != null) f.Append($"      SecSet(&d, \"IsVisible\", {B(c.Visible.Value)});\n");
             }
 
@@ -811,7 +913,16 @@ namespace AppRefiner.CodeAssist.Managed
                 f.Append($"      If ArUrlUser({P}, \" \", {S(rt.Menu)}, {S(rt.Component)}, {S(rt.Market)}) <> {N} Then\n" +
                          $"         Return \"ERR: {Saved} PSPRSMDEFN.PORTAL_URLTEXT isn't {rt.Url}\";\n      End-If;\n");
             }
-            if (c.IsNew) DefnIs("PORTAL_CREF_URLT", "UPGE");
+            if (c.Script is { } rs)
+            {
+                DefnIs("PORTAL_URI_SEG1", rs.Record);
+                DefnIs("PORTAL_URI_SEG2", rs.Field);
+                DefnIs("PORTAL_URI_SEG3", rs.Event);
+                DefnIs("PORTAL_URI_SEG4", rs.Function);
+                f.Append($"      If ArIScriptUrlUser({P}, \" \", {S(rs.Record)}, {S(rs.Field)}, {S(rs.Event)}, {S(rs.Function)}) <> {N} Then\n" +
+                         $"         Return \"ERR: {Saved} PSPRSMDEFN.PORTAL_URLTEXT isn't \" | {S(rs.Url)};\n      End-If;\n");
+            }
+            DefnIs("PORTAL_CREF_URLT", c.UrlType);
             foreach (var p in c.AddPerms)
                 f.Append($"      If ArPermCount({P}, {N}, {S(p.Name)}, {S(p.Type)}) = 0 Then\n         Return \"ERR: {Saved} PSPRSMPERM has no row for {p.Display.Replace("\"", "")}\";\n      End-If;\n");
             foreach (var p in c.RemovePerms)
@@ -825,6 +936,28 @@ namespace AppRefiner.CodeAssist.Managed
             var script = new MetadataTemplates.ScriptBuilder();
             script.Step($"{(c.IsNew ? "create" : "update")} content reference {display}", "ArSaveCref()");
             return MetadataTemplates.BuildProgram(new[] { "PortalRegStructDefn" }, new[] { MetadataTemplates.SecurityHelpers }, f + script.Build());
+        }
+
+        /// <summary>The URI segments and URL of a new or changed target (component: 3 segments, c/...; iScript: 4, s/...).</summary>
+        private static void AppendTarget(StringBuilder f, CrefChange c)
+        {
+            if (c.Target is { } t)
+            {
+                f.Append($"      SecSet(&d, \"URISeg1\", {S(t.Menu)});\n");
+                f.Append($"      SecSet(&d, \"URISeg2\", {S(t.Component)});\n");
+                f.Append($"      SecSet(&d, \"URISeg3\", {S(t.Market)});\n");
+                // A switch from an iScript leaves no fourth segment behind.
+                if (!c.IsNew && c.UrlType != null) f.Append("      SecSet(&d, \"URISeg4\", \" \");\n");
+                f.Append($"      SecSet(&d, \"URLLogical\", {S(t.Url)});\n");
+            }
+            if (c.Script is { } s)
+            {
+                f.Append($"      SecSet(&d, \"URISeg1\", {S(s.Record)});\n");
+                f.Append($"      SecSet(&d, \"URISeg2\", {S(s.Field)});\n");
+                f.Append($"      SecSet(&d, \"URISeg3\", {S(s.Event)});\n");
+                f.Append($"      SecSet(&d, \"URISeg4\", {S(s.Function)});\n");
+                f.Append($"      SecSet(&d, \"URLLogical\", {S(s.Url)});\n");
+            }
         }
 
         private static string DeleteProgram(string portal, string name)

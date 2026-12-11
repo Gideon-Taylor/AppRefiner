@@ -275,7 +275,8 @@ and deleted.
 - Writable: `label`, `description`, `sequence`, `hidden`, `public`, `security` (permission lists and roles),
   `target` for component targets (menu, component, market), `attributes`. A move to another folder is the file
   moving: delete in one place and add in the other in the same submission is applied as one update of `parent`.
-- New content references: component targets only (my call; URL and iScript targets are a small later addition).
+- New content references: component and iScript targets (iScripts added 2026-12-11: see "iScripts" below). URL
+  targets aren't created.
   Create fills the set that made the spike's content reference save and work: `LanguageCd` ENG, content provider
   `LOCAL_NODE`, usage `TARG`, template type `HTML`, storage `RMTE`, URL type `UPGE`, `DEFAULT_TEMPLATE`,
   effective and creation date today, product from the parent folder, URI segments and `c/MENU.COMP.MKT` URL.
@@ -290,6 +291,7 @@ and deleted.
   the schema already says).
 - Applied through `PermissionListDefn` `Ait` rows (verified on ALLPAGES with 15,912 rows).
 - A row needs the menu item and the page to exist or be created by the agent's changes.
+- Web library (iScript) access, `web_libraries`, is applied the same way (2026-12-11: see "iScripts" below).
 
 ### SQL objects (`sql/<NAME>[.<MKT>][.<PLATFORM>].sql`) (user request, 2026-12-11)
 
@@ -566,3 +568,64 @@ had no row and couldn't be built. Research: `861/docs/Metadata-Research.md` §12
 - **Churn (accepted).** Sync now writes `tablespace:` in every table record.yaml, so a pending record edit made
   against an older synced file is refused once by the stale check; the stale message names a sync format change
   (as for page `style:`).
+
+
+## iScripts: web library access and iScript content references (2026-12-11)
+
+The developer's agent couldn't grant iScript access or link an iScript: both kinds synced them but refused the change.
+Both are applied now (`WebLibraries.cs` holds the shared rules).
+
+- **Permission list `web_libraries`.** One PSAUTHITEM row per function, through `Ait` rows like page access (raw
+  synced rows, one-pass delete scan, duplicate check before each append, PSAUTHITEM read-back): MENUNAME = the WEBLIB_
+  record, BARNAME = field, BARITEMNAME = event (as PSPCMPROG stores it; the file's event is matched in any case),
+  PNLITEMNAME = function (its case kept, compared exactly), AUTHORIZEDACTIONS 4, DISPLAYONLY 0. Sync calls a row a web
+  library row when MENUNAME starts `WEBLIB_`, so a new entry's record must too. A new function: `IScript_` prefix (any
+  case), A-Z a-z 0-9 _, at most 30 characters. Its program must be in PSPCMPROG (record 1, field 2, event), or be the
+  agent's changed `records/<REC>/<FIELD>.<Event>.pcode` (Waiting on that file); the program also checks PSPCMPROG
+  before the save. A function the program text (synced or the agent's) doesn't declare is a warning.
+- **Content reference `target: type: iscript`.** Create and update set `CrefURLType` USCR, `URISeg1`-`4` = record,
+  field, event, function, and `URLLogical` `s/REC.FIELD.EVENT.FUNCTION`, with the component create's other fields
+  (LOCAL_NODE, HTML, TARG, RMTE, DEFAULT_TEMPLATE, ENG). Same program dependency as above; same security rule (at least
+  one permission list or role). The URL must be unused in the portal (`ArIScriptUrlUser`, before the save). A
+  component target can be switched to an iScript and back (URL type set; a switch to a component writes SEG4 ' ', as
+  every delivered UPGE row has). A target change is refused when the stored URL has parameters (`?X=...`), which sync
+  doesn't write. A warning when no listed permission list (or a listed role's list, or the agent's changed permission
+  list file) grants the iScript: the link would say "not authorized".
+
+### Probe results (EP92U058, 8.63)
+
+SELECT only, then the generated programs through PcRun `--commit` with `ZZ_IS_` names, all deleted afterwards.
+
+- Delivered web library rows: 3,908 PSAUTHITEM rows with MENUNAME `WEBLIB%`, every one AUTHORIZEDACTIONS 4 and
+  DISPLAYONLY 0; BARITEMNAME FieldFormula (3,905) or SavePreChange (3). No FieldFormula row outside a WEBLIB_ menu.
+  Function case varies (`IScript_`, `iScript_`, `Iscript_`), and WEBLIB_EBPP has both `IScript_EM_Redirect` and
+  `Iscript_EM_Redirect`, so the function's case is kept and compared exactly.
+- Delivered iScript crefs: 313 USCR rows; every URL text starts `s/`, 159 are exactly `s/SEG1.SEG2.SEG3.SEG4`, the
+  rest add a query (`?TILE_NAME=...`). Node ERP or LOCAL_NODE, template type HTML or NONE, usage mostly TARG,
+  template name mostly blank. Their system attributes are optional ones (PORTAL_HIDE_FROM_NAV, tile and pagelet
+  settings); a new one gets none, and it worked. All 16,970 UPGE rows store SEG4 ' '.
+- `PORTAL_URL_CHKSUM` is computed by the manager on save (118023 for the `s/...IScript_Hello` URL, the same value again
+  after switching away and back).
+
+| Step (generated program) | Result |
+|---|---|
+| Setup (hand-written %Metadata): derived WEBLIB_ZZ_IS with ISCRIPT1, FieldFormula with IScript_Hello / IScript_Two | record and program saved |
+| 1 create ZZ_IS_PL with `web_libraries` IScript_Hello (`SaveNewDefn`) | OK; PSAUTHITEM `ZZ_IS_PL / WEBLIB_ZZ_IS / ISCRIPT1 / FieldFormula / IScript_Hello / 0 / 4` |
+| 2 ALLPAGES add both functions | OK; 15,912 → 15,914 rows |
+| 3 ALLPAGES remove IScript_Two (`Delete_Ait` in the one-pass scan) | OK; 15,913 rows, the other row kept |
+| 4 create cref EMPLOYEE/ZZ_IS_CREF under PTACM_UTILITIES, iScript IScript_Hello, security ZZ_IS_PL | OK; USCR, segments, `s/` URL, LOCAL_NODE / HTML / TARG / RMTE / DEFAULT_TEMPLATE, PERM ZZ_IS_PL P |
+| 5 retarget to IScript_Two | OK; SEG4 and URL changed, checksum recomputed |
+| 6 switch to component `c/UTILITIES.PTS_SRCHCFG_SRCH.GBL` | OK; UPGE, SEG4 ' ' |
+| 7 switch back to IScript_Hello | OK; USCR again |
+| 8 delete cref, 9 ALLPAGES remove IScript_Hello, 10 delete ZZ_IS_PL | OK; ALLPAGES back to 15,912 rows |
+| Teardown: RecordDefn DeleteDefn WEBLIB_ZZ_IS, then PeopleCodeProgram DeleteDefn | no ZZ_IS rows left anywhere |
+
+- PIA (VP1, curl): `/psc/ps/EMPLOYEE/ERP/s/WEBLIB_ZZ_IS.ISCRIPT1.FieldFormula.IScript_Hello` returned `ZZ_IS hello VP1`.
+  The cref's portal URL (`/psp/ps/EMPLOYEE/ERP/s/...`) rendered with title "ZZ IS Hello" and `PortalCRefLabel=ZZ IS
+  Hello`, framing the iScript, which returned `ZZ_IS hello VP1`; after step 5 the IScript_Two URL did the same
+  (`ZZ_IS two VP1`), after step 6 the component URL carried the cref's label, after step 7 the Hello URL again.
+- VP1 has the PeopleSoft Administrator role, which bypasses security: the iScript ran for VP1 before any grant. So
+  the grant's effect on an ordinary user wasn't observed; the rows written match the delivered ones exactly.
+- `RecordDefn` DeleteDefn of the derived WEBLIB_ZZ_IS returned True but left its FieldFormula program (PSPCMPROG and
+  PSPCMTXT rows) in this committed run, unlike the note in `RecordDefinitionChanges` (verified 2026-12-10 in a
+  rolled-back run). It was removed with `PeopleCodeProgram_Manager.DeleteDefn(Key(1, rec, 2, field, 12, event))`.

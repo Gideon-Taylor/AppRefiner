@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Portal registry content reference",
-  "description": "portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml (PSPRSMDEFN and its child tables), in its parent folder. Values named *_code are stored codes not decoded yet. AppRefiner applies this file: create (component targets only), edit and delete. Writable: label, description, sequence, public, hidden, security, attributes and a component target. Folders aren't created from files: a new content reference goes in an existing folder's directory. Its component, a menu item that opens it, and its permission lists and roles must exist, or be created by your files in the same changes (then it waits for them). To move it to another folder, move the file.",
+  "description": "portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml (PSPRSMDEFN and its child tables), in its parent folder. Values named *_code are stored codes not decoded yet. AppRefiner applies this file: create (component and iScript targets), edit and delete. Writable: label, description, sequence, public, hidden, security, attributes and a component or iScript target (one can be switched to the other). Folders aren't created from files: a new content reference goes in an existing folder's directory. Its component and a menu item that opens it (or its iScript's program), and its permission lists and roles must exist, or be created by your files in the same changes (then it waits for them). To move it to another folder, move the file.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -147,7 +147,7 @@
     "target": {
       "type": "object",
       "additionalProperties": false,
-      "description": "What the content reference opens. iscript: iscript; component: menu, component, market; otherwise url. A new one is a component target (type: component, or left out) with menu and component; market is GBL when left out. A portal has one content reference per component URL. Only a component target is changed; the other keys are read-only.",
+      "description": "What the content reference opens. iscript: iscript; component: menu, component, market; otherwise url. A new one is a component target (type: component, or left out) with menu and component, market GBL when left out; or an iScript target (type: iscript, iscript: WEBLIB_X.FIELD.FieldFormula.IScript_Name), whose program must exist or be your program file. An iScript's link only works for users whose permission list also grants it (web_libraries). A portal has one content reference per URL. Component and iScript targets can be changed, and switched from one to the other; url and the other keys are read-only.",
       "properties": {
         "type": {
           "$ref": "#/definitions/url_type"

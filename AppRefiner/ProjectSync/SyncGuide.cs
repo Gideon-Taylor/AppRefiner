@@ -239,13 +239,13 @@ grant access). After an Apply, AppRefiner re-reads the files it changed this way
 order: a role with users, a permission list a role still has, an operation a permission list grants,
 a service with operations, or a message an operation uses is refused. Not applied yet: renames,
 SOAP and REST consumer operations, removing a version, handler or routing from an operation, and a
-permission list's `web_libraries` and `component_interfaces`; `can_start_application_server` and
-`allow_password_email` are refused.
+permission list's `component_interfaces`; `can_start_application_server` and `allow_password_email`
+are refused.
 
 ## Building a classic component
 
 AppRefiner applies classic pages, components, menus, content references and permission list page
-access too. Write the files, submit them together, and the developer applies each in review. An item
+and web library (iScript) access too. Write the files, submit them together, and the developer applies each in review. An item
 whose dependency is in your other files waits for it. Review applies them in this order:
 
 1. `fields/<FIELD>.yaml` for each new field, and `records/<REC>/record.yaml` for the record the page
@@ -291,6 +291,14 @@ Edits: existing page controls can be moved, resized, relabelled and deleted, and
 Existing controls, component pages and menu items keep their order. Read the schemas for what else is
 refused. Deletes go in reverse order: a page a component uses, a component a menu opens, or a menu item
 a permission list or content reference names is refused while that use stays.
+
+## Shipping an iScript
+
+Write `records/WEBLIB_<X>/<FIELD>.FieldFormula.pcode` declaring `Function IScript_<Name>()` (and a derived
+`records/WEBLIB_<X>/record.yaml` holding `<FIELD>` if the record is new), grant the function in a permission
+list's `web_libraries` (`weblib`, `field`, `event: FieldFormula`, `functions`), and optionally add a content
+reference with `target` `type: iscript`, `iscript: WEBLIB_<X>.<FIELD>.FieldFormula.IScript_<Name>`; it runs at
+`/psc/<site>/<PORTAL>/<NODE>/s/WEBLIB_<X>.<FIELD>.FieldFormula.IScript_<Name>`.
 
 ## AppRefiner tools
 
