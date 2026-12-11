@@ -14,7 +14,8 @@ namespace AppRefiner.CodeAssist.Connector
     /// (the handler touches the session, App Designer and the UI), so a request that arrives while
     /// another is being handled waits its turn, in order, for up to the queue wait
     /// (<see cref="DefaultQueueTimeout"/>), and only then is answered "busy". Agents call tools in
-    /// parallel: those calls queue instead of failing.
+    /// parallel: those calls queue instead of failing. A handler that only waits from some point on gives its turn up
+    /// (<see cref="ConnectorTurn.Release"/>). A caller that disconnects while it waits isn't run.
     /// <para>
     /// The server exists only while it runs: <see cref="Stop"/> (or never starting it) means no
     /// pipe by that name exists at all.
@@ -22,8 +23,13 @@ namespace AppRefiner.CodeAssist.Connector
     /// </summary>
     public sealed class ConnectorPipeServer : IDisposable
     {
-        /// <summary>One instance handles a request; the others are connected callers waiting their turn (and one listening).</summary>
-        private const int MaxInstances = 16;
+        /// <summary>
+        /// Pipe instances: connected callers (one running, the rest waiting their turn) plus one listening. A caller past
+        /// this waits for a free instance until the MCP server's connect timeout (3 s) and is told AppRefiner didn't answer.
+        /// </summary>
+        public const int MaxConnections = 64;
+
+        private const int MaxInstances = MaxConnections;
 
         /// <summary>How long a request waits for the one before it before it's answered "busy".</summary>
         public static readonly TimeSpan DefaultQueueTimeout = TimeSpan.FromSeconds(60);
@@ -209,35 +215,38 @@ namespace AppRefiner.CodeAssist.Connector
                 if (request == null) return;
 
                 ConnectorResponse response;
-                // Its turn: requests are handled one at a time, in the order they arrive.
-                if (!await working.WaitAsync(queueTimeout, cancellation).ConfigureAwait(false))
+                // The caller sends nothing more: a read that ends means it went away (the agent stopped the call). Then the
+                // request stops waiting for its turn (it's never run) or its handler is cancelled.
+                using var callerGone = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                using var stopWatching = new CancellationTokenSource();
+                var watch = WatchDisconnectAsync(pipe, callerGone, stopWatching.Token);
+                try
                 {
-                    response = ConnectorResponse.Failure(request.Id, ConnectorProtocol.ErrorBusy,
-                        $"{busyMessage()} (waited {queueTimeout.TotalSeconds:F0} s for it to finish; try again)".Replace(". (", " ("));
-                }
-                else if (!pipe.IsConnected)
-                {
-                    // The caller gave up while it waited (the agent stopped the call): don't run it.
-                    working.Release();
-                    Debug.Log($"Connector: '{request.Tool}' was dropped while it waited for its turn.");
-                    return;
-                }
-                else
-                {
+                    // Its turn: requests are handled one at a time, in the order they arrive.
+                    bool turn;
                     try
                     {
-                        response = await handler(request, Caller(pipe), cancellation).ConfigureAwait(false);
-                        response.Id = request.Id;
+                        turn = await working.WaitAsync(queueTimeout, callerGone.Token).ConfigureAwait(false);
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
                     {
-                        Debug.Log($"Connector: request '{request.Tool}' failed: {ex}");
-                        response = ConnectorResponse.Failure(request.Id, ConnectorProtocol.ErrorFailed, ex.Message);
+                        Debug.Log($"Connector: '{request.Tool}' was dropped: the caller went away while it waited for its turn.");
+                        return;
                     }
-                    finally
+                    if (!turn)
                     {
-                        working.Release();
+                        response = ConnectorResponse.Failure(request.Id, ConnectorProtocol.ErrorBusy,
+                            $"{busyMessage().TrimEnd('.')} (waited {queueTimeout.TotalSeconds:F0} s for it to finish; try again).");
                     }
+                    else
+                    {
+                        response = await RunAsync(request, pipe, callerGone.Token).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    stopWatching.Cancel();
+                    await watch.ConfigureAwait(false);
                 }
                 await TryWriteAsync(pipe, response, cancellation).ConfigureAwait(false);
             }
@@ -251,6 +260,54 @@ namespace AppRefiner.CodeAssist.Connector
             finally
             {
                 Release(pipe);
+            }
+        }
+
+        /// <summary>Runs the handler holding the turn (which it may give up: <see cref="ConnectorTurn"/>); always gives it back.</summary>
+        private async Task<ConnectorResponse> RunAsync(ConnectorRequest request, NamedPipeServerStream pipe, CancellationToken token)
+        {
+            var turn = new ConnectorTurn.Turn(working);
+            ConnectorTurn.Enter(turn);
+            try
+            {
+                var response = await handler(request, Caller(pipe), token).ConfigureAwait(false);
+                response.Id = request.Id;
+                return response;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Debug.Log($"Connector: request '{request.Tool}' failed: {ex}");
+                return ConnectorResponse.Failure(request.Id, ConnectorProtocol.ErrorFailed, ex.Message);
+            }
+            finally
+            {
+                turn.Release();
+                ConnectorTurn.Enter(null);
+            }
+        }
+
+        /// <summary>Cancels <paramref name="callerGone"/> when the caller's end of the pipe closes; ends when <paramref name="stop"/> is cancelled.</summary>
+        private static async Task WatchDisconnectAsync(NamedPipeServerStream pipe, CancellationTokenSource callerGone, CancellationToken stop)
+        {
+            try
+            {
+                var one = new byte[1];
+                await pipe.ReadAsync(one, stop).ConfigureAwait(false); // 0 bytes (or an error): the caller is gone
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception)
+            {
+            }
+            if (stop.IsCancellationRequested) return;
+            try
+            {
+                callerGone.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
             }
         }
 

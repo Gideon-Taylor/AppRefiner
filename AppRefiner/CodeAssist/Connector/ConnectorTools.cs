@@ -350,6 +350,8 @@ namespace AppRefiner.CodeAssist.Connector
             var ticket = session.Tickets.Create(summary, paths);
             Debug.Log($"Connector: ticket {ticket.Id} for {session.ProjectName}: {string.Join(", ", paths)}");
             session.ShowSubmission(ticket);
+            // Only waiting from here (ticket state is locked on its own): the agent's other calls run meanwhile.
+            ConnectorTurn.Release();
             var answered = await session.Tickets.WaitAsync(ticket.Id, SubmitWait, cancellation).ConfigureAwait(false);
             if (!answered.IsOpen) session.Tickets.MarkReported(answered.Id);
 
@@ -421,6 +423,7 @@ namespace AppRefiner.CodeAssist.Connector
             });
             Debug.Log($"Connector: definition request {ticket.Id} for {session.ProjectName}: {title}");
             session.ShowRequest(ticket);
+            ConnectorTurn.Release(); // only waiting from here, like submit_changes
             var answered = await session.Tickets.WaitAsync(ticket.Id, SubmitWait, cancellation).ConfigureAwait(false);
             if (answered.IsAnswered) session.Tickets.MarkAnswerReported(answered.Id);
 
