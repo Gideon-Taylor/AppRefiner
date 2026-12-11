@@ -275,6 +275,10 @@ modify `PageChanges.cs` (warnings) and `PageLayoutSketch.cs` (render from a `Pag
   overlap, out-of-page, label collision, outside-group-box messages, naming controls by type and value.
 - `public static int PageLayoutHelper.MeasureText(string text, string? styleSheet)` — GDI measurement
   (`TextRenderer.MeasureText`) with the page font, MS Sans Serif 8 pt fallback.
+- `public static byte[] PageLayoutHelper.RenderPng(PageDocument doc, IReadOnlyList<string> problems)` — 1:1 pixel
+  picture of the page (boxes, labels in the page font, group boxes / grids outlined, problem controls in red);
+  `preview_page` returns it as MCP image content (ModelContextProtocol 2.2.0 `ImageContentBlock`, image/png) plus the
+  problem list and the ASCII sketch as text.
 
 - [ ] Failing tests (fake `textWidthPx` = 6 px per char): three edit boxes with labels "Name", "Description",
       "ID" and no `at` → all three share one left edge = 8 + 6*len("Description") + gap, tops increase by
