@@ -178,6 +178,7 @@ namespace AppRefiner.CodeAssist.Managed
             new MessageChanges(),
             new ServiceChanges(),
             new ServiceOperationChanges(),
+            new PageChanges(),
             new ComponentChanges(),
             new MenuChanges(),
             new ContentReferenceChanges(),
