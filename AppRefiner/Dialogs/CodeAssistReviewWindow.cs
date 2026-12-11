@@ -892,7 +892,7 @@ namespace AppRefiner.Dialogs
                         ManagedApplyResult result;
                         try
                         {
-                            result = await Task.Run(() => ManagedApplier.ApplyAsync(session, item, openNow: false));
+                            result = await Task.Run(() => ManagedApplier.ApplyAsync(session, item));
                         }
                         catch (Exception ex)
                         {
@@ -937,7 +937,13 @@ namespace AppRefiner.Dialogs
                 await LoadCoreAsync(selectPath);
             }
             if (IsDisposed) return;
-            if (opens.Targets.Count > 0) await Task.Run(() => opens.OpenAll(session.AppDesigner));
+            if (opens.Targets.Count > 0)
+            {
+                // Not one that holds PeopleCode still to apply: the list was planned with it closed.
+                var pending = items.Where(i => i.Program != null && i.Status == ReviewStatus.Pending && i.File.Change != FileChange.Deleted)
+                    .Select(i => i.Program!).ToList();
+                await Task.Run(() => opens.OpenAll(session.AppDesigner.SetOpenTarget, pending));
+            }
             // A record waiting for a field this applied is ready now (outside what was applied).
             int nowReady = items.Count(i => waitingBefore.Contains(i.Path) && !attempted.Contains(i.Path) && i.CanApply && i.Status == ReviewStatus.Pending);
             if (nowReady > 0) messages.Add($"{nowReady} change{(nowReady == 1 ? " that was" : "s that were")} waiting for this {(nowReady == 1 ? "is" : "are")} ready now: apply {(nowReady == 1 ? "it" : "them")} next.");
