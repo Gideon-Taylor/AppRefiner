@@ -429,6 +429,27 @@ SELECT D.RECNAME, D.SQLTABLENAME
         /// Template, not a fixed query: {RECNAME} and {WHERE} ("COL = :1 AND COL2 = :2") are filled
         /// from <see cref="Models.GenericDefinitionSpec"/> names, checked to be plain identifiers.
         /// </summary>
+        public const string GetRecordFieldPrograms = @"
+SELECT DISTINCT OBJECTVALUE2, OBJECTVALUE3
+  FROM %Table(PSPCMPROG)
+ WHERE OBJECTID1 = 1
+   AND OBJECTVALUE1 = :1
+   AND OBJECTID2 = 2
+   AND OBJECTID3 = 12
+ ORDER BY OBJECTVALUE2, OBJECTVALUE3
+";
+
+        public const string GetRecordFieldProgramsForField = @"
+SELECT DISTINCT OBJECTVALUE2, OBJECTVALUE3
+  FROM %Table(PSPCMPROG)
+ WHERE OBJECTID1 = 1
+   AND OBJECTVALUE1 = :1
+   AND OBJECTID2 = 2
+   AND OBJECTVALUE2 = :2
+   AND OBJECTID3 = 12
+ ORDER BY OBJECTVALUE2, OBJECTVALUE3
+";
+
         public const string QueryRecordRowsTemplate = @"
 SELECT *
   FROM %Table({RECNAME})

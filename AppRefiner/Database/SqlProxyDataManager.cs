@@ -287,6 +287,17 @@ namespace AppRefiner.Database
                 .ToList();
         }
 
+        public List<(string Field, string Event)> GetRecordFieldPrograms(string record, string? field, int maxRows)
+        {
+            DataTable result = field == null
+                ? Query(SqlProxyQueryCatalog.GetRecordFieldPrograms, new[] { S(record) }, Math.Max(1, maxRows))
+                : Query(SqlProxyQueryCatalog.GetRecordFieldProgramsForField, new[] { S(record), S(field) }, Math.Max(1, maxRows));
+            return result.Rows.Cast<DataRow>()
+                .Where(r => (r["OBJECTVALUE2"]?.ToString()?.Trim() ?? string.Empty).Length > 0) // the proxy's blank row for none
+                .Select(r => (r["OBJECTVALUE2"]?.ToString()?.Trim() ?? string.Empty, r["OBJECTVALUE3"]?.ToString()?.Trim() ?? string.Empty))
+                .ToList();
+        }
+
         public DataTable QueryRecordRows(string recName, string sqlTableName, IReadOnlyList<string> keyColumns, IReadOnlyList<string> keyValues, int maxRows)
         {
             // Built from SqlProxyQueryCatalog.QueryRecordRowsTemplate: %Table resolves the table name.
