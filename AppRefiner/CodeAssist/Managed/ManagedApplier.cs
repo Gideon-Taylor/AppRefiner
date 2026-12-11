@@ -107,6 +107,9 @@ namespace AppRefiner.CodeAssist.Managed
             if (Outcome(plan.Display, first, second, plan.SecondProgram != null) is { } failed)
                 return SelfCommitOutcome(plan.SelfCommits, plan.Display, FailedRun(first, second), failed) with { SubmittedText = plan.SubmittedText };
 
+            // Saved (or deleted) on its own: a stub an interrupted cycle Apply left for it is gone.
+            if (plan.SettlesFile) StubJournal.Remove(session.Root, item.Path);
+
             if (!plan.SettlesFile)
             {
                 // Only made what the file goes into (a new class): the file is planned again and applied next.
@@ -291,7 +294,7 @@ namespace AppRefiner.CodeAssist.Managed
             var (known, current) = ReviewResolver.DatabaseFile(session, item, dataManager);
             database = known ? current : null;
             // AppRefiner's own stub, left by an interrupted cycle Apply: not a change someone made. What it had before the stub counts.
-            if (known && current != null && StubJournal.Find(session.Root, item.Path) is { } stub && StubJournal.LooksLikeStub(ReviewPlanner.Decode(current)))
+            if (known && current != null && StubJournal.Find(session.Root, item.Path) is { } stub && StubJournal.IsStillStub(stub, ReviewPlanner.Decode(current)))
             {
                 database = stub.DatabaseText == null ? null : System.Text.Encoding.UTF8.GetBytes(stub.DatabaseText);
                 return null;
