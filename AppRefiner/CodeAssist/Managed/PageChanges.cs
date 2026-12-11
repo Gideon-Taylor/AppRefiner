@@ -2038,7 +2038,7 @@ namespace AppRefiner.CodeAssist.Managed
             // every step even after one fails, and only CommitOnOk would undo an earlier one.
             f.Append("Function ArDeletePage() Returns string\n");
             f.Append("   Local %metadata:PageDefn:PageDefn_Manager &m = create %metadata:PageDefn:PageDefn_Manager();\n");
-            f.Append("   Local boolean &ok;\n   Local string &msg;\n");
+            f.Append("   Local boolean &ok;\n   Local string &msg;\n   Local boolean &saved = False;\n");
             f.Append("   try\n");
             // Nothing may use it: the manager's "being used" error is a popup that rolls the run back.
             f.Append($"      If SecCount1(\"PSPNLGROUP\", \"PNLNAME = :1\", {P}) > 0 Then\n         Return \"ERR: components still use page {name} (nothing was deleted)\";\n      End-If;\n");
@@ -2054,13 +2054,15 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append($"      If SecCount1(\"PSPCMPROG\", \"OBJECTID1 = 9 AND OBJECTVALUE1 = :1\", {P}) > 0 Then\n" +
                      $"         Return \"ERR: page {name} still has page PeopleCode (re-sync it)\";\n      End-If;\n");
             // The return value isn't the test (DeleteDefn returns True for a page it can't load, deleting nothing): the read-back is.
+            // Like a save, the delete commits the open transaction (page PeopleCode deletes above included): anything failing after it says so.
             f.Append($"      &ok = &m.DeleteDefn(create %metadata:Key(9, {P}));\n");
-            f.Append($"      If ArPageCount({P}) > 0 Then\n         Return \"ERR: page {name} is still in PSPNLDEFN (DeleteDefn returned \" | &ok | \")\";\n      End-If;\n");
-            f.Append($"      If SecCount1(\"PSPNLFIELD\", \"PNLNAME = :1\", {P}) > 0 Then\n         Return \"ERR: PSPNLFIELD still has rows of page {name} (DeleteDefn returned \" | &ok | \")\";\n      End-If;\n");
+            f.Append("      &saved = True;\n");
+            f.Append($"      If ArPageCount({P}) > 0 Then\n         Return \"ERR: {Saved} page {name} is still in PSPNLDEFN (DeleteDefn returned \" | &ok | \")\";\n      End-If;\n");
+            f.Append($"      If SecCount1(\"PSPNLFIELD\", \"PNLNAME = :1\", {P}) > 0 Then\n         Return \"ERR: {Saved} PSPNLFIELD still has rows of page {name} (DeleteDefn returned \" | &ok | \")\";\n      End-If;\n");
             string also = programs.Count > 0 ? $" and its {programs.Count} PeopleCode program{(programs.Count == 1 ? "" : "s")}" : "";
             f.Append($"      If &ok Then\n         Return \"OK: deleted page {name}{also}\";\n      End-If;\n");
             f.Append($"      Return \"OK: deleted page {name}{also} (DeleteDefn returned False; the read-back matches)\";\n");
-            f.Append("   catch Exception &e\n      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n");
+            f.Append(SavedCatch);
             var script = new MetadataTemplates.ScriptBuilder();
             script.Step($"delete page {name}", "ArDeletePage()");
             var packages = programs.Count > 0 ? new[] { "PageDefn", "PeopleCodeProgram" } : new[] { "PageDefn" };

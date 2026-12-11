@@ -835,9 +835,10 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append("   try\n");
             f.Append($"      If Not &m.DeleteDefn({Key(portal, name)}) Then\n         Return \"ERR: DeleteDefn (content reference {display}) returned False\";\n      End-If;\n");
             f.Append("      &saved = True;\n");
-            f.Append($"      If ArCrefCount({P}, {N}, \"\", \"\") > 0 Then\n         Return \"ERR: content reference {display} is still in PSPRSMDEFN\";\n      End-If;\n");
+            // The delete committed: a read-back failure after it says so.
+            f.Append($"      If ArCrefCount({P}, {N}, \"\", \"\") > 0 Then\n         Return \"ERR: {ManagedApplier.SavedMarker} content reference {display} is still in PSPRSMDEFN\";\n      End-If;\n");
             f.Append($"      If SecCount2(\"PSPRSMPERM\", \"PORTAL_NAME = :1 AND PORTAL_REFTYPE = 'C' AND PORTAL_OBJNAME = :2\", {P}, {N}) > 0 Then\n" +
-                     $"         Return \"ERR: PSPRSMPERM still has rows for {display}\";\n      End-If;\n");
+                     $"         Return \"ERR: {ManagedApplier.SavedMarker} PSPRSMPERM still has rows for {display}\";\n      End-If;\n");
             f.Append($"      Return \"OK: deleted content reference {display}\";\n");
             f.Append(SavedCatch);
             var script = new MetadataTemplates.ScriptBuilder();
