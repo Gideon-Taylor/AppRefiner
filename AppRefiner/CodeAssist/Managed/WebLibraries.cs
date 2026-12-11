@@ -77,9 +77,9 @@ namespace AppRefiner.CodeAssist.Managed
             return problems.Count > before ? null : new IScript(rec, fld, canonical!, fn);
         }
 
-        /// <summary>True if <paramref name="text"/> declares <c>Function &lt;name&gt;</c> (PeopleCode names aren't case-sensitive).</summary>
+        /// <summary>True if <paramref name="text"/> declares <c>Function &lt;name&gt;</c>, with or without parentheses (PeopleCode names aren't case-sensitive).</summary>
         public static bool Declares(string text, string function) =>
-            Regex.IsMatch(text, @"(?im)^\s*Function\s+" + Regex.Escape(function) + @"\s*\(");
+            Regex.IsMatch(text, @"(?im)^\s*Function\s+" + Regex.Escape(function) + @"(?![A-Za-z0-9_])");
 
         /// <summary>
         /// The iScript's program must exist (PSPCMPROG: record 1, field 2, event), or the agent's own program file must create it (then

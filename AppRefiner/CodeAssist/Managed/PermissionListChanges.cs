@@ -212,6 +212,11 @@ namespace AppRefiner.CodeAssist.Managed
                     continue;
                 }
                 synced.TryGetValue(where, out var before);
+                if (before == null && menu.StartsWith(WebLibraries.Prefix, StringComparison.Ordinal))
+                {
+                    problems.Add($"pages: {where}: menu {menu} is a web library record; give iScript access in web_libraries: instead.");
+                    continue;
+                }
                 if (before == null && new[] { menu, bar, item, page }.Any(n => !NamePattern.IsMatch(n)))
                 {
                     problems.Add($"pages: {where}: menu, bar, component and page names may only use A-Z, 0-9 and _.");
@@ -426,7 +431,7 @@ namespace AppRefiner.CodeAssist.Managed
             if (scanned > 0)
                 f.Append("   Local integer &iMenu, &iBar, &iItem, &iPage;\n   Local integer &found = 0;\n   Local string &key;\n");
             if (removeWeb.Count > 0)
-                f.Append("   Local string &wkey;\n");
+                f.Append("   Local string &wkey;\n   Local boolean &matched;\n");
             f.Append("   try\n      &secErr = \"\";\n");
             if (isNew)
             {
@@ -467,19 +472,22 @@ namespace AppRefiner.CodeAssist.Managed
                     // Web library rows: the event and function keep their case (security compares the function as stored).
                     f.Append("         &wkey = Upper(RTrim(String(&row.GetFieldValue(&iMenu)))) | \".\" | Upper(RTrim(String(&row.GetFieldValue(&iBar)))) | \".\" | " +
                              "RTrim(String(&row.GetFieldValue(&iItem))) | \".\" | RTrim(String(&row.GetFieldValue(&iPage)));\n");
+                // A row a page When handled isn't looked at again (it may already be deleted).
+                string matched = removeWeb.Count > 0 ? "            &matched = True;\n" : "";
+                if (removeWeb.Count > 0) f.Append("         &matched = False;\n");
                 f.Append("         Evaluate &key\n");
                 foreach (var row in removePages)
-                    f.Append($"         When {S(row.Key)}\n            &d.Delete_Ait(&i);\n            &found = &found + 1;\n            Break;\n");
+                    f.Append($"         When {S(row.Key)}\n            &d.Delete_Ait(&i);\n            &found = &found + 1;\n{matched}            Break;\n");
                 foreach (var row in changePages)
                     f.Append($"         When {S(row.Key)}\n            SecSet(&row, \"DisplayOnly\", {(row.DisplayOnly ? "True" : "False")});\n" +
-                             $"            SecSet(&row, \"AuthorizedActions\", {row.Actions});\n            &found = &found + 1;\n            Break;\n");
+                             $"            SecSet(&row, \"AuthorizedActions\", {row.Actions});\n            &found = &found + 1;\n{matched}            Break;\n");
                 f.Append("         End-Evaluate;\n");
                 if (removeWeb.Count > 0)
                 {
-                    f.Append("         Evaluate &wkey\n");
+                    f.Append("         If Not &matched Then\n            Evaluate &wkey\n");
                     foreach (var row in removeWeb)
-                        f.Append($"         When {S(row.Key)}\n            &d.Delete_Ait(&i);\n            &found = &found + 1;\n            Break;\n");
-                    f.Append("         End-Evaluate;\n");
+                        f.Append($"            When {S(row.Key)}\n               &d.Delete_Ait(&i);\n               &found = &found + 1;\n               Break;\n");
+                    f.Append("            End-Evaluate;\n         End-If;\n");
                 }
                 f.Append("      End-For;\n");
                 string what = removeWeb.Count == 0 ? "page access rows to remove or change" : "page and web library access rows to remove or change";

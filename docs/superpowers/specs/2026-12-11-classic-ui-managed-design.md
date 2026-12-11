@@ -629,3 +629,14 @@ SELECT only, then the generated programs through PcRun `--commit` with `ZZ_IS_` 
 - `RecordDefn` DeleteDefn of the derived WEBLIB_ZZ_IS returned True but left its FieldFormula program (PSPCMPROG and
   PSPCMTXT rows) in this committed run, unlike the note in `RecordDefinitionChanges` (verified 2026-12-10 in a
   rolled-back run). It was removed with `PeopleCodeProgram_Manager.DeleteDefn(Key(1, rec, 2, field, 12, event))`.
+
+### Record delete and record PeopleCode (committed runs, EP92U058, 2026-12-11)
+
+Re-verified with committed runs (separate create, delete and check runs): ZZ_RD_DER (derived) and ZZ_RD_TBL (SQL table),
+each with a DESCR.FieldChange program saved through `PeopleCodeProgram_Manager`. `RecordDefn` DeleteDefn returned True
+for both and removed PSRECDEFN, but PSPCMPROG, PSPCMTXT and PSPCMNAME rows of both programs stayed (also in the next
+session). So the 2026-12-10 note (a rolled-back run) was wrong, and `RecordDefinitionChanges` now deletes a record as
+`PageChanges` deletes a page: the refusal checks (record exists, the PROGSEQ 0 program count equals the planned one),
+then each program through `ProgramDeletion` (`PeopleCodeProgram_Manager.DeleteDefn`), then the read-back
+`PSPCMPROG WHERE OBJECTID1 = 1 AND OBJECTVALUE1 = :1` = 0, then `DeleteDefn`, all in one step. The generated
+programs deleted both records live (committed): no PSRECDEFN, PSPCMPROG, PSPCMTXT or PSPCMNAME rows left.
