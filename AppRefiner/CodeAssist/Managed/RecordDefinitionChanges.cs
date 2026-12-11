@@ -362,31 +362,56 @@ namespace AppRefiner.CodeAssist.Managed
             // A record delete leaves the view's SQL behind (verified live): delete it too.
             bool viewText = before?.Type?.Trim().ToLowerInvariant() is "view" or "dynamic_view";
             plan.Operations.Add($"Delete record {name} (its fields and indexes{(viewText ? ", then its view SQL" : "")})");
-            // DeleteDefn deletes the record's PeopleCode too (verified 2026-12-10, rolled back: PSPCMPROG,
-            // PSPCMTXT and PSPCMNAME rows all gone). Say so; Apply then removes the record's files.
+            // RecordDefn DeleteDefn leaves the record's PeopleCode behind (committed runs on EP92U058, 2026-12-11, a derived
+            // and a SQL table record: PSPCMPROG, PSPCMTXT and PSPCMNAME rows stay; the 2026-12-10 note that it went was a
+            // rolled-back run). So the program deletes each program first (PeopleCodeProgram_Manager, as for pages), checks
+            // none is left, then deletes the record; Apply then removes the record's files.
+            List<ProgramKeys> programs;
             try
             {
-                var programs = db.RecordPrograms(name);
-                if (programs.Count > 0)
-                    plan.Operations.Add($"This also deletes its record PeopleCode ({programs.Count} program{(programs.Count == 1 ? "" : "s")}: " +
-                                        $"{string.Join(", ", programs.Take(10))}{(programs.Count > 10 ? ", ..." : "")})");
+                programs = db.RecordProgramKeys(name);
             }
             catch (Exception ex)
             {
-                plan.Warnings.Add($"AppRefiner couldn't list the record's PeopleCode ({ex.Message}); any it has is deleted with it.");
+                plan.Problems.Add($"AppRefiner couldn't list {name}'s record PeopleCode ({ex.Message}), which the delete removes first " +
+                                  "(the record delete alone leaves it behind). Try again.");
+                return;
             }
+            var labels = programs.Select(p => string.Join(".", p.Pairs.Skip(1).Select(k => k.Value))).ToList();
+            if (programs.Count > 0)
+                plan.Operations.Add($"This also deletes its record PeopleCode ({programs.Count} program{(programs.Count == 1 ? "" : "s")}: " +
+                                    $"{string.Join(", ", labels.Take(10))}{(labels.Count > 10 ? ", ..." : "")})");
             plan.RemovesFolder = true;
+            var functions = new StringBuilder();
+            for (int k = 0; k < programs.Count; k++)
+                functions.Append(ProgramDeletion.DeleteFunction($"ArDeletePc{k + 1}", programs[k], $"{name}.{labels[k]}", missingIsOk: true)).Append('\n');
             var w = new Writer();
             w.Line($"SQLExec(\"SELECT COUNT(*) FROM PSRECDEFN WHERE RECNAME = :1\", {Q(name)}, &n);");
             w.Line("If &n = 0 Then");
             w.Line($"   Return \"ERR: record {name} not found\";");
+            w.Line("End-If;");
+            // The programs are the ones planned: one added since would be left behind. One PROGSEQ 0 row per program.
+            w.Line($"SQLExec(\"SELECT COUNT(*) FROM PSPCMPROG WHERE OBJECTID1 = 1 AND OBJECTVALUE1 = :1 AND PROGSEQ = 0\", {Q(name)}, &n);");
+            w.Line($"If &n <> {programs.Count} Then");
+            w.Line($"   Return \"ERR: record {name}'s PeopleCode changed since this was planned (\" | &n | \" programs, not {programs.Count}; nothing was deleted; re-sync it)\";");
+            w.Line("End-If;");
+            for (int k = 0; k < programs.Count; k++)
+            {
+                w.Line($"&pcMsg = ArDeletePc{k + 1}();");
+                w.Line("If Left(&pcMsg, 2) <> \"OK\" Then");
+                w.Line($"   Return \"ERR: record PeopleCode \" | {Q($"{name}.{labels[k]}")} | \": \" | &pcMsg;");
+                w.Line("End-If;");
+            }
+            w.Line($"SQLExec(\"SELECT COUNT(*) FROM PSPCMPROG WHERE OBJECTID1 = 1 AND OBJECTVALUE1 = :1\", {Q(name)}, &n);");
+            w.Line("If &n > 0 Then");
+            w.Line($"   Return \"ERR: record {name} still has record PeopleCode (\" | &n | \" PSPCMPROG rows; the record wasn't deleted)\";");
             w.Line("End-If;");
             w.Line($"If &rm.DeleteDefn(create %metadata:Key(Key:Class_Record, {Q(name)})) Then");
             w.Line($"   Return \"OK: deleted {name}\";");
             w.Line("End-If;");
             w.Line("Return \"ERR: DeleteDefn returned False\";");
             plan.Program = Program(name, w, null, Array.Empty<string>(), null,
-                viewText ? $"ArDeleteViewSql({Q(name)})" : null, expectExists: false);
+                viewText ? $"ArDeleteViewSql({Q(name)})" : null, expectExists: false, functions: functions.ToString());
             plan.AfterApply = $"If {name} is in the App Designer project, remove it from the project there." +
                 (table ? $" The table itself (PS_{name}, or its SQL table name) is still in the database: drop it if nothing needs its data." : "");
         }
@@ -656,7 +681,7 @@ namespace AppRefiner.CodeAssist.Managed
         /// PSRECTBLSPC has the tablespace (<paramref name="spaceCheck"/>).
         /// </summary>
         private static string Program(string name, Writer body, string? save, IEnumerable<string> finalRows, int? stashes,
-            string? viewSqlCall, bool expectExists, string? spaceCheck = null)
+            string? viewSqlCall, bool expectExists, string? spaceCheck = null, string? functions = null)
         {
             var w = new Writer();
             w.Line("Function ArApply() Returns string");
@@ -665,6 +690,7 @@ namespace AppRefiner.CodeAssist.Managed
             w.Line("Local %metadata:RecordDefn:RecordDefn &r;");
             w.Line("Local object &row;");
             w.Line("Local integer &n;");
+            if (functions != null) w.Line("Local string &pcMsg;");
             w.Line($"Local array of string &copy = CreateArray({string.Join(", ", CopiedRowProperties.Select(Q))});");
             for (int i = 1; i <= (stashes ?? 0); i++) w.Line($"Local array of any &s{i};");
             w.Line("&arErr = \"\";");
@@ -697,8 +723,8 @@ namespace AppRefiner.CodeAssist.Managed
             if (viewSqlCall != null) script.Step($"{name} view SQL", viewSqlCall);
             script.Step("check", $"ArRecordIs({Q(name)}, {(expectExists ? "True" : "False")})");
             if (spaceCheck != null) script.Step($"{name} tablespace", spaceCheck);
-            return MetadataTemplates.BuildProgram(new[] { "RecordDefn", "SqlRepositoryDefn" },
-                new[] { MetadataTemplates.RecordHelpers }, w.Text + script.Build());
+            return MetadataTemplates.BuildProgram(functions != null ? new[] { "RecordDefn", "SqlRepositoryDefn", "PeopleCodeProgram" } : new[] { "RecordDefn", "SqlRepositoryDefn" },
+                new[] { MetadataTemplates.RecordHelpers }, (functions ?? "") + w.Text + script.Build());
         }
 
         private sealed class Writer
@@ -833,10 +859,24 @@ namespace AppRefiner.CodeAssist.Managed
                 return found;
             }
 
-            /// <summary>The record's PeopleCode programs, as FIELD.Event (a record delete takes them with it).</summary>
-            public List<string> RecordPrograms(string name) =>
-                Query("PSPCMPROG", new[] { "OBJECTID1", "OBJECTVALUE1" }, new[] { "1", name }, 200)
-                    .Select(r => $"{Text(r, "OBJECTVALUE2")}.{Text(r, "OBJECTVALUE3")}").Distinct().ToList();
+            /// <summary>The record's PeopleCode programs (PSPCMPROG keyed 1 = record), one per program (not per PROGSEQ row).</summary>
+            public List<ProgramKeys> RecordProgramKeys(string name)
+            {
+                var programs = new List<ProgramKeys>();
+                var seen = new HashSet<string>();
+                foreach (var row in Query("PSPCMPROG", new[] { "OBJECTID1", "OBJECTVALUE1" }, new[] { "1", name }, 500))
+                {
+                    var pairs = new List<(PSCLASSID Id, string Value)>();
+                    for (int i = 1; i <= 7; i++)
+                    {
+                        if (!int.TryParse(Text(row, $"OBJECTID{i}"), out int id) || id == 0) break;
+                        pairs.Add(((PSCLASSID)id, Text(row, $"OBJECTVALUE{i}")));
+                    }
+                    if (pairs.Count < 2) continue;
+                    if (seen.Add(string.Join("|", pairs.Select(p => $"{(int)p.Id}={p.Value}")))) programs.Add(new ProgramKeys(pairs));
+                }
+                return programs;
+            }
 
             /// <summary>
             /// Rows whose key columns really hold the values asked for: the SQL proxy can return one empty row
