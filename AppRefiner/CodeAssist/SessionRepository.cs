@@ -96,7 +96,13 @@ namespace AppRefiner.CodeAssist
             repo.Index.Write();
         }
 
-        private const string ExcludeHeader ="# AppRefiner: editor and atomic-write temp files are never changes";
+        /// <summary>Whether anything is staged against HEAD (what a commit would hold).</summary>
+        private static bool HasStaged(Git.Repository repo) =>
+            repo.RetrieveStatus(new Git.StatusOptions()).Any(e =>
+                e.State.HasFlag(Git.FileStatus.NewInIndex) || e.State.HasFlag(Git.FileStatus.ModifiedInIndex) ||
+                e.State.HasFlag(Git.FileStatus.DeletedFromIndex) || e.State.HasFlag(Git.FileStatus.RenamedInIndex));
+
+        private const string ExcludeHeader = "# AppRefiner: editor and atomic-write temp files are never changes";
 
         /// <summary>
         /// Commits everything as the new baseline. Returns false when nothing differs from the last
@@ -108,7 +114,8 @@ namespace AppRefiner.CodeAssist
             Git.Commands.Stage(repo, "*");
             UnstageTempFiles(repo);
             bool firstCommit = repo.Head.Tip == null;
-            if (!firstCommit && !repo.RetrieveStatus(new Git.StatusOptions()).IsDirty) return false;
+            // Staged entries, not IsDirty: a temp file mid-write is untracked (unstaged above) and would count as dirty.
+            if (!firstCommit && !HasStaged(repo)) return false;
             var signature = new Git.Signature("AppRefiner", "apprefiner@localhost", DateTimeOffset.Now);
             repo.Commit(message, signature, signature, new Git.CommitOptions { AllowEmptyCommit = firstCommit });
             return true;
@@ -125,10 +132,7 @@ namespace AppRefiner.CodeAssist
             Git.Commands.Stage(repo, "*");
             UnstageTempFiles(repo);
             foreach (var path in keepPending) Git.Commands.Unstage(repo, path.Replace('\\', '/'));
-            if (!repo.RetrieveStatus(new Git.StatusOptions()).Any(e =>
-                    e.State.HasFlag(Git.FileStatus.NewInIndex) || e.State.HasFlag(Git.FileStatus.ModifiedInIndex) ||
-                    e.State.HasFlag(Git.FileStatus.DeletedFromIndex) || e.State.HasFlag(Git.FileStatus.RenamedInIndex)))
-                return;
+            if (!HasStaged(repo)) return;
             var signature = new Git.Signature("AppRefiner", "apprefiner@localhost", DateTimeOffset.Now);
             repo.Commit(message, signature, signature, new Git.CommitOptions());
         }

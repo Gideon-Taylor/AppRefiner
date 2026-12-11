@@ -137,10 +137,20 @@ namespace AppRefiner.CodeAssist.Managed
             string? target = OpenTargetFor(plan);
 
             // Settle it like Mark Done: the file becomes what the database now has.
-            var settled = await ReviewResolver.MarkDoneAsync(session, item).ConfigureAwait(false);
-            if (plan.Action == ManagedAction.Delete) await SettleDeletedSiblingsAsync(session, plan, item.Path).ConfigureAwait(false);
-            if (!settled.Resolved) notes.Add($"Reading it back didn't settle it: {settled.Message}");
-            if (plan.Related.Count > 0) notes.AddRange(await ReadBackRelatedAsync(session, plan, dataManager).ConfigureAwait(false));
+            // The database is saved: a file the agent is writing right now doesn't make that a failed apply; the item is
+            // left for the next refresh to settle.
+            try
+            {
+                var settled = await ReviewResolver.MarkDoneAsync(session, item).ConfigureAwait(false);
+                if (plan.Action == ManagedAction.Delete) await SettleDeletedSiblingsAsync(session, plan, item.Path).ConfigureAwait(false);
+                if (!settled.Resolved) notes.Add($"Reading it back didn't settle it: {settled.Message}");
+                if (plan.Related.Count > 0) notes.AddRange(await ReadBackRelatedAsync(session, plan, dataManager).ConfigureAwait(false));
+            }
+            catch (AgentFileBusyException ex)
+            {
+                Debug.Log($"CodeAssist: {plan.Display} saved; settling deferred: {ex.Message}");
+                notes.Add($"The agent is still writing {Path.GetFileName(ex.FilePath)}; its review state updates on the next refresh.");
+            }
             if (plan.AfterApply != null) notes.Add(plan.AfterApply);
             return new ManagedApplyResult(true, $"Applied: {plan.Display}. {string.Join(" ", notes)}".Trim(), log)
             { OpenTarget = target };
