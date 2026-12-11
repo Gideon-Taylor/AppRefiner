@@ -161,6 +161,14 @@ namespace AppRefiner.CodeAssist.Managed
                     plan.Problems.Add($"bars: item {row.Key} has no component. Give it one, or remove the item.");
                 if (Differs(was, row)) change.Add((was, row));
             }
+            // The file's order is the result: existing items can't be reordered (only new ones placed).
+            foreach (var bar in newItems.Values.Select(r => r.Bar).Distinct())
+            {
+                var oldOrder = oldItems.Values.Where(r => r.Bar == bar && newItems.ContainsKey(r.Key)).Select(r => r.Key).ToList();
+                var newOrder = newItems.Values.Where(r => r.Bar == bar && oldItems.ContainsKey(r.Key)).Select(r => r.Key).ToList();
+                if (!oldOrder.SequenceEqual(newOrder))
+                    plan.Problems.Add($"bars: bar {bar}: existing items can't be reordered from a file. Keep them in their synced order; new items can go anywhere in the bar.");
+            }
             foreach (var row in add)
             {
                 if (row.Type != null && row.Type != "component")
@@ -210,26 +218,30 @@ namespace AppRefiner.CodeAssist.Managed
                                     $"{(row.SearchRecord.Length > 0 ? $", search record {row.SearchRecord}" : "")})");
             foreach (var row in remove) plan.Operations.Add($"Remove item {row.Key}");
             foreach (var (was, row) in change) plan.Operations.Add($"Item {row.Key}: {DescribeChange(was, row)}");
+            // The order after the save: the stored rows (Mit loads them in ITEMNUM order) less the removed ones, each new item
+            // inserted at its place in its bar. Written rows take their position and others keep their number, so the fewest
+            // untouched rows are written too to keep ITEMNUM increasing in that order (rows show in ITEMNUM order).
             var renumber = new List<string>();
-            if (!isNew && add.Count + change.Count > 0)
+            var final = new List<string>();
+            if (!isNew)
             {
                 var stored = ManagedSql.Rows(dm, "PSMENUITEM", new[] { "MENUNAME" }, new[] { name }, 5000)
                     .Select(r => ($"{ManagedSql.Text(r, "BARNAME").ToUpperInvariant()}.{ManagedSql.Text(r, "ITEMNAME").ToUpperInvariant()}",
                                   int.TryParse(ManagedSql.Text(r, "ITEMNUM"), out int n) ? n : 0))
                     .OrderBy(r => r.Item2).ToList();
-                renumber = Renumbered(stored, remove.Select(r => r.Key).ToHashSet(), change.Select(c => c.New.Key).ToHashSet(), add.Count);
-                foreach (string key in renumber) plan.Operations.Add($"Renumber item {key} (its item number would repeat a written item's)");
+                final = FinalOrder(stored.Select(r => r.Item1).Where(k => !remove.Any(x => x.Key == k)).ToList(), newItems.Values.ToList(), add);
+                if (add.Count + change.Count > 0)
+                    renumber = ManagedOrder.Renumbered(stored, final, add.Select(r => r.Key).Concat(change.Select(c => c.New.Key)).ToHashSet());
+                foreach (string key in renumber) plan.Operations.Add($"Renumber item {key} (so the items stay in the file's order)");
             }
-            var keys = newItems.Keys.ToList(); // file order
-            if (add.Any(a => keys.Skip(keys.IndexOf(a.Key) + 1).Any(k => oldItems.TryGetValue(k, out var o) && o.Bar == a.Bar)))
-                plan.Warnings.Add("New items go at the end of their bar (existing items keep their order).");
+            else final = newItems.Keys.ToList();
             if (plan.Waiting.Count > 0) return plan;
 
             var values = new MenuValues(isNew,
                 labelChanged ? label : null, descriptionChanged ? description : null, longChanged ? longDescription : null, groupChanged ? group : null,
                 groupOrderChanged ? groupOrder : null, menuOrderChanged ? menuOrder : null, groupSepChanged ? groupSep : null,
                 menuSepChanged ? menuSep : null, installedChanged ? installed : null);
-            plan.Program = SaveProgram(name, values, add, remove, change, renumber);
+            plan.Program = SaveProgram(name, values, add, remove, change, renumber, final);
             return plan;
         }
 
@@ -464,37 +476,29 @@ namespace AppRefiner.CodeAssist.Managed
         private static string B(bool value) => value ? "True" : "False";
 
         /// <summary>
-        /// The manager ignores ItemNum and stores each row it writes (new, or Status set) at its position in the menu (1-based Mit
-        /// index; live, 8.63); rows it doesn't write keep their stored number. Given the stored items in ITEMNUM order (the order
-        /// GetDefnToUpdate loads them), returns the untouched items that must be written too because their stored number would
-        /// equal a written row's position: only those, so a menu with gaps keeps its other numbers. Repeats until nothing collides
-        /// (a row written to fix one collision takes its own position).
+        /// The items' order after the save: <paramref name="kept"/> (the stored items left, in ITEMNUM order) with each new item
+        /// inserted after the item before it in its bar in the file, or before the first item of its bar if it comes first, or at
+        /// the end for a new bar.
         /// </summary>
-        public static List<string> Renumbered(IReadOnlyList<(string Key, int Num)> stored, ISet<string> removed, ISet<string> changed, int added)
+        public static List<string> FinalOrder(List<string> kept, List<ItemRow> fileOrder, List<ItemRow> add)
         {
-            var rows = stored.Where(r => !removed.Contains(r.Key)).ToList();
-            var written = new HashSet<string>(changed);
-            var result = new List<string>();
-            bool more = true;
-            while (more)
+            var final = new List<string>(kept);
+            var added = add.Select(a => a.Key).ToHashSet();
+            foreach (var row in fileOrder.Where(r => added.Contains(r.Key)))
             {
-                more = false;
-                var positions = new HashSet<int>(Enumerable.Range(rows.Count + 1, added));
-                for (int i = 0; i < rows.Count; i++)
-                    if (written.Contains(rows[i].Key)) positions.Add(i + 1);
-                foreach (var row in rows)
-                    if (!written.Contains(row.Key) && positions.Contains(row.Num))
-                    {
-                        written.Add(row.Key);
-                        result.Add(row.Key);
-                        more = true;
-                    }
+                var bar = fileOrder.Where(r => r.Bar == row.Bar).Select(r => r.Key).ToList();
+                int at = bar.IndexOf(row.Key);
+                string? before = bar.Take(at).LastOrDefault(k => final.Contains(k));
+                string? after = bar.Skip(at + 1).FirstOrDefault(k => final.Contains(k));
+                if (before != null) final.Insert(final.IndexOf(before) + 1, row.Key);
+                else if (after != null) final.Insert(final.IndexOf(after), row.Key);
+                else final.Add(row.Key);
             }
-            return result;
+            return final;
         }
 
         private static string SaveProgram(string name, MenuValues v, List<ItemRow> add, List<ItemRow> remove, List<(ItemRow Old, ItemRow New)> change,
-            List<string> renumber)
+            List<string> renumber, List<string> final)
         {
             var f = new StringBuilder();
             // PSMENUITEM rows for one item plus an extra condition: with &val, &extra uses :4 for it; without, &extra is literal (read-back only).
@@ -507,10 +511,18 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append("   End-If;\n");
             f.Append("   Return &n;\n");
             f.Append("End-Function;\n\n");
+            if (!v.IsNew && final.Count > 0)
+            {
+                f.Append("Function ArItemNum(&menu As string, &bar As string, &item As string) Returns integer\n");
+                f.Append("   Local integer &n;\n");
+                f.Append("   SQLExec(\"SELECT ITEMNUM FROM PSMENUITEM WHERE MENUNAME = :1 AND BARNAME = :2 AND ITEMNAME = :3\", &menu, &bar, &item, &n);\n");
+                f.Append("   Return &n;\n");
+                f.Append("End-Function;\n\n");
+            }
             f.Append("Function ArSaveMenu() Returns string\n");
             f.Append("   Local %metadata:MenuDefn:MenuDefn_Manager &m = create %metadata:MenuDefn:MenuDefn_Manager();\n");
             f.Append("   Local %metadata:MenuDefn:MenuDefn &d, &d2;\n");
-            f.Append("   Local object &row;\n   Local integer &i;\n   Local integer &found = 0;\n   Local string &key;\n");
+            f.Append("   Local object &row;\n   Local integer &i;\n   Local integer &found = 0;\n   Local string &key;\n   Local integer &num, &prev;\n");
             f.Append("   try\n      &secErr = \"\";\n");
             if (v.IsNew)
             {
@@ -567,13 +579,15 @@ namespace AppRefiner.CodeAssist.Managed
                 f.Append($"      If &found < {matched} Then\n" +
                          $"         Return \"ERR: found \" | &found | \" of the {matched} items to remove, change or renumber (re-sync the menu)\";\n      End-If;\n");
             }
-            foreach (var row in add)
+            // New rows in the order they end up, each inserted at its place (rows before it are already final).
+            var addAt = add.Select(r => (Row: r, Index: v.IsNew ? -1 : final.IndexOf(r.Key))).OrderBy(x => x.Index).ToList();
+            foreach (var (row, index) in addAt)
             {
                 if (!v.IsNew)
                     f.Append($"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \"\", \"\") > 0 Then\n" +
                              $"         Return \"ERR: menu {name} already has item {row.Key} (re-sync the menu)\";\n      End-If;\n");
                 // ItemNum isn't set: the manager numbers the row by its position.
-                f.Append("      &row = &d.Append_Mit(&d.Count_Mit);\n");
+                f.Append(index < 0 ? "      &row = &d.Append_Mit(&d.Count_Mit);\n" : $"      &row = &d.Append_Mit({index});\n");
                 f.Append($"      SecSet(&row, \"ItemType\", {ComponentItem});\n");
                 f.Append($"      SecSet(&row, \"Market\", {S(row.EffectiveMarket)});\n");
                 f.Append($"      SecSet(&row, \"BarName\", {S(row.Bar)});\n");
@@ -652,6 +666,18 @@ namespace AppRefiner.CodeAssist.Managed
             foreach (var row in remove)
                 f.Append($"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \"\", \"\") > 0 Then\n" +
                          $"         Return \"ERR: PSMENUITEM still has item {row.Key}\";\n      End-If;\n");
+            if (!v.IsNew && add.Count + change.Count > 0)
+            {
+                // Rows show in ITEMNUM order: it must increase in the order the file gives.
+                f.Append("      &prev = 0;\n");
+                foreach (string key in final)
+                {
+                    var parts = key.Split('.', 2);
+                    f.Append($"      &num = ArItemNum({S(name)}, {S(parts[0])}, {S(parts[1])});\n");
+                    f.Append($"      If &num <= &prev Then\n         Return \"ERR: ITEMNUM doesn't increase in the file's order at item {key} (\" | &num | \" after \" | &prev | \")\";\n      End-If;\n");
+                    f.Append("      &prev = &num;\n");
+                }
+            }
             if (add.Count + remove.Count + change.Count > 0 || v.IsNew)
                 f.Append($"      If SecCount1(\"PSMENUITEM\", \"MENUNAME = :1 AND ITEMNUM IN (SELECT ITEMNUM FROM PSMENUITEM WHERE MENUNAME = :1 GROUP BY ITEMNUM HAVING COUNT(*) > 1)\", {S(name)}) > 0 Then\n" +
                          "         Return \"ERR: two items of the menu share an ITEMNUM after the save\";\n      End-If;\n");
