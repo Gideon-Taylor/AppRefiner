@@ -1,4 +1,6 @@
 using AppRefiner.Database.SqlProxy;
+using AppRefiner.Database;
+using AppRefiner.LiveProject;
 using AppRefiner.Metadata;
 
 namespace AppRefiner.CodeAssist.Managed
@@ -80,7 +82,9 @@ namespace AppRefiner.CodeAssist.Managed
             }
 
             var notes = new List<string>();
-            if (plan.Action == ManagedAction.Create && plan.Type.ItemFor(item.Path) is { } projectItem)
+            if (plan.Action == ManagedAction.Create && plan.SavesProgram is { } created)
+                notes.AddRange(await AddProgramToProjectAsync(session, item.Path, plan.Display, created).ConfigureAwait(false));
+            else if (plan.Action == ManagedAction.Create && plan.Type.ItemFor(item.Path) is { } projectItem)
             {
                 try
                 {
@@ -117,6 +121,93 @@ namespace AppRefiner.CodeAssist.Managed
             if (plan.Related.Count > 0) notes.AddRange(await ReadBackRelatedAsync(session, plan, dataManager).ConfigureAwait(false));
             if (plan.AfterApply != null) notes.Add(plan.AfterApply);
             return new ManagedApplyResult(true, $"Applied: {plan.Display}. {string.Join(" ", notes)}".Trim(), log);
+        }
+
+        /// <summary>
+        /// Adds a created PeopleCode program to the open project; for an app class also its package and every parent
+        /// package up to the root (root first, skipping any already there: a class without its packages won't import
+        /// into another database). Stops at the first insert that fails. No project open is a note, not an error.
+        /// </summary>
+        private static async Task<List<string>> AddProgramToProjectAsync(CodeAssistSession session, string path, string display, ProgramKeys program)
+        {
+            var notes = new List<string>();
+            bool isClass = AppClassChanges.Supports(program);
+            try
+            {
+                // The sync manifest knows only programs sync wrote; a class made just now is built from its keys
+                // (the package path, then the class; OnExecute is implicit).
+                var projectItem = new ProgramPaths(session.Root).ItemFor(path);
+                int objectType;
+                IReadOnlyList<LiveProjectKey> keys;
+                if (projectItem != null) { objectType = projectItem.ObjectType; keys = projectItem.Keys; }
+                else if (isClass)
+                {
+                    objectType = AppPackagePathCompleter.AppPackagePeopleCodeType;
+                    keys = program.Pairs.Where(p => p.Id != PSCLASSID.METHOD).Select(p => new LiveProjectKey((int)p.Id, p.Value)).ToList();
+                }
+                else
+                {
+                    notes.Add("Couldn't work out its project item: insert it by hand.");
+                    return notes;
+                }
+
+                var inserted = await session.AppDesigner.RestoreProjectItemAsync(objectType, keys).ConfigureAwait(false);
+                if (!inserted.Succeeded)
+                {
+                    notes.Add($"Couldn't add it to the project ({inserted.Status} {inserted.Error}): insert it by hand.");
+                    return notes;
+                }
+                if (!isClass)
+                {
+                    notes.Add("Added to the project (save the project in App Designer).");
+                    return notes;
+                }
+
+                var snap = await SnapshotAsync(session).ConfigureAwait(false);
+                if (snap == null)
+                {
+                    notes.Add("Added to the project, but its packages couldn't be checked: add them by hand (save the project in App Designer).");
+                    return notes;
+                }
+                if (snap.Status == LiveProjectStatus.NoProject)
+                {
+                    notes.Add("No project is open: add it to a project by hand.");
+                    return notes;
+                }
+                foreach (var (packagePath, packageKeys) in AppPackagePathCompleter.MissingPackagesFor(snap, AppClassChanges.Packages(program)))
+                {
+                    var result = await session.AppDesigner.RestoreProjectItemAsync(AppPackagePathCompleter.AppPackageType, packageKeys).ConfigureAwait(false);
+                    if (!result.Succeeded)
+                    {
+                        Debug.Log($"CodeAssist: couldn't add package {packagePath} [{LiveProjectKeyText.Format(packageKeys)}]: {result.Status} {result.Error}");
+                        notes.Add($"Added to the project, but not package {packagePath} ({result.Status} {result.Error}): add its packages by hand.");
+                        return notes;
+                    }
+                }
+                notes.Add("Added to the project with its packages (save the project in App Designer).");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, $"CodeAssist: adding {display} to the project failed");
+                notes.Add($"Couldn't add it to the project ({ex.Message}): insert it by hand.");
+            }
+            return notes;
+        }
+
+        private static async Task<LiveProjectState?> SnapshotAsync(CodeAssistSession session)
+        {
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                var snap = session.AppDesigner.GetLiveProjectState(out string? failure);
+                if (snap == null)
+                {
+                    Debug.Log($"CodeAssist: project snapshot failed - {failure}");
+                    return null;
+                }
+                if (snap.Status != LiveProjectStatus.Busy) return snap.Status == LiveProjectStatus.Ok || snap.Status == LiveProjectStatus.NoProject ? snap : null;
+                await Task.Delay(200).ConfigureAwait(false);
+            }
+            return null;
         }
 
         /// <summary>One run of a %Metadata program: committed (every step returned OK), why not, and its log.</summary>

@@ -153,7 +153,6 @@ namespace AppRefiner.LiveProject
         /// </summary>
         public static List<(string Path, IReadOnlyList<LiveProjectKey> Keys)> FindMissingPackages(LiveProjectState snap)
         {
-            var present = snap.Items.Where(i => i.ObjectType == AppPackageType).ToList();
             var result = new List<(string, IReadOnlyList<LiveProjectKey>)>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -169,15 +168,26 @@ namespace AppRefiner.LiveProject
                     continue;
                 }
 
-                for (int depth = 0; depth < segments.Count; depth++)
-                {
-                    string path = string.Join(":", segments.Take(depth + 1));
-                    if (!seen.Add(path)) continue;
+                foreach (var missing in MissingPackagesFor(snap, segments))
+                    if (seen.Add(missing.Path)) result.Add(missing);
+            }
+            return result;
+        }
 
-                    var keys = PackageKeys(segments, depth);
-                    if (!present.Any(p => p.HasKeys(keys)))
-                        result.Add((path, keys));
-                }
+        /// <summary>
+        /// The packages of a class in <paramref name="packages"/> (root, then each subpackage) the project lacks,
+        /// root first. Any type-57 item with the package's keys counts as present, whatever its status.
+        /// </summary>
+        public static List<(string Path, IReadOnlyList<LiveProjectKey> Keys)> MissingPackagesFor(
+            LiveProjectState snap, IReadOnlyList<string> packages)
+        {
+            var present = snap.Items.Where(i => i.ObjectType == AppPackageType).ToList();
+            var result = new List<(string, IReadOnlyList<LiveProjectKey>)>();
+            for (int depth = 0; depth < packages.Count; depth++)
+            {
+                var keys = PackageKeys(packages, depth);
+                if (!present.Any(p => p.HasKeys(keys)))
+                    result.Add((string.Join(":", packages.Take(depth + 1)), keys));
             }
             return result;
         }
@@ -201,7 +211,7 @@ namespace AppRefiner.LiveProject
             return segments;
         }
 
-        private static IReadOnlyList<LiveProjectKey> PackageKeys(List<string> segments, int depth) => new[]
+        public static IReadOnlyList<LiveProjectKey> PackageKeys(IReadOnlyList<string> segments, int depth) => new[]
         {
             new LiveProjectKey(ClassApplicationPackage, segments[depth]),
             new LiveProjectKey(ClassPackageRoot, segments[0]),
