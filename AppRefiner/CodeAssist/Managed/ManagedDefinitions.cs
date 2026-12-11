@@ -179,6 +179,7 @@ namespace AppRefiner.CodeAssist.Managed
             new ServiceChanges(),
             new ServiceOperationChanges(),
             new MenuChanges(),
+            new ContentReferenceChanges(),
         };
 
         public static IManagedDefinition? For(string path) => All.FirstOrDefault(t => t.Owns(path));
