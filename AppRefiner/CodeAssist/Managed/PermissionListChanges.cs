@@ -8,10 +8,11 @@ namespace AppRefiner.CodeAssist.Managed
 {
     /// <summary>
     /// Permission lists from <c>permission_lists/&lt;CLASSID&gt;.yaml</c> (PermissionListDefn): create, delete, and changes to
-    /// the description, timeout, page access (PSAUTHITEM, the <c>Ait</c> rows) and service operation access (PSAUTHWS, the
-    /// <c>Awst</c> rows). The permission list owns access to an operation; the operation file's <c>security</c> is only a copy.
-    /// Web libraries and component interfaces aren't applied yet (their rows haven't been checked), and the two
-    /// security-sensitive options (start application server, password email) are never changed from a file.
+    /// the description, timeout, page access and web library (iScript) access (PSAUTHITEM, the <c>Ait</c> rows; see
+    /// <see cref="WebLibraries"/>) and service operation access (PSAUTHWS, the <c>Awst</c> rows). The permission list owns access
+    /// to an operation; the operation file's <c>security</c> is only a copy. Component interfaces aren't applied yet (their rows
+    /// haven't been checked), and the two security-sensitive options (start application server, password email) are never
+    /// changed from a file.
     /// </summary>
     public sealed class PermissionListChanges : IManagedDefinition
     {
@@ -54,9 +55,11 @@ namespace AppRefiner.CodeAssist.Managed
 
             after!.ServiceOperations ??= new();
             after.Pages ??= new();
+            after.WebLibraries ??= new();
             var oldDoc = before ?? new PermissionListDocument();
             oldDoc.ServiceOperations ??= new();
             oldDoc.Pages ??= new();
+            oldDoc.WebLibraries ??= new();
             if (context.Action == ManagedAction.Create)
             {
                 if (exists)
@@ -84,7 +87,6 @@ namespace AppRefiner.CodeAssist.Managed
                 plan.Problems.Add("can_start_application_server: isn't changed from a file. Put it back; the developer sets it in PIA if it's needed.");
             if ((after.AllowPasswordEmail ?? false) != (oldDoc.AllowPasswordEmail ?? false))
                 plan.Problems.Add("allow_password_email: isn't changed from a file. Put it back; the developer sets it in PIA if it's needed.");
-            NotYet(plan, "web_libraries", Yaml(oldDoc.WebLibraries) != Yaml(after.WebLibraries));
             NotYet(plan, "component_interfaces", Yaml(oldDoc.ComponentInterfaces) != Yaml(after.ComponentInterfaces));
             if (ManagedSql.Normalize(oldDoc.LongDescription) != ManagedSql.Normalize(after.LongDescription))
                 plan.Warnings.Add("long_description isn't applied (only description is).");
@@ -110,6 +112,14 @@ namespace AppRefiner.CodeAssist.Managed
             var changePages = newPages.Values.Where(r => oldPages.TryGetValue(r.Key, out var o) && (o.DisplayOnly != r.DisplayOnly || o.Actions != r.Actions)).ToList();
             foreach (var row in addPages)
                 RequirePage(plan, context, row);
+
+            // Web library (iScript) access: one PSAUTHITEM row per function.
+            var oldWeb = WebRows(oldDoc.WebLibraries, null, plan.Problems);
+            var newWeb = WebRows(after.WebLibraries, oldDoc.WebLibraries, plan.Problems);
+            var addWeb = newWeb.Values.Where(r => !oldWeb.ContainsKey(r.Key)).ToList();
+            var removeWeb = oldWeb.Values.Where(r => !newWeb.ContainsKey(r.Key)).ToList();
+            foreach (var row in addWeb)
+                WebLibraries.RequireProgram(plan, context, row, $"web_libraries: {row.Key}");
             ManagedSql.CheckLength(plan, "description", after.Description);
             if (plan.Problems.Count > 0) return plan;
 
@@ -117,7 +127,7 @@ namespace AppRefiner.CodeAssist.Managed
             bool descriptionChanged = description != ManagedSql.Normalize(oldDoc.Description);
             bool timeoutChanged = after.TimeoutMinutes != oldDoc.TimeoutMinutes;
             if (context.Action == ManagedAction.Update && !descriptionChanged && !timeoutChanged && add.Count == 0 && remove.Count == 0 && change.Count == 0
-                && addPages.Count == 0 && removePages.Count == 0 && changePages.Count == 0)
+                && addPages.Count == 0 && removePages.Count == 0 && changePages.Count == 0 && addWeb.Count == 0 && removeWeb.Count == 0)
                 return plan;
 
             if (context.Action == ManagedAction.Create) plan.Operations.Add($"Create permission list {name}");
@@ -129,6 +139,8 @@ namespace AppRefiner.CodeAssist.Managed
             foreach (var row in addPages) plan.Operations.Add($"Give access to page {row.Key} ({Describe(row)})");
             foreach (var row in removePages) plan.Operations.Add($"Remove access to page {row.Key}");
             foreach (var row in changePages) plan.Operations.Add($"Page {row.Key}: {Describe(row)}");
+            foreach (var row in addWeb) plan.Operations.Add($"Give access to iScript {row.Key}");
+            foreach (var row in removeWeb) plan.Operations.Add($"Remove access to iScript {row.Key}");
             if (plan.Waiting.Count > 0) return plan;
             foreach (string op in add.Select(a => a.Key).Concat(remove).Concat(change.Select(c => c.Key)))
                 plan.Related.Add(ServiceOperationChanges.PathFor(op));
@@ -136,7 +148,7 @@ namespace AppRefiner.CodeAssist.Managed
                 plan.Related.Add(MenuPath(menu));
             plan.Program = SaveProgram(name, context.Action == ManagedAction.Create, descriptionChanged || context.Action == ManagedAction.Create ? description : null,
                 timeoutChanged || context.Action == ManagedAction.Create ? after.TimeoutMinutes : null, add, remove, change, newOps,
-                addPages, removePages, changePages);
+                addPages, removePages, changePages, addWeb, removeWeb);
             return plan;
         }
 
@@ -236,6 +248,32 @@ namespace AppRefiner.CodeAssist.Managed
                 var row = new PageRow(menu, bar, item, page, p.DisplayOnly ?? false, actions);
                 if (!rows.TryAdd(row.Key, row)) problems.Add($"pages: {where} is listed twice.");
             }
+            return rows;
+        }
+
+        /// <summary>
+        /// The file's web library rows by key (REC.FIELD.Event.Function; the function's case is kept, as security compares it). With
+        /// <paramref name="baseline"/> null these are the synced rows, taken as they are. Otherwise a row the synced file has is kept as
+        /// it is, and a new one is checked (<see cref="WebLibraries.Parse"/>); bad rows and duplicates go to <paramref name="problems"/>.
+        /// </summary>
+        private static Dictionary<string, WebLibraries.IScript> WebRows(List<WebLibraryAccessDocument> list, List<WebLibraryAccessDocument>? baseline, List<string> problems)
+        {
+            static string U(string? v) => (v ?? "").Trim().ToUpperInvariant();
+            var rows = new Dictionary<string, WebLibraries.IScript>(StringComparer.Ordinal);
+            var synced = baseline == null ? null : WebRows(baseline, null, new List<string>());
+            foreach (var w in list)
+                foreach (string f in w.Functions ?? new())
+                {
+                    var raw = new WebLibraries.IScript(U(w.Weblib), U(w.Field), (w.Event ?? "").Trim(), (f ?? "").Trim());
+                    if (synced == null)
+                    {
+                        rows.TryAdd(raw.Key, raw);
+                        continue;
+                    }
+                    var row = synced.ContainsKey(raw.Key) ? raw : WebLibraries.Parse($"web_libraries: {raw.Key}", w.Weblib, w.Field, w.Event, f, problems);
+                    if (row == null) continue;
+                    if (!rows.TryAdd(row.Key, row)) problems.Add($"web_libraries: {row.Key} is listed twice.");
+                }
             return rows;
         }
 
@@ -358,10 +396,12 @@ namespace AppRefiner.CodeAssist.Managed
 
         private static string SaveProgram(string name, bool isNew, string? description, int? timeout,
             List<KeyValuePair<string, int>> add, List<string> remove, List<KeyValuePair<string, int>> change, Dictionary<string, int> expected,
-            List<PageRow> addPages, List<PageRow> removePages, List<PageRow> changePages)
+            List<PageRow> addPages, List<PageRow> removePages, List<PageRow> changePages,
+            List<WebLibraries.IScript> addWeb, List<WebLibraries.IScript> removeWeb)
         {
             var f = new StringBuilder();
-            if (addPages.Count + removePages.Count + changePages.Count > 0)
+            int scanned = removePages.Count + changePages.Count + removeWeb.Count;
+            if (addPages.Count + scanned + addWeb.Count > 0)
             {
                 // PSAUTHITEM rows for one page key, with an optional extra condition (literal numbers only).
                 f.Append("Function ArPageAccessCount(&cls As string, &menu As string, &bar As string, &item As string, &page As string, &extra As string) Returns integer\n");
@@ -370,12 +410,23 @@ namespace AppRefiner.CodeAssist.Managed
                 f.Append("   Return &n;\n");
                 f.Append("End-Function;\n\n");
             }
+            if (addWeb.Count > 0)
+            {
+                // The web library program (record field PeopleCode) of an iScript.
+                f.Append("Function ArWebProgramCount(&rec As string, &fld As string, &evt As string) Returns integer\n");
+                f.Append("   Local integer &n;\n");
+                f.Append("   SQLExec(\"SELECT COUNT(*) FROM PSPCMPROG WHERE OBJECTID1 = 1 AND OBJECTVALUE1 = :1 AND OBJECTID2 = 2 AND OBJECTVALUE2 = :2 AND OBJECTVALUE3 = :3\", &rec, &fld, &evt, &n);\n");
+                f.Append("   Return &n;\n");
+                f.Append("End-Function;\n\n");
+            }
             f.Append("Function ArSavePermissionList() Returns string\n");
             f.Append("   Local %metadata:PermissionListDefn:PermissionListDefn_Manager &m = create %metadata:PermissionListDefn:PermissionListDefn_Manager();\n");
             f.Append("   Local %metadata:PermissionListDefn:PermissionListDefn &d;\n");
             f.Append("   Local object &row;\n   Local integer &i;\n");
-            if (removePages.Count + changePages.Count > 0)
+            if (scanned > 0)
                 f.Append("   Local integer &iMenu, &iBar, &iItem, &iPage;\n   Local integer &found = 0;\n   Local string &key;\n");
+            if (removeWeb.Count > 0)
+                f.Append("   Local string &wkey;\n");
             f.Append("   try\n      &secErr = \"\";\n");
             if (isNew)
             {
@@ -399,7 +450,7 @@ namespace AppRefiner.CodeAssist.Managed
                 else f.Append($"            SecSet(&row, \"AuthActions\", {change.First(c => c.Key == op).Value});\n");
                 f.Append("         End-If;\n      End-For;\n");
             }
-            if (removePages.Count + changePages.Count > 0)
+            if (scanned > 0)
             {
                 // One pass from the last row down (a list can have thousands of rows): delete or edit the matched ones.
                 f.Append("      If &d.Count_Ait > 0 Then\n");
@@ -412,6 +463,10 @@ namespace AppRefiner.CodeAssist.Managed
                 f.Append("         &row = &d.Get_Ait(&i);\n");
                 f.Append("         &key = Upper(RTrim(String(&row.GetFieldValue(&iMenu)))) | \".\" | Upper(RTrim(String(&row.GetFieldValue(&iBar)))) | \".\" | " +
                          "Upper(RTrim(String(&row.GetFieldValue(&iItem)))) | \".\" | Upper(RTrim(String(&row.GetFieldValue(&iPage))));\n");
+                if (removeWeb.Count > 0)
+                    // Web library rows: the event and function keep their case (security compares the function as stored).
+                    f.Append("         &wkey = Upper(RTrim(String(&row.GetFieldValue(&iMenu)))) | \".\" | Upper(RTrim(String(&row.GetFieldValue(&iBar)))) | \".\" | " +
+                             "RTrim(String(&row.GetFieldValue(&iItem))) | \".\" | RTrim(String(&row.GetFieldValue(&iPage)));\n");
                 f.Append("         Evaluate &key\n");
                 foreach (var row in removePages)
                     f.Append($"         When {S(row.Key)}\n            &d.Delete_Ait(&i);\n            &found = &found + 1;\n            Break;\n");
@@ -419,9 +474,17 @@ namespace AppRefiner.CodeAssist.Managed
                     f.Append($"         When {S(row.Key)}\n            SecSet(&row, \"DisplayOnly\", {(row.DisplayOnly ? "True" : "False")});\n" +
                              $"            SecSet(&row, \"AuthorizedActions\", {row.Actions});\n            &found = &found + 1;\n            Break;\n");
                 f.Append("         End-Evaluate;\n");
+                if (removeWeb.Count > 0)
+                {
+                    f.Append("         Evaluate &wkey\n");
+                    foreach (var row in removeWeb)
+                        f.Append($"         When {S(row.Key)}\n            &d.Delete_Ait(&i);\n            &found = &found + 1;\n            Break;\n");
+                    f.Append("         End-Evaluate;\n");
+                }
                 f.Append("      End-For;\n");
-                f.Append($"      If &found < {removePages.Count + changePages.Count} Then\n" +
-                         $"         Return \"ERR: found \" | &found | \" of the {removePages.Count + changePages.Count} page access rows to remove or change (re-sync the permission list)\";\n      End-If;\n");
+                string what = removeWeb.Count == 0 ? "page access rows to remove or change" : "page and web library access rows to remove or change";
+                f.Append($"      If &found < {scanned} Then\n" +
+                         $"         Return \"ERR: found \" | &found | \" of the {scanned} {what} (re-sync the permission list)\";\n      End-If;\n");
             }
             foreach (var row in addPages)
             {
@@ -434,6 +497,20 @@ namespace AppRefiner.CodeAssist.Managed
                 f.Append($"      SecSet(&row, \"PnlItemName\", {S(row.Page)});\n");
                 f.Append($"      SecSet(&row, \"DisplayOnly\", {(row.DisplayOnly ? "True" : "False")});\n");
                 f.Append($"      SecSet(&row, \"AuthorizedActions\", {row.Actions});\n");
+            }
+            foreach (var row in addWeb)
+            {
+                f.Append($"      If ArWebProgramCount({S(row.Record)}, {S(row.Field)}, {S(row.Event)}) = 0 Then\n" +
+                         $"         Return \"ERR: web library program \" | {S(row.Program)} | \" doesn't exist (apply its PeopleCode first; nothing was saved)\";\n      End-If;\n");
+                f.Append($"      If ArPageAccessCount({S(name)}, {S(row.Record)}, {S(row.Field)}, {S(row.Event)}, {S(row.Function)}, \"\") > 0 Then\n" +
+                         $"         Return \"ERR: permission list {name} already has iScript \" | {S(row.Key)} | \" (re-sync the permission list)\";\n      End-If;\n");
+                f.Append("      &row = &d.Append_Ait(&d.Count_Ait);\n");
+                f.Append($"      SecSet(&row, \"MenuName\", {S(row.Record)});\n");
+                f.Append($"      SecSet(&row, \"BarName\", {S(row.Field)});\n");
+                f.Append($"      SecSet(&row, \"BarItemName\", {S(row.Event)});\n");
+                f.Append($"      SecSet(&row, \"PnlItemName\", {S(row.Function)});\n");
+                f.Append("      SecSet(&row, \"DisplayOnly\", False);\n");
+                f.Append($"      SecSet(&row, \"AuthorizedActions\", {WebLibraries.Actions});\n");
             }
             foreach (var (op, actions) in add)
             {
@@ -452,6 +529,12 @@ namespace AppRefiner.CodeAssist.Managed
             foreach (var row in removePages)
                 f.Append($"      If ArPageAccessCount({S(name)}, {S(row.Menu)}, {S(row.Bar)}, {S(row.Item)}, {S(row.Page)}, \"\") > 0 Then\n" +
                          $"         Return \"ERR: PSAUTHITEM still has page \" | {S(row.Key)};\n      End-If;\n");
+            foreach (var row in addWeb)
+                f.Append($"      If ArPageAccessCount({S(name)}, {S(row.Record)}, {S(row.Field)}, {S(row.Event)}, {S(row.Function)}, \" AND AUTHORIZEDACTIONS = {WebLibraries.Actions} AND DISPLAYONLY = 0\") = 0 Then\n" +
+                         $"         Return \"ERR: PSAUTHITEM has no row for iScript \" | {S(row.Key)} | \" with actions {WebLibraries.Actions}\";\n      End-If;\n");
+            foreach (var row in removeWeb)
+                f.Append($"      If ArPageAccessCount({S(name)}, {S(row.Record)}, {S(row.Field)}, {S(row.Event)}, {S(row.Function)}, \"\") > 0 Then\n" +
+                         $"         Return \"ERR: PSAUTHITEM still has iScript \" | {S(row.Key)};\n      End-If;\n");
             foreach (var (op, actions) in expected.Where(e => add.Any(a => a.Key == e.Key) || change.Any(c => c.Key == e.Key)))
                 f.Append($"      If SecCount2(\"PSAUTHWS\", \"CLASSID = :1 AND IB_OPERATIONNAME = :2 AND AUTHORIZEDACTIONS = {actions}\", {S(name)}, {S(op)}) = 0 Then\n" +
                          $"         Return \"ERR: PSAUTHWS has no row for \" | {S(op)} | \" with actions {actions}\";\n      End-If;\n");

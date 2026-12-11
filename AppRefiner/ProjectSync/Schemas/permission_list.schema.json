@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PeopleSoft permission list",
-  "description": "permission_lists/<CLASSID>.yaml. A permission list (PSCLASSDEFN, PSAUTHITEM, PSAUTHWS, PSAUTHBUSCOMP). AppRefiner applies this file: create, edit and delete, with description, timeout_minutes, pages and service_operations. Changes to web_libraries and component_interfaces are refused (not applied yet); can_start_application_server and allow_password_email are never changed from a file; long_description and navigator_homepage aren't applied. A permission list a role or user still has isn't deleted.",
+  "description": "permission_lists/<CLASSID>.yaml. A permission list (PSCLASSDEFN, PSAUTHITEM, PSAUTHWS, PSAUTHBUSCOMP). AppRefiner applies this file: create, edit and delete, with description, timeout_minutes, pages, web_libraries and service_operations. Changes to component_interfaces are refused (not applied yet); can_start_application_server and allow_password_email are never changed from a file; long_description and navigator_homepage aren't applied. A permission list a role or user still has isn't deleted.",
   "type": "object",
   "additionalProperties": false,
   "required": ["permission_list", "timeout_minutes"],
@@ -37,7 +37,7 @@
     },
     "web_libraries": {
       "type": "array",
-      "description": "Web library (iScript) access: WEBLIB_ record, field, event, and the iScript functions granted. Not applied yet: changes are refused.",
+      "description": "Web library (iScript) access: WEBLIB_ record, field, event (FieldFormula), and the iScript functions granted (IScript_...; their case is kept, as security compares it). Applied: each function is one access row; add or remove functions (and entries) to grant or take away. A new function's program (records/<WEBLIB_REC>/<FIELD>.<Event>.pcode) must exist, or be your program file in the same changes (then it waits for it); a function the program doesn't declare is a warning.",
       "items": {
         "type": "object",
         "additionalProperties": false,
