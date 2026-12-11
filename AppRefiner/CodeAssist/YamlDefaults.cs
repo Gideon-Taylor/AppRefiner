@@ -39,8 +39,12 @@ namespace AppRefiner.CodeAssist
             if (mine == null || theirs == null) return null;
             var added = new List<List<object>>();
             var omits = path == null ? Array.Empty<SyncOmit>() : SyncOmits.Where(o => o.File.IsMatch(path.Replace('\\', '/'))).ToArray();
-            Func<string, YamlNode, bool> leftOutAtDefault = (key, value) =>
-                value is YamlScalarNode scalar && omits.Any(o => o.Key == key && string.Equals(o.Value, scalar.Value ?? "", StringComparison.Ordinal));
+            Func<string, YamlNode, bool> leftOutAtDefault = (key, value) => omits.Any(o => o.Key == key && o.Value switch
+            {
+                null => true,
+                "[]" => value is YamlSequenceNode { Children.Count: 0 },
+                _ => value is YamlScalarNode scalar && string.Equals(o.Value, scalar.Value ?? "", StringComparison.Ordinal),
+            });
             if (!Covers(mine, theirs, new List<object>(), added, leftOutAtDefault)) return null;
             if (before != null && added.Any(key => At(before, key) is { } was && !KeptWhenLeftOut(path, key, was, theirs))) return null;
             return added.Select(Display).Distinct(StringComparer.Ordinal).ToList();
@@ -73,10 +77,13 @@ namespace AppRefiner.CodeAssist
             node is YamlScalarNode { Style: ScalarStyle.Plain or ScalarStyle.Any } scalar &&
             (string.IsNullOrEmpty(scalar.Value) || scalar.Value == "~" || scalar.Value == "null");
 
-        /// <summary>A key sync leaves out of files matching <see cref="File"/> when it has <see cref="Value"/> (its default).</summary>
-        private sealed record SyncOmit(System.Text.RegularExpressions.Regex File, string Key, string Value);
+        /// <summary>
+        /// A key sync leaves out of files matching <see cref="File"/> when it has <see cref="Value"/> (its default; <c>[]</c> an
+        /// empty list). A null <see cref="Value"/> is an old key sync no longer writes (it writes the same thing under new keys).
+        /// </summary>
+        private sealed record SyncOmit(System.Text.RegularExpressions.Regex File, string Key, string? Value);
 
-        private static SyncOmit[] Omit(string filePattern, string value, params string[] keys)
+        private static SyncOmit[] Omit(string filePattern, string? value, params string[] keys)
         {
             var file = new System.Text.RegularExpressions.Regex(filePattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             return keys.Select(k => new SyncOmit(file, k, value)).ToArray();
@@ -87,7 +94,8 @@ namespace AppRefiner.CodeAssist
         /// RecordSyncHandler, FieldSyncHandler, ComponentSyncHandler: <c>SyncYaml.Flag</c> / <c>? true : null</c> booleans,
         /// <c>NullIfZero</c> numbers, <c>NullIfEmpty</c> texts, and a push button's <c>style: button</c>). An agent key with that
         /// value that the read-back doesn't have is the default written out, not a difference. Per file kind: other handlers
-        /// omit other values (a tree's <c>valid</c> is left out when true).
+        /// omit other values (a tree's <c>valid</c> is left out when true). component.yaml's old keys (<c>deferred_processing</c>,
+        /// <c>toolbar.show_code</c> / <c>buttons_code</c>) are still applied, and read back as <c>processing_mode</c> / named keys.
         /// </summary>
         private static readonly SyncOmit[] SyncOmits = new[]
         {
@@ -101,7 +109,10 @@ namespace AppRefiner.CodeAssist
                 "query_security_record", "audit_record", "set_control_field", "owner_id", "prompt_table", "label_id"),
             Omit(@"^fields/[^/]+\.yaml$", "0", "format_length", "use_edit", "use_edit2"),
             Omit(@"^fields/[^/]+\.yaml$", "", "display_format", "description", "owner_id"),
-            Omit(@"^components/[^/]+/component\.yaml$", "0", "default_search_type_code"),
+            Omit(@"^components/[^/]+/component\.yaml$", "0", "default_search_type_code", "other_buttons_code", "other_code"),
+            Omit(@"^components/[^/]+/component\.yaml$", "false", "page_navigation_in_history", "return_to_last_page_in_history"),
+            Omit(@"^components/[^/]+/component\.yaml$", "[]", "fluid_header"),
+            Omit(@"^components/[^/]+/component\.yaml$", null, "deferred_processing", "show_code", "buttons_code"),
         }.SelectMany(x => x).ToArray();
 
         private static bool Covers(YamlNode mine, YamlNode theirs, List<object> path, List<List<object>> added, Func<string, YamlNode, bool> leftOutAtDefault)

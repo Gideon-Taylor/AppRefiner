@@ -171,6 +171,9 @@ namespace AppRefiner.CodeAssist.Managed
         public int? DefaultActionCode { get; set; }
         public int? PrimaryActionCode { get; set; }
         public int? DefaultSearchTypeCode { get; set; }
+        /// <summary>interactive or deferred.</summary>
+        public string? ProcessingMode { get; set; }
+        /// <summary>The old key (before processing_mode): true = deferred, left out = interactive.</summary>
         public bool? DeferredProcessing { get; set; }
         public bool? DisableSave { get; set; }
         public bool? ForceSearch { get; set; }
@@ -180,6 +183,8 @@ namespace AppRefiner.CodeAssist.Managed
         public bool? RequireSsl { get; set; }
         public bool? WsrpCompliant { get; set; }
         public ComponentToolbarDocument? Toolbar { get; set; }
+        public ComponentPagebarDocument? Pagebar { get; set; }
+        public ComponentNavigationDocument? MultiPageNavigation { get; set; }
         public ComponentSearchMessagesDocument? SearchMessages { get; set; }
         public List<ComponentPageDocument>? Pages { get; set; }
 
@@ -193,8 +198,30 @@ namespace AppRefiner.CodeAssist.Managed
 
     public sealed class ComponentToolbarDocument
     {
+        public bool? Show { get; set; }
+        public List<string>? Buttons { get; set; }
+        public List<string>? FluidHeader { get; set; }
+        public int? OtherButtonsCode { get; set; }
+
+        // The old raw keys (before the named ones): SHOWTBAR and TBARBTNS as numbers.
         public int? ShowCode { get; set; }
         public int? ButtonsCode { get; set; }
+    }
+
+    public sealed class ComponentPagebarDocument
+    {
+        public bool? Show { get; set; }
+        public List<string>? Links { get; set; }
+        public int? OtherCode { get; set; }
+    }
+
+    public sealed class ComponentNavigationDocument
+    {
+        public bool? FolderTabs { get; set; }
+        public bool? Hyperlinks { get; set; }
+        public bool? PageNavigationInHistory { get; set; }
+        public bool? ReturnToLastPageInHistory { get; set; }
+        public int? OtherCode { get; set; }
     }
 
     public sealed class ComponentSearchMessagesDocument

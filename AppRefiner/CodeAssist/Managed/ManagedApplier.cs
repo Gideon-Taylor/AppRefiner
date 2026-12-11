@@ -244,9 +244,21 @@ namespace AppRefiner.CodeAssist.Managed
         /// </summary>
         public static bool OnlySyncFormatAdditions(string baseline, string current) => SyncFormatKeys(baseline, current) != null;
 
-        /// <summary>The <see cref="SyncFormatAdditions"/> keys that make up the whole difference, or null when it isn't only those.</summary>
+        /// <summary>
+        /// The <see cref="SyncFormatAdditions"/> keys that make up the whole difference, or null when it isn't only those. A
+        /// component.yaml synced before its toolbar keys were named (2026-12-11) is first rewritten in the new format
+        /// (<see cref="AppRefiner.ProjectSync.Handlers.ComponentSyncHandler.UpgradeOldFormat"/>); then only <c>multi_page_navigation</c> (not in the old format)
+        /// may be added, and the keys named are the ones whose format changed.
+        /// </summary>
         private static List<string>? SyncFormatKeys(string baseline, string current)
         {
+            if (AppRefiner.ProjectSync.Handlers.ComponentSyncHandler.UpgradeOldFormat(baseline) is { } upgraded)
+            {
+                if (YamlDefaults.FilledIn(upgraded, current) is not { } filled) return null;
+                return filled.All(p => p == "multi_page_navigation" || p.StartsWith("multi_page_navigation.", StringComparison.Ordinal))
+                    ? AppRefiner.ProjectSync.Handlers.ComponentSyncHandler.ToolbarFormatKeys.ToList()
+                    : null;
+            }
             if (YamlDefaults.FilledIn(baseline, current) is not { Count: > 0 } added) return null;
             var keys = new List<string>();
             foreach (string path in added)
