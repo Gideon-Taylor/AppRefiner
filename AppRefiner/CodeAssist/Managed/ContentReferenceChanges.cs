@@ -27,12 +27,12 @@ namespace AppRefiner.CodeAssist.Managed
         /// <summary>PORTAL_LABEL / DESCR254 lengths (PSDBFIELD, EP92U058).</summary>
         public const int MaxLabel = 30, MaxDescription = 254, MaxName = 30;
 
-        private const string Root = "portal_registry";
+        internal const string Root = "portal_registry";
 
         private static readonly System.Text.RegularExpressions.Regex NamePattern = new("^[A-Z0-9_]+$");
 
         /// <summary>Names go into generated PeopleCode, SQL and paths: only A-Z, 0-9 and _.</summary>
-        private static bool BadName(string upper) => upper.Length > 0 && !NamePattern.IsMatch(upper);
+        internal static bool BadName(string upper) => upper.Length > 0 && !NamePattern.IsMatch(upper);
 
         public string Kind => "content reference";
 
@@ -172,7 +172,16 @@ namespace AppRefiner.CodeAssist.Managed
                 else if (BadName(parent))
                     plan.Problems.Add($"parent: {parent} may only use A-Z, 0-9 and _.");
                 else if ((folderRow = EntryRow(dm, portal, "F", parent)) == null)
-                    plan.Problems.Add($"Folder {parent} doesn't exist in portal {portal}. Folders aren't created from files: put the content reference in an existing folder.");
+                {
+                    // The agent's own new folder (its _folder.yaml in this directory): wait for it.
+                    string folderFile = PortalFolderChanges.FileIn(context.Path);
+                    if (context.IsChanged(folderFile) && context.ReadFile(folderFile) != null)
+                        AddWaiting(plan, new ManagedDependency("portal folder", $"{portal}.{parent}",
+                            $"Folder {parent} doesn't exist yet: apply {folderFile} first.", folderFile));
+                    else
+                        plan.Problems.Add($"Folder {parent} doesn't exist in portal {portal}. Create it ({folderFile}) in the same changes, " +
+                                          "or put the content reference in an existing folder's directory.");
+                }
                 else
                 {
                     string expected = PathFor(portal, Chain(dm, portal, parent, name), name);
@@ -390,11 +399,11 @@ namespace AppRefiner.CodeAssist.Managed
 
         // ------------------------------------------------------------------ lookups
 
-        private static DataRow? EntryRow(Database.IDataManager dm, string portal, string refType, string name) =>
+        internal static DataRow? EntryRow(Database.IDataManager dm, string portal, string refType, string name) =>
             ManagedSql.Rows(dm, "PSPRSMDEFN", new[] { "PORTAL_NAME", "PORTAL_REFTYPE", "PORTAL_OBJNAME" }, new[] { portal, refType, name }, 1).FirstOrDefault();
 
         /// <summary>The folders from below the root down to <paramref name="parent"/> (the root folder isn't a level), as the sync lays them out.</summary>
-        private static List<string> Chain(Database.IDataManager dm, string portal, string parent, string self)
+        internal static List<string> Chain(Database.IDataManager dm, string portal, string parent, string self)
         {
             var folders = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { self };
@@ -467,11 +476,11 @@ namespace AppRefiner.CodeAssist.Managed
             return doc;
         }
 
-        private static HashSet<string> AttrNames(Database.IDataManager dm, string table, string portal, string name) =>
-            ManagedSql.Rows(dm, table, new[] { "PORTAL_NAME", "PORTAL_REFTYPE", "PORTAL_OBJNAME" }, new[] { portal, "C", name }, 500)
+        internal static HashSet<string> AttrNames(Database.IDataManager dm, string table, string portal, string name, string refType = "C") =>
+            ManagedSql.Rows(dm, table, new[] { "PORTAL_NAME", "PORTAL_REFTYPE", "PORTAL_OBJNAME" }, new[] { portal, refType, name }, 500)
                 .Select(r => ManagedSql.Text(r, "PORTAL_ATTR_NAM").ToUpperInvariant()).ToHashSet();
 
-        private static int NextSequence(Database.IDataManager dm, string portal, string parent)
+        internal static int NextSequence(Database.IDataManager dm, string portal, string parent)
         {
             var seqs = ManagedSql.Rows(dm, "PSPRSMDEFN", new[] { "PORTAL_NAME", "PORTAL_PRNTOBJNAME" }, new[] { portal, parent }, 2000)
                 .Select(r => int.TryParse(ManagedSql.Text(r, "PORTAL_SEQ_NUM"), out int n) ? n : 0).ToList();
@@ -541,7 +550,7 @@ namespace AppRefiner.CodeAssist.Managed
             }
         }
 
-        private static void RequirePerm(ManagedPlan plan, ManagedContext context, Perm perm)
+        internal static void RequirePerm(ManagedPlan plan, ManagedContext context, Perm perm)
         {
             bool role = perm.Type == "R";
             if (role ? ManagedSql.Exists(context.DataManager, "PSROLEDEFN", new[] { "ROLENAME" }, perm.Name)
@@ -575,7 +584,7 @@ namespace AppRefiner.CodeAssist.Managed
         // ------------------------------------------------------------------ file values
 
         /// <summary>The file's security rows (names trimmed; roles keep their case). With <paramref name="problems"/>, a name listed twice is a problem.</summary>
-        private static List<Perm> Perms(ContentReferenceDocument doc, List<string>? problems)
+        internal static List<Perm> Perms(ContentReferenceDocument doc, List<string>? problems)
         {
             var result = new List<Perm>();
             void Add(IEnumerable<string>? names, string type)
@@ -597,7 +606,7 @@ namespace AppRefiner.CodeAssist.Managed
         }
 
         /// <summary>Attributes by name (upper case) with their value and display label; <c>hidden: true</c> adds PORTAL_HIDE_FROM_NAV TRUE.</summary>
-        private static Dictionary<string, (string Value, string Label)> Attrs(ContentReferenceDocument doc, List<string>? problems)
+        internal static Dictionary<string, (string Value, string Label)> Attrs(ContentReferenceDocument doc, List<string>? problems)
         {
             var result = new Dictionary<string, (string, string)>();
             var labels = (doc.AttributeLabels ?? new()).ToDictionary(kv => kv.Key.Trim().ToUpperInvariant(), kv => ManagedSql.Normalize(kv.Value));
@@ -620,7 +629,7 @@ namespace AppRefiner.CodeAssist.Managed
             return result;
         }
 
-        private static bool Hidden(Dictionary<string, (string Value, string Label)> attrs) =>
+        internal static bool Hidden(Dictionary<string, (string Value, string Label)> attrs) =>
             attrs.TryGetValue(HideAttribute, out var v) && v.Value.Equals("TRUE", StringComparison.OrdinalIgnoreCase);
 
         private static Target? TargetOf(ContentReferenceDocument doc)
@@ -651,25 +660,25 @@ namespace AppRefiner.CodeAssist.Managed
         private static bool SameTarget(ContentReferenceTargetDocument? a, ContentReferenceTargetDocument? b) =>
             System.Text.Json.JsonSerializer.Serialize(a) == System.Text.Json.JsonSerializer.Serialize(b);
 
-        private static void ReadOnly<T>(ManagedPlan plan, string key, T before, T after)
+        internal static void ReadOnly<T>(ManagedPlan plan, string key, T before, T after)
         {
             if (System.Text.Json.JsonSerializer.Serialize(before) != System.Text.Json.JsonSerializer.Serialize(after))
                 plan.Problems.Add($"{key}: is read-only. Put it back.");
         }
 
-        private static string? N(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        internal static string? N(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
         private static string Market(string? market) => string.IsNullOrWhiteSpace(market) ? DefaultMarket : market.Trim().ToUpperInvariant();
 
-        private static string U(string? value) => (value ?? "").Trim().ToUpperInvariant();
+        internal static string U(string? value) => (value ?? "").Trim().ToUpperInvariant();
 
-        private static bool Same(string? a, string? b) => string.Equals((a ?? "").Trim(), (b ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+        internal static bool Same(string? a, string? b) => string.Equals((a ?? "").Trim(), (b ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
 
-        private static bool SamePath(string a, string b) => string.Equals(a.Replace('\\', '/'), b.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase);
+        internal static bool SamePath(string a, string b) => string.Equals(a.Replace('\\', '/'), b.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase);
 
-        private static string Short(string value) => value.Length > 60 ? value[..57] + "..." : value;
+        internal static string Short(string value) => value.Length > 60 ? value[..57] + "..." : value;
 
-        private static void AddWaiting(ManagedPlan plan, ManagedDependency dependency)
+        internal static void AddWaiting(ManagedPlan plan, ManagedDependency dependency)
         {
             if (!plan.Waiting.Any(w => w.SatisfiedBy == dependency.SatisfiedBy && w.Message == dependency.Message)) plan.Waiting.Add(dependency);
         }
@@ -748,7 +757,7 @@ namespace AppRefiner.CodeAssist.Managed
         /// The catch of a save or delete function: an exception after the manager call (&amp;saved set) says so, because the
         /// save committed and the read-back didn't finish.
         /// </summary>
-        private const string SavedCatch =
+        internal const string SavedCatch =
             "   catch Exception &e\n" +
             "      If &saved Then\n         Return \"ERR: " + ManagedApplier.SavedMarker + " \" | &e.ToString();\n      End-If;\n" +
             "      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n";
@@ -831,51 +840,7 @@ namespace AppRefiner.CodeAssist.Managed
                 if (c.Visible != null) f.Append($"      SecSet(&d, \"IsVisible\", {B(c.Visible.Value)});\n");
             }
 
-            // Permission rows: remove (one pass from the last row down), then add.
-            if (c.RemovePerms.Count > 0)
-            {
-                f.Append("      &found = 0;\n");
-                f.Append("      For &i = &d.Count_Permission To 1 Step - 1\n");
-                f.Append("         &row = &d.Get_Permission(&i);\n");
-                f.Append("         &key = RTrim(SecGet(&row, \"PermType\")) | \".\" | RTrim(SecGet(&row, \"PermName\"));\n");
-                f.Append("         Evaluate &key\n");
-                foreach (var p in c.RemovePerms)
-                    f.Append($"         When {S(p.Key)}\n            &d.Delete_Permission(&i);\n            &found = &found + 1;\n            Break;\n");
-                f.Append("         End-Evaluate;\n      End-For;\n");
-                f.Append($"      If &found < {c.RemovePerms.Count} Then\n         Return \"ERR: found \" | &found | \" of the {c.RemovePerms.Count} security rows to remove (re-sync it; nothing was saved)\";\n      End-If;\n");
-            }
-            foreach (var p in c.AddPerms)
-            {
-                f.Append("      &row = &d.Append_Permission(&d.Count_Permission);\n");
-                f.Append($"      SecSet(&row, \"PermName\", {S(p.Name)});\n");
-                f.Append($"      SecSet(&row, \"PermType\", {S(p.Type)});\n");
-            }
-
-            // Attribute rows: a changed value is removed and added again.
-            foreach (bool system in new[] { true, false })
-            {
-                var remove = c.RemoveAttrs.Where(a => a.System == system).ToList();
-                if (remove.Count == 0) continue;
-                string child = system ? "SysAttr" : "Attr";
-                f.Append("      &found = 0;\n");
-                f.Append($"      For &i = &d.Count_{child} To 1 Step - 1\n");
-                f.Append($"         &row = &d.Get_{child}(&i);\n");
-                f.Append("         Evaluate Upper(RTrim(SecGet(&row, \"AttrName\")))\n");
-                foreach (var a in remove)
-                    f.Append($"         When {S(a.Name)}\n            &d.Delete_{child}(&i);\n            &found = &found + 1;\n            Break;\n");
-                f.Append("         End-Evaluate;\n      End-For;\n");
-                f.Append($"      If &found < {remove.Count} Then\n         Return \"ERR: found \" | &found | \" of the {remove.Count} {(system ? "system " : "")}attributes to remove (re-sync it; nothing was saved)\";\n      End-If;\n");
-            }
-            foreach (var a in c.AddAttrs)
-            {
-                string child = a.System ? "SysAttr" : "Attr";
-                f.Append($"      &row = &d.Append_{child}(&d.Count_{child});\n");
-                f.Append($"      SecSet(&row, \"AttrName\", {S(a.Name)});\n");
-                if (!a.System && a.Label.Length > 0) f.Append($"      SecSet(&row, \"AttrNameDsply\", {S(a.Label)});\n");
-                f.Append("      &val = &row.Append_AttrValue(0);\n");
-                f.Append("      SecSet(&val, \"AttrSeqNbr\", 1);\n");
-                f.Append($"      SecSet(&val, \"AttrValue\", {S(a.Value)});\n");
-            }
+            AppendRows(f, c.AddPerms, c.RemovePerms, c.RemoveAttrs, c.AddAttrs);
             f.Append("      If All(&secErr) Then\n         Return \"ERR: \" | &secErr | \" (nothing was saved)\";\n      End-If;\n");
             // The one save. It commits the open transaction.
             f.Append(c.IsNew
@@ -936,6 +901,60 @@ namespace AppRefiner.CodeAssist.Managed
             var script = new MetadataTemplates.ScriptBuilder();
             script.Step($"{(c.IsNew ? "create" : "update")} content reference {display}", "ArSaveCref()");
             return MetadataTemplates.BuildProgram(new[] { "PortalRegStructDefn" }, new[] { MetadataTemplates.SecurityHelpers }, f + script.Build());
+        }
+
+        /// <summary>
+        /// Program lines (inside the save function, before the save) that remove and add the definition's <c>Permission</c> rows
+        /// and <c>SysAttr</c> / <c>Attr</c> rows on <c>&amp;d</c>; a row to remove that isn't there returns ERR before the save.
+        /// Shared by content references and folders.
+        /// </summary>
+        internal static void AppendRows(StringBuilder f, List<Perm> addPerms, List<Perm> removePerms, List<Attr> removeAttrs, List<Attr> addAttrs)
+        {
+            // Permission rows: remove (one pass from the last row down), then add.
+            if (removePerms.Count > 0)
+            {
+                f.Append("      &found = 0;\n");
+                f.Append("      For &i = &d.Count_Permission To 1 Step - 1\n");
+                f.Append("         &row = &d.Get_Permission(&i);\n");
+                f.Append("         &key = RTrim(SecGet(&row, \"PermType\")) | \".\" | RTrim(SecGet(&row, \"PermName\"));\n");
+                f.Append("         Evaluate &key\n");
+                foreach (var p in removePerms)
+                    f.Append($"         When {S(p.Key)}\n            &d.Delete_Permission(&i);\n            &found = &found + 1;\n            Break;\n");
+                f.Append("         End-Evaluate;\n      End-For;\n");
+                f.Append($"      If &found < {removePerms.Count} Then\n         Return \"ERR: found \" | &found | \" of the {removePerms.Count} security rows to remove (re-sync it; nothing was saved)\";\n      End-If;\n");
+            }
+            foreach (var p in addPerms)
+            {
+                f.Append("      &row = &d.Append_Permission(&d.Count_Permission);\n");
+                f.Append($"      SecSet(&row, \"PermName\", {S(p.Name)});\n");
+                f.Append($"      SecSet(&row, \"PermType\", {S(p.Type)});\n");
+            }
+
+            // Attribute rows: a changed value is removed and added again.
+            foreach (bool system in new[] { true, false })
+            {
+                var remove = removeAttrs.Where(a => a.System == system).ToList();
+                if (remove.Count == 0) continue;
+                string child = system ? "SysAttr" : "Attr";
+                f.Append("      &found = 0;\n");
+                f.Append($"      For &i = &d.Count_{child} To 1 Step - 1\n");
+                f.Append($"         &row = &d.Get_{child}(&i);\n");
+                f.Append("         Evaluate Upper(RTrim(SecGet(&row, \"AttrName\")))\n");
+                foreach (var a in remove)
+                    f.Append($"         When {S(a.Name)}\n            &d.Delete_{child}(&i);\n            &found = &found + 1;\n            Break;\n");
+                f.Append("         End-Evaluate;\n      End-For;\n");
+                f.Append($"      If &found < {remove.Count} Then\n         Return \"ERR: found \" | &found | \" of the {remove.Count} {(system ? "system " : "")}attributes to remove (re-sync it; nothing was saved)\";\n      End-If;\n");
+            }
+            foreach (var a in addAttrs)
+            {
+                string child = a.System ? "SysAttr" : "Attr";
+                f.Append($"      &row = &d.Append_{child}(&d.Count_{child});\n");
+                f.Append($"      SecSet(&row, \"AttrName\", {S(a.Name)});\n");
+                if (!a.System && a.Label.Length > 0) f.Append($"      SecSet(&row, \"AttrNameDsply\", {S(a.Label)});\n");
+                f.Append("      &val = &row.Append_AttrValue(0);\n");
+                f.Append("      SecSet(&val, \"AttrSeqNbr\", 1);\n");
+                f.Append($"      SecSet(&val, \"AttrValue\", {S(a.Value)});\n");
+            }
         }
 
         /// <summary>The URI segments and URL of a new or changed target (component: 3 segments, c/...; iScript: 4, s/...).</summary>

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Portal registry content reference",
-  "description": "portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml (PSPRSMDEFN and its child tables), in its parent folder. Values named *_code are stored codes not decoded yet. AppRefiner applies this file: create (component and iScript targets), edit and delete. Writable: label, description, sequence, public, hidden, security, attributes and a component or iScript target (one can be switched to the other). Folders aren't created from files: a new content reference goes in an existing folder's directory. Its component and a menu item that opens it (or its iScript's program), and its permission lists and roles must exist, or be created by your files in the same changes (then it waits for them). To move it to another folder, move the file.",
+  "description": "portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml (PSPRSMDEFN and its child tables), in its parent folder. Values named *_code are stored codes not decoded yet. AppRefiner applies this file: create (component and iScript targets), edit and delete. Writable: label, description, sequence, public, hidden, security, attributes and a component or iScript target (one can be switched to the other). A new content reference goes in its folder's directory: an existing folder's, or a new folder's that your own _folder.yaml creates in the same changes (then it waits for it). Its component and a menu item that opens it (or its iScript's program), and its permission lists and roles must exist, or be created by your files in the same changes (then it waits for them). To move it to another folder, move the file.",
   "type": "object",
   "additionalProperties": false,
   "required": [

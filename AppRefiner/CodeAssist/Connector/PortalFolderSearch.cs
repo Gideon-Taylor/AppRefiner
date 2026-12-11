@@ -10,8 +10,8 @@ namespace AppRefiner.CodeAssist.Connector
     /// <summary>
     /// find_definitions' <c>portal_folder</c> kind: a portal's folders (PSPRSMDEFN, PORTAL_REFTYPE 'F') by object name and/or
     /// label, each with the directory its content references go in under the sync layout (<see cref="PortalRegistryLayout"/>:
-    /// the parent chain below the root folder). Folders aren't created from files, so this is how an agent finds where a new
-    /// content reference file goes. Reads only: one keyed SELECT of the portal's folders, matched in memory.
+    /// the parent chain below the root folder). This is how an agent finds where a new content
+    /// reference file (or a new folder's directory) goes. Reads only: one keyed SELECT of the portal's folders, matched in memory.
     /// </summary>
     public static class PortalFolderSearch
     {

@@ -121,7 +121,8 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - Files under `.refs/` are read-only context; changes there are never applied.
 - How changes get into App Designer: the developer reviews each changed file. PeopleCode (`.pcode`)
   is put into the program's App Designer editor for them to check and save. AppRefiner applies fields,
-  records, SQL objects, pages, components, menus, content references, permission lists, roles and the
+  records, SQL and HTML objects, pages, components, menus, portal folders and content references,
+  permission lists, roles and the
   REST kinds itself: see the sections below. Other definition YAML is applied by hand, so treat it
   mainly as reference: when the code needs another definition changed or created, ask for it with
   `request_definition_work` (below) when it's available; otherwise describe it in
@@ -192,6 +193,11 @@ SQL objects (`sql/`) are applied by AppRefiner too:
 - Change a statement: edit its file. The text is saved as you write it.
 - Delete a variant: delete its file. Delete the SQL object: delete `sql/<NAME>.sql` and its variant files.
   Refused while stored PeopleCode uses `SQL.<NAME>`, unless your changes to that code remove the use.
+- **HTML (`html/`)**: `html/NAME.html` is the HTML definition's text, exactly as stored. Add a file to create one
+  (NAME: A-Z, 0-9, _; up to 30 characters; not a name an image or style sheet already has), edit it to change the text,
+  delete it to delete the definition (refused while stored PeopleCode uses `HTML.NAME`, unless your changes remove that
+  use). Apply saves it through %Metadata; line endings don't matter. Very large HTML (over about 200 KB) can't be
+  applied: ask the developer.
 
 ## Building a REST service
 
@@ -244,7 +250,7 @@ are refused.
 
 ## Building a classic component
 
-AppRefiner applies classic pages, components, menus, content references and permission list page
+AppRefiner applies classic pages, components, menus, portal folders, content references and permission list page
 and web library (iScript) access too. Write the files, submit them together, and the developer applies each in review. An item
 whose dependency is in your other files waits for it. Review applies them in this order:
 
@@ -272,10 +278,15 @@ whose dependency is in your other files waits for it. Review applies them in thi
    (`roles/<ROLE>.yaml`).
 7. `portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml`: `content_reference`, `portal`, `label`,
    `target` (`type: component`, `menu`, `component`, `market`) and `security` (`permission_lists:` or
-   `roles:`, at least one). Folders aren't created from files: put it in an existing folder's
-   directory. Find one with `find_definitions` (`kinds: ["portal_folder"]`, `name` or `description`
-   for its label, `portal` if not EMPLOYEE): each match gives its `contentReferenceDirectory`. Submit
-   says where a folder is if the path is wrong. A portal has one content reference per component URL.
+   `roles:`, at least one). Put it in its folder's directory. Find an existing folder with
+   `find_definitions` (`kinds: ["portal_folder"]`, `name` or `description` for its label, `portal` if
+   not EMPLOYEE): each match gives its `contentReferenceDirectory`. Submit says where a folder is if
+   the path is wrong. A portal has one content reference per component URL.
+   For a new folder, make a directory named for it inside its parent folder's directory holding
+   `portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml`: `folder` (the directory's name),
+   `portal`, `label`, and `security` (the permission lists or roles of the content references you put
+   in it) or `public: true`. Content references and folders in it wait for it. Deleting `_folder.yaml`
+   deletes the folder once nothing is left in it; folders aren't moved.
 
 Positions: `at: [left, top]` and `size: [width, height]` are App Designer pixels, absolute on the page
 (not relative to a group box). Both are optional on a new control. A missing `size` comes from the type

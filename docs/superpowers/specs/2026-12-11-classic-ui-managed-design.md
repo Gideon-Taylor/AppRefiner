@@ -331,21 +331,31 @@ Same model as SQL objects: HTML definitions were applied through App Designer's 
 - Adding `html/NAME.html` creates it (CreateDefn: ContName, ContType 4, AltContNum 1, ContStrData; SaveNewDefn);
   editing sets ContStrData (GetDefnToUpdate / UpdateDefn); deleting the file deletes it (DeleteDefn). A line-ending
   only edit is nothing to do. The text is saved with CRLF line endings (App Designer's own; sync writes the file with
-  CRLF too). Names: `^[A-Z0-9_]+$`, at most 30 characters (create). A name that already exists as any content
-  (HTML, image, style sheet: CONTNAME is shared) refuses a create; an existing image / style sheet of that name is
-  never updated or deleted from an html file.
+  CRLF too). Names are upper-cased from the file name (as SQL objects) and must match `^[A-Z0-9_]+$`, at most 30
+  characters, for every action (every delivered HTML name does). A U+0000 in the text is refused. PSCONTDEFN's key
+  includes CONTTYPE, so a name can be an image or style sheet and HTML at once (5 delivered names): a create with such
+  a name is refused, and so is deleting HTML that shares its name; an image / style sheet is never touched.
 - Delete is refused while stored PeopleCode uses `HTML.NAME` (PSPCMNAME RECNAME `HTML`) outside the agent's changes
   (waits on the agent's program file when its version drops the reference); the program re-counts before
   DeleteDefn. Pages' HTML areas, iScripts and other uses that aren't stored references get a warning.
 - The text goes into PeopleCode through `HtmlObjectChanges.TextFunction`: a function that builds it over statements
-  of at most 40 pieces, literals of at most 200 characters with quotes doubled, CRLF as `Char(13) | Char(10)`, other
-  control characters as `Char(n)`. A file whose program would pass 250,000 characters is refused (the hook reads at
-  most 256K characters of program; about 200 KB of HTML).
-- Read-back in every save: PSCONTDEFN and PSCONTENT rows (CONTTYPE 4) are there and a fresh `GetDefn` returns the
-  saved text (line endings aside); the delete checks both tables are empty. Review settles from the sync export as
-  for other kinds.
+  of at most 40 pieces, literals of at most 200 characters with quotes doubled, CRLF as `&nl` (`Char(13) | Char(10)`),
+  tabs kept in the literal (a raw tab in a string literal is a tab), other control characters as `Char(n)`. Overhead is
+  about 5%. The hook reads programs of up to 4M characters (`kMaxProgramChars`, separate from the 256K SQL limit); a
+  file whose program would pass that (less 4096 for the hook's epilogue) is refused. An older hook refuses a program
+  over 256K as "bad program text", and AppRefiner then says to rebuild the hook.
+- Read-back in every save: PSCONTDEFN and PSCONTENT rows (CONTTYPE 4) are there, a fresh `GetDefn` returns the saved
+  text (line endings aside), and OBJECTOWNERID / DESCR are what they were (blank for a new one); the delete checks both
+  tables are empty. Review settles from the sync export (now filtered to PSCONTDEFN CONTTYPE 4) as for other kinds.
+- `UpdateDefn` commits by itself (live: an update run under `--hostrollback` kept its new text and version), while
+  `SaveNewDefn` and `DeleteDefn` don't. The kind is `SelfCommits`: the update program does every check before
+  `UpdateDefn`, and anything failing after it returns `ERR: saved (the save commits), but ...` (live-verified with a
+  read-back mismatch control).
+- An SQL object or HTML open in App Designer gets a review warning: saving that window after Apply would put its old
+  text back.
 - Probe results (EP92U058, 8.63; `scratchpad/ht/ht-p1..p3`, live `ht/live/ht-l*`):
-  - PSCONTDEFN CONTTYPE 1 = image (5873), 4 = HTML (2986), 9 = style sheet (467). Every HTML row has ALTCONTNUM 1,
+  - PSCONTDEFN CONTTYPE 1 = image (5873), 4 = HTML (2986), 9 = style sheet (467); the key is CONTNAME + ALTCONTNUM +
+    CONTTYPE, and 10 PSCONTENT rows carry a CONTTYPE other than their PSCONTDEFN row's. Every HTML row has ALTCONTNUM 1,
     CONTFMT blank, COMPALG / CONTSTYLE / AUXFLAGMASK 0; PSCONTDEFNLANG / PSCONTENTLANG are empty.
   - Key: `Key:Class_Html` + `Key:Class_ContentType` "4" (with or without `Key:Class_AltContNum`; the value given for
     AltContNum makes no difference). `Key:Class_Html` alone returns nothing. `Key:Class_ContentName` +
@@ -357,7 +367,12 @@ Same model as SQL objects: HTML definitions were applied through App Designer's 
     characters (4 chunks), update back to 23 characters (1 chunk), delete: every stored byte as expected (length,
     first 1000 bytes, each chunk's head and tail), rows gone after the delete. A negative control (read-back
     against a different text, rolled back) returned the "isn't what was saved" ERR.
-  - The save doesn't commit by itself (a create under `--hostrollback` left no rows), so CommitOnOk applies.
+  - A create under `--hostrollback` left no rows, and so did a delete; an update didn't roll back (see above).
+  - Large text: the update program for the largest delivered HTML, EOAA_ORACLE_MAPS_JS (1,525,821 characters, 96
+    chunks), is 1,618,842 characters; it compiled and ran (OK, read-back equal) under `--hostrollback` in about 30 s.
+    Because UpdateDefn commits, that run and one for AM_PI_HTML5QRCODE_JS (374,951 characters) left their text unchanged
+    (the same text) but set VERSION / LASTUPDOPRID VP1 / LASTUPDDTTM on those two delivered rows.
+  - UpdateDefn keeps OBJECTOWNERID and DESCR (both delivered rows kept theirs: FAM / CEO and their descriptions).
   - The created PSCONTDEFN row has the shape of one App Designer saved (PTRC_PAGELET, saved by VP1): same CONTTYPE,
     ALTCONTNUM, CONTFMT, COMPALG, CONTSTYLE, DESCR, URL, AUXFLAGMASK; OBJECTOWNERID blank (the App Designer row kept
     its delivered owner). Opening it in App Designer wasn't tried.
@@ -640,3 +655,58 @@ session). So the 2026-12-10 note (a rolled-back run) was wrong, and `RecordDefin
 then each program through `ProgramDeletion` (`PeopleCodeProgram_Manager.DeleteDefn`), then the read-back
 `PSPCMPROG WHERE OBJECTID1 = 1 AND OBJECTVALUE1 = :1` = 0, then `DeleteDefn`, all in one step. The generated
 programs deleted both records live (committed): no PSRECDEFN, PSPCMPROG, PSPCMTXT or PSPCMNAME rows left.
+
+## Portal folders (2026-12-11, user request: folders can be created from files)
+
+`PortalFolderChanges` owns `portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml` (PortalRegStructDefn,
+`Key(98, portal, 100, "F", 101, name)`, self-committing like content references; checks before the one save, `&saved`
+and the saved marker after it).
+
+- **Create**: a new directory with `_folder.yaml` inside its parent folder's directory (a directory right under
+  `portal_registry/<PORTAL>` is a child of `PORTAL_ROOT_OBJECT`). The parent must exist (and the path must be its
+  real chain), or be the agent's own changed `_folder.yaml` one level up: then the plan is Waiting with that file as
+  SatisfiedBy. Needs `label` and either security (permission lists / roles, which must exist or be the agent's files)
+  or `public: true`. Fields set: PortalName, RefType F, ObjName, LanguageCd ENG, PrntObjName, SeqNum (default after the
+  parent's highest), LabelName, Descr (default the label), EffectiveDate, CreationDate, OperID, Product (default the
+  parent's, else PT), IsPublic, IsVisible; Permission / SysAttr / Attr rows as for content references. A name a content
+  reference already has in the portal is refused.
+- **Update**: label, description, sequence, public, hidden (PORTAL_HIDE_FROM_NAV + IsVisible), security, attributes.
+  Read-only: product, template_name, usage, owner_id, dates, link_to, tile, fluid_mode_code, security `cascade`.
+  Removing every security row of a non-public folder is refused.
+- **Delete**: refused while the folder holds folders or content references the agent doesn't delete; children the
+  agent deletes are waited for (a content reference moved out waits on its new file, which applies the move). The
+  program re-checks `PSPRSMDEFN WHERE PORTAL_PRNTOBJNAME = folder` is empty before `DeleteDefn`. Review settles no other
+  file of the folder's directory with the delete.
+- **Moves aren't applied**: a changed `parent:` or a moved directory is refused (the directory holds the children's
+  files). The root folder isn't changed.
+- **Content references** in the agent's new folder wait on its `_folder.yaml` instead of being refused.
+
+### Probe results (EP92U058, 8.63)
+
+SELECT only, then %Metadata through PcRun `--commit`, `ZZ_PF_` names, all deleted afterwards (final SELECT: no
+`ZZ_PF%` row in PSPRSMDEFN, PSPRSMPERM, PSPRSMSYSATTRVL, PSPRSMATTRVAL, PSPRSMATTR, PSPRSMSYSATTR, PSPRSMHIDDEN, PSPRSMNUI).
+
+- Delivered folders (EMPLOYEE, 2,477): PORTAL_ISPUBLIC 2 (1,646), 0 (642), 1 (189); no node, URL type, template type,
+  storage or template name (133 have usage LINK, 33 node ERP); 1,828 have PSPRSMPERM rows (15,712 rows, 89 with
+  IsCascade), 649 none. Common system attributes PORTAL_IS_FOLDER_NAV, PORTAL_DEFAULT_CHART_NAV,
+  PORTAL_ABN_DISABLE_MOUSE_OVER (all `N` on PTACM_UTILITIES), PTPP_IMAGE; PORTAL_HIDE_FROM_NAV on 150 folders.
+  The manager's folder shape: the content reference properties without the target ones, plus `ChildFldr` / `ChildCref`
+  (SeqNum, ObjName) collections, SysAttr, Attr, Permission.
+- Hand-written create of ZZ_PF_FOLDER under PTACM_UTILITIES with the fields above and no SysAttr rows: `SaveNewDefn`
+  True, committed, PSVERSION PRSM bumped (8 → 9), the parent's ChildFldr lists it. A content reference saved into it
+  doesn't add its permission lists to the folder (no automatic folder security). `GetDefnToUpdate` + LabelName / Descr /
+  SeqNum / Append_Permission / Append_Attr + `UpdateDefn` True.
+- PIA (VP1, curl, `/psc/ps/EMPLOYEE/ERP/s/WEBLIB_PTPP_SC.HOMEPAGE.FieldFormula.IScript_AppHP?pt_fname=PTACM_UTILITIES&FolderPath=...&IsFolder=true`):
+  the new folder showed in ACM Utilities' navigation with its label and description, its own page listed the content
+  reference, and a label change showed at once. **No cache bump is needed**: every manager save bumps PSVERSION PRSM
+  (9 → 18 over the runs) and PIA's navigation followed it straight away. VP1 has PeopleSoft Administrator, so a
+  folder's security wasn't seen to hide it from an ordinary user (the generated folders carried ALLPAGES anyway).
+
+| Step (generated program) | Result |
+|---|---|
+| g1 delete ZZ_PF_FOLDER while ZZ_PF_CREF is still in it (the fake database said empty) | `ERR: folder EMPLOYEE/ZZ_PF_FOLDER still holds 1 folders or content references (nothing was deleted)`; rows unchanged |
+| g2 delete cref ZZ_PF_CREF, g3 delete folder ZZ_PF_FOLDER | OK; the folder's PSPRSMPERM, PSPRSMATTRVAL and PSPRSMATTR rows went with it |
+| g4 create folder ZZ_PF_GEN under PTACM_UTILITIES (seq 80, ALLPAGES) | OK; F row, product PT, PERM ALLPAGES; shown in PIA under ACM Utilities |
+| g5 create cref ZZ_PF_GCREF in it (planned first while the folder was only the agent's file: Waiting on its `_folder.yaml`) | OK; PIA folder page lists it, `/psp/.../c/UTILITIES.PTS_SRCHCFG_SRCH.GBL` titled "ZZ PF Gen Cref" |
+| g6 update folder: label, description, sequence 85, add role, attribute ZZ_PF_NOTE | OK; PIA shows "ZZ PF Gen Two" / "ZZ PF edited" |
+| g7 delete cref (the folder delete planned before it: refused; with the cref deleted in the same changes: Waiting on it), g8 delete folder | OK; nothing left |

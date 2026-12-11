@@ -212,6 +212,7 @@ namespace AppRefiner.CodeAssist.Managed
             new ComponentChanges(),
             new MenuChanges(),
             new ContentReferenceChanges(),
+            new PortalFolderChanges(),
             new SqlObjectChanges(),
             new HtmlObjectChanges(),
         };
