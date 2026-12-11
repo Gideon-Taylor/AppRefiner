@@ -345,6 +345,10 @@ namespace AppRefiner.ProjectSync.Handlers
         private static void PushButton(Control c, YamlMap map, List<Control> allTop)
         {
             if (c.Text("CONTNAME") is { Length: > 0 } image) map.Set("button_image", image);
+            // PBDISPLAYTYPE: 0 button, 1 hyperlink; 2-5 are App Designer's other looks (live, EP92U058). Always written, like
+            // action, so a file that says style: button reads back the same.
+            int style = c.Int("PBDISPLAYTYPE");
+            map.Set("style", style switch { 0 => "button", 1 => "hyperlink", _ => $"code_{style}" });
             switch (c.Type)
             {
                 case 12:

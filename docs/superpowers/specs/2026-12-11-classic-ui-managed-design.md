@@ -435,6 +435,30 @@ the existing `ZZ_D2_PG` opened in PIA):
   (`PageChanges.Place`), `PageLayoutHelper` and both sketches use it. Apply moves a control without `at` right
   until its label fits (`PageLayoutHelper.LeftForLabel`: container left + 8 + label width + 4, on the 4 px grid).
 
+### Push button style: button or hyperlink (E2E fix, 2026-12-11)
+
+The developer's end-to-end run saved a new `push_button` as a hyperlink (App Designer's Type: Hyperlink). App Designer's
+push button Type (Push Button / Hyperlink / Action Widget) is `PbDisplayType` on the `Pft` row, PSPNLFIELD.PBDISPLAYTYPE.
+The defaults had it at 1, the commonest value on delivered rows, which is the hyperlink.
+
+- Delivered push buttons (FIELDTYPE 12): PBDISPLAYTYPE 0 about 15,400 rows, 1 about 19,600, 2 about 8,600 (nearly all
+  with a `CONTNAME` image), 3 about 670, 4 about 480, 5 about 320. The other button types (13-31) carry the same range.
+- A probe page with six text buttons, PBDISPLAYTYPE 0-5 and the same properties otherwise, rendered in PIA as:
+  0 `<input type='button' class='PSPUSHBUTTON'>` (a push button); 1 `<a class='PSHYPERLINK'>` (a hyperlink); 2 and 3
+  nothing (no image given); 4 and 5 an unstyled `<a><span class='ps-text'>`. Which of 2-5 is the Action Widget wasn't
+  settled (only PIA HTML was looked at, not App Designer's dialog).
+- The label and size conventions are the same for both looks: DSPLFORMAT 540672 and LBLTYPE 3 are the commonest for
+  each. On custom-size rows the median is 104 x 24 for a button and 66 x 22 for a hyperlink; a new one keeps 93 x 22.
+- So: `PageControlDefaults` makes a new button `PbDisplayType` 0. page.yaml has `style:` on a `push_button`: left out
+  or `button` is 0, `hyperlink` is 1. Sync always writes it, like `action` (`button`, `hyperlink`, `code_N` for 2-5),
+  so a file that says `style: button` reads back unchanged. Create and edit set it; anything else (`code_N`, `action_widget`) is refused with a problem. The
+  read-back checks each new button's PBDISPLAYTYPE and each changed style. preview_page draws a hyperlink as blue,
+  underlined link text.
+- Live (EP92U058, generated programs, `--commit`): `ZZ_BT_PG` created with one button and one `style: hyperlink`
+  (read-back OK), and PIA showed `PSPUSHBUTTON` and `PSHYPERLINK`. An edit swapped the styles (read-back OK) and PIA
+  showed them swapped. Everything ZZ_BT_ was then deleted (no ZZ_BT rows left, ALLPAGES included). `ZZ_E2E_PG`
+  wasn't in the database at the time of the probe, so it wasn't read.
+
 ### Status on edited child rows
 
 | Edit | No `Status` | `Status` 1 | `Status` 2 |

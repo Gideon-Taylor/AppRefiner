@@ -154,6 +154,24 @@ namespace AppRefiner.CodeAssist.Managed
         private static string ActionOf(FlatControl f) =>
             f.Type != "push_button" ? "" : (f.Doc.Action ?? "").Trim().ToLowerInvariant() is { Length: > 0 } a ? a : "peoplecode";
 
+        /// <summary>
+        /// A push button's <c>style:</c> as its PbDisplayType (<see cref="PageControlDefaults.ButtonStyle"/>): left out or button 0,
+        /// hyperlink 1; null for anything else (code_N, an action widget...), which isn't set from a file.
+        /// </summary>
+        private static int? StyleCode(string? style) => NormStyle(style) switch
+        {
+            "" => PageControlDefaults.ButtonStyle,
+            "hyperlink" => PageControlDefaults.HyperlinkStyle,
+            _ => null,
+        };
+
+        /// <summary>A style as compared: trimmed, lower case, button the same as left out ("").</summary>
+        private static string NormStyle(string? style) => (style ?? "").Trim().ToLowerInvariant() is var v && v == "button" ? "" : v;
+
+        private static string StyleProblem(string where, string? style) =>
+            $"{where}: style: {style?.Trim()} isn't set from a file: a push_button is a button (style left out or button) or a hyperlink (style: hyperlink). " +
+            "App Designer's other types (an action widget, a button or link with an image: synced as code_N) are set there.";
+
         /// <summary>The action sync writes for a push button's PSPNLFIELD.FIELDTYPE.</summary>
         private static string StoredAction(int fieldType) => fieldType switch
         {
@@ -322,6 +340,8 @@ namespace AppRefiner.CodeAssist.Managed
             public int Assoc { get; set; } = -1;
             /// <summary>An existing control (not added): only its rectangle is used, for placing the new ones.</summary>
             public bool IsShell { get; set; }
+            /// <summary>A push button's PbDisplayType, read back after the save.</summary>
+            public int? Style { get; set; }
             public List<(string Name, string Value)> Sets { get; } = new();
 
             public void Set(string name, string value)
@@ -608,6 +628,8 @@ namespace AppRefiner.CodeAssist.Managed
                              ("toolbar_action", c.ToolbarAction != null, "toolbar_action"), ("opens", c.Opens != null, "secondary_page"),
                          })
                     if (given && action != needs) plan.Problems.Add($"{where}: {key} goes with a push button's action: {needs}.");
+                if (c.Style != null && f.Type != "push_button")
+                    plan.Problems.Add($"{where}: style: is for a push_button (button or hyperlink); leave it out of a {f.Type}.");
                 if (c.FieldUseCode != null) plan.Warnings.Add($"{where}: field_use_code isn't applied to a new control.");
                 if (c.Record != null && f.Type is not ("grid" or "scroll_area" or "subpage"))
                     plan.Warnings.Add($"{where}: record: is only used on a grid, scroll area or subpage; it's ignored here.");
@@ -686,9 +708,15 @@ namespace AppRefiner.CodeAssist.Managed
                 }
                 else n.Text = label.Length > 0 ? label : ManagedSql.Normalize(f.Value); // frame, group_box, horizontal_rule
 
-                // Push button actions.
+                // Push button style and actions.
                 if (f.Type == "push_button")
                 {
+                    if (StyleCode(c.Style) is int style)
+                    {
+                        n.Set("PbDisplayType", style.ToString());
+                        n.Style = style;
+                    }
+                    else plan.Problems.Add(StyleProblem(where, c.Style));
                     switch (action)
                     {
                         case "scroll_action":
@@ -904,6 +932,7 @@ namespace AppRefiner.CodeAssist.Managed
             }
             if (n.Text.Length > 0 && f.Type is not ("static_text" or "frame" or "group_box" or "horizontal_rule")) sb.Append($", label \"{n.Text}\"");
             if (f.Type == "push_button" && ActionOf(f) != "peoplecode") sb.Append($", {ActionOf(f)}");
+            if (n.Style == PageControlDefaults.HyperlinkStyle) sb.Append(", hyperlink");
             return sb.ToString();
         }
 
@@ -982,6 +1011,8 @@ namespace AppRefiner.CodeAssist.Managed
             public List<(int Bit, bool On)> Bits { get; } = new();
             /// <summary>The LBLTEXT to read back after a relabel.</summary>
             public string? Label { get; set; }
+            /// <summary>The PBDISPLAYTYPE to read back after a style change.</summary>
+            public int? Style { get; set; }
             public int Left { get; set; }
             public int Top { get; set; }
             public int Right { get; set; }
@@ -1484,6 +1515,19 @@ namespace AppRefiner.CodeAssist.Managed
                 ch.What.Add($"value {ac.Value.Trim()}");
             }
 
+            // Push button style: button / hyperlink (a code_N the file keeps is left alone).
+            if (NormStyle(ac.Style) != NormStyle(bc.Style))
+            {
+                if (a.Type != "push_button") plan.Problems.Add($"{where}: style: is for a push_button (button or hyperlink); leave it out of a {a.Type}.");
+                else if (StyleCode(ac.Style) is int style)
+                {
+                    ch.Set("PbDisplayType", style.ToString());
+                    ch.Style = style;
+                    ch.What.Add($"style {(style == PageControlDefaults.HyperlinkStyle ? "hyperlink" : "button")}");
+                }
+                else plan.Problems.Add(StyleProblem(where, ac.Style));
+            }
+
             // Push button action details (the action itself is part of what a button is matched by: a new action is a delete + add).
             if (a.Type == "push_button")
             {
@@ -1897,6 +1941,13 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append("      &q.Close();\n");
         }
 
+        /// <summary>Row <paramref name="k"/>'s PBDISPLAYTYPE (a push button's style) must be <paramref name="style"/> (into &amp;v1).</summary>
+        private static void ReadStyle(StringBuilder f, string P, int k, int style)
+        {
+            f.Append($"      SQLExec(\"SELECT PBDISPLAYTYPE FROM PSPNLFIELD WHERE PNLNAME = :1 AND FIELDNUM = :2\", {P}, {k}, &v1);\n");
+            f.Append($"      If Value(&v1) <> {style} Then\n         Return \"ERR: {Saved} row {k}'s PBDISPLAYTYPE is \" | &v1 | \", not {style} ({(style == PageControlDefaults.HyperlinkStyle ? "hyperlink" : "button")})\";\n      End-If;\n");
+        }
+
         private static Expected ExpectedOf(NewControl c) => new(c.FieldType, c.Rec, c.Fld, c.Left, c.Top, c.Right, c.Bottom, Math.Max(0, c.Assoc), c.Level);
 
         /// <summary>One new control on <paramref name="row"/> (just appended): its PnlFldID, every property in order, and a scroll area's child rows.</summary>
@@ -1940,7 +1991,7 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append("Function ArCreatePage() Returns string\n");
             f.Append("   Local %metadata:PageDefn:PageDefn_Manager &m = create %metadata:PageDefn:PageDefn_Manager();\n");
             f.Append("   Local %metadata:PageDefn:PageDefn &d;\n");
-            f.Append("   Local object &row, &sa, &sub;\n   Local SQL &q;\n   Local string &msg;\n   Local boolean &ok;\n   Local boolean &saved = False;\n");
+            f.Append("   Local object &row, &sa, &sub;\n   Local SQL &q;\n   Local string &msg, &v1;\n   Local boolean &ok;\n   Local boolean &saved = False;\n");
             f.Append("   try\n      &secErr = \"\";\n");
 
             // Every check comes before the save: it commits, and the manager's errors are popups.
@@ -1963,6 +2014,8 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append("      &saved = True;\n");
             f.Append($"      If ArPageCount({P}) = 0 Then\n         Return \"ERR: page {name} isn't in PSPNLDEFN after the save (SaveNewDefn returned \" | &ok | \"; nothing was saved)\";\n      End-If;\n");
             ReadBack(f, P, controls.Select(ExpectedOf).ToList(), $"{Saved} ", "");
+            for (int k = 0; k < controls.Count; k++)
+                if (controls[k].Style is int style) ReadStyle(f, P, k + 1, style);
             f.Append($"      Return \"OK: created page {name} ({controls.Count} control{(controls.Count == 1 ? "" : "s")}; the read-back matches)\";\n");
             f.Append(SavedCatch);
             var script = new MetadataTemplates.ScriptBuilder();
@@ -2067,12 +2120,16 @@ namespace AppRefiner.CodeAssist.Managed
                 }
             }
             ReadBack(f, P, expected, $"{Saved} ", $" (UpdateDefn returned \" | &ok | \")");
+            for (int k = 0; k < slots.Count; k++)
+                if (slots[k].Added?.Style is int addedStyle) ReadStyle(f, P, k + 1, addedStyle);
             foreach (var ch in changes.Where(c => c.Label != null))
             {
                 int k = slots.FindIndex(x => ReferenceEquals(x.Stored, ch.Row)) + 1;
                 f.Append($"      SQLExec(\"SELECT LBLTEXT FROM PSPNLFIELD WHERE PNLNAME = :1 AND FIELDNUM = :2\", {P}, {k}, &v1);\n");
                 f.Append($"      If RTrim(&v1) <> {S(ch.Label!)} Then\n         Return \"ERR: {Saved} row {k}'s label is '\" | RTrim(&v1) | \"', not \" | {S(ch.Label!)};\n      End-If;\n");
             }
+            foreach (var ch in changes.Where(c => c.Style != null))
+                ReadStyle(f, P, slots.FindIndex(x => ReferenceEquals(x.Stored, ch.Row)) + 1, ch.Style!.Value);
             // Each Use bit the edit turned on or off, that bit only (the manager's Use carries bits FIELDUSE doesn't store, 16384).
             foreach (var ch in changes.Where(c => c.Bits.Count > 0))
             {

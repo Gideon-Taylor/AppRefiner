@@ -560,6 +560,12 @@ namespace AppRefiner.CodeAssist.Managed
         private static readonly Color TitleBand = Color.FromArgb(0xDD, 0xE6, 0xF0);
         private static readonly Color ButtonFace = Color.FromArgb(0xE1, 0xE1, 0xE1);
         private static readonly Color ButtonBorder = Color.FromArgb(0xAD, 0xAD, 0xAD);
+        private static readonly Color LinkInk = Color.FromArgb(0x00, 0x5A, 0xBE);
+        private static Font? linkFont;
+        private static Font LinkFont => linkFont ??= new Font(PageFont, FontStyle.Underline);
+
+        /// <summary>A push button whose style is hyperlink (page.yaml <c>style: hyperlink</c>).</summary>
+        private static bool IsHyperlink(PageControlDocument c) => string.Equals((c.Style ?? "").Trim(), "hyperlink", StringComparison.OrdinalIgnoreCase);
 
         private const TextFormatFlags LeftFlags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix |
                                                   TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
@@ -642,6 +648,15 @@ namespace AppRefiner.CodeAssist.Managed
                     g.SmoothingMode = SmoothingMode.None;
                     Text(g, label, new Rectangle(n.X + CheckSize + LabelGap, n.Y, textWidth(label) + 1, CheckSize), Ink);
                     break;
+                case "push_button" when IsHyperlink(n.Doc):
+                {
+                    // PIA draws a hyperlink as link text (PSHYPERLINK): blue, underlined, no button face.
+                    string text = label.Length > 0 ? label : n.Doc.ButtonImage ?? n.Value;
+                    TextRenderer.DrawText(g, text, LinkFont, r, LinkInk,
+                        TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.Left |
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                    break;
+                }
                 case "push_button":
                 {
                     using var face = new SolidBrush(ButtonFace);
@@ -694,6 +709,9 @@ namespace AppRefiner.CodeAssist.Managed
                 g.DrawLine(line, x + w + 1, headTop, x + w + 1, rowTop + ColumnHeight + 2);
                 if (col.Type is "check_box" or "radio_button")
                     g.DrawRectangle(border, x + Math.Max(0, (w - CheckSize) / 2), rowTop + 1, CheckSize - 1, CheckSize - 1);
+                else if (col.Type == "push_button" && IsHyperlink(col.Doc))
+                    TextRenderer.DrawText(g, label.Length > 0 ? label : col.Field ?? col.Value, LinkFont, new Rectangle(x + 2, rowTop + 1, w - 4, ColumnHeight), LinkInk,
+                        TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
                 else if (col.Type == "push_button")
                 {
                     using var face = new SolidBrush(ButtonFace);

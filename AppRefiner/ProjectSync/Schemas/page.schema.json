@@ -188,7 +188,7 @@
         },
         "push_button": {
           "type": "string",
-          "description": "REC.FIELD it's bound to, or its label. A new button needs REC.FIELD. With action peoplecode (the default) a click runs that field's FieldChange: records/<REC>/<FIELD>.FieldChange.pcode."
+          "description": "REC.FIELD it's bound to, or its label. A new button needs REC.FIELD. With action peoplecode (the default) a click runs that field's FieldChange: records/<REC>/<FIELD>.FieldChange.pcode. It's a button unless style: hyperlink."
         },
         "secondary_page": {
           "type": "string",
@@ -293,6 +293,21 @@
         "button_image": {
           "type": "string",
           "description": "Image definition shown on a push button. Not created or changed from a file."
+        },
+        "style": {
+          "description": "How a push button looks: button (a push button, the default when left out) or hyperlink (link text). Set on a new button and changed on an existing one. code_N is one of App Designer's other types (an action widget, or a button or link with an image) and is only shown: it isn't set from a file.",
+          "anyOf": [
+            {
+              "enum": [
+                "button",
+                "hyperlink"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^code_"
+            }
+          ]
         },
         "action": {
           "description": "What a push button or hyperlink does. A new button can be peoplecode (the default), scroll_action, toolbar_action or secondary_page; the others are only shown. To change a button's action, delete it and add a new one.",

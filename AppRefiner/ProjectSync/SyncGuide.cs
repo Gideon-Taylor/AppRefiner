@@ -256,7 +256,8 @@ whose dependency is in your other files waits for it. Review applies them in thi
    `REC.FIELD`; `static_text` takes its text; `group_box` and `frame` a label. A `grid` (its
    `columns:`) or `scroll_area` (its `controls:`) takes `record:` and holds the next scroll level down.
    `group_box` and `frame` hold `controls:` at the same level. Also `subpage`, `secondary_page` and
-   `horizontal_rule`. `label:` replaces the field's label. Leave `level` out: nesting sets it.
+   `horizontal_rule`. `label:` replaces the field's label. A `push_button` is a button; `style: hyperlink`
+   makes it a link. Leave `level` out: nesting sets it.
 3. `records/<REC>/<FIELD>.FieldChange.pcode`: a push button's code (its `action` is `peoplecode` when
    left out). It waits for your record file and is applied after it in the same Apply (page, component
    and menu PeopleCode wait for their file the same way). Run `check_files` on it.
