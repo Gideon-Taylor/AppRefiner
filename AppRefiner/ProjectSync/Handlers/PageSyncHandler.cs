@@ -129,7 +129,7 @@ namespace AppRefiner.ProjectSync.Handlers
         // ------------------------------------------------------------------ controls
 
         // PSPNLFIELD.FIELDTYPE, from App Designer examples across a whole database.
-        private static string TypeName(int type) => type switch
+        internal static string TypeName(int type) => type switch
         {
             0 => "static_text",
             1 => "frame",
@@ -396,10 +396,10 @@ namespace AppRefiner.ProjectSync.Handlers
         /// <summary>The control ASSOCFIELDNUM points at (the related display's control field, a scroll action's scroll, an anchor), by field or name.</summary>
         private static string? Associated(Control c, List<Control> allTop)
         {
-            int target = c.Int("ASSOCFIELDNUM");
-            if (target <= 0) return null;
-            var found = Flatten(allTop).FirstOrDefault(x => x.Num == target);
-            return found == null ? null : found.Field ?? (found.Text("PNLFIELDNAME") is { Length: > 0 } n ? n : found.Text("RECNAME") is { Length: > 0 } r ? r : $"field {target}");
+            int target = c.Int("ASSOCFIELDNUM"); // 0-based: 0 is the first field (only asked for rows that point somewhere)
+            if (target < 0) return null;
+            var found = Flatten(allTop).FirstOrDefault(x => x.Num == target + 1); // ASSOCFIELDNUM is the target's FIELDNUM - 1 (live, 8.63)
+            return found == null ? null : found.Field ?? (found.Text("PNLFIELDNAME") is { Length: > 0 } n ? n : found.Text("RECNAME") is { Length: > 0 } r ? r : $"field {target + 1}");
         }
 
         private static IEnumerable<Control> Flatten(IEnumerable<Control> controls) =>
