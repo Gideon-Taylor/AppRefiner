@@ -10,6 +10,12 @@ namespace AppRefiner.Database.SqlProxy
         public const uint Magic = 0x51535241; // 'ARSQ'
         public const uint Version = 1;
         public const int MaxFrameBytes = 16 * 1024 * 1024;
+
+        /// <summary>Longest ExecPeopleCode program the hook reads (kMaxProgramChars): 4M characters.</summary>
+        public const int MaxProgramChars = 4 * 1024 * 1024;
+
+        /// <summary>What a hook built before kMaxProgramChars reads (kMaxSqlChars): a longer program is refused as "bad program text".</summary>
+        public const int LegacyMaxProgramChars = 256 * 1024;
         public const int FrameHeaderSize = 24;
         public const int AttachInfoSize = 32;
 

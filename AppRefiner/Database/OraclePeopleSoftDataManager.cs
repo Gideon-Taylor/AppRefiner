@@ -554,10 +554,11 @@ namespace AppRefiner.Database
 
             // PeopleSoft stores HTML definitions in PSCONTENT table
             string sql = @"
-                SELECT CONTDATA
-                FROM PSCONTENT
-                WHERE CONTNAME = :objectName
-                ORDER BY SEQNUM";
+                SELECT C.CONTDATA
+                FROM PSCONTENT C, PSCONTDEFN D
+                WHERE C.CONTNAME = :objectName
+                AND D.CONTNAME = C.CONTNAME AND D.ALTCONTNUM = C.ALTCONTNUM AND D.CONTTYPE = 4
+                ORDER BY C.SEQNUM";
 
             Dictionary<string, object> parameters = new()
             {
@@ -612,7 +613,8 @@ namespace AppRefiner.Database
             // Query to get all HTML object names
             string sqlNames = @"
                 SELECT DISTINCT CONTNAME
-                FROM PSCONTENT";
+                FROM PSCONTDEFN
+                WHERE CONTTYPE = 4";
 
             DataTable namesResult = _connection.ExecuteQuery(sqlNames);
 

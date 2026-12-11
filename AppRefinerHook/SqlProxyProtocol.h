@@ -11,6 +11,10 @@ constexpr uint32_t kMagic = 0x51535241u; // 'ARSQ' little-endian
 constexpr uint32_t kVersion = 1;
 constexpr uint32_t kMaxFrameBytes = 16u * 1024u * 1024u; // allow multi-row + long raw
 constexpr uint32_t kMaxSqlChars = 256u * 1024u;
+// ExecPeopleCode program text only (SQL text and binds keep kMaxSqlChars): %Metadata programs carry whole
+// definitions (an HTML definition's text). 4M characters = 8 MB, inside kMaxFrameBytes.
+// Keep in sync with SqlProxyProtocol.MaxProgramChars (C#).
+constexpr uint32_t kMaxProgramChars = 4u * 1024u * 1024u;
 constexpr uint32_t kMaxBinds = 64;
 constexpr uint32_t kMaxColumns = 256;
 constexpr uint32_t kMaxColumnChars = 8192;

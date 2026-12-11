@@ -13,9 +13,10 @@ namespace AppRefiner.CodeAssist.Managed
     /// blank, COMPALG / CONTSTYLE / AUXFLAGMASK 0); the manager's key is <c>Key:Class_Html</c> + <c>Key:Class_ContentType</c> "4"
     /// (the name alone finds nothing); the text is <c>ContStrData</c> (ContData stays empty) and is stored in PSCONTENT as UTF-16
     /// with a terminating null, in 32000-byte SEQNUM chunks, which the manager does itself; App Designer stores CRLF line
-    /// endings; the save doesn't commit by itself; stored PeopleCode that uses <c>HTML.NAME</c> has a PSPCMNAME row with
-    /// RECNAME "HTML" and REFNAME NAME. CONTNAME is shared with images and style sheets (CONTTYPE 1 / 9), so a name one of
-    /// those has is refused.
+    /// endings; <c>UpdateDefn</c> commits by itself (a rolled-back update kept its new text), while <c>SaveNewDefn</c> and
+    /// <c>DeleteDefn</c> don't; stored PeopleCode that uses <c>HTML.NAME</c> has a PSPCMNAME row with RECNAME "HTML" and REFNAME
+    /// NAME. PSCONTDEFN's key includes CONTTYPE, so one name can be an image (1) or style sheet (9) and HTML at once (5
+    /// delivered names): AppRefiner doesn't create HTML with such a name, nor delete HTML that shares one.
     /// </summary>
     public sealed class HtmlObjectChanges : IManagedDefinition
     {
@@ -29,14 +30,17 @@ namespace AppRefiner.CodeAssist.Managed
         public const int MaxName = 30;
 
         /// <summary>
-        /// The longest program AppRefiner sends: the hook reads at most 256K characters of program text (kMaxSqlChars), and the
-        /// text goes into the program escaped, so this is roughly a 200 KB HTML definition.
+        /// The longest program AppRefiner sends: the hook reads at most <see cref="Database.SqlProxy.SqlProxyProtocol.MaxProgramChars"/>
+        /// characters of program text (kMaxProgramChars) and appends its own few lines, so this leaves room for those.
         /// </summary>
-        public const int MaxProgramChars = 250_000;
+        public const int MaxProgramChars = Database.SqlProxy.SqlProxyProtocol.MaxProgramChars - 4096;
 
         private static readonly Regex NamePattern = new("^[A-Z0-9_]+$");
 
         public string Kind => "HTML definition";
+
+        /// <summary>UpdateDefn commits by itself: the update program saves after every check and marks what fails after it.</summary>
+        public bool SelfCommits => true;
 
         public bool Owns(string path)
         {
@@ -58,8 +62,8 @@ namespace AppRefiner.CodeAssist.Managed
 
         public static string PathFor(string name) => SyncPaths.Relative("html", name + ".html");
 
-        /// <summary>NAME from html/NAME.html, as written.</summary>
-        private static string NameOf(string path) => path.Replace('\\', '/').Split('/')[^1][..^5].Trim();
+        /// <summary>NAME from html/NAME.html, upper case (as SQL objects: names are stored upper case).</summary>
+        private static string NameOf(string path) => path.Replace('\\', '/').Split('/')[^1][..^5].Trim().ToUpperInvariant();
 
         /// <summary>The text as it's stored: every line ending CRLF (App Designer's own; sync writes the file with CRLF too).</summary>
         public static string StoredForm(string text) =>
@@ -72,17 +76,14 @@ namespace AppRefiner.CodeAssist.Managed
         {
             string name = NameOf(context.Path);
             var plan = new ManagedPlan(this, name, context.Action);
-            if (context.Action == ManagedAction.Create)
-            {
-                if (name.Length == 0 || !NamePattern.IsMatch(name))
-                    return ManagedPlan.Refused(this, name, context.Action,
-                        $"HTML definition name {name} may only use A-Z, 0-9 and _ (upper case; the file is html/NAME.html).");
-                if (name.Length > MaxName)
-                    return ManagedPlan.Refused(this, name, context.Action,
-                        $"HTML definition name {name} is {name.Length} characters; HTML names can have at most {MaxName}.");
-            }
-            else if (name.Length == 0)
-                return ManagedPlan.Refused(this, name, context.Action, $"{context.Path} doesn't name an HTML definition.");
+            // Every delivered HTML name fits (EP92U058: none outside the pattern, longest 30), and the name goes into the program's
+            // messages, so the check holds for updates and deletes too.
+            if (name.Length == 0 || !NamePattern.IsMatch(name))
+                return ManagedPlan.Refused(this, name, context.Action,
+                    $"HTML definition name {name} may only use A-Z, 0-9 and _ (the file is html/NAME.html).");
+            if (name.Length > MaxName)
+                return ManagedPlan.Refused(this, name, context.Action,
+                    $"HTML definition name {name} is {name.Length} characters; HTML names can have at most {MaxName}.");
 
             // CONTNAME is shared by every content type: look at all its rows, then at the HTML one.
             var rows = ManagedSql.Rows(context.DataManager, "PSCONTDEFN", new[] { "CONTNAME" }, new[] { name }, 10);
@@ -96,6 +97,12 @@ namespace AppRefiner.CodeAssist.Managed
                 {
                     if (otherType != null)
                         plan.Problems.Add($"{name} is {otherType}, not an HTML definition: AppRefiner won't delete it for {context.Path}. Restore the file.");
+                    return plan;
+                }
+                if (otherType != null)
+                {
+                    plan.Problems.Add($"{name} is also {otherType} (the same name, another content type). AppRefiner doesn't delete HTML that shares " +
+                                      "its name with another definition: restore the file, or ask the developer to delete it in App Designer.");
                     return plan;
                 }
                 CheckUnreferenced(plan, context, name);
@@ -113,6 +120,12 @@ namespace AppRefiner.CodeAssist.Managed
             if (proposed.Trim().Length == 0)
             {
                 plan.Problems.Add($"{context.Path} is empty. Write the HTML, or delete the file to delete the HTML definition.");
+                return plan;
+            }
+            if (proposed.Contains('\0'))
+            {
+                plan.Problems.Add($"{context.Path} contains a NUL character (U+0000), which an HTML definition can't hold " +
+                                  "(PSCONTENT ends the text at the first one). Remove it.");
                 return plan;
             }
             string text = StoredForm(proposed);
@@ -142,7 +155,7 @@ namespace AppRefiner.CodeAssist.Managed
             }
             if (otherType != null)
             {
-                plan.Problems.Add($"{name} is already {otherType} (images, style sheets and HTML share their names). Pick another name.");
+                plan.Problems.Add($"{name} is already {otherType}. AppRefiner doesn't create HTML with the name of another content definition: pick another name.");
                 return plan;
             }
             string create = SaveProgram(name, text, isNew: true);
@@ -163,7 +176,7 @@ namespace AppRefiner.CodeAssist.Managed
         {
             if (program.Length <= MaxProgramChars) return false;
             plan.Problems.Add($"{path} is too large to apply through %Metadata (its program would be {program.Length:N0} characters; " +
-                              $"AppRefiner sends at most {MaxProgramChars:N0}, about 200 KB of HTML). Make this change in App Designer.");
+                              $"AppRefiner sends at most {MaxProgramChars:N0}). Make this change in App Designer.");
             return true;
         }
 
@@ -213,8 +226,9 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>
         /// <c>Function ArHtmlText() Returns string</c>, which builds <paramref name="text"/> exactly: quotes doubled, CRLF as
-        /// <c>&amp;nl</c> (<c>Char(13) | Char(10)</c>), other control characters as <c>Char(n)</c>, literals of at most 200
-        /// characters (a surrogate pair kept whole), over statements of at most 40 pieces.
+        /// <c>&amp;nl</c> (<c>Char(13) | Char(10)</c>), a tab kept in the literal (a raw tab in a PeopleCode string literal is
+        /// a tab: probed on EP92U058), other control characters as <c>Char(n)</c>, literals of at most 200 characters (a
+        /// surrogate pair kept whole), over statements of at most 40 pieces.
         /// </summary>
         public static string TextFunction(string text)
         {
@@ -236,7 +250,7 @@ namespace AppRefiner.CodeAssist.Managed
                     i++;
                     continue;
                 }
-                if (char.IsControl(c))
+                if (char.IsControl(c) && c != '\t')
                 {
                     Flush();
                     pieces.Add($"Char({(int)c})");
@@ -268,6 +282,18 @@ namespace AppRefiner.CodeAssist.Managed
             "End-Function;\n\n" +
             "Function ArHtmlLines(&s As string) Returns string\n" +
             "   Return Substitute(&s, Char(13), \"\");\n" +
+            "End-Function;\n\n" +
+            // UpdateDefn keeps OBJECTOWNERID and DESCR (probed on two delivered HTML definitions): checked, not set.
+            "Function ArHtmlKept(&name As string, &owner As string, &descr As string) Returns string\n" +
+            "   Local string &o, &ds;\n" +
+            "   SQLExec(\"SELECT OBJECTOWNERID, DESCR FROM PSCONTDEFN WHERE CONTNAME = :1 AND CONTTYPE = 4\", &name, &o, &ds);\n" +
+            "   If RTrim(&o) <> RTrim(&owner) Then\n" +
+            "      Return \"its owner ID is now '\" | RTrim(&o) | \"', not '\" | RTrim(&owner) | \"'\";\n" +
+            "   End-If;\n" +
+            "   If RTrim(&ds) <> RTrim(&descr) Then\n" +
+            "      Return \"its description is now '\" | RTrim(&ds) | \"', not '\" | RTrim(&descr) | \"'\";\n" +
+            "   End-If;\n" +
+            "   Return \"\";\n" +
             "End-Function;\n\n";
 
         private static string Key(string name) => $"create %metadata:Key(Key:Class_Html, {S(name)}, Key:Class_ContentType, \"{HtmlContentType}\")";
@@ -295,6 +321,7 @@ namespace AppRefiner.CodeAssist.Managed
             var f = new StringBuilder(TextFunction(text)).Append(ReadBackFunctions);
             f.Append("Function ArSaveHtml() Returns string\n").Append(Manager);
             f.Append("   Local %metadata:ContentDefn:ContentDefn_Manager &m2;\n   Local %metadata:ContentDefn:ContentDefn &d2;\n");
+            f.Append("   Local string &owner, &descr, &kept;\n   Local boolean &saved;\n");
             f.Append("   Local string &text = ArHtmlText();\n");
             f.Append("   try\n      &secErr = \"\";\n");
             if (isNew)
@@ -312,18 +339,27 @@ namespace AppRefiner.CodeAssist.Managed
             {
                 f.Append($"      &d = &m.GetDefnToUpdate({Key(name)});\n");
                 f.Append($"      If None(&d) Then\n         Return \"ERR: GetDefnToUpdate (HTML {name}) returned nothing\";\n      End-If;\n");
+                f.Append("      &owner = &d.ObjectOwnerId;\n      &descr = &d.Descr;\n");
                 f.Append("      SecSet(&d, \"ContStrData\", &text);\n");
                 f.Append("      If All(&secErr) Then\n         Return \"ERR: \" | &secErr;\n      End-If;\n");
                 f.Append($"      If Not &d.UpdateDefn() Then\n         Return \"ERR: UpdateDefn (HTML {name}) returned False\";\n      End-If;\n");
+                // UpdateDefn has committed: whatever fails from here on says so.
+                f.Append("      &saved = True;\n");
             }
-            f.Append($"      If ArHtmlRows(\"PSCONTDEFN\", {S(name)}) = 0 Then\n         Return \"ERR: HTML {name} isn't in PSCONTDEFN after the save\";\n      End-If;\n");
-            f.Append($"      If ArHtmlRows(\"PSCONTENT\", {S(name)}) = 0 Then\n         Return \"ERR: PSCONTENT has no text for HTML {name} after the save\";\n      End-If;\n");
+            // An update's failures after the save carry the marker (the save committed); a create's roll back with the run.
+            string after = isNew ? "" : ManagedApplier.SavedMarker + " ";
+            f.Append($"      If ArHtmlRows(\"PSCONTDEFN\", {S(name)}) = 0 Then\n         Return \"ERR: {after}HTML {name} isn't in PSCONTDEFN after the save\";\n      End-If;\n");
+            f.Append($"      If ArHtmlRows(\"PSCONTENT\", {S(name)}) = 0 Then\n         Return \"ERR: {after}PSCONTENT has no text for HTML {name} after the save\";\n      End-If;\n");
             f.Append("      &m2 = create %metadata:ContentDefn:ContentDefn_Manager();\n");
             f.Append($"      &d2 = &m2.GetDefn({Key(name)});\n");
-            f.Append($"      If None(&d2) Then\n         Return \"ERR: HTML {name} doesn't read back after the save\";\n      End-If;\n");
-            f.Append($"      If ArHtmlLines(&d2.ContStrData) <> ArHtmlLines(&text) Then\n         Return \"ERR: the stored text of HTML {name} isn't what was saved\";\n      End-If;\n");
+            f.Append($"      If None(&d2) Then\n         Return \"ERR: {after}HTML {name} doesn't read back after the save\";\n      End-If;\n");
+            f.Append($"      If ArHtmlLines(&d2.ContStrData) <> ArHtmlLines(&text) Then\n         Return \"ERR: {after}the stored text of HTML {name} isn't what was saved\";\n      End-If;\n");
+            f.Append($"      &kept = ArHtmlKept({S(name)}, &owner, &descr);\n");
+            f.Append($"      If All(&kept) Then\n         Return \"ERR: {after}HTML {name} \" | &kept;\n      End-If;\n");
             f.Append($"      Return \"OK: {(isNew ? "created" : "saved")} HTML {name} (\" | Len(&text) | \" characters)\";\n");
-            Footer(f);
+            f.Append("   catch Exception &e\n");
+            if (!isNew) f.Append($"      If &saved Then\n         Return \"ERR: {ManagedApplier.SavedMarker} \" | &e.ToString();\n      End-If;\n");
+            f.Append("      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n");
             return Build(f.ToString(), $"{(isNew ? "create" : "update")} HTML {name}", "ArSaveHtml()");
         }
 
