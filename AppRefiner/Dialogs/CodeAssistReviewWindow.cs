@@ -35,6 +35,8 @@ namespace AppRefiner.Dialogs
         private readonly ComboBox tablespaceBox = new();
         /// <summary>The tablespace list is being filled in code: its selection change isn't the developer's choice.</summary>
         private bool fillingTablespaces;
+        /// <summary>A tablespace chosen while planning or an Apply was under way: saved and planned with once that ends.</summary>
+        private string? pendingTablespace;
         private IReadOnlyList<int> changeLines = Array.Empty<int>();
         private readonly RichTextBox diffBox = new();
         private readonly Label resultLabel = new();
@@ -189,21 +191,22 @@ namespace AppRefiner.Dialogs
             // The tablespace a new table record goes in when its record.yaml has none: shown only while such a change is pending.
             tablespaceLabel.Text = "New tables in:";
             tablespaceLabel.AutoSize = true;
-            tablespaceLabel.Margin = new Padding(16, 5, 4, 0);
+            tablespaceLabel.Margin = new Padding(0, 5, 4, 0);
             tablespaceBox.DropDownStyle = ComboBoxStyle.DropDownList;
             tablespaceBox.Width = 130;
-            tablespaceBox.Margin = new Padding(0, 1, 0, 0);
+            tablespaceBox.Margin = new Padding(0, 1, 16, 0);
             tablespaceLabel.Visible = tablespaceBox.Visible = false;
             tablespaceBox.SelectedIndexChanged += (s, e) =>
             {
                 if (fillingTablespaces || tablespaceBox.SelectedItem is not string space) return;
-                session.ChooseTablespace(space);
-                Debug.Log($"CodeAssist: new tables go in tablespace {space} ({session.AppDesigner.DBName})");
-                _ = LoadAsync(); // the plans show which tablespace a create uses
+                pendingTablespace = space;
+                // While planning or applying, the Apply's own re-plans must keep the tablespace its confirmation showed.
+                if (!Blocked) ChoosePendingTablespace();
             };
             toolTip.SetToolTip(tablespaceBox, "Tablespace for new table records whose record.yaml gives none (remembered for this database)");
-            diffOptions.Controls.AddRange(new Control[] { fullFileCheck, contextLabel, contextLines, prevChangeButton, nextChangeButton, changePositionLabel,
-                tablespaceLabel, tablespaceBox });
+            // At the front of the row so a narrow window clips the change position, not the choice.
+            diffOptions.Controls.AddRange(new Control[] { fullFileCheck, tablespaceLabel, tablespaceBox, contextLabel, contextLines, prevChangeButton,
+                nextChangeButton, changePositionLabel });
             fullFileCheck.CheckedChanged += (s, e) =>
             {
                 Settings.Default.CodeAssistDiffFullFile = fullFileCheck.Checked;
@@ -263,7 +266,11 @@ namespace AppRefiner.Dialogs
             Style(applyAllButton, "Apply All Ready", new Point(0, y), 140, Color.FromArgb(100, 100, 100));
             applyAllButton.Click += async (s, e) =>
                 await ApplyAsync(items.Where(i => i.CanApply && i.Status == ReviewStatus.Pending).ToList(), all: true);
-            refreshButton.Click += async (s, e) => await LoadAsync();
+            refreshButton.Click += async (s, e) =>
+            {
+                session.ForgetTablespaces(); // Check Again reads the tablespace list again too
+                await LoadAsync();
+            };
             closeButton.Click += (s, e) => Close();
             Style(requestsButton, "Requests", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
             requestsButton.Click += (s, e) => session.Window?.OpenRequests();
@@ -401,6 +408,16 @@ namespace AppRefiner.Dialogs
             if (IsDisposed) return;
             ShowTablespaces(spaces);
             Populate(selectedPath);
+            if (!Blocked) ChoosePendingTablespace();
+        }
+
+        /// <summary>Saves a tablespace chosen in the dropdown (remembered for this database) and plans again: the plans show it.</summary>
+        private void ChoosePendingTablespace()
+        {
+            if (pendingTablespace is not { } space) return;
+            pendingTablespace = null;
+            session.ChooseTablespace(space);
+            _ = LoadAsync();
         }
 
         private sealed record TablespaceChoices(IReadOnlyList<(string Name, string DbName)> List, string? Current);
@@ -556,6 +573,7 @@ namespace AppRefiner.Dialogs
             }
             applyAllButton.Enabled = !Blocked && items.Any(i => i.CanApply && i.Status == ReviewStatus.Pending);
             refreshButton.Enabled = !Blocked;
+            tablespaceLabel.Enabled = tablespaceBox.Enabled = !Blocked;
             int openRequests = session.Tickets.OpenRequests().Count;
             requestsButton.Text = openRequests == 0 ? "Requests" : $"Requests ({openRequests})";
             requestsButton.BackColor = openRequests == 0 ? Color.FromArgb(100, 100, 100) : Color.FromArgb(200, 120, 0);
@@ -748,7 +766,11 @@ namespace AppRefiner.Dialogs
             finally
             {
                 applying = false;
-                if (!IsDisposed) UpdateButtons();
+                if (!IsDisposed)
+                {
+                    UpdateButtons();
+                    ChoosePendingTablespace();
+                }
             }
         }
 
