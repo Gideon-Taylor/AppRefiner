@@ -32,6 +32,12 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>A cycle (<see cref="CycleApplier"/>): each member's own result, in path order.</summary>
         public IReadOnlyList<(string Path, ManagedApplyResult Result)>? Members { get; init; }
+
+        /// <summary>
+        /// What to open in App Designer to show the applied change, when the caller asked to open it later
+        /// (<see cref="ManagedApplier.ApplyAsync"/> with <c>openNow: false</c>; see <see cref="ManagedApplier.DeferredOpens"/>).
+        /// </summary>
+        public string? OpenTarget { get; init; }
     }
 
     /// <summary>
@@ -42,8 +48,14 @@ namespace AppRefiner.CodeAssist.Managed
     /// </summary>
     public static class ManagedApplier
     {
-        /// <summary>Runs off the UI thread.</summary>
-        public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, ReviewItem item)
+        /// <summary>
+        /// Runs off the UI thread. <paramref name="openNow"/>: open the applied definition in App Designer now (one change);
+        /// false returns it as <see cref="ManagedApplyResult.OpenTarget"/> instead, for an Apply of several rounds to open at
+        /// the end (<see cref="DeferredOpens"/>): an open record, page, component or menu holds its PeopleCode
+        /// (<see cref="OpenEditors.IsOpenIn"/>), so opening it between rounds would make a program on it that the same Apply
+        /// saves next wait on the editor.
+        /// </summary>
+        public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, ReviewItem item, bool openNow = true)
         {
             var dataManager = session.AppDesigner.DataManager;
             if (dataManager?.IsConnected != true)
@@ -68,8 +80,8 @@ namespace AppRefiner.CodeAssist.Managed
                 if (plan.Action != ManagedAction.Create && StaleMessage(session, item, dataManager, plan.Display, out _) is { } stale)
                     return new ManagedApplyResult(false, stale);
 
-                if (OpenEditorMessage(plan, OpenEditors.Read(session.AppDesigner)) is { } openNow)
-                    return new ManagedApplyResult(false, openNow);
+                if (OpenEditorMessage(plan, OpenEditors.Read(session.AppDesigner)) is { } openEditor)
+                    return new ManagedApplyResult(false, openEditor);
 
                 first = Run(proxy, plan, plan.Program, item.Path, "");
                 // A new class: the package and class are committed first, then its code is saved in its own run.
@@ -122,18 +134,9 @@ namespace AppRefiner.CodeAssist.Managed
                 }
             }
 
-            // Show what changed: open the new or changed definition in App Designer.
-            if (plan.Action != ManagedAction.Delete && plan.Type.OpenTarget(plan.Name) is { } target)
-            {
-                try
-                {
-                    if (!session.AppDesigner.SetOpenTarget(target)) Debug.Log($"CodeAssist: couldn't ask App Designer to open {target}");
-                }
-                catch (Exception ex)
-                {
-                    Debug.LogException(ex, $"CodeAssist: opening {target} failed");
-                }
-            }
+            // Show what changed: open the new or changed definition in App Designer (now, or by the caller at the end of its Apply).
+            string? target = OpenTargetFor(plan);
+            if (openNow && target != null) Open(session.AppDesigner, target);
 
             // Settle it like Mark Done: the file becomes what the database now has.
             var settled = await ReviewResolver.MarkDoneAsync(session, item).ConfigureAwait(false);
@@ -141,7 +144,63 @@ namespace AppRefiner.CodeAssist.Managed
             if (!settled.Resolved) notes.Add($"Reading it back didn't settle it: {settled.Message}");
             if (plan.Related.Count > 0) notes.AddRange(await ReadBackRelatedAsync(session, plan, dataManager).ConfigureAwait(false));
             if (plan.AfterApply != null) notes.Add(plan.AfterApply);
-            return new ManagedApplyResult(true, $"Applied: {plan.Display}. {string.Join(" ", notes)}".Trim(), log);
+            return new ManagedApplyResult(true, $"Applied: {plan.Display}. {string.Join(" ", notes)}".Trim(), log)
+            { OpenTarget = openNow ? null : target };
+        }
+
+        /// <summary>What App Designer opens to show an applied change (its definition), or null (a delete, or a type with nothing to open).</summary>
+        public static string? OpenTargetFor(ManagedPlan plan) =>
+            plan.Action != ManagedAction.Delete ? plan.Type.OpenTarget(plan.Name) : null;
+
+        private static bool Open(AppDesignerProcess appDesigner, string target)
+        {
+            try
+            {
+                if (appDesigner.SetOpenTarget(target)) return true;
+                Debug.Log($"CodeAssist: couldn't ask App Designer to open {target}");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, $"CodeAssist: opening {target} failed");
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The definitions an Apply of several rounds opens once its last round is done (each applied change's
+        /// <see cref="ManagedApplyResult.OpenTarget"/>, in order, once each): opened between rounds, an open record would hold
+        /// the record field PeopleCode the next round saves, and the re-plan would make it wait on the editor.
+        /// </summary>
+        public sealed class DeferredOpens
+        {
+            private readonly List<string> targets = new();
+
+            public IReadOnlyList<string> Targets => targets;
+
+            public void Add(ManagedApplyResult result)
+            {
+                if (result.Applied && result.OpenTarget is { Length: > 0 } target &&
+                    !targets.Contains(target, StringComparer.OrdinalIgnoreCase))
+                    targets.Add(target);
+            }
+
+            /// <summary>Opens each target with <paramref name="open"/> (App Designer's SetOpenTarget); never throws.</summary>
+            public void OpenAll(Func<string, bool> open)
+            {
+                foreach (string target in targets)
+                {
+                    try
+                    {
+                        if (!open(target)) Debug.Log($"CodeAssist: couldn't ask App Designer to open {target}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.LogException(ex, $"CodeAssist: opening {target} failed");
+                    }
+                }
+            }
+
+            public void OpenAll(AppDesignerProcess appDesigner) => OpenAll(appDesigner.SetOpenTarget);
         }
 
         /// <summary>
@@ -166,8 +225,8 @@ namespace AppRefiner.CodeAssist.Managed
         /// couldn't be read (<paramref name="open"/> null: planning checked it).
         /// </summary>
         internal static string? OpenEditorMessage(ManagedPlan plan, IReadOnlyList<OpenDefinition>? open) =>
-            plan.SavesProgram is { } saves && open != null && OpenEditors.IsOpenIn(saves, open)
-                ? $"{plan.Display} is open in App Designer: close it there first, then apply again."
+            plan.SavesProgram is { } saves && open != null && OpenEditors.Holder(saves, open) is { } holder
+                ? ReviewItem.OpenEditorReason(plan.Display, holder).Replace("then check again.", "then apply again.")
                 : null;
 
         /// <summary>

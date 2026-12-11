@@ -66,9 +66,31 @@ namespace AppRefiner.CodeAssist
         /// <summary>The program is open in an App Designer editor (whatever else it's waiting on). Review-only, like <see cref="WaitingOnEditor"/>.</summary>
         public bool OpenInEditor { get; set; }
 
-        /// <summary>Why a change open in an App Designer editor waits.</summary>
-        public static string OpenEditorReason(string display) =>
-            $"{display} is open in App Designer. Close it there (save or discard your edits first), then check again.";
+        /// <summary>
+        /// Why a change open in an App Designer editor waits. <paramref name="holder"/>: the open definition that holds it
+        /// (<see cref="OpenEditors.Holder"/>); when that's its record, page, component or menu rather than the program itself,
+        /// the reason names it, so the developer closes that (not the program, which isn't open).
+        /// </summary>
+        public static string OpenEditorReason(string display, LiveProject.OpenDefinition? holder = null)
+        {
+            var keys = holder?.Keys.TakeWhile(k => k.ClassId != 0).ToList();
+            string? kind = keys is { Count: > 0 } ? keys[0].ClassId switch
+            {
+                (int)Database.PSCLASSID.RECORD => "record",
+                (int)Database.PSCLASSID.PAGE => "page",
+                (int)Database.PSCLASSID.COMPONENT => "component",
+                (int)Database.PSCLASSID.MENU => "menu",
+                _ => null,
+            } : null;
+            // The definition itself, not a PeopleCode editor on it (that reports the event: METHOD).
+            if (kind != null && keys!.Any(k => !string.IsNullOrWhiteSpace(k.Value)) && !keys!.Any(k => k.ClassId == (int)Database.PSCLASSID.METHOD))
+            {
+                string name = string.Join(".", keys.Where(k => !string.IsNullOrWhiteSpace(k.Value)).Select(k => k.Value.Trim()));
+                return $"{char.ToUpperInvariant(kind[0])}{kind[1..]} {name} is open in App Designer, and an open {kind} holds its PeopleCode, " +
+                       $"so {display} can't be saved under it. Close the {kind} there (save or discard your edits first), then check again.";
+            }
+            return $"{display} is open in App Designer. Close it there (save or discard your edits first), then check again.";
+        }
 
         /// <summary>Pending, applied into App Designer, or done (see <see cref="ReviewState"/>).</summary>
         public ReviewStatus Status { get; set; }
@@ -291,12 +313,13 @@ namespace AppRefiner.CodeAssist
 
             // Last: an open editor holds the program, so it can't be saved until the developer closes it. Known even when it
             // waits on something else: a class waiting on its cycle partner becomes Ready later (ApplyOrder.MarkCycles), which checks this.
-            item.OpenInEditor = open.Value is { } defs && OpenEditors.IsOpenIn(program, defs);
+            var holder = open.Value is { } defs ? OpenEditors.Holder(program, defs) : null;
+            item.OpenInEditor = holder != null;
             if ((item.Readiness == Readiness.Ready || item.Readiness == Readiness.ReadyWithWarnings) && item.OpenInEditor)
             {
                 item.Readiness = Readiness.Waiting;
                 item.WaitingOnEditor = true;
-                item.Reason = ReviewItem.OpenEditorReason(program.Display);
+                item.Reason = ReviewItem.OpenEditorReason(program.Display, holder);
             }
             return item;
         }

@@ -34,7 +34,10 @@ namespace AppRefiner.CodeAssist
         /// (so an open record, component, class, package or the exact program all count). For app classes the
         /// program's trailing OnExecute is ignored. An open definition with no keys never matches.
         /// </summary>
-        public static bool IsOpenIn(ProgramKeys program, IEnumerable<OpenDefinition> open)
+        public static bool IsOpenIn(ProgramKeys program, IEnumerable<OpenDefinition> open) => Holder(program, open) != null;
+
+        /// <summary>The open definition that holds <paramref name="program"/> (see <see cref="IsOpenIn"/>), or null.</summary>
+        public static OpenDefinition? Holder(ProgramKeys program, IEnumerable<OpenDefinition> open)
         {
             var mine = program.Pairs.Select(p => ((int)p.Id, p.Value ?? string.Empty)).ToList();
             var withoutMethod = mine;
@@ -47,9 +50,9 @@ namespace AppRefiner.CodeAssist
                 // Keys end at the first class id 0; a blank value with a class id is a wildcard for that position.
                 var theirs = definition.Keys.TakeWhile(k => k.ClassId != 0).ToList();
                 if (theirs.Count == 0 || theirs.All(k => string.IsNullOrWhiteSpace(k.Value))) continue;
-                if (IsPrefix(theirs, mine) || IsPrefix(theirs, withoutMethod)) return true;
+                if (IsPrefix(theirs, mine) || IsPrefix(theirs, withoutMethod)) return definition;
             }
-            return false;
+            return null;
         }
 
         private static bool IsPrefix(List<LiveProjectKey> prefix, List<(int Id, string Value)> full) =>
