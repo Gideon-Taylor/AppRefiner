@@ -938,7 +938,7 @@ namespace AppRefiner.Dialogs
             var readyNow = ApplyOrder.NextRound(items, scope, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
             if (readyNow.Count == 0)
             {
-                resultLabel.Text = "None of these can be applied yet: what they wait on, or a class they import each other with, isn't among them.";
+                resultLabel.Text = "None of these can be applied yet: what they wait on, or a class they import each other with (or a program they declare each other's functions with), isn't among them.";
                 return;
             }
 

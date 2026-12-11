@@ -164,6 +164,9 @@ namespace AppRefiner.CodeAssist
             var items = new List<ReviewItem>();
             var open = new Lazy<IReadOnlyList<AppRefiner.LiveProject.OpenDefinition>?>(() => OpenEditors.Read(session.AppDesigner));
             var changed = new HashSet<string>(changes.Select(c => c.Path), StringComparer.OrdinalIgnoreCase);
+            // Each database program read once for the whole pass (declared functions, the programs that declare them).
+            using var pass = CodeAssist.Managed.DeclaredFunctions.Pass();
+            var stubs = CodeAssist.Managed.StubJournal.Load(session.Root);
             foreach (var change in changes)
             {
                 ReviewItem item;
@@ -171,6 +174,12 @@ namespace AppRefiner.CodeAssist
                 {
                     item = PlanOne(session, paths, dataManager, change, open, changed);
                     item.Status = state.StatusOf(session.Root, change.Path);
+                    // An interrupted cycle Apply left this program as a stub in the database.
+                    if (stubs.FirstOrDefault(s => string.Equals(s.Path, change.Path, StringComparison.OrdinalIgnoreCase)) is { } stub)
+                    {
+                        item.Warnings.Add(CodeAssist.Managed.StubJournal.Warning(stub));
+                        if (item.Readiness == Readiness.Ready) item.Readiness = Readiness.ReadyWithWarnings;
+                    }
                 }
                 catch (AgentFileBusyException ex)
                 {
@@ -194,6 +203,8 @@ namespace AppRefiner.CodeAssist
             }
             // Classes that import each other, programs that declare each other's functions: Ready together once nothing outside the cycle stops them.
             ApplyOrder.MarkCycles(items);
+            foreach (var stub in stubs.Where(s => !changed.Contains(s.Path)))
+                Debug.Log($"CodeAssist: {stub.Path} is still a stub in the database from an interrupted Apply, and isn't among the changes");
             int marks = state.Marks.Count;
             state.Prune(changes.Select(c => c.Path));
             if (state.Marks.Count != marks) state.Save(session.Root);

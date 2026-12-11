@@ -47,7 +47,9 @@ namespace AppRefiner.CodeAssist.Managed
             var dm = context.DataManager;
             // An added file must not replace a program someone already has (the save would take GetDefnToUpdate). A class
             // created empty by an earlier Apply has no program yet, so it still counts as new.
-            if (context.Action == ManagedAction.Create && ProgramExists(dm, program))
+            // Its own stub, left by an interrupted cycle Apply, isn't someone's program: saving it in full is the fix.
+            bool ownStub = context.Action == ManagedAction.Create && context.InterruptedStub(context.Path);
+            if (context.Action == ManagedAction.Create && !ownStub && ProgramExists(dm, program))
             {
                 var refused = new ManagedPlan(this, name, context.Action);
                 refused.Problems.Add($"{refused.Display} already exists in the database: get it (get_definition) and edit that instead.");
@@ -91,7 +93,7 @@ namespace AppRefiner.CodeAssist.Managed
             }
 
             // Adding: the save refuses (rather than replaces) a program that appears between planning and running.
-            string save = PeopleCodeSave.BuildSaveProgram(program, name, context.Proposed, expectNew: context.Action == ManagedAction.Create);
+            string save = PeopleCodeSave.BuildSaveProgram(program, name, context.Proposed, expectNew: context.Action == ManagedAction.Create && !ownStub);
             if (createProgram != null)
             {
                 plan.Program = createProgram;

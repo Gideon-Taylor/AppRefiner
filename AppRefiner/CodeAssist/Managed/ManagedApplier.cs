@@ -290,6 +290,12 @@ namespace AppRefiner.CodeAssist.Managed
         {
             var (known, current) = ReviewResolver.DatabaseFile(session, item, dataManager);
             database = known ? current : null;
+            // AppRefiner's own stub, left by an interrupted cycle Apply: not a change someone made. What it had before the stub counts.
+            if (known && current != null && StubJournal.Find(session.Root, item.Path) is { } stub && StubJournal.LooksLikeStub(ReviewPlanner.Decode(current)))
+            {
+                database = stub.DatabaseText == null ? null : System.Text.Encoding.UTF8.GetBytes(stub.DatabaseText);
+                return null;
+            }
             byte[]? baseline = session.Repository.BaselineContent(item.Path);
             if (known && (current == null || baseline == null || !current.AsSpan().SequenceEqual(baseline)))
                 return StaleText(display, baseline == null ? null : ReviewPlanner.Decode(baseline), current == null ? null : ReviewPlanner.Decode(current));
