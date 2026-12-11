@@ -81,12 +81,12 @@ namespace AppRefiner.CodeAssist
             foreach (var path in Marks.Keys.Where(p => !keep.Contains(p)).ToList()) Marks.Remove(path);
         }
 
-        /// <summary>Content hash, or "deleted" for a file that isn't there (the agent deleted it).</summary>
-        public static string HashOf(string root, string relativePath)
-        {
-            string full = SyncPaths.Absolute(root, relativePath);
-            return File.Exists(full) ? SyncManifest.Hash(File.ReadAllBytes(full)) : "deleted";
-        }
+        /// <summary>
+        /// Content hash, or "deleted" for a file that isn't there (the agent deleted it). Throws
+        /// <see cref="AgentFileBusyException"/> while the agent is still writing it.
+        /// </summary>
+        public static string HashOf(string root, string relativePath) =>
+            AgentFiles.ReadBytes(SyncPaths.Absolute(root, relativePath)) is { } bytes ? SyncManifest.Hash(bytes) : "deleted";
     }
 
     public sealed class ReviewMark

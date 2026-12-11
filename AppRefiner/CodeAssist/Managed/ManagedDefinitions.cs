@@ -227,8 +227,7 @@ namespace AppRefiner.CodeAssist.Managed
             string? proposed = change.Change == FileChange.Deleted ? null : ReviewPlanner.ReadText(session, change.Path);
             string? ReadFile(string path)
             {
-                string full = ProjectSync.SyncPaths.Absolute(session.Root, path);
-                return File.Exists(full) ? ReviewPlanner.Decode(File.ReadAllBytes(full)) : null;
+                return AgentFiles.ReadBytes(ProjectSync.SyncPaths.Absolute(session.Root, path)) is { } bytes ? ReviewPlanner.Decode(bytes) : null;
             }
             var changed = new HashSet<string>(session.Repository.Changes().Select(c => c.Path), StringComparer.OrdinalIgnoreCase);
             IReadOnlyList<string> ListFiles(string folder)
