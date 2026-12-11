@@ -217,22 +217,37 @@ namespace AppRefiner.CodeAssist.Managed
         /// <see cref="PageLayoutHelper.Check"/> on the agent's page as warnings (overlaps, controls outside the page, labels running
         /// into controls, controls outside their group box), so an agent that never calls preview_page still hears of them. A new
         /// page is checked as Apply will place it; an edit as written (controls without <c>at</c> aren't checked), leaving out
-        /// what the baseline already had.
+        /// what the baseline already had. Labels are the fields' own where the file gives none. A label against an edge is only
+        /// reported for a control whose <c>at</c> the file gives (Apply's own placement isn't the agent's doing); controls without
+        /// <c>at</c> are one warning pointing at layout_page.
         /// </summary>
         private static void LayoutWarnings(ManagedPlan plan, ManagedContext context, PageDocument? before, PageDocument after)
         {
             try
             {
                 var lookups = new Lookups(context);
-                Func<string, int?> length = f => lookups.KnownFieldLength(f) is int l && l > 0 ? l : null;
+                Func<string, int?> length = f => lookups.KnownFieldLength(f.ToUpperInvariant()) is int l && l > 0 ? l : null;
                 Func<string, int> width = t => PageLayoutHelper.MeasureText(t, after.StyleSheet);
-                var now = PageLayoutHelper.Check(context.Action == ManagedAction.Create ? PageLayoutHelper.PlaceLikeApply(after, length) : after, width);
-                var already = before == null ? new HashSet<string>() : PageLayoutHelper.Check(before, width).ToHashSet(StringComparer.Ordinal);
-                foreach (string problem in now.Where(p => !already.Contains(p)))
+                Func<string, string, string?> label = (rec, fld) => lookups.DefaultLabel(rec, fld);
+                var labelled = PageLayoutHelper.WithLabels(after, label);
+                var checkedDoc = context.Action == ManagedAction.Create ? PageLayoutHelper.PlaceLikeApply(labelled, length, width, lookups.PageSize) : labelled;
+                var now = PageLayoutHelper.Check(checkedDoc, width, length);
+                var already = before == null ? new HashSet<string>() : PageLayoutHelper.Check(PageLayoutHelper.WithLabels(before, label), width, length).ToHashSet(StringComparer.Ordinal);
+
+                // Controls whose at the file leaves out: Apply places them; their label against an edge is Apply's doing, not the agent's.
+                var unplaced = Flatten(after).Where(f => !f.IsColumn && f.Doc.At == null && f.Type.Length > 0).ToList();
+                var unplacedDisplays = unplaced.Select(f => f.Display + ":").ToList();
+                bool ApplysEdge(string problem) => (problem.Contains("runs past the left edge of") || problem.Contains("runs off the left of the page"))
+                                                   && unplacedDisplays.Any(d => problem.StartsWith(d, StringComparison.Ordinal));
+                foreach (string problem in now.Where(p => !already.Contains(p) && !ApplysEdge(p)))
                 {
                     string warning = "controls: " + problem;
                     if (!plan.Warnings.Contains(warning)) plan.Warnings.Add(warning);
                 }
+                int before0 = before == null ? 0 : Flatten(before).Count(f => !f.IsColumn && f.Doc.At == null && f.Type.Length > 0);
+                if (unplaced.Count > before0)
+                    plan.Warnings.Add($"controls: {unplaced.Count} control(s) have no at: Apply stacks each one 8 px below the one before it. " +
+                                      "Call layout_page on the file to line them up after their labels, and preview_page to see the page.");
             }
             catch (Exception ex)
             {
@@ -753,7 +768,8 @@ namespace AppRefiner.CodeAssist.Managed
         /// <summary>
         /// Rectangles of the controls to add: <c>at</c> / <c>size</c> as given; a missing size from <see cref="PageControlDefaults.DefaultSize"/>
         /// (a subpage takes the subpage's size); a missing at below the control before it in the same list, same left edge, 8 px further
-        /// down (the first one in a list: 8, 8 on the page, or inside its container). Existing controls (<paramref name="shells"/>) aren't
+        /// down (the first one in a list: 8, 8 on the page, or inside its container), moved right when its left label wouldn't fit
+        /// (<see cref="PageLayoutHelper.LeftForLabel"/>, the label being the file's or the field's). Existing controls (<paramref name="shells"/>) aren't
         /// placed: they count as the control before, or as the container, with the rectangle they'll have. Grid columns sit at 0, 0 with the
         /// column width and row height. Also sets the scroll's row count on new grids (one per 15 px below a 28 px header) and scroll areas (1).
         /// </summary>
@@ -789,6 +805,10 @@ namespace AppRefiner.CodeAssist.Managed
                         else if (prev != null) (x, y) = (prev.Left, (prev.HasSize ? prev.Bottom : prev.Top + 12) + 8);
                         else if (container != null) (x, y) = (container.Left + 8, container.Top + (container.Flat.Type == "group_box" ? 20 : 8));
                         else (x, y) = (8, 8);
+                        // A left label needs room: never put the box closer to its container's (or the page's) edge than its label.
+                        if (c.At == null && PageControlDefaults.LabelSideOf(n.Flat.Type) == PageControlDefaults.LabelSide.Left
+                            && LabelFor(c, n, lookups) is { Length: > 0 } label)
+                            x = Math.Max(x, PageLayoutHelper.LeftForLabel(container?.Left ?? 0, PageLayoutHelper.MeasureText(label, null)));
                         n.Left = x;
                         n.Top = y;
                         n.HasSize = w > 0 || h > 0;
@@ -820,6 +840,10 @@ namespace AppRefiner.CodeAssist.Managed
                 n.Set("Field.bottom", n.Bottom.ToString());
             }
         }
+
+        /// <summary>The label a control shows: the file's, else its field's (<see cref="Lookups.DefaultLabel"/>), else the field name.</summary>
+        private static string LabelFor(PageControlDocument c, NewControl n, Lookups lookups) =>
+            c.Label ?? (n.Fld.Length > 0 ? lookups.DefaultLabel(n.Rec, n.Fld) ?? n.Fld : string.Empty);
 
         /// <summary>A control listed inside a group box, frame or scroll area but placed outside its rectangle: a warning (columns and unplaced controls aside).</summary>
         private static void WarnOutside(ManagedPlan plan, IReadOnlyList<FlatControl> flat, IEnumerable<NewControl> placed)
@@ -1620,6 +1644,18 @@ namespace AppRefiner.CodeAssist.Managed
                     int.TryParse(ManagedSql.Text(row, "LENGTH"), out int length)) return length;
                 string path = FieldSyncHandler.PathFor(fld);
                 return context.IsChanged(path) && context.ReadFile(path) is { } yaml && ManagedSql.TryParse(yaml, out FieldDocument? doc, out _) && doc!.Length is int l ? l : 0;
+            });
+
+            /// <summary>
+            /// The label a bound control without <c>label:</c> shows: the record field's label (PSRECFIELD.LABEL_ID), else the
+            /// field's default label (PSDBFLDLABL DEFAULT_LABEL = 1), its long name; null when neither reads.
+            /// </summary>
+            public string? DefaultLabel(string rec, string fld) => Cached($"dl|{rec}|{fld}", () =>
+            {
+                string labelId = RecField(rec, fld) is { } rf ? ManagedSql.Text(rf, "LABEL_ID") : "";
+                var row = (labelId.Length > 0 ? ManagedSql.Rows(Dm, "PSDBFLDLABL", new[] { "FIELDNAME", "LABEL_ID" }, new[] { fld, labelId }, 1).FirstOrDefault() : null)
+                          ?? ManagedSql.Rows(Dm, "PSDBFLDLABL", new[] { "FIELDNAME", "DEFAULT_LABEL" }, new[] { fld, "1" }, 1).FirstOrDefault();
+                return row != null && ManagedSql.Text(row, "LONGNAME") is { Length: > 0 } name ? name : null;
             });
 
             /// <summary>An edit box's FieldSize: the field length (10 when it isn't known).</summary>

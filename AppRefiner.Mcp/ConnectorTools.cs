@@ -124,9 +124,10 @@ namespace AppRefiner.Mcp
         {
             var result = await Call(ConnectorProtocol.PreviewPage, new JsonObject { ["file"] = file }, ShortCall, cancellation).ConfigureAwait(false);
             var blocks = new List<ContentBlock>();
-            if (result["png"] is JsonValue png && png.TryGetValue(out string? base64) && base64 != null)
+            var png = result["png"];
+            result.Remove("png");
+            if (png is JsonValue value && value.TryGetValue(out string? base64) && base64 != null)
             {
-                result.Remove("png");
                 try
                 {
                     blocks.Add(ImageContentBlock.FromBytes(Convert.FromBase64String(base64), "image/png"));

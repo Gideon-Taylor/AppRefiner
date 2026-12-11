@@ -279,7 +279,8 @@ Positions: `at: [left, top]` and `size: [width, height]` are App Designer pixels
 (not relative to a group box). Both are optional on a new control. A missing `size` comes from the type
 (an edit box's width from the field's length). A missing `at` puts the control 8 px below the one before
 it in the same list, at the same left edge; the first one goes at 8, 8 on the page, or inside its
-container. Grid columns have no `at`; give `size: [width, 15]` or nothing.
+container. Grid columns have no `at`; give `size: [width, 15]` or nothing. An edit box's, drop-down's or
+long edit's label sits left of its `at` (a check box's to the right); a missing `at` moves right to fit it.
 Rather than work out pixels, leave them out and call `layout_page` on the file: AppRefiner measures the
 labels, lines the fields up and writes `at` / `size` in. `preview_page` returns a picture of the page with
 any overlaps listed; check it before you submit.
@@ -330,6 +331,11 @@ is only applied when the developer clicks Apply.
 - `list_tickets`: your submissions and requests still open, and recent answers.
 - `format_sql`: lays out `.sql` files the way SQL is synced, rewriting them in place. Run it on SQL you
   changed before submitting it, then re-read the file.
+- `layout_page`: gives the controls of a page file that have no `at` their position and size (labels
+  measured, fields lined up after the widest label, group boxes sized to fit), writing only `at` / `size`
+  into your file. Controls you placed stay put. Re-read the file after it.
+- `preview_page`: a picture of a page file at App Designer's pixels, with its layout problems
+  (overlaps, outside the page, labels running into controls) listed. Changes nothing.
 
 Every answer lists `changedByAppRefiner`: files AppRefiner changed since your last call (a program
 saved in App Designer and read back, a change the developer rejected), and `ticketsClosed`: your

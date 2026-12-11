@@ -19,7 +19,7 @@ namespace AppRefiner.ProjectSync.Handlers
             foreach (string column in new[]
                      {
                          "FIELDTYPE", "FIELDNUM", "OCCURSLEVEL", "FIELDLEFT", "FIELDTOP", "FIELDRIGHT", "FIELDBOTTOM", "FIELDUSE", "LBLTYPE",
-                         "LBLLOC", "EDITLBLLEFT", "FIELDSIZETYPE", "RECNAME", "FIELDNAME", "PNLFIELDNAME", "CONTNAME", "SUBPNLNAME", "LBLTEXT",
+                         "EDITLBLLEFT", "FIELDSIZETYPE", "RECNAME", "FIELDNAME", "PNLFIELDNAME", "CONTNAME", "SUBPNLNAME", "LBLTEXT",
                      })
                 table.Columns.Add(column);
             int num = 0;
@@ -48,7 +48,6 @@ namespace AppRefiner.ProjectSync.Handlers
                     row["FIELDBOTTOM"] = c.Size is [_, int h] ? (columns ? 0 : top) + h : 0;
                     row["FIELDUSE"] = (c.DisplayOnly == true ? DisplayOnly : 0) | (c.Invisible == true ? Invisible : 0);
                     row["LBLTYPE"] = label.Length > 0 ? 1 : 0;
-                    row["LBLLOC"] = type is "check_box" ? 1 : 0;
                     row["EDITLBLLEFT"] = 0;
                     row["FIELDSIZETYPE"] = c.Size != null ? 1 : 0;
                     row["RECNAME"] = bound ? value[..dot] : scroll || type is "subpage" ? c.Record ?? value : string.Empty;
@@ -265,20 +264,20 @@ namespace AppRefiner.ProjectSync.Handlers
                 string label = labelOf(c);
                 string field = c.Text("FIELDNAME");
                 bool labelShown = label.Length > 0 && c.Int("LBLTYPE") != 0;
-                bool labelRight = c.Int("LBLLOC") == 1;
+                // The side comes from the type (PageControlDefaults.LabelSideOf), not LBLLOC: LBLLOC 1 labels sit left too.
+                var side = PageControlDefaults.LabelSideOf(TypeName(c.Type));
                 switch (c.Type)
                 {
-                    case 4 or 5 or 6 or 9:
+                    case 4 or 5 or 6 or 9 when side == PageControlDefaults.LabelSide.Left:
                     {
                         string box = Cell(c);
                         if (!labelShown) return (c.Left, box);
-                        if (labelRight) return (c.Left, box + " " + label);
                         int labelPx = c.Int("EDITLBLLEFT") is > 0 and var l && l < c.Left ? l : c.Left - (int)((label.Length + 2) * PxPerChar);
                         int gap = Math.Max(1, Chars(c.Left - labelPx) - label.Length - 1);
                         return (labelPx, label + ":" + new string(' ', gap) + box);
                     }
                     case 7:
-                        return (c.Left, labelShown ? (labelRight ? "[ ] " + label : label + " [ ]") : "[ ]");
+                        return (c.Left, labelShown ? "[ ] " + label : "[ ]");
                     case 8:
                         return (c.Left, labelShown ? "( ) " + label : "( )");
                     case 0:
