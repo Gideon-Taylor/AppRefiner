@@ -305,8 +305,9 @@ editor (`EditorTargets`), and market / platform variants are manual; nothing cre
   adds that statement row (market from `.MKT`, DbType from `.PLATFORM`); editing a variant file updates its row;
   deleting a variant file removes its row; deleting the base file deletes the object (all its variants — refused if
   a variant file the agent didn't delete would be left behind).
-- Edits to an existing object's base file keep today's editor route (my call: no regression in a path that works,
-  and it opens the SQL in App Designer as developers expect).
+- Edits to an existing object's base file also go through %Metadata (user decision, 2026-12-11): the managed kind
+  owns every `sql/*.sql` file and `EditorTargets` no longer routes SQL objects to App Designer's SQL editor. After
+  Apply the object is opened in App Designer (`OpenTarget`) like other kinds.
 - Delete is refused while stored PeopleCode or App Engine references the object (lookup only), unless the agent's
   changes remove those references.
 - Read-back: PSSQLTEXTDEFN rows (count per variant and text) decide OK.
