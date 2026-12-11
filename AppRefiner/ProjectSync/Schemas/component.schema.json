@@ -1,40 +1,40 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PeopleSoft component",
-  "description": "components/<COMP>.<MARKET>/component.yaml (PSPNLGRPDEFN, PSPNLGROUP, and the pages' PSPNLFIELD rows). Component PeopleCode is in the .pcode files beside it. structure is derived from the pages (read-only): to change it, change the pages.",
+  "description": "components/<COMP>.<MARKET>/component.yaml (PSPNLGRPDEFN, PSPNLGROUP, and the pages' PSPNLFIELD rows). Component PeopleCode is in the .pcode files beside it. structure is derived from the pages (read-only): to change it, change the pages. AppRefiner applies this file: create, edit and delete classic components (fluid ones are read-only). A new component needs a search_record, at least one action and at least one page. Its pages and search records must exist, or be created by your page / record files in the same changes (then it waits for them). A component that menu items or content references outside your changes still open, or that component interfaces are built on, isn't deleted.",
   "type": "object",
   "additionalProperties": false,
   "required": ["component", "market"],
   "properties": {
-    "component": { "type": "string" },
-    "market": { "type": "string", "examples": ["GBL"] },
-    "description": { "type": "string" },
+    "component": { "type": "string", "description": "Not renamed from a file." },
+    "market": { "type": "string", "examples": ["GBL"], "description": "Up to 3 characters; matches the folder name. Not changed from a file." },
+    "description": { "type": "string", "description": "At most 30 characters." },
     "long_description": { "type": "string" },
-    "search_record": { "type": "string" },
+    "search_record": { "type": "string", "description": "Required on a new component (INSTALLATION when it has no keys)." },
     "add_search_record": { "type": "string" },
     "search_page": { "type": "string" },
     "actions": {
       "type": "array",
-      "description": "Actions the component allows.",
+      "description": "Actions the component allows. At least one.",
       "items": { "enum": ["add", "update_display", "update_display_all", "correction"] }
     },
-    "default_action_code": { "type": "integer" },
-    "primary_action_code": { "type": "integer" },
+    "default_action_code": { "type": "integer", "description": "1 when left out on a new component." },
+    "primary_action_code": { "type": "integer", "description": "1 when left out on a new component." },
     "default_search_type_code": { "type": "integer" },
-    "deferred_processing": { "const": true },
+    "deferred_processing": { "const": true, "description": "A new component always gets it. On an existing one, removing it turns it off." },
     "disable_save": { "const": true },
     "force_search": { "const": true },
-    "allow_action_mode_selection": { "const": true },
-    "include_navigation": { "const": true },
+    "allow_action_mode_selection": { "const": true, "description": "A new component always gets it. On an existing one, removing it turns it off." },
+    "include_navigation": { "const": true, "description": "A new component always gets it. On an existing one, removing it turns it off." },
     "expert_entry": { "const": true },
     "require_ssl": { "const": true },
     "wsrp_compliant": { "const": true },
-    "fluid": { "const": true },
+    "fluid": { "const": true, "description": "Fluid components are read-only: not created or changed from a file." },
     "toolbar": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "show_code": { "type": "integer" },
+        "show_code": { "type": "integer", "description": "1 (shown) when left out on a new component." },
         "buttons_code": { "type": "integer", "description": "Raw toolbar button bits." }
       }
     },
@@ -48,26 +48,26 @@
         "search_text": { "$ref": "#/definitions/message" }
       }
     },
-    "owner_id": { "type": "string" },
+    "owner_id": { "type": "string", "description": "Read-only." },
     "pages": {
       "type": "array",
-      "description": "Pages on the component, in tab order.",
+      "description": "Pages on the component, in tab order. Each page is on a component once. Existing pages keep their order; new pages can go anywhere.",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["page"],
         "properties": {
           "page": { "type": "string" },
-          "item_name": { "type": "string", "description": "Item name when it differs from the page name." },
-          "label": { "type": "string" },
-          "tab_label": { "type": "string" },
+          "item_name": { "type": "string", "description": "Item name when it differs from the page name (at most 30 characters). Permission list page access names the item." },
+          "label": { "type": "string", "description": "Required on a new page. At most 30 characters." },
+          "tab_label": { "type": "string", "description": "At most 18 characters." },
           "hidden": { "const": true }
         }
       }
     },
-    "subpages": { "type": "array", "description": "Subpages used on the pages (directly or nested).", "items": { "type": "string" } },
-    "secondary_pages": { "type": "array", "description": "Secondary pages reachable from the pages (DoModal / secondary page buttons).", "items": { "type": "string" } },
-    "structure": { "$ref": "#/definitions/scroll", "description": "The component buffer: level 0 and its scrolls." }
+    "subpages": { "type": "array", "description": "Subpages used on the pages (directly or nested). Read-only.", "items": { "type": "string" } },
+    "secondary_pages": { "type": "array", "description": "Secondary pages reachable from the pages (DoModal / secondary page buttons). Read-only.", "items": { "type": "string" } },
+    "structure": { "$ref": "#/definitions/scroll", "description": "The component buffer: level 0 and its scrolls. Read-only." }
   },
   "definitions": {
     "message": {

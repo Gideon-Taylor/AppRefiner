@@ -1,21 +1,21 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PeopleSoft permission list",
-  "description": "permission_lists/<CLASSID>.yaml. A permission list (PSCLASSDEFN, PSAUTHITEM, PSAUTHWS, PSAUTHBUSCOMP).",
+  "description": "permission_lists/<CLASSID>.yaml. A permission list (PSCLASSDEFN, PSAUTHITEM, PSAUTHWS, PSAUTHBUSCOMP). AppRefiner applies this file: create, edit and delete, with description, timeout_minutes, pages and service_operations. Changes to web_libraries and component_interfaces are refused (not applied yet); can_start_application_server and allow_password_email are never changed from a file; long_description and navigator_homepage aren't applied. A permission list a role or user still has isn't deleted.",
   "type": "object",
   "additionalProperties": false,
   "required": ["permission_list", "timeout_minutes"],
   "properties": {
-    "permission_list": { "type": "string", "description": "CLASSID." },
-    "description": { "type": "string" },
-    "long_description": { "type": "string" },
+    "permission_list": { "type": "string", "description": "CLASSID. Not renamed from a file." },
+    "description": { "type": "string", "description": "At most 30 characters." },
+    "long_description": { "type": "string", "description": "Not applied." },
     "timeout_minutes": { "type": "integer", "description": "Session timeout; 0 = never." },
-    "navigator_homepage": { "type": "string" },
-    "can_start_application_server": { "const": true },
-    "allow_password_email": { "const": true },
+    "navigator_homepage": { "type": "string", "description": "Not applied." },
+    "can_start_application_server": { "const": true, "description": "Never changed from a file." },
+    "allow_password_email": { "const": true, "description": "Never changed from a file." },
     "pages": {
       "type": "array",
-      "description": "Page access, by menu / bar / component / page.",
+      "description": "Page access, by menu / bar / component / page. A new row needs the menu item, and the page on that item's component: each existing, or created by your menu / component file in the same changes (then it waits for them).",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -23,21 +23,21 @@
         "properties": {
           "menu": { "type": "string" },
           "bar": { "type": "string" },
-          "component": { "type": "string", "description": "BARITEMNAME (the component's menu item)." },
-          "page": { "type": "string" },
+          "component": { "type": "string", "description": "BARITEMNAME: the name of the menu item that opens the component (often the component's name)." },
+          "page": { "type": "string", "description": "The page's item name on the component (its item_name, else the page name)." },
           "display_only": { "const": true },
           "actions": {
             "type": "array",
             "description": "Decoded from authorized_actions; change both together.",
             "items": { "enum": ["add", "update_display", "update_display_all", "correction"] }
           },
-          "authorized_actions": { "type": "integer", "description": "Raw bits: 1 add, 2 update/display, 4 update/display all, 8 correction." }
+          "authorized_actions": { "type": "integer", "description": "Raw bits: 1 add, 2 update/display, 4 update/display all, 8 correction. Must match actions; 0 with actions given takes the bits from actions." }
         }
       }
     },
     "web_libraries": {
       "type": "array",
-      "description": "Web library (iScript) access: WEBLIB_ record, field, event, and the iScript functions granted.",
+      "description": "Web library (iScript) access: WEBLIB_ record, field, event, and the iScript functions granted. Not applied yet: changes are refused.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -52,6 +52,7 @@
     },
     "service_operations": {
       "type": "array",
+      "description": "Service operation access. Each operation must exist, or be created by your service operation file in the same changes.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -65,6 +66,7 @@
     },
     "component_interfaces": {
       "type": "array",
+      "description": "Not applied yet: changes are refused.",
       "items": {
         "type": "object",
         "additionalProperties": false,

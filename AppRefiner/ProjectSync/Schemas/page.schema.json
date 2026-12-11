@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PeopleSoft page",
-  "description": "pages/<PAGE>/page.yaml (PSPNLDEFN, PSPNLFIELD). The page's controls as a tree, in tab order: grids, scroll areas and scroll bars hold the controls at the level below them; frames and group boxes hold the controls inside them. Each control is a map whose first key is its type, with the field it's bound to (REC.FIELD) or its name as the value. at and size are the control's position and size in App Designer pixels, absolute on the page (not relative to a container); fonts and styles aren't included. used_by says where the page sits in each component's buffer, which is the context its PeopleCode runs in.",
+  "description": "pages/<PAGE>/page.yaml (PSPNLDEFN, PSPNLFIELD). The page's controls as a tree, in tab order: grids, scroll areas and scroll bars hold the controls at the level below them; frames and group boxes hold the controls inside them. Each control is a map whose first key is its type, with the field it's bound to (REC.FIELD) or its name as the value. at and size are the control's position and size in App Designer pixels, absolute on the page (not relative to a container); fonts and styles aren't included. used_by says where the page sits in each component's buffer, which is the context its PeopleCode runs in. AppRefiner applies this file: create, edit and delete. Writable: description, long_description, style_sheet, size, deferred_processing (edits), and the controls (add, delete, move, resize, relabel, name, flags, related_to, push button actions). A new control's type is static_text, frame, group_box, edit_box, drop_down, long_edit, check_box, radio_button, push_button, horizontal_rule, grid, scroll_area, subpage or secondary_page; other types are only shown. Existing controls keep their order and scroll level. The records, fields and pages the controls name must exist, or be created by your record / page files in the same changes (then this waits for them). A page that components use, or that other pages place, isn't deleted.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,6 +12,7 @@
       "type": "string"
     },
     "type": {
+      "description": "A new page is standard (the default), subpage or secondary. Not changed on an existing page.",
       "anyOf": [
         {
           "enum": [
@@ -27,7 +28,8 @@
       ]
     },
     "description": {
-      "type": "string"
+      "type": "string",
+      "description": "At most 30 characters."
     },
     "long_description": {
       "type": "string"
@@ -36,10 +38,12 @@
       "type": "string"
     },
     "deferred_processing": {
-      "const": true
+      "const": true,
+      "description": "A new page always gets deferred processing. On an existing page, adding or removing this key turns it on or off."
     },
     "size": {
       "type": "object",
+      "description": "The page's width and height in pixels. Left out on a new page: the controls' extent plus 8.",
       "additionalProperties": false,
       "properties": {
         "width": {
@@ -51,11 +55,12 @@
       }
     },
     "owner_id": {
-      "type": "string"
+      "type": "string",
+      "description": "Read-only."
     },
     "used_by": {
       "type": "array",
-      "description": "Components that use this page, directly or through the pages that embed it.",
+      "description": "Components that use this page, directly or through the pages that embed it. Read-only: a component's pages put it there.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -101,7 +106,7 @@
     },
     "embedded_in": {
       "type": "array",
-      "description": "Pages that place this page directly, as a subpage or secondary page, and the level of that control on them.",
+      "description": "Pages that place this page directly, as a subpage or secondary page, and the level of that control on them. Read-only.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -135,10 +140,11 @@
       "properties": {
         "static_text": {
           "type": "string",
-          "description": "The text shown (from the message catalog when message_set / message_number are given)."
+          "description": "The text shown (from the message catalog when message_set / message_number are given). A new one needs its text here."
         },
         "frame": {
-          "type": "string"
+          "type": "string",
+          "description": "Its label ('' for none)."
         },
         "group_box": {
           "type": "string",
@@ -146,7 +152,7 @@
         },
         "static_image": {
           "type": "string",
-          "description": "Image definition name."
+          "description": "Image definition name. Not created from a file."
         },
         "edit_box": {
           "type": "string",
@@ -170,55 +176,58 @@
         },
         "image": {
           "type": "string",
-          "description": "REC.FIELD of an image field."
+          "description": "REC.FIELD of an image field. Not created from a file."
         },
         "scroll_bar": {
           "type": "string",
-          "description": "Name of an old-style scroll (a page field name or its record)."
+          "description": "Name of an old-style scroll (a page field name or its record). Not created from a file: use a grid or scroll_area."
         },
         "subpage": {
           "type": "string",
-          "description": "Subpage name (see pages/<SUBPAGE>/page.yaml)."
+          "description": "Subpage name (see pages/<SUBPAGE>/page.yaml). Its size is the subpage's own."
         },
         "push_button": {
           "type": "string",
-          "description": "REC.FIELD it's bound to (its FieldChange PeopleCode runs on click), or its label."
+          "description": "REC.FIELD it's bound to, or its label. A new button needs REC.FIELD. With action peoplecode (the default) a click runs that field's FieldChange: records/<REC>/<FIELD>.FieldChange.pcode."
         },
         "secondary_page": {
           "type": "string",
-          "description": "Secondary page reached by DoModal (an invisible control)."
+          "description": "Secondary page reached by DoModal (an invisible control). It must be a secondary page that exists, or is in your changes."
         },
         "grid": {
           "type": "string",
-          "description": "Grid name, as GetGrid(%Page, \"NAME\") uses it (the page field name, else its record)."
+          "description": "Grid name, as GetGrid(%Page, \"NAME\") uses it (the page field name, else its record). A new grid needs columns, and its record in record: (or as this value)."
         },
         "tree": {
-          "type": "string"
+          "type": "string",
+          "description": "Not created from a file."
         },
         "horizontal_rule": {
           "type": "string"
         },
         "tab_separator": {
           "type": "string",
-          "description": "Grid tab separator."
+          "description": "Grid tab separator. Not created from a file."
         },
         "html_area": {
           "type": "string",
-          "description": "REC.FIELD whose value is the HTML, or its label."
+          "description": "REC.FIELD whose value is the HTML, or its label. Not created from a file."
         },
         "scroll_area": {
           "type": "string",
-          "description": "Scroll area name (the page field name, else its record)."
+          "description": "Scroll area name (the page field name, else its record). A new one takes its record in record: (or as this value) and holds controls:."
         },
         "chart": {
-          "type": "string"
+          "type": "string",
+          "description": "Not created from a file."
         },
         "analytic_grid": {
-          "type": "string"
+          "type": "string",
+          "description": "Not created from a file."
         },
         "at": {
           "type": "array",
-          "description": "[left, top]: App Designer pixels, absolute on the page. Grid columns have none (their order is the column order).",
+          "description": "[left, top]: App Designer pixels, absolute on the page (not relative to a group box or scroll area). Optional on a new control: left out, it goes 8 px below the control before it in the same list, at the same left edge; the first in a list goes at [8, 8] on the page, or inside its container. Grid columns have none (their order is the column order).",
           "items": {
             "type": "integer"
           },
@@ -227,7 +236,7 @@
         },
         "size": {
           "type": "array",
-          "description": "[width, height] in pixels. A grid column's is [column width, row height]. Static text, check boxes and radio buttons have none (they size to their text).",
+          "description": "[width, height] in pixels: right = left + width, bottom = top + height. Optional on a new control: left out, it comes from the type (an edit box's or drop-down's width from the field length). A grid column's is [column width, 15]. Static text, check boxes and radio buttons have none (they size to their text).",
           "items": {
             "type": "integer",
             "minimum": 0
@@ -237,18 +246,19 @@
         },
         "name": {
           "type": "string",
-          "description": "Page field name (GetPageField, GetGrid, GetColumn), when it differs from the value above."
+          "description": "Page field name (GetPageField, GetGrid, GetColumn), when it differs from the value above. A-Z, 0-9 and _, at most 18 characters, unique on the page."
         },
         "label": {
-          "type": "string"
+          "type": "string",
+          "description": "The label shown; on a bound control it replaces the field's label. At most 60 characters."
         },
         "level": {
           "type": "integer",
-          "description": "Scroll level of a grid / scroll area / scroll bar on this page."
+          "description": "Scroll level of a grid / scroll area / scroll bar on this page (0-3). Worked out from the nesting: leave it out on a new control; it never changes on an existing one."
         },
         "record": {
           "type": "string",
-          "description": "A scroll's primary record, or a subpage's substitution record."
+          "description": "A scroll's primary record, or a subpage's substitution record. A grid's or scroll area's record isn't changed on an existing one."
         },
         "display_only": {
           "const": true
@@ -262,27 +272,30 @@
         },
         "related_to": {
           "type": "string",
-          "description": "Related display: the control field (REC.FIELD) whose value it describes."
+          "description": "Related display: the control field (REC.FIELD) whose value it describes. Bound fields only; the control field should have display_control: true."
         },
         "field_use_code": {
           "type": "integer",
-          "description": "FIELDUSE bits not decoded yet."
+          "description": "FIELDUSE bits not decoded yet. Not applied."
         },
         "on_value": {
-          "type": "string"
+          "type": "string",
+          "description": "Check box value when checked (Y when left out). At most 4 characters."
         },
         "off_value": {
-          "type": "string"
+          "type": "string",
+          "description": "Check box value when clear (N when left out). At most 4 characters."
         },
         "value": {
-          "type": "string"
+          "type": "string",
+          "description": "The value a radio button sets. Needed on a new one. At most 4 characters."
         },
         "button_image": {
           "type": "string",
-          "description": "Image definition shown on a push button."
+          "description": "Image definition shown on a push button. Not created or changed from a file."
         },
         "action": {
-          "description": "What a push button or hyperlink does.",
+          "description": "What a push button or hyperlink does. A new button can be peoplecode (the default), scroll_action, toolbar_action or secondary_page; the others are only shown. To change a button's action, delete it and add a new one.",
           "anyOf": [
             {
               "enum": [
@@ -304,6 +317,7 @@
           ]
         },
         "scroll_action": {
+          "description": "With action: scroll_action.",
           "anyOf": [
             {
               "enum": [
@@ -319,9 +333,10 @@
         },
         "scroll": {
           "type": "string",
-          "description": "The scroll a scroll action works on."
+          "description": "The grid or scroll area a scroll action works on (its page field name or record). The button goes right after it in the file (after its columns), or inside the scroll area."
         },
         "toolbar_action": {
+          "description": "With action: toolbar_action.",
           "anyOf": [
             {
               "enum": [
@@ -338,16 +353,16 @@
         },
         "url_id": {
           "type": "string",
-          "description": "URL definition of an external link."
+          "description": "URL definition of an external link. Not created or changed from a file."
         },
         "dynamic_url": {
           "const": true,
-          "description": "The URL comes from the bound field's value."
+          "description": "The URL comes from the bound field's value. Not created or changed from a file."
         },
         "to": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Internal link destination.",
+          "description": "Internal link destination. Not created or changed from a file.",
           "properties": {
             "portal": {
               "type": "string"
@@ -373,35 +388,38 @@
           }
         },
         "process_type": {
-          "type": "string"
+          "type": "string",
+          "description": "Not created or changed from a file."
         },
         "process": {
-          "type": "string"
+          "type": "string",
+          "description": "Not created or changed from a file."
         },
         "opens": {
           "type": "string",
-          "description": "Secondary page the button opens."
+          "description": "Secondary page the button opens (with action: secondary_page). It must exist, or be in your changes."
         },
         "anchor": {
           "type": "string",
-          "description": "Control a page anchor link jumps to."
+          "description": "Control a page anchor link jumps to. Not created or changed from a file."
         },
         "columns": {
           "type": "array",
-          "description": "A grid's columns, in order.",
+          "description": "A grid's columns, in order: edit_box, drop_down, long_edit, check_box, radio_button or push_button, one scroll level below the grid.",
           "items": {
             "$ref": "#/definitions/control"
           }
         },
         "controls": {
           "type": "array",
+          "description": "The controls a group_box, frame or scroll_area holds (a scroll area's one scroll level down).",
           "items": {
             "$ref": "#/definitions/control"
           }
         },
         "message_set": {
           "type": "integer",
-          "description": "Message catalog set the text / label comes from."
+          "description": "Message catalog set the text / label comes from. Not set or changed from a file: give the text itself."
         },
         "message_number": {
           "type": "integer"
