@@ -98,7 +98,7 @@ namespace AppRefiner.CodeAssist.Managed
             var notes = new List<string>();
             if (plan.Action == ManagedAction.Create && plan.SavesProgram is { } created)
                 notes.AddRange(await AddProgramToProjectAsync(session, item.Path, plan.Display, created).ConfigureAwait(false));
-            else if (plan.Action == ManagedAction.Create && plan.Type.ItemFor(item.Path) is { } projectItem)
+            else if (plan.Action == ManagedAction.Create && plan.AddsToProject && plan.Type.ItemFor(item.Path) is { } projectItem)
             {
                 try
                 {
@@ -130,7 +130,7 @@ namespace AppRefiner.CodeAssist.Managed
 
             // Settle it like Mark Done: the file becomes what the database now has.
             var settled = await ReviewResolver.MarkDoneAsync(session, item).ConfigureAwait(false);
-            if (plan.Action == ManagedAction.Delete) await SettleDeletedSiblingsAsync(session, item.Path, plan.RemovesFolder).ConfigureAwait(false);
+            if (plan.Action == ManagedAction.Delete) await SettleDeletedSiblingsAsync(session, plan, item.Path).ConfigureAwait(false);
             if (!settled.Resolved) notes.Add($"Reading it back didn't settle it: {settled.Message}");
             if (plan.Related.Count > 0) notes.AddRange(await ReadBackRelatedAsync(session, plan, dataManager).ConfigureAwait(false));
             if (plan.AfterApply != null) notes.Add(plan.AfterApply);
@@ -365,12 +365,31 @@ namespace AppRefiner.CodeAssist.Managed
         }
 
         /// <summary>
+        /// Whether an agent-deleted <paramref name="candidate"/> goes with the applied delete of <paramref name="path"/>: a file in
+        /// the same folder, except for SQL objects (all in <c>sql/</c>), where only the deleted object's own variant files do, and
+        /// a removed variant takes no other file.
+        /// </summary>
+        public static bool SettlesWithDelete(ManagedPlan plan, string path, string candidate)
+        {
+            if (candidate.Equals(path, StringComparison.OrdinalIgnoreCase)) return false;
+            if (plan.Type is SqlObjectChanges)
+            {
+                var deleted = SqlObjectChanges.Parse(path, out _);
+                var other = SqlObjectChanges.Parse(candidate, out _);
+                return deleted is { IsBase: true } && other != null && other.Name == deleted.Name && plan.Type.Owns(candidate);
+            }
+            string folder = path[..(path.LastIndexOf('/') + 1)];
+            return candidate.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
         /// After a delete: the definition's other files the agent deleted too (a view's view.sql) are gone from the database
         /// as well. With <paramref name="removeFolder"/> (a record), files the agent left there (its PeopleCode) went with it:
         /// they're removed first, so they settle the same way.
         /// </summary>
-        private static async Task SettleDeletedSiblingsAsync(CodeAssistSession session, string path, bool removeFolder)
+        private static async Task SettleDeletedSiblingsAsync(CodeAssistSession session, ManagedPlan plan, string path)
         {
+            bool removeFolder = plan.RemovesFolder;
             string folder = path[..(path.LastIndexOf('/') + 1)];
             if (removeFolder && folder.Length > 0)
             {
@@ -385,8 +404,7 @@ namespace AppRefiner.CodeAssist.Managed
                 }
             }
             var siblings = session.Repository.Changes()
-                .Where(c => c.Change == FileChange.Deleted && c.Path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) &&
-                            !c.Path.Equals(path, StringComparison.OrdinalIgnoreCase))
+                .Where(c => c.Change == FileChange.Deleted && SettlesWithDelete(plan, path, c.Path))
                 .ToList();
             if (siblings.Count == 0) return;
             foreach (var sibling in ReviewPlanner.Plan(session, siblings))

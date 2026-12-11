@@ -114,7 +114,7 @@ namespace AppRefiner.CodeAssist
 
             if (item.Program != null) return ReadBackProgram(session, item, dataManager);
 
-            // A SQL object, HTML or style sheet, or a definition file: read the definition back.
+            // A view or App Engine SQL, HTML or style sheet, or a definition file (SQL objects included): read the definition back.
             var owner = OwningDefinition(session.Root, item.Path);
             LiveProjectItem liveItem;
             string display;
@@ -245,6 +245,14 @@ namespace AppRefiner.CodeAssist
                 changed.Add(new ResyncedFile(file.RelativePath, SaveResync.Classify(session.Root, file.RelativePath, baseline, database)));
             }
             var mine = changed.FirstOrDefault(c => string.Equals(c.Path, item.Path, StringComparison.OrdinalIgnoreCase));
+            if (mine == null && DeletedFileGone(item.File.Change, files.Select(f => f.RelativePath), item.Path))
+            {
+                // The definition is still there but no longer has this file (a SQL object's removed variant): the delete is done.
+                ProjectSyncEngine.RecordDefinition(session.Root, liveItem, files, keepLocal);
+                changed.Add(new ResyncedFile(item.Path, ResyncKind.AgentVersionSaved));
+                return Settle(session, changed, $"Done: {item.Path} is deleted in the database too ({display} itself is still there)." +
+                    (changed.Count > 1 ? $" ({changed.Count - 1} other file(s) of it read back too)" : ""));
+            }
             if (mine == null)
             {
                 // Other files of the definition may have changed; read those back anyway, but this one waits.
@@ -258,6 +266,17 @@ namespace AppRefiner.CodeAssist
             ProjectSyncEngine.RecordDefinition(session.Root, liveItem, files, keepLocal);
             return Settle(session, changed, Described(display, mine.Kind) +
                 (changed.Count > 1 ? $" ({changed.Count - 1} other file(s) of it read back too)" : ""));
+        }
+
+        /// <summary>
+        /// An agent-deleted file of a definition that still exists (exports some files) but no longer exports this one: the
+        /// delete is done in the database too. False for an edit, or when the definition exports nothing (handled as gone).
+        /// </summary>
+        public static bool DeletedFileGone(FileChange change, IEnumerable<string> exportedPaths, string path)
+        {
+            if (change != FileChange.Deleted) return false;
+            var paths = exportedPaths.ToList();
+            return paths.Count > 0 && !paths.Any(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
         }
 
         private static ResolveResult Settle(CodeAssistSession session, IReadOnlyList<ResyncedFile> files, string message)

@@ -117,6 +117,9 @@ namespace AppRefiner.CodeAssist.Managed
         /// <summary>Run the program in patch mode (<see cref="Database.SqlProxy.PeopleCodeRunFlags.PatchMode"/>): application package saves.</summary>
         public bool PatchMode { get; set; }
 
+        /// <summary>For a create: Apply adds the definition to the App Designer project (false when it already existed, e.g. a SQL object's new variant).</summary>
+        public bool AddsToProject { get; set; } = true;
+
         /// <summary>Run after <see cref="Program"/> is committed (its own run); null = one run. A new class's package and class come first, then its code.</summary>
         public string? SecondProgram { get; set; }
 
