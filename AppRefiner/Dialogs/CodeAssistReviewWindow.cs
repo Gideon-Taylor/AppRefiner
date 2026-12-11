@@ -896,6 +896,22 @@ namespace AppRefiner.Dialogs
                             Debug.LogException(ex, $"CodeAssist: applying {item.Path} failed");
                             result = new ManagedApplyResult(false, $"{item.Managed.Display}: {ex.Message}");
                         }
+                        if (result.SelfCommitted)
+                        {
+                            // The save committed before a later step failed: the next plan must compare the agent's file with the
+                            // definition as it now is (not the old baseline, which would redo what's saved), so re-read the baseline.
+                            ResolveResult rebased;
+                            try
+                            {
+                                rebased = await Task.Run(() => ReviewResolver.RebaselineAsync(session, item));
+                            }
+                            catch (Exception ex)
+                            {
+                                Debug.LogException(ex, $"CodeAssist: re-reading {item.Path} after its save committed failed");
+                                rebased = new ResolveResult(false, $"Couldn't re-read {item.Path} from the database ({ex.Message}): get it again (get_definition) before applying again.");
+                            }
+                            result = result with { Message = $"{result.Message} {rebased.Message}" };
+                        }
                         reload |= result.Applied || result.ChangedDatabase || result.Compile != null;
                         if (!result.Applied && result.Log is { Length: > 0 } log) logs.Add($"{item.Managed.Display}:\r\n{log.Replace("\n", "\r\n")}");
                         if (!result.Applied) failed.Add(item.Path); // what depends on it isn't attempted; the rest goes ahead

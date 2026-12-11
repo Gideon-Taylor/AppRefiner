@@ -35,6 +35,9 @@ namespace AppRefiner.CodeAssist.Managed
 
         public string Kind => "content reference";
 
+        /// <summary>A content reference save commits the open transaction.</summary>
+        public bool SelfCommits => true;
+
         public bool Owns(string path) => Parse(path) != null;
 
         public LiveProjectItem? ItemFor(string path) => Parse(path) is { } p ? new LiveProjectItem
@@ -644,7 +647,7 @@ namespace AppRefiner.CodeAssist.Managed
         /// </summary>
         private const string SavedCatch =
             "   catch Exception &e\n" +
-            "      If &saved Then\n         Return \"ERR: saved (the save commits), but \" | &e.ToString();\n      End-If;\n" +
+            "      If &saved Then\n         Return \"ERR: " + ManagedApplier.SavedMarker + " \" | &e.ToString();\n      End-If;\n" +
             "      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n";
 
         private static string SaveProgram(CrefChange c)
@@ -777,7 +780,7 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append("      &saved = True;\n");
 
             // Read-back (after the save, which already committed: a mismatch says so). Blank text is stored as one space.
-            const string Saved = "saved (the save commits), but";
+            const string Saved = ManagedApplier.SavedMarker;
             void DefnIs(string column, string? value)
             {
                 if (value == null) return;

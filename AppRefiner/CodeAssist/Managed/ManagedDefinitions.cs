@@ -29,6 +29,13 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>What App Designer's Results list opens for the definition (e.g. "RECORD.X"), or null: opened after a create or update.</summary>
         string? OpenTarget(string name) => null;
+
+        /// <summary>
+        /// The type's save commits the open transaction by itself (pages, content references): a later failure in the same
+        /// run can't roll it back, so the program saves last and says "ERR: saved (the save commits), but ..." for anything
+        /// that fails after it (<see cref="ManagedApplier.SavedMarker"/>).
+        /// </summary>
+        bool SelfCommits => false;
     }
 
     /// <summary>One file change for <see cref="IManagedDefinition.Plan"/>.</summary>
@@ -92,6 +99,12 @@ namespace AppRefiner.CodeAssist.Managed
         public ManagedAction Action { get; }
 
         public string Display => $"{char.ToUpperInvariant(Type.Kind[0])}{Type.Kind[1..]} {Name}";
+
+        /// <summary>
+        /// The program's save commits by itself (<see cref="IManagedDefinition.SelfCommits"/>): a failure after it leaves the
+        /// database changed, and review re-reads the item's baseline from the database (<see cref="ReviewResolver.Rebaseline"/>).
+        /// </summary>
+        public bool SelfCommits => Type.SelfCommits;
 
         /// <summary>What Apply does, one line each, in order.</summary>
         public List<string> Operations { get; } = new();

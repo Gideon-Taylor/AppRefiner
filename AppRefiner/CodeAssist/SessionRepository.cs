@@ -120,6 +120,37 @@ namespace AppRefiner.CodeAssist
             return true;
         }
 
+        /// <summary>
+        /// Moves the baseline for <paramref name="contents"/> only, to the bytes given (null = not in the baseline), without
+        /// touching the files on disk: what's on disk stays a pending change against the new baseline. Used when the database
+        /// changed under a pending change (a self-committing save that failed after it saved). Returns false when none differed.
+        /// </summary>
+        public bool CommitContent(IReadOnlyDictionary<string, byte[]?> contents, string message)
+        {
+            if (contents.Count == 0) return false;
+            using var repo = new Git.Repository(Root);
+            if (repo.Head.Tip == null) return false;
+            // Only these paths go in: anything else left staged would be committed with them.
+            repo.Index.Replace(repo.Head.Tip);
+            foreach (var (path, bytes) in contents)
+            {
+                string normalized = path.Replace('\\', '/');
+                if (bytes == null)
+                {
+                    if (repo.Index[normalized] != null) repo.Index.Remove(normalized);
+                    continue;
+                }
+                using var stream = new MemoryStream(bytes);
+                var blob = repo.ObjectDatabase.CreateBlob(stream);
+                repo.Index.Add(blob, normalized, Git.Mode.NonExecutableFile);
+            }
+            repo.Index.Write();
+            if (repo.Index.WriteToTree().Id == repo.Head.Tip.Tree.Id) return false;
+            var signature = new Git.Signature("AppRefiner", "apprefiner@localhost", DateTimeOffset.Now);
+            repo.Commit(message, signature, signature, new Git.CommitOptions());
+            return true;
+        }
+
         /// <summary>Files that differ from the baseline (the agent's changes), sorted by path.</summary>
         public List<ChangedFile> Changes()
         {
