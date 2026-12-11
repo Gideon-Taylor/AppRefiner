@@ -93,6 +93,45 @@ namespace AppRefiner.Metadata
         }
 
         /// <summary>
+        /// As <see cref="Str"/>, but keeps every character: text is normalised to LF (CRLF and CR become LF),
+        /// <c>\n</c> becomes <c>Char(10)</c>, <c>\t</c> <c>Char(9)</c>, and any other control character
+        /// <c>Char(n)</c>. Quotes are doubled and long runs split into pieces of at most 200 characters.
+        /// </summary>
+        public static string StrExact(string value)
+        {
+            const int piece = 200;
+            string text = value.Replace("\r\n", "\n").Replace('\r', '\n');
+            var parts = new List<string>();
+            var run = new StringBuilder();
+            int runLength = 0;
+            void Flush()
+            {
+                if (runLength == 0) return;
+                parts.Add("\"" + run.ToString().Replace("\"", "\"\"") + "\"");
+                run.Clear();
+                runLength = 0;
+            }
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (char.IsControl(c))
+                {
+                    Flush();
+                    parts.Add($"Char({(int)c})");
+                    continue;
+                }
+                // Keep a surrogate pair in one piece.
+                int take = char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]) ? 2 : 1;
+                if (runLength + take > piece) Flush();
+                run.Append(text, i, take);
+                runLength += take;
+                i += take - 1;
+            }
+            Flush();
+            return parts.Count == 0 ? "\"\"" : string.Join(" | ", parts);
+        }
+
+        /// <summary>
         /// Builds a self-checking script body: runs each step, records "n label: result" lines, and
         /// sets <c>&amp;result</c> to <c>"OK"</c> plus the log only if every step's result matched its
         /// expectation (OK or ERR). Use with <c>CommitOnOk</c> so a partial run is rolled back.
