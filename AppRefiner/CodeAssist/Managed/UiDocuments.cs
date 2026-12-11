@@ -107,7 +107,7 @@ namespace AppRefiner.CodeAssist.Managed
         public string? OffValue { get; set; }
         public string? Value { get; set; }
         public string? ButtonImage { get; set; }
-        /// <summary>A push button's look: button (also when left out) or hyperlink; code_N for the other stored types (PBDISPLAYTYPE).</summary>
+        /// <summary>A push button's look (PBDISPLAYTYPE): button or hyperlink; code_N for the other stored types. Left out: a new button is a button, an existing one keeps its style.</summary>
         public string? Style { get; set; }
         public string? Action { get; set; }
         public string? ScrollAction { get; set; }

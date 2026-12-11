@@ -37,7 +37,8 @@ namespace AppRefiner.CodeAssist.Managed
         /// <c>&lt;input type='button' class='PSPUSHBUTTON'&gt;</c> (a push button), 1 is <c>&lt;a class='PSHYPERLINK'&gt;</c> (a
         /// hyperlink); 2 and 3 drew nothing without an image (delivered rows with them nearly all have one), 4 and 5 an unstyled
         /// <c>&lt;a&gt;&lt;span class='ps-text'&gt;</c>. page.yaml <c>style:</c> sets 0 (<c>button</c>, the default) or 1
-        /// (<c>hyperlink</c>); the others sync as <c>code_N</c> and aren't set from a file. The label and size conventions are the
+        /// (<c>hyperlink</c>); left out, an existing button keeps its style. The other stored types (2-5, not mapped) sync as
+        /// <c>code_N</c> and aren't set from a file. The label and size conventions are the
         /// same for both (DSPLFORMAT 540672, LBLTYPE 3 the commonest); the delivered median size is 104 x 24 for a button and
         /// 66 x 22 for a hyperlink, around the 93 x 22 a new one gets.
         /// </summary>

@@ -155,14 +155,23 @@ namespace AppRefiner.CodeAssist.Managed
             f.Type != "push_button" ? "" : (f.Doc.Action ?? "").Trim().ToLowerInvariant() is { Length: > 0 } a ? a : "peoplecode";
 
         /// <summary>
-        /// A push button's <c>style:</c> as its PbDisplayType (<see cref="PageControlDefaults.ButtonStyle"/>): left out or button 0,
-        /// hyperlink 1; null for anything else (code_N, an action widget...), which isn't set from a file.
+        /// A push button's <c>style:</c> as its PbDisplayType (<see cref="PageControlDefaults.ButtonStyle"/>): button 0 (also left out,
+        /// on a new button only: an existing one keeps its style), hyperlink 1; null for anything else (code_N, the other stored
+        /// types; an action widget...), which isn't set from a file.
         /// </summary>
         private static int? StyleCode(string? style) => NormStyle(style) switch
         {
             "" => PageControlDefaults.ButtonStyle,
             "hyperlink" => PageControlDefaults.HyperlinkStyle,
             _ => null,
+        };
+
+        /// <summary>A stored PBDISPLAYTYPE as <see cref="NormStyle"/> spells it: "" (button), hyperlink, code_N.</summary>
+        private static string StoredStyle(int code) => code switch
+        {
+            PageControlDefaults.ButtonStyle => "",
+            PageControlDefaults.HyperlinkStyle => "hyperlink",
+            _ => $"code_{code}",
         };
 
         /// <summary>A style as compared: trimmed, lower case, button the same as left out ("").</summary>
@@ -949,6 +958,8 @@ namespace AppRefiner.CodeAssist.Managed
         private sealed class StoredRow
         {
             public int Num, Type, Level, Left, Top, Right, Bottom, Use, Assoc, MsgSet;
+            /// <summary>PBDISPLAYTYPE: a push button's style.</summary>
+            public int Style;
             public string Rec = "", Fld = "", Label = "", PageField = "", SubPage = "";
             public string YamlType = "", Value = "", Identity = "";
             /// <summary>Static text / HTML area with nothing in it: sync leaves it out of the file, so it's never matched (and never touched).</summary>
@@ -969,7 +980,7 @@ namespace AppRefiner.CodeAssist.Managed
                 {
                     Num = I(r, "FIELDNUM"), Type = I(r, "FIELDTYPE"), Level = Math.Max(0, I(r, "OCCURSLEVEL")),
                     Left = I(r, "FIELDLEFT"), Top = I(r, "FIELDTOP"), Right = I(r, "FIELDRIGHT"), Bottom = I(r, "FIELDBOTTOM"),
-                    Use = I(r, "FIELDUSE"), Assoc = I(r, "ASSOCFIELDNUM"), MsgSet = I(r, "GRDLBLMSGSET"),
+                    Use = I(r, "FIELDUSE"), Assoc = I(r, "ASSOCFIELDNUM"), MsgSet = I(r, "GRDLBLMSGSET"), Style = I(r, "PBDISPLAYTYPE"),
                     Rec = ManagedSql.Text(r, "RECNAME").ToUpperInvariant(), Fld = ManagedSql.Text(r, "FIELDNAME").ToUpperInvariant(),
                     Label = ManagedSql.Text(r, "LBLTEXT"), PageField = ManagedSql.Text(r, "PNLFIELDNAME").ToUpperInvariant(),
                     SubPage = ManagedSql.Text(r, "SUBPNLNAME").ToUpperInvariant(),
@@ -1515,11 +1526,13 @@ namespace AppRefiner.CodeAssist.Managed
                 ch.What.Add($"value {ac.Value.Trim()}");
             }
 
-            // Push button style: button / hyperlink (a code_N the file keeps is left alone).
-            if (NormStyle(ac.Style) != NormStyle(bc.Style))
+            // Push button style: only a style the file gives, compared with what's stored. Left out, an existing control keeps its
+            // style (a baseline synced before style: was written has none, whatever is stored).
+            if (ac.Style != null && a.Type != "push_button")
+                plan.Problems.Add($"{where}: style: is for a push_button (button or hyperlink); leave it out of a {a.Type}.");
+            else if (ac.Style != null && NormStyle(ac.Style) != StoredStyle(s.Style))
             {
-                if (a.Type != "push_button") plan.Problems.Add($"{where}: style: is for a push_button (button or hyperlink); leave it out of a {a.Type}.");
-                else if (StyleCode(ac.Style) is int style)
+                if (StyleCode(ac.Style) is int style)
                 {
                     ch.Set("PbDisplayType", style.ToString());
                     ch.Style = style;
