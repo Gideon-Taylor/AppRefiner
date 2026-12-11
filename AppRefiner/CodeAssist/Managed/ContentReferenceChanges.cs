@@ -244,7 +244,7 @@ namespace AppRefiner.CodeAssist.Managed
                     if (!string.IsNullOrWhiteSpace(value) && !Same(value, standard))
                         plan.Warnings.Add($"target: {key} {value.Trim()} isn't applied: a new content reference gets {standard}.");
             }
-            else if ((oldKind == "other" || newKind == "other") && !SameTarget(old.Target, t))
+            else if ((oldKind == "other" || newKind == "other") && !SameTarget(old.Target ?? new ContentReferenceTargetDocument(), t))
                 plan.Problems.Add($"target: {Supported} can be changed from a file. Put the target back.");
             if (newKind == "component" && (!string.IsNullOrWhiteSpace(t.Iscript) || !string.IsNullOrWhiteSpace(t.Url)))
                 plan.Problems.Add("target: a component target has menu:, component: and market: only. Leave out iscript: and url: (or make it type: iscript).");
@@ -260,6 +260,8 @@ namespace AppRefiner.CodeAssist.Managed
                 string text = (t.Iscript ?? "").Trim();
                 var parts = text.Split('.');
                 if (oldScript != null && text == oldScript.Key) newScript = oldScript;
+                // A synced target that isn't four parts (as stored) is left as it is: only a changed one is parsed.
+                else if (!isNew && oldKind == "iscript" && text == (old.Target?.Iscript ?? "").Trim()) newScript = oldScript;
                 else if (parts.Length != 4)
                     plan.Problems.Add($"target: iscript {(text.Length == 0 ? "(blank)" : text)} must be RECORD.FIELD.EVENT.FUNCTION, e.g. WEBLIB_X.ISCRIPT1.FieldFormula.IScript_Y.");
                 else newScript = WebLibraries.Parse("target: iscript", parts[0], parts[1], parts[2], parts[3], plan.Problems);
@@ -276,10 +278,10 @@ namespace AppRefiner.CodeAssist.Managed
                 if (NameLimits.TooLong(Database.PSCLASSID.COMPONENT, newTarget.Component) is { } c) plan.Problems.Add(c);
                 if (newTarget.Market.Length > 3) plan.Problems.Add($"target: market {newTarget.Market} holds at most 3 characters.");
             }
-            // An iScript URL can carry parameters (?X=1) that sync doesn't write: changing the target would drop them.
+            // A stored URL with a query (?X=1): the program writes the URL without it, so an apply can't keep it.
             if (!isNew && dbRow != null && (targetChanged || scriptChanged) && ManagedSql.Text(dbRow, "PORTAL_URLTEXT") is var dbUrl && dbUrl.Contains('?'))
-                plan.Problems.Add($"target: the content reference's URL is {dbUrl}; its parameters aren't in the file, and changing the target would drop them. " +
-                                  "Put the target back (the developer changes it in PIA).");
+                plan.Problems.Add($"target: the stored URL is {dbUrl}; an apply can't keep the part after `?`. Put the target back; " +
+                                  "other keys still apply. Retarget it in PIA.");
             if (plan.Problems.Count > 0) return plan;
             if (targetChanged)
             {
@@ -305,6 +307,8 @@ namespace AppRefiner.CodeAssist.Managed
             bool seqChanged = !isNew && after.Sequence != null && after.Sequence != old.Sequence;
             int? seq = isNew ? after.Sequence ?? NextSequence(dm, portal, parent) : seqChanged ? after.Sequence : null;
             bool isPublic = after.Public == true, publicChanged = isNew || isPublic != (old.Public == true);
+            if (!isNew && publicChanged && dbRow != null && PortalFolderChanges.OddPublic(dbRow) is { } code)
+                plan.Problems.Add(PortalFolderChanges.OddPublicProblem(code));
 
             // Security.
             var oldPerms = Perms(old, null);
@@ -319,7 +323,17 @@ namespace AppRefiner.CodeAssist.Managed
             {
                 var classes = newPerms.Where(p => p.Type == "P").Select(p => p.Name).ToList();
                 foreach (var role in newPerms.Where(p => p.Type == "R"))
-                    classes.AddRange(ManagedSql.Rows(dm, "PSROLECLASS", new[] { "ROLENAME" }, new[] { role.Name }, 200).Select(r => ManagedSql.Text(r, "CLASSID")));
+                {
+                    // The agent's own role file (new or edited) gives its permission lists; otherwise PSROLECLASS.
+                    string rolePath = RoleSyncHandler.PathFor(role.Name);
+                    if (context.IsChanged(rolePath) && context.ReadFile(rolePath) is { } roleYaml)
+                    {
+                        if (ManagedSql.TryParse(roleYaml, out RoleDocument? roleDoc, out _))
+                            classes.AddRange((roleDoc!.PermissionLists ?? new()).Select(l => (l ?? "").Trim()).Where(l => l.Length > 0));
+                    }
+                    else
+                        classes.AddRange(ManagedSql.Rows(dm, "PSROLECLASS", new[] { "ROLENAME" }, new[] { role.Name }, 200).Select(r => ManagedSql.Text(r, "CLASSID")));
+                }
                 if (!WebLibraries.Granted(context, classes.Distinct(StringComparer.OrdinalIgnoreCase), newScript))
                     plan.Warnings.Add($"No permission list in security: grants the iScript {newScript.Key}, so the link would say \"not authorized\". " +
                                       $"Add it to a list's web_libraries: (permission_lists/<LIST>.yaml) in the same changes.");
@@ -347,6 +361,10 @@ namespace AppRefiner.CodeAssist.Managed
             // Only the old rows that are really there can be removed (a synced value of the other kind is re-added as it was found).
             removeAttrs = removeAttrs.Where(a => isMove || sysNames.Contains(a.Name) || userNames.Contains(a.Name)).ToList();
             if (plan.Problems.Count > 0) return plan;
+
+            // Navigation reaches it only through its folders: each folder up the chain must give its lists too (or be public).
+            if (isNew || isMove || addPerms.Count > 0)
+                PortalFolderChanges.CheckChainSecurity(plan, context, portal, folders, isNew || isMove ? newPerms : addPerms, "the content reference");
 
             bool parentChanged = isMove;
             bool anything = isNew || parentChanged || labelChanged || descriptionChanged || seqChanged || publicChanged || targetChanged || scriptChanged
@@ -727,6 +745,17 @@ namespace AppRefiner.CodeAssist.Managed
             "   SQLExec(\"SELECT COUNT(*) FROM PSPCMPROG WHERE OBJECTID1 = 1 AND OBJECTVALUE1 = :1 AND OBJECTID2 = 2 AND OBJECTVALUE2 = :2 AND OBJECTVALUE3 = :3\", &rec, &fld, &evt, &n);\n" +
             "   Return &n;\n" +
             "End-Function;\n\n" +
+            // Whether the cref's stored URL has a query (?...): a target change would drop it. The URL is a CLOB: compared here.
+            "Function ArUrlHasQuery(&portal As string, &name As string) Returns boolean\n" +
+            "   Local SQL &arSql = CreateSQL(\"SELECT PORTAL_URLTEXT FROM PSPRSMDEFN WHERE PORTAL_NAME = :1 AND PORTAL_REFTYPE = 'C' AND PORTAL_OBJNAME = :2\", &portal, &name);\n" +
+            "   Local string &arUrl;\n" +
+            "   Local boolean &arQuery = False;\n" +
+            "   If &arSql.Fetch(&arUrl) Then\n" +
+            "      &arQuery = (Find(\"?\", &arUrl) > 0);\n" +
+            "   End-If;\n" +
+            "   &arSql.Close();\n" +
+            "   Return &arQuery;\n" +
+            "End-Function;\n\n" +
             // PSPRSMDEFN rows for the cref plus an extra condition: with &val, &extra uses :3 for it.
             "Function ArCrefCount(&portal As string, &name As string, &extra As string, &val As string) Returns integer\n" +
             "   Local integer &n;\n" +
@@ -778,6 +807,9 @@ namespace AppRefiner.CodeAssist.Managed
             if (c.Parent != null)
                 f.Append($"      If SecCount2(\"PSPRSMDEFN\", \"PORTAL_NAME = :1 AND PORTAL_REFTYPE = 'F' AND PORTAL_OBJNAME = :2\", {P}, {S(c.Parent)}) = 0 Then\n" +
                          $"         Return \"ERR: folder {c.Parent} isn't in portal {c.Portal}\";\n      End-If;\n");
+            // A stored URL with a query (planning refuses it; re-checked here, before the save).
+            if (!c.IsNew && (c.Target != null || c.Script != null))
+                f.Append($"      If ArUrlHasQuery({P}, {N}) Then\n         Return \"ERR: the stored URL of content reference {display} has a query (?...); an apply can't keep it, retarget it in PIA (nothing was saved)\";\n      End-If;\n");
             if (c.Target is { } t)
             {
                 f.Append($"      &user = ArUrlUser({P}, {N}, {S(t.Menu)}, {S(t.Component)}, {S(t.Market)});\n");
@@ -864,7 +896,7 @@ namespace AppRefiner.CodeAssist.Managed
                 f.Append($"      If ArCrefCount({P}, {N}, \" AND {column} = {value}\", \"\") = 0 Then\n" +
                          $"         Return \"ERR: {Saved} PSPRSMDEFN.{column} isn't {value}\";\n      End-If;\n");
             }
-            f.Append($"      If ArCrefCount({P}, {N}, \"\", \"\") = 0 Then\n         Return \"ERR: content reference {display} isn't in PSPRSMDEFN after the save\";\n      End-If;\n");
+            f.Append($"      If ArCrefCount({P}, {N}, \"\", \"\") = 0 Then\n         Return \"ERR: {Saved} content reference {display} isn't in PSPRSMDEFN after the save\";\n      End-If;\n");
             DefnIs("PORTAL_PRNTOBJNAME", c.Parent);
             DefnIs("PORTAL_LABEL", c.Label);
             DefnIs("DESCR254", c.IsNew ? c.Description ?? c.Label : c.Description);
@@ -875,6 +907,8 @@ namespace AppRefiner.CodeAssist.Managed
                 DefnIs("PORTAL_URI_SEG1", rt.Menu);
                 DefnIs("PORTAL_URI_SEG2", rt.Component);
                 DefnIs("PORTAL_URI_SEG3", rt.Market);
+                // A switch from an iScript blanks the fourth segment.
+                if (!c.IsNew && c.UrlType != null) DefnIs("PORTAL_URI_SEG4", "");
                 f.Append($"      If ArUrlUser({P}, \" \", {S(rt.Menu)}, {S(rt.Component)}, {S(rt.Market)}) <> {N} Then\n" +
                          $"         Return \"ERR: {Saved} PSPRSMDEFN.PORTAL_URLTEXT isn't {rt.Url}\";\n      End-If;\n");
             }

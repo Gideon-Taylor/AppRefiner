@@ -193,11 +193,15 @@ SQL objects (`sql/`) are applied by AppRefiner too:
 - Change a statement: edit its file. The text is saved as you write it.
 - Delete a variant: delete its file. Delete the SQL object: delete `sql/<NAME>.sql` and its variant files.
   Refused while stored PeopleCode uses `SQL.<NAME>`, unless your changes to that code remove the use.
-- **HTML (`html/`)**: `html/NAME.html` is the HTML definition's text, exactly as stored. Add a file to create one
-  (NAME: A-Z, 0-9, _; up to 30 characters; not a name an image or style sheet already has), edit it to change the text,
-  delete it to delete the definition (refused while stored PeopleCode uses `HTML.NAME`, unless your changes remove that
-  use). Apply saves it through %Metadata; line endings don't matter. Very large HTML (over about 200 KB) can't be
-  applied: ask the developer.
+
+HTML definitions (`html/`) are applied too. `html/NAME.html` is the HTML definition's text, exactly as stored. Add a
+file to create one (NAME: A-Z, 0-9, _, up to 30 characters; a lower-case file name is upper-cased; not the name of an
+existing image or style sheet). Edit it to change the text, or delete it to delete the definition (refused while stored
+PeopleCode uses `HTML.NAME`, unless your changes remove that use; also refused when an image or style sheet has the
+same name).
+Apply saves it through %Metadata, and an edit is committed as soon as it's saved; line endings don't matter. The
+developer closes the HTML in App Designer before applying it. HTML whose program would pass about 4 million characters
+(several MB of text) can't be applied: ask the developer.
 
 ## Building a REST service
 
@@ -285,8 +289,11 @@ whose dependency is in your other files waits for it. Review applies them in thi
    For a new folder, make a directory named for it inside its parent folder's directory holding
    `portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml`: `folder` (the directory's name),
    `portal`, `label`, and `security` (the permission lists or roles of the content references you put
-   in it) or `public: true`. Content references and folders in it wait for it. Deleting `_folder.yaml`
-   deletes the folder once nothing is left in it; folders aren't moved.
+   in it) or `public: true`. Content references and folders in it wait for it. Navigation shows a content
+   reference only through its folders: each permission list or role in its `security` must also be on its
+   folder and on every folder above it, unless that folder is public. Add missing ones to those folders'
+   `_folder.yaml` `security` (submit warns about each). Deleting `_folder.yaml` deletes the folder once
+   nothing is left in it; folders aren't moved.
 
 Positions: `at: [left, top]` and `size: [width, height]` are App Designer pixels, absolute on the page
 (not relative to a group box). Both are optional on a new control. A missing `size` comes from the type
