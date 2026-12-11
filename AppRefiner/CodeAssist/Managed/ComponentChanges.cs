@@ -772,37 +772,49 @@ namespace AppRefiner.CodeAssist.Managed
         {
             string C = S(name), M = S(market), display = $"{name}.{market}";
             // GBL is also stored as a blank market (planning treats both as GBL).
-            string marketIs = market == DefaultMarket ? "(MARKET = :2 OR MARKET = ' ')" : "MARKET = :2";
-            string segIs = market == DefaultMarket ? "(PORTAL_URI_SEG3 = :2 OR PORTAL_URI_SEG3 = ' ')" : "PORTAL_URI_SEG3 = :2";
+            bool gbl = market == DefaultMarket;
+            string marketIs = gbl ? "(MARKET = :2 OR MARKET = ' ')" : "MARKET = :2";
+            string itemMarketIs = gbl ? "(M.MARKET = :2 OR M.MARKET = ' ')" : "M.MARKET = :2";
+            string segIs = gbl ? "(PORTAL_URI_SEG3 = :2 OR PORTAL_URI_SEG3 = ' ')" : "PORTAL_URI_SEG3 = :2";
             const string pcWhere = "OBJECTID1 = 10 AND OBJECTVALUE1 = :1 AND OBJECTID2 = 39 AND OBJECTVALUE2 = :2";
             var f = new StringBuilder();
-            var script = new MetadataTemplates.ScriptBuilder();
-            // Component PeopleCode first: ComponentDefn DeleteDefn leaves it behind (live, 8.63). Not committed until every step is OK.
+            var labels = new List<string>();
             for (int k = 0; k < programs.Count; k++)
             {
                 string label = string.Join(".", programs[k].Pairs.Select(p => p.Value));
+                labels.Add(label);
                 f.Append(ProgramDeletion.DeleteFunction($"ArDeletePc{k + 1}", programs[k], label, missingIsOk: true)).Append('\n');
-                script.Step($"delete component PeopleCode {label}", $"ArDeletePc{k + 1}()");
             }
+            // One step, and every refusal check before anything is deleted: the script runs every step even after one fails, and
+            // only CommitOnOk would undo an earlier one (PcRun --commit commits regardless).
             f.Append("Function ArDeleteComponent() Returns string\n");
             f.Append("   Local %metadata:ComponentDefn:ComponentDefn_Manager &m = create %metadata:ComponentDefn:ComponentDefn_Manager();\n");
-            f.Append("   Local boolean &ok;\n");
+            f.Append("   Local boolean &ok;\n   Local string &msg;\n");
             f.Append("   try\n");
             // The manager deletes the component's menu items and their page access too: none may be left by now.
             f.Append($"      If SecCount2(\"PSMENUITEM\", \"PNLGRPNAME = :1 AND {marketIs}\", {C}, {M}) > 0 Then\n" +
                      $"         Return \"ERR: menu items still open {display}; the delete would remove them (nothing was deleted)\";\n      End-If;\n");
+            f.Append($"      If SecCount2(\"PSAUTHITEM A\", \"EXISTS (SELECT 1 FROM PSMENUITEM M WHERE M.MENUNAME = A.MENUNAME AND M.BARNAME = A.BARNAME AND M.ITEMNAME = A.BARITEMNAME AND M.PNLGRPNAME = :1 AND {itemMarketIs})\", {C}, {M}) > 0 Then\n" +
+                     $"         Return \"ERR: page access still names menu items of {display}; the delete would remove it (nothing was deleted)\";\n      End-If;\n");
             f.Append($"      If SecCount2(\"PSPRSMDEFN\", \"PORTAL_REFTYPE = 'C' AND PORTAL_URI_SEG2 = :1 AND {segIs}\", {C}, {M}) > 0 Then\n" +
                      $"         Return \"ERR: content references still open {display} (nothing was deleted)\";\n      End-If;\n");
+            // The component PeopleCode must be exactly the programs planned (one PROGSEQ 0 row per program).
+            f.Append($"      If SecCount2(\"PSPCMPROG\", \"{pcWhere} AND PROGSEQ = 0\", {C}, {M}) <> {programs.Count} Then\n" +
+                     $"         Return \"ERR: {display}'s component PeopleCode changed since planning: expected {programs.Count} program(s) (nothing was deleted; re-sync it)\";\n      End-If;\n");
+            // Component PeopleCode next: ComponentDefn DeleteDefn leaves it behind (live, 8.63).
+            for (int k = 0; k < programs.Count; k++)
+                f.Append($"      &msg = ArDeletePc{k + 1}();\n      If Left(&msg, 2) <> \"OK\" Then\n         Return \"ERR: component PeopleCode \" | {S(labels[k])} | \": \" | &msg;\n      End-If;\n");
             f.Append($"      If SecCount2(\"PSPCMPROG\", \"{pcWhere}\", {C}, {M}) > 0 Then\n" +
-                     $"         Return \"ERR: {display} still has component PeopleCode (nothing was deleted; re-sync it)\";\n      End-If;\n");
+                     $"         Return \"ERR: {display} still has component PeopleCode after deleting it\";\n      End-If;\n");
             // The return value isn't the test: the read-back is (as for the save).
             f.Append($"      &ok = &m.DeleteDefn({Key(name, market)});\n");
             f.Append($"      If SecCount2(\"PSPNLGRPDEFN\", \"PNLGRPNAME = :1 AND MARKET = :2\", {C}, {M}) > 0 Then\n         Return \"ERR: component {display} is still in PSPNLGRPDEFN (DeleteDefn returned \" | &ok | \")\";\n      End-If;\n");
             f.Append($"      If SecCount2(\"PSPNLGROUP\", \"PNLGRPNAME = :1 AND MARKET = :2\", {C}, {M}) > 0 Then\n         Return \"ERR: PSPNLGROUP still has pages of {display} (DeleteDefn returned \" | &ok | \")\";\n      End-If;\n");
-            f.Append($"      If SecCount2(\"PSPCMPROG\", \"{pcWhere}\", {C}, {M}) > 0 Then\n         Return \"ERR: PSPCMPROG still has component PeopleCode of {display}\";\n      End-If;\n");
-            f.Append($"      If &ok Then\n         Return \"OK: deleted component {display}\";\n      End-If;\n");
-            f.Append($"      Return \"OK: deleted component {display} (DeleteDefn returned False; the read-back matches)\";\n");
+            string also = programs.Count > 0 ? $" and its {programs.Count} component PeopleCode program{(programs.Count == 1 ? "" : "s")}" : "";
+            f.Append($"      If &ok Then\n         Return \"OK: deleted component {display}{also}\";\n      End-If;\n");
+            f.Append($"      Return \"OK: deleted component {display}{also} (DeleteDefn returned False; the read-back matches)\";\n");
             f.Append("   catch Exception &e\n      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n");
+            var script = new MetadataTemplates.ScriptBuilder();
             script.Step($"delete component {display}", "ArDeleteComponent()");
             var packages = programs.Count > 0 ? new[] { "ComponentDefn", "PeopleCodeProgram" } : new[] { "ComponentDefn" };
             return MetadataTemplates.BuildProgram(packages, new[] { MetadataTemplates.SecurityHelpers }, f + script.Build());
