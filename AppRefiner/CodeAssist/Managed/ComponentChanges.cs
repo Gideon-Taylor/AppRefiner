@@ -364,11 +364,11 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>
         /// Reads the processing mode, toolbar, pagebar and multi-page navigation keys of <paramref name="doc"/> into the bits they
-        /// state. Within a block, <c>show</c>, <c>buttons</c>, <c>links</c>, <c>folder_tabs</c> and <c>hyperlinks</c> left out are
-        /// unknown; the keys sync leaves out at their default (<c>fluid_header</c>, <c>other_*</c>, the history flags) are that
-        /// default. The old keys (<c>deferred_processing</c>, <c>toolbar.show_code</c> / <c>buttons_code</c>) still read: raw codes,
-        /// and in an old file (not a new component's) <c>deferred_processing</c> left out was interactive. Name problems go to
-        /// <paramref name="problems"/>.
+        /// state. A key left out (in any block) leaves its bits unknown: on an update they keep their stored value, on a new
+        /// component they get the default. <c>[]</c>, <c>0</c> and <c>false</c> written out state the bits (clear them). The old
+        /// keys (<c>deferred_processing</c>, <c>toolbar.show_code</c> / <c>buttons_code</c>) still read: raw codes under the named
+        /// keys; an old and a named key that disagree is a problem. In an old file (not a new component's) <c>deferred_processing</c>
+        /// left out was interactive. Name problems go to <paramref name="problems"/>.
         /// </summary>
         private static Codes ReadCodes(ComponentDocument doc, bool creating, List<string>? problems)
         {
@@ -376,10 +376,9 @@ namespace AppRefiner.CodeAssist.Managed
             var pagebar = doc.Pagebar;
             var nav = doc.MultiPageNavigation;
             bool legacy = toolbar?.ShowCode != null || toolbar?.ButtonsCode != null || doc.DeferredProcessing != null;
-            bool rawButtons = toolbar?.ButtonsCode != null, rawShow = toolbar?.ShowCode != null;
-            Code buttons = toolbar?.ButtonsCode is int raw ? new Code(raw, -1) : Code.None;
-            Code show = toolbar?.ShowCode is int rawShowCode ? new Code(rawShowCode, -1) : Code.None;
-            Code navigation = Code.None;
+            Code rawButtons = toolbar?.ButtonsCode is int raw ? new Code(raw, -1) : Code.None;
+            Code rawShow = toolbar?.ShowCode is int rawShowCode ? new Code(rawShowCode, -1) : Code.None;
+            Code buttons = Code.None, show = Code.None, navigation = Code.None;
 
             void Unknown(string key, List<string> names, IReadOnlyList<(string Name, int Bit)> valid)
             {
@@ -393,22 +392,22 @@ namespace AppRefiner.CodeAssist.Managed
                 Unknown(key, unknown, list);
                 return bits;
             }
-            void Other(string key, int? value, int mask)
+            void Other(string key, int value, int mask)
             {
-                if (value is int v && (v & ~mask) != 0)
-                    problems?.Add($"{key}: {v} includes bits that have names ({v & ~mask}); give those by name and keep only the rest here.");
+                if ((value & ~mask) != 0)
+                    problems?.Add($"{key}: {value} includes bits that have names ({value & ~mask}); give those by name and keep only the rest here.");
             }
 
             if (toolbar != null)
             {
                 if (toolbar.Show is bool shown) show = show.Set(ComponentToolbar.ShowToolbar, shown ? ComponentToolbar.ShowToolbar : 0);
                 if (toolbar.Buttons != null) buttons = buttons.Set(ComponentToolbar.ButtonsMask, Named("toolbar: buttons", ComponentToolbar.Buttons, toolbar.Buttons));
-                if (toolbar.FluidHeader != null || !rawButtons)
+                if (toolbar.FluidHeader != null)
                     buttons = buttons.Set(ComponentToolbar.FluidMask, Named("toolbar: fluid_header", ComponentToolbar.FluidHeader, toolbar.FluidHeader));
-                if (toolbar.OtherButtonsCode != null || !rawButtons)
+                if (toolbar.OtherButtonsCode is int otherButtons)
                 {
-                    Other("toolbar: other_buttons_code", toolbar.OtherButtonsCode, ComponentToolbar.OtherButtonsMask);
-                    buttons = buttons.Set(ComponentToolbar.OtherButtonsMask, toolbar.OtherButtonsCode ?? 0);
+                    Other("toolbar: other_buttons_code", otherButtons, ComponentToolbar.OtherButtonsMask);
+                    buttons = buttons.Set(ComponentToolbar.OtherButtonsMask, otherButtons);
                 }
             }
             if (pagebar != null)
@@ -416,23 +415,37 @@ namespace AppRefiner.CodeAssist.Managed
                 if (pagebar.Show is bool shown) show = show.Set(ComponentToolbar.DisablePagebar, shown ? 0 : ComponentToolbar.DisablePagebar);
                 if (pagebar.Links != null)
                     show = show.Set(ComponentToolbar.LinksMask, ComponentToolbar.LinksMask & ~Named("pagebar: links", ComponentToolbar.PagebarLinks, pagebar.Links));
-                if (pagebar.OtherCode != null || !rawShow)
+                if (pagebar.OtherCode is int otherShow)
                 {
-                    Other("pagebar: other_code", pagebar.OtherCode, ComponentToolbar.OtherShowMask);
-                    show = show.Set(ComponentToolbar.OtherShowMask, pagebar.OtherCode ?? 0);
+                    Other("pagebar: other_code", otherShow, ComponentToolbar.OtherShowMask);
+                    show = show.Set(ComponentToolbar.OtherShowMask, otherShow);
                 }
             }
             if (nav != null)
             {
                 if (nav.FolderTabs is bool tabs) navigation = navigation.Set(ComponentToolbar.FolderTabs, tabs ? ComponentToolbar.FolderTabs : 0);
                 if (nav.Hyperlinks is bool links) navigation = navigation.Set(ComponentToolbar.Hyperlinks, links ? ComponentToolbar.Hyperlinks : 0);
-                Other("multi_page_navigation: other_code", nav.OtherCode, ComponentToolbar.OtherNavigationMask);
-                navigation = navigation.Set(ComponentToolbar.OtherNavigationMask, nav.OtherCode ?? 0);
-                if (nav.PageNavigationInHistory != null || !rawButtons)
-                    buttons = buttons.Set(ComponentToolbar.PageNavigationInHistory, nav.PageNavigationInHistory == true ? ComponentToolbar.PageNavigationInHistory : 0);
-                if (nav.ReturnToLastPageInHistory != null || !rawButtons)
-                    buttons = buttons.Set(ComponentToolbar.ReturnToLastPageInHistory, nav.ReturnToLastPageInHistory == true ? ComponentToolbar.ReturnToLastPageInHistory : 0);
+                if (nav.OtherCode is int otherNavigation)
+                {
+                    Other("multi_page_navigation: other_code", otherNavigation, ComponentToolbar.OtherNavigationMask);
+                    navigation = navigation.Set(ComponentToolbar.OtherNavigationMask, otherNavigation);
+                }
+                if (nav.PageNavigationInHistory is bool inHistory)
+                    buttons = buttons.Set(ComponentToolbar.PageNavigationInHistory, inHistory ? ComponentToolbar.PageNavigationInHistory : 0);
+                if (nav.ReturnToLastPageInHistory is bool toLast)
+                    buttons = buttons.Set(ComponentToolbar.ReturnToLastPageInHistory, toLast ? ComponentToolbar.ReturnToLastPageInHistory : 0);
             }
+
+            // An old raw code and the named keys both given: they must agree (the named keys win where they do).
+            void Clash(string oldKey, Code rawCode, Code named, string namedKeys)
+            {
+                if (rawCode.Known != 0 && (named.Known & (named.Value ^ rawCode.Value)) != 0)
+                    problems?.Add($"toolbar: {oldKey}: {rawCode.Value} and {namedKeys} disagree. Drop {oldKey} (the old key; get_definition writes the named keys) and keep {namedKeys}.");
+            }
+            Clash("buttons_code", rawButtons, buttons, "toolbar: buttons / fluid_header / other_buttons_code and the multi_page_navigation history flags");
+            Clash("show_code", rawShow, show, "toolbar: show and pagebar");
+            buttons = buttons.Over(rawButtons);
+            show = show.Over(rawShow);
 
             bool? deferred = null;
             string mode = (doc.ProcessingMode ?? "").Trim().ToLowerInvariant();
@@ -441,8 +454,8 @@ namespace AppRefiner.CodeAssist.Managed
             else if (mode.Length > 0) problems?.Add($"processing_mode: {doc.ProcessingMode} isn't interactive or deferred.");
             if (doc.DeferredProcessing is bool oldKey && deferred != null && deferred != oldKey)
                 problems?.Add($"deferred_processing: {(oldKey ? "true" : "false")} and processing_mode: {mode} disagree. Keep processing_mode (deferred_processing is the old key).");
-            // The old key: true = deferred; in an old file (not a new component's) leaving it out was interactive.
-            deferred ??= doc.DeferredProcessing == true ? true : legacy && !creating ? false : null;
+            // The old key: true = deferred, false = interactive; in an old file (not a new component's) leaving it out was interactive.
+            deferred ??= doc.DeferredProcessing ?? (legacy && !creating ? false : null);
             return new Codes(buttons, show, navigation, deferred);
         }
 
@@ -455,27 +468,32 @@ namespace AppRefiner.CodeAssist.Managed
             return new Codes(Column("TBARBTNS"), Column("SHOWTBAR"), Column("PNLNAVFLAGS"), deferred.Full ? deferred.Value != 0 : null);
         }
 
-        /// <summary>Whether <paramref name="record"/> has key or search key fields (the database's, else the agent's record file).</summary>
-        private static bool HasKeys(ManagedContext context, string record)
+        /// <summary>
+        /// Whether <paramref name="record"/> has key or search key fields, its subrecords' included (the database's, else the agent's
+        /// record file).
+        /// </summary>
+        private static bool HasKeys(ManagedContext context, string record, int depth = 0)
         {
-            if (record.Length == 0 || record == "INSTALLATION") return false;
+            if (record.Length == 0 || record == "INSTALLATION" || depth > 8) return false;
             var rows = ManagedSql.Rows(context.DataManager, "PSRECFIELD", new[] { "RECNAME" }, new[] { record }, 1000);
             if (rows.Count > 0)
-                return rows.Any(r => int.TryParse(ManagedSql.Text(r, "USEEDIT"), out int use) &&
-                                     (use & (RecordSyncHandler.UseEdit.Key | RecordSyncHandler.UseEdit.SearchKey)) != 0);
+                return rows.Any(r => (int.TryParse(ManagedSql.Text(r, "USEEDIT"), out int use) &&
+                                      (use & (RecordSyncHandler.UseEdit.Key | RecordSyncHandler.UseEdit.SearchKey)) != 0) ||
+                                     (r.Table.Columns.Contains("SUBRECORD") && ManagedSql.Text(r, "SUBRECORD").Trim() == "Y" &&
+                                      HasKeys(context, U(ManagedSql.Text(r, "FIELDNAME")), depth + 1)));
             return context.ReadFile(RecordSyncHandler.PathFor(record)) is { } yaml && ManagedSql.TryParse(yaml, out RecordDocument? doc, out _) &&
-                   doc!.Fields.Any(f => f.Key == true || f.SearchKey == true);
+                   doc!.Fields.Any(f => f.Key == true || f.SearchKey == true || (f.Subrecord == true && HasKeys(context, U(f.Name), depth + 1)));
         }
 
         private static string NamesOrNone(List<string> names) => names.Count > 0 ? string.Join(", ", names) : "none";
 
         /// <summary>
         /// The processing mode, toolbar (TBARBTNS, SHOWTBAR) and multi-page navigation (PNLNAVFLAGS) settings that change (all of
-        /// them, for a new component). An update starts from the synced copy (the database fills in what an old copy lacks); a
-        /// new component from the defaults: deferred; toolbar shown with save, cancel, refresh and notify (and return to list,
-        /// next and previous in list when there's a search page or the search record has keys); pagebar shown with all its links;
-        /// folder tabs when more than one page shows. Each default applied is named on its plan line. Also warns when pages
-        /// can't be reached or nothing can save.
+        /// them, for a new component). A new component starts from the defaults: deferred; toolbar shown with save, cancel, refresh and notify (and return to list,
+        /// next and previous in list when there's a search page or the search record has keys; no save with disable_save);
+        /// pagebar shown with all its links; folder tabs when more than one page shows. Each default applied is named on its plan
+        /// line. An update writes onto the stored codes only the bits where the file differs from the synced copy. Also warns
+        /// (on any plan, from the resulting or stored codes) when pages can't be reached or nothing can save.
         /// </summary>
         private static List<Setting> ToolbarSettings(ManagedPlan plan, ManagedContext context, ComponentDocument old, ComponentDocument after, bool isNew,
             string searchRecord, string searchPage)
@@ -488,18 +506,19 @@ namespace AppRefiner.CodeAssist.Managed
                                   "and toolbar: show / buttons (named), as get_definition now writes them.");
             var visible = Rows(after, null).Where(r => !r.Hidden).ToList();
 
-            Codes start;
+            Codes start = new(Code.None, Code.None, Code.None, null);
             var notes = new Dictionary<string, string>();
             if (isNew)
             {
                 bool listed = searchPage.Length > 0 || HasKeys(context, searchRecord);
-                int defaultButtons = ComponentToolbar.Bits(ComponentToolbar.Buttons, listed
-                    ? new[] { "save", "cancel", "refresh", "notify", "return_to_list", "next_in_list", "previous_in_list" }
-                    : new[] { "save", "cancel", "refresh", "notify" });
+                var defaults = new List<string> { "save", "cancel", "refresh", "notify" };
+                if (after.DisableSave == true) defaults.Remove("save");
+                if (listed) defaults.AddRange(new[] { "return_to_list", "next_in_list", "previous_in_list" });
+                int defaultButtons = ComponentToolbar.Bits(ComponentToolbar.Buttons, defaults);
                 start = new Codes(new Code(defaultButtons, -1), new Code(ComponentToolbar.ShowToolbar, -1),
                     new Code(visible.Count > 1 ? ComponentToolbar.FolderTabs : 0, -1), true);
                 if ((mine.Buttons.Known & ComponentToolbar.ButtonsMask) == 0)
-                    notes["buttons"] = "the new-component default" + (listed
+                    notes["buttons"] = "the new-component default" + (after.DisableSave == true ? ", without save (disable_save)" : "") + (listed
                         ? $"; return to list and next / previous in list because {(searchPage.Length > 0 ? $"of search page {searchPage}" : $"search record {searchRecord} has keys")}"
                         : "") + "; give toolbar: buttons: to choose";
                 if ((mine.Show.Known & ComponentToolbar.ShowToolbar) == 0) notes["show"] = "default";
@@ -509,15 +528,33 @@ namespace AppRefiner.CodeAssist.Managed
                 if ((mine.Navigation.Known & navBits) != navBits) notes["navigation"] = $"default: {visible.Count} visible page{(visible.Count == 1 ? "" : "s")}";
                 if (mine.Deferred == null) notes["mode"] = "default";
             }
+            Code buttons, show, navigation;
+            bool? deferred;
+            if (isNew)
+            {
+                buttons = mine.Buttons.Over(start.Buttons);
+                show = mine.Show.Over(start.Show);
+                navigation = mine.Navigation.Over(start.Navigation);
+                deferred = mine.Deferred ?? start.Deferred;
+            }
             else
             {
+                // The stored codes (the synced copy where a column is missing), with only the bits the file changes from the copy.
                 var stored = StoredCodes(context.DataManager, name, market);
                 var synced = ReadCodes(old, false, null);
-                start = new Codes(synced.Buttons.Over(stored.Buttons), synced.Show.Over(stored.Show), synced.Navigation.Over(stored.Navigation),
-                    synced.Deferred ?? stored.Deferred);
+                Code Baseline(Code copy, Code db) => db.Full ? db : copy.Over(db);
+                start = new Codes(Baseline(synced.Buttons, stored.Buttons), Baseline(synced.Show, stored.Show), Baseline(synced.Navigation, stored.Navigation),
+                    stored.Deferred ?? synced.Deferred);
+                Code Onto(Code file, Code copy, Code baseline)
+                {
+                    int changed = file.Known & ~(copy.Known & ~(file.Value ^ copy.Value));
+                    return new Code((baseline.Value & ~changed) | (file.Value & changed), baseline.Known | changed);
+                }
+                buttons = Onto(mine.Buttons, synced.Buttons, start.Buttons);
+                show = Onto(mine.Show, synced.Show, start.Show);
+                navigation = Onto(mine.Navigation, synced.Navigation, start.Navigation);
+                deferred = mine.Deferred != null && mine.Deferred != synced.Deferred ? mine.Deferred : start.Deferred;
             }
-            Code buttons = mine.Buttons.Over(start.Buttons), show = mine.Show.Over(start.Show), navigation = mine.Navigation.Over(start.Navigation);
-            bool? deferred = mine.Deferred ?? start.Deferred;
             string Note(string key) => notes.TryGetValue(key, out var n) ? $" ({n})" : "";
 
             if (deferred is bool d && (isNew || d != start.Deferred))
@@ -556,8 +593,7 @@ namespace AppRefiner.CodeAssist.Managed
                     $"Multi-page navigation: {(shown.Count > 0 ? string.Join(", ", shown) : "no folder tabs or hyperlinks")}{Note("navigation")}"));
             }
 
-            // What the result does: on a new component, or when these settings change.
-            if (isNew || buttonsChange || showChange || navigationChange)
+            // What the result does (any plan: an update that doesn't touch these keys still has the stored codes).
             {
                 bool toolbarShown = !show.Full || (show.Value & ComponentToolbar.ShowToolbar) != 0;
                 if (visible.Count > 1 && navigation.Full && (navigation.Value & (ComponentToolbar.FolderTabs | ComponentToolbar.Hyperlinks)) == 0 &&
@@ -568,6 +604,9 @@ namespace AppRefiner.CodeAssist.Managed
                     plan.Warnings.Add(toolbarShown
                         ? "toolbar: buttons has no save, so the component has no Save button: users can't save their changes (unless PeopleCode does). Add save."
                         : "toolbar: show: false hides the toolbar and its Save button: users can't save their changes (unless PeopleCode does).");
+                if (Actions(after.Actions) != 0 && after.DisableSave == true)
+                    plan.Warnings.Add("disable_save: true hides the Save button whatever toolbar: buttons says: users can't save their changes " +
+                                      "(unless PeopleCode does). Remove disable_save to show Save.");
             }
             return list;
         }

@@ -25,7 +25,7 @@
       "enum": ["interactive", "deferred"],
       "description": "App Designer's Internet tab > Processing Mode (PSPNLGRPDEFN.DEFERPROC). deferred when left out on a new component (as App Designer does). Left out on an existing one: unchanged."
     },
-    "deferred_processing": { "type": "boolean", "description": "Old key, replaced by processing_mode (true = deferred). Still read; get_definition writes processing_mode." },
+    "deferred_processing": { "type": "boolean", "description": "Old key, replaced by processing_mode (true = deferred, false = interactive). Still read; get_definition writes processing_mode. Changed: removing it no longer turns deferred processing off (a key left out is unchanged), except in a file that still uses the old toolbar codes too." },
     "disable_save": { "const": true },
     "force_search": { "const": true },
     "allow_action_mode_selection": { "const": true, "description": "A new component always gets it. On an existing one, removing it turns it off." },
@@ -37,12 +37,12 @@
     "toolbar": {
       "type": "object",
       "additionalProperties": false,
-      "description": "App Designer's Internet tab > Toolbar (PSPNLGRPDEFN.TBARBTNS, SHOWTBAR bit 1). Without the save button the component has no Save. Left out on an existing component (or a key in it: show, buttons): unchanged.",
+      "description": "App Designer's Internet tab > Toolbar (PSPNLGRPDEFN.TBARBTNS, SHOWTBAR bit 1). Without the save button the component has no Save. Left out on an existing component (or any key in it): unchanged.",
       "properties": {
-        "show": { "type": "boolean", "description": "false = Disable Toolbar (no buttons at all). true when left out on a new component." },
+        "show": { "type": "boolean", "description": "false = Disable Toolbar (no buttons at all). true when left out on a new component. disable_save: true hides Save whatever buttons says." },
         "buttons": {
           "type": "array",
-          "description": "Selected Toolbar Actions. Left out on a new component: save, cancel, refresh, notify, plus return_to_list, next_in_list and previous_in_list when it has a search page or its search record has keys. [] = none.",
+          "description": "Selected Toolbar Actions. Left out on a new component: save, cancel, refresh, notify, plus return_to_list, next_in_list and previous_in_list when it has a search page or its search record (or a subrecord of it) has keys. [] = none. hide_back_button (TBARBTNS 0x10000000, decoded from App Designer's dialog) is unverified in PIA.",
           "items": {
             "enum": ["save", "cancel", "refresh", "notify", "spell_check", "return_to_list", "next_in_list", "previous_in_list",
                      "next_page_in_component", "previous_page_in_component", "view_worklist", "next_in_worklist", "previous_in_worklist",
@@ -51,10 +51,10 @@
         },
         "fluid_header": {
           "type": "array",
-          "description": "The Fluid tab's Header Toolbar Actions (fluid components; kept as stored on classic ones). Left out = none.",
+          "description": "The Fluid tab's Header Toolbar Actions (fluid components; kept as stored on classic ones). Left out: none on a new component, unchanged on an existing one. [] = none.",
           "items": { "enum": ["home", "logout", "back", "nav_bar", "notifications", "add_to"] }
         },
-        "other_buttons_code": { "type": "integer", "description": "TBARBTNS bits with no name here, kept as stored. Left out = 0." },
+        "other_buttons_code": { "type": "integer", "description": "TBARBTNS bits with no name here. Left out: 0 on a new component, unchanged on an existing one; 0 written out clears them." },
         "show_code": { "type": "integer", "description": "Old key (raw SHOWTBAR), replaced by toolbar.show and pagebar. Still read." },
         "buttons_code": { "type": "integer", "description": "Old key (raw TBARBTNS), replaced by buttons, fluid_header and other_buttons_code. Still read." }
       }
@@ -62,23 +62,23 @@
     "pagebar": {
       "type": "object",
       "additionalProperties": false,
-      "description": "App Designer's Internet tab > Pagebar (PSPNLGRPDEFN.SHOWTBAR bits 2-32). A new component shows it with every link. Left out on an existing component (or show, links): unchanged.",
+      "description": "App Designer's Internet tab > Pagebar (PSPNLGRPDEFN.SHOWTBAR bits 2-32). A new component shows it with every link. Left out on an existing component (or any key in it): unchanged.",
       "properties": {
         "show": { "type": "boolean", "description": "false = Disable Pagebar." },
         "links": { "type": "array", "description": "The links shown. [] = none.", "items": { "enum": ["help", "copy_url", "new_window", "customize_page"] } },
-        "other_code": { "type": "integer", "description": "SHOWTBAR bits with no name here, kept as stored. Left out = 0." }
+        "other_code": { "type": "integer", "description": "SHOWTBAR bits with no name here. Left out: 0 on a new component, unchanged on an existing one." }
       }
     },
     "multi_page_navigation": {
       "type": "object",
       "additionalProperties": false,
-      "description": "App Designer's Internet tab > Multi-Page Navigation (PSPNLGRPDEFN.PNLNAVFLAGS; the history options are TBARBTNS bits). How users move between the component's pages: without folder tabs, hyperlinks or a next_page_in_component button only the first page can be reached. A new component gets folder_tabs: true when more than one page is visible. Left out on an existing component (or folder_tabs, hyperlinks): unchanged.",
+      "description": "App Designer's Internet tab > Multi-Page Navigation (PSPNLGRPDEFN.PNLNAVFLAGS; the history options are TBARBTNS bits). How users move between the component's pages: without folder tabs, hyperlinks or a next_page_in_component button only the first page can be reached. A new component gets folder_tabs: true when more than one page is visible. Left out on an existing component (or any key in it): unchanged.",
       "properties": {
         "folder_tabs": { "type": "boolean", "description": "Display Folder Tabs (top)." },
         "hyperlinks": { "type": "boolean", "description": "Display Hyperlinks (bottom)." },
-        "page_navigation_in_history": { "type": "boolean", "description": "Page Navigation in History. Left out = false." },
-        "return_to_last_page_in_history": { "type": "boolean", "description": "Return to Last Page in History. Left out = false." },
-        "other_code": { "type": "integer", "description": "PNLNAVFLAGS bits with no name here (4, 8, 64 are seen on delivered components), kept as stored. Left out = 0." }
+        "page_navigation_in_history": { "type": "boolean", "description": "Page Navigation in History. Left out: false on a new component, unchanged on an existing one." },
+        "return_to_last_page_in_history": { "type": "boolean", "description": "Return to Last Page in History. Left out: false on a new component, unchanged on an existing one." },
+        "other_code": { "type": "integer", "description": "PNLNAVFLAGS bits with no name here (4, 8, 64 are seen on delivered components). Left out: 0 on a new component, unchanged on an existing one; 0 written out clears them." }
       }
     },
     "search_messages": {

@@ -292,7 +292,8 @@ whose dependency is in your other files waits for it. Review applies them in thi
    `toolbar: {show: true, buttons: [save, cancel, ...]}` (no `save`, no Save button),
    `multi_page_navigation: {folder_tabs: true, hyperlinks: false}` (without tabs, hyperlinks or a
    `next_page_in_component` button only the first page can be reached), `processing_mode: interactive`.
-   On an existing component a key left out of these is unchanged.
+   On an existing component any of these keys left out (a whole block or a key inside it) is unchanged;
+   `[]`, `0` or `false` written out clears it. `disable_save: true` hides Save whatever `buttons` says.
 5. `menus/<MENU>/menu.yaml`: an item in a bar (`item`, `label`, `component`, `market`). Add it to an
    existing menu, or make a new one (`menu`, `label`, `bars`).
 6. `permission_lists/<CLASSID>.yaml`: `pages` rows (`menu`, `bar`, `component`: the menu item's name,

@@ -51,19 +51,31 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>
-        /// Top-level keys that keep their stored value when the agent leaves them out (record.yaml <c>tablespace</c>: a record
-        /// keeps its tablespace). Read back with the baseline's value, such a key is filled in, not a difference.
+        /// Top-level keys that keep their stored value when the agent leaves them out, or leaves out a key inside them (record.yaml
+        /// <c>tablespace</c>: a record keeps its tablespace; component.yaml <c>processing_mode</c>, <c>toolbar</c>, <c>pagebar</c>,
+        /// <c>multi_page_navigation</c>: an update keeps the stored bits). Read back exactly as the baseline had it (compared in
+        /// depth), such a key is filled in, not a difference.
         /// </summary>
         private static readonly (System.Text.RegularExpressions.Regex File, string Key)[] KeptKeys =
-        {
-            (new System.Text.RegularExpressions.Regex(@"^records/[^/]+/record\.yaml$", System.Text.RegularExpressions.RegexOptions.IgnoreCase), "tablespace"),
-        };
+            new[] { (@"^records/[^/]+/record\.yaml$", "tablespace"), (@"^components/[^/]+/component\.yaml$", "processing_mode"),
+                    (@"^components/[^/]+/component\.yaml$", "toolbar"), (@"^components/[^/]+/component\.yaml$", "pagebar"),
+                    (@"^components/[^/]+/component\.yaml$", "multi_page_navigation") }
+            .Select(k => (new System.Text.RegularExpressions.Regex(k.Item1, System.Text.RegularExpressions.RegexOptions.IgnoreCase), k.Item2)).ToArray();
 
         private static bool KeptWhenLeftOut(string? file, List<object> added, YamlNode baselineValue, YamlNode readBack) =>
-            file != null && added.Count == 1 && added[0] is string key &&
+            file != null && added.Count >= 1 && added[0] is string key &&
             KeptKeys.Any(k => k.Key == key && k.File.IsMatch(file.Replace('\\', '/'))) &&
-            baselineValue is YamlScalarNode was && At(readBack, added) is YamlScalarNode now &&
-            string.Equals(was.Value ?? "", now.Value ?? "", StringComparison.Ordinal);
+            At(readBack, added) is { } now && SameNode(baselineValue, now);
+
+        /// <summary>Two YAML nodes with the same scalars, sequences (in order) and mappings (any order).</summary>
+        private static bool SameNode(YamlNode a, YamlNode b) => (a, b) switch
+        {
+            (YamlScalarNode x, YamlScalarNode y) => string.Equals(x.Value ?? "", y.Value ?? "", StringComparison.Ordinal),
+            (YamlSequenceNode x, YamlSequenceNode y) => x.Children.Count == y.Children.Count && x.Children.Zip(y.Children).All(p => SameNode(p.First, p.Second)),
+            (YamlMappingNode x, YamlMappingNode y) => x.Children.Count == y.Children.Count &&
+                x.Children.All(c => y.Children.TryGetValue(c.Key, out var other) && SameNode(c.Value, other)),
+            _ => false,
+        };
 
         private static YamlNode? Root(string text)
         {
