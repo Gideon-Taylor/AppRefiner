@@ -1,0 +1,766 @@
+using AppRefiner.LiveProject;
+using AppRefiner.Metadata;
+using AppRefiner.ProjectSync;
+using AppRefiner.ProjectSync.Handlers;
+using System.Data;
+using System.Text;
+
+namespace AppRefiner.CodeAssist.Managed
+{
+    /// <summary>
+    /// Classic components from <c>components/&lt;COMP&gt;.&lt;MKT&gt;/component.yaml</c> (ComponentDefn, <c>Key(10, name, 39, market)</c>,
+    /// pages are the <c>Pgt</c> rows): create, delete, and changes to the header (descriptions, search records and page,
+    /// actions, action codes, flags, toolbar, search messages) and the pages (add, remove, relabel, tab label, hide, another
+    /// page under the same item). Pages are keyed by item name. Live facts (8.63, EP92U058):
+    /// <list type="bullet">
+    /// <item>An edited <c>Pgt</c> row needs <c>Status</c> 2 or the edit is dropped. Each written row (new, or Status set) is
+    /// stored at its position (SUBITEMNUM); rows not written keep theirs, so a removed page leaves a gap (kept) and a row
+    /// whose number a written row's position would repeat is written too.</item>
+    /// <item>PSPNLGROUP's unique key is component, market, page: a page is on a component once, and removing a page and
+    /// adding it again in the same save is silently dropped. So existing pages can't be reordered from a file.</item>
+    /// <item>SaveNewDefn once returned False with the rows written: the program's result comes from read-back.</item>
+    /// <item>DeleteDefn also deletes the component's menu items (PSMENUITEM) and their page access (PSAUTHITEM), so a
+    /// delete waits for, or is refused by, anything outside the agent's changes that still opens the component.</item>
+    /// </list>
+    /// Saves don't commit by themselves (normal CommitOnOk). Fluid components are read-only.
+    /// </summary>
+    public sealed class ComponentChanges : IManagedDefinition
+    {
+        /// <summary>Pgt.Status for an edited row (without it the edit is dropped).</summary>
+        public const int ChangedStatus = 2;
+
+        public const string DefaultMarket = "GBL";
+
+        /// <summary>PSDBFIELD lengths (EP92U058): ITEMNAME 30, ITEMLABEL 30, FOLDERTABLABEL 18, DESCR 30, record names 15.</summary>
+        public const int MaxItemName = 30, MaxLabel = 30, MaxTabLabel = 18, MaxRecord = 15, MaxPage = 18;
+
+        private const string FileName = "component.yaml";
+
+        private static readonly System.Text.RegularExpressions.Regex NamePattern = new("^[A-Z0-9_]+$");
+
+        /// <summary>Names go into generated PeopleCode and SQL: only A-Z, 0-9 and _.</summary>
+        private static bool BadName(string upper) => upper.Length > 0 && !NamePattern.IsMatch(upper);
+
+        public string Kind => "component";
+
+        public bool Owns(string path) => Parse(path) != null;
+
+        public LiveProjectItem? ItemFor(string path) => Parse(path) is { } p ? new LiveProjectItem
+        {
+            ObjectType = ProjectObjectType.Component,
+            ObjectTypeName = "Component",
+            Keys = new List<LiveProjectKey>
+            {
+                new((int)Database.PSCLASSID.COMPONENT, p.Name),
+                new((int)Database.PSCLASSID.MARKET, p.Market),
+            },
+        } : null;
+
+        /// <summary>What the Open Definition results send for a component: COMPONENT.NAME (the plan's name is NAME.MKT).</summary>
+        public string? OpenTarget(string name) => $"COMPONENT.{(name.LastIndexOf('.') is int dot and > 0 ? name[..dot] : name)}";
+
+        public static string PathFor(string component, string market) => ComponentSyncHandler.PathFor(component, market);
+
+        /// <summary>Component and market (upper case) from components/COMP.MKT/component.yaml, else null.</summary>
+        public static (string Name, string Market)? Parse(string path)
+        {
+            var parts = path.Replace('\\', '/').Split('/');
+            if (parts.Length != 3 || !parts[0].Equals("components", StringComparison.OrdinalIgnoreCase)
+                || !parts[2].Equals(FileName, StringComparison.OrdinalIgnoreCase)) return null;
+            string folder = parts[1].Trim();
+            int dot = folder.LastIndexOf('.');
+            if (dot <= 0 || dot == folder.Length - 1) return null;
+            return (folder[..dot].Trim().ToUpperInvariant(), folder[(dot + 1)..].Trim().ToUpperInvariant());
+        }
+
+        /// <summary>One page of the component as the file has it: <see cref="Item"/> is the key (item_name, else the page).</summary>
+        public sealed record PageRow(string Item, string Page, string Label, string TabLabel, bool Hidden)
+        {
+            public string Display => Item == Page ? Page : $"{Item} ({Page})";
+        }
+
+        /// <summary>A header property to set: the manager's name, its PeopleCode value, and the PSPNLGRPDEFN read-back (text or number).</summary>
+        private sealed record Setting(string Key, string Property, string Value, string Column, string? Text, int? Number, string Display);
+
+        public ManagedPlan Plan(ManagedContext context)
+        {
+            var parsed = Parse(context.Path) ?? throw new ArgumentException($"{context.Path} isn't a component file.");
+            var (name, market) = parsed;
+            string display = $"{name}.{market}";
+            var plan = new ManagedPlan(this, display, context.Action);
+            if (BadName(name)) return ManagedPlan.Refused(this, display, context.Action, $"Component name {name} may only use A-Z, 0-9 and _.");
+            if (BadName(market)) return ManagedPlan.Refused(this, display, context.Action, $"Market {market} may only use A-Z, 0-9 and _.");
+            if (!ManagedSql.ParseBoth(plan, context, FileName, out ComponentDocument? before, out ComponentDocument? after)) return plan;
+            var dm = context.DataManager;
+            bool exists = ManagedSql.Exists(dm, "PSPNLGRPDEFN", new[] { "PNLGRPNAME", "MARKET" }, name, market);
+
+            if (context.Action == ManagedAction.Delete)
+            {
+                if (!exists) return plan;
+                CheckUnused(plan, context, name, market);
+                if (plan.Problems.Count > 0) return plan;
+                plan.Operations.Add($"Delete component {display}");
+                if (plan.Waiting.Count > 0) return plan;
+                plan.AfterApply = $"If {display} is in the App Designer project, remove it from the project there.";
+                plan.RemovesFolder = true;
+                plan.Program = DeleteProgram(name, market);
+                return plan;
+            }
+
+            var old = before ?? new ComponentDocument();
+            bool isNew = context.Action == ManagedAction.Create;
+            if (after!.Fluid == true || old.Fluid == true)
+                return ManagedPlan.Refused(this, display, context.Action, "fluid: true: fluid components are read-only; they aren't created or changed from a file.");
+            if (isNew)
+            {
+                if (exists)
+                    return ManagedPlan.Refused(this, display, context.Action,
+                        $"Component {display} already exists. Get it (get_definition component:{name}) and edit that instead.");
+                if (after.Component.Trim().Length > 0 && !Same(after.Component, name))
+                    plan.Problems.Add($"component: is {after.Component} but the file is {PathFor(name, market)}. Make them the same.");
+                if (!string.IsNullOrWhiteSpace(after.Market) && !Same(after.Market, market))
+                    plan.Problems.Add($"market: is {after.Market} but the file is {PathFor(name, market)}. Make them the same.");
+                if (NameLimits.TooLong(Database.PSCLASSID.COMPONENT, name) is { } tooLong) plan.Problems.Add(tooLong);
+                if (market.Length > 3) plan.Problems.Add($"Market {market} holds at most 3 characters.");
+                foreach (var (key, given) in new (string, bool)[]
+                         {
+                             ("owner_id", !string.IsNullOrWhiteSpace(after.OwnerId)), ("structure", after.Structure != null),
+                             ("subpages", after.Subpages is { Count: > 0 }), ("secondary_pages", after.SecondaryPages is { Count: > 0 }),
+                         })
+                    if (given) plan.Warnings.Add($"{key} isn't applied to a new component (it's worked out from the pages).");
+            }
+            else
+            {
+                if (!Same(after.Component, old.Component)) plan.Problems.Add($"component: renaming ({old.Component} to {after.Component}) isn't supported. Put the name back.");
+                if (!Same(after.Market, old.Market)) plan.Problems.Add("market: changing the market isn't supported. Put it back.");
+                ReadOnly(plan, "structure", old.Structure, after.Structure, derived: true);
+                ReadOnly(plan, "subpages", old.Subpages ?? new(), after.Subpages ?? new(), derived: true);
+                ReadOnly(plan, "secondary_pages", old.SecondaryPages ?? new(), after.SecondaryPages ?? new(), derived: true);
+                ReadOnly(plan, "owner_id", N(old.OwnerId), N(after.OwnerId), derived: false);
+                if (!exists)
+                {
+                    plan.Problems.Add($"Component {display} isn't in the database (deleted since the sync?). Re-sync it.");
+                    return plan;
+                }
+            }
+            if (plan.Problems.Count > 0) return plan;
+
+            // Header.
+            var settings = Header(plan, context, old, after, isNew);
+
+            // Pages, keyed by item name.
+            var oldRows = Rows(old, null);
+            var newRows = Rows(after, plan.Problems);
+            if (newRows.Count == 0 && (isNew || oldRows.Count > 0) && plan.Problems.Count == 0) plan.Problems.Add(isNew
+                ? "pages: a new component needs at least one page (pages: - page: PAGE, label: ...)."
+                : "pages: a component needs at least one page. Keep one.");
+            var add = newRows.Where(r => !oldRows.Any(o => o.Item == r.Item)).ToList();
+            var remove = oldRows.Where(o => !newRows.Any(r => r.Item == o.Item)).ToList();
+            var change = new List<(PageRow Old, PageRow New)>();
+            foreach (var row in newRows)
+                if (oldRows.FirstOrDefault(o => o.Item == row.Item) is { } was && was != row) change.Add((was, row));
+            var keptOld = oldRows.Where(o => newRows.Any(r => r.Item == o.Item)).Select(o => o.Item).ToList();
+            var keptNew = newRows.Where(r => oldRows.Any(o => o.Item == r.Item)).Select(r => r.Item).ToList();
+            if (!keptOld.SequenceEqual(keptNew))
+                plan.Problems.Add("pages: existing pages can't be reordered from a file (the manager drops a page removed and added again in one save). " +
+                                  "Keep them in their synced order; new pages can go anywhere.");
+            foreach (var row in add)
+            {
+                if (row.Label.Length == 0) plan.Problems.Add($"pages: new page {row.Display} needs a label.");
+                if (remove.FirstOrDefault(o => o.Page == row.Page) is { } gone)
+                    plan.Problems.Add($"pages: page {row.Page} is removed (item {gone.Item}) and added again (item {row.Item}) in one change, which the manager drops. " +
+                                      "Keep its item name, or remove it in one change and add it in the next.");
+            }
+            foreach (var (was, row) in change.Where(c => c.Old.Page != c.New.Page))
+                if (oldRows.FirstOrDefault(o => o.Item != row.Item && o.Page == row.Page) is { } other)
+                    plan.Problems.Add($"pages: item {row.Item} now shows page {row.Page}, which item {other.Item} {(remove.Contains(other) ? "had" : "has")}. A page is on a component once.");
+            if (plan.Problems.Count > 0) return plan;
+            foreach (var row in isNew ? newRows : add.Concat(change.Where(c => c.Old.Page != c.New.Page).Select(c => c.New)))
+                RequirePage(plan, context, row.Page, $"pages: page {row.Page}");
+            if (!isNew) WarnPageAccess(plan, context, name, market, remove);
+            if (plan.Problems.Count > 0) return plan;
+
+            if (!isNew && settings.Count == 0 && add.Count + remove.Count + change.Count == 0) return plan;
+
+            if (isNew) plan.Operations.Add($"Create component {display}");
+            foreach (var s in settings) plan.Operations.Add(s.Display);
+            foreach (var row in add)
+                plan.Operations.Add($"Add page {row.Page}{(row.Item != row.Page ? $" as item {row.Item}" : "")} \"{row.Label}\"" +
+                                    $"{(row.TabLabel.Length > 0 ? $", tab \"{row.TabLabel}\"" : "")}{(row.Hidden ? ", hidden" : "")}");
+            foreach (var row in remove) plan.Operations.Add($"Remove page {row.Display}");
+            foreach (var (was, row) in change) plan.Operations.Add($"Page {row.Item}: {DescribeChange(was, row)}");
+            var renumber = new List<string>();
+            if (!isNew && add.Count + change.Count > 0)
+            {
+                var stored = ManagedSql.Rows(dm, "PSPNLGROUP", new[] { "PNLGRPNAME", "MARKET" }, new[] { name, market }, 2000)
+                    .Select(r => (ManagedSql.Text(r, "ITEMNAME").ToUpperInvariant(), int.TryParse(ManagedSql.Text(r, "SUBITEMNUM"), out int n) ? n : 0))
+                    .OrderBy(r => r.Item2).ToList();
+                renumber = Renumbered(stored, newRows.Select(r => r.Item).ToList(), add.Concat(change.Select(c => c.New)).Select(r => r.Item).ToHashSet());
+                foreach (string key in renumber) plan.Operations.Add($"Renumber page {key} (its number would repeat a written page's)");
+            }
+            if (plan.Waiting.Count > 0) return plan;
+
+            plan.Program = SaveProgram(name, market, isNew, settings, newRows, add, remove, change, renumber);
+            return plan;
+        }
+
+        // ------------------------------------------------------------------ header
+
+        /// <summary>The header settings that change (all that apply, for a new component), checking what they need.</summary>
+        private static List<Setting> Header(ManagedPlan plan, ManagedContext context, ComponentDocument old, ComponentDocument after, bool isNew)
+        {
+            var list = new List<Setting>();
+            void Text(string key, string property, string column, string? oldValue, string? newValue, int max)
+            {
+                string value = ManagedSql.Normalize(newValue);
+                ManagedSql.CheckLength(plan, key, newValue, max);
+                if (isNew ? value.Length == 0 : value == ManagedSql.Normalize(oldValue)) return;
+                list.Add(new Setting(key, property, S(value), column, value, null, $"{Label(key)}: {(value.Length > 0 ? value : "(blank)")}"));
+            }
+            void Number(string key, string property, string column, int? oldValue, int newValue, bool always = false)
+            {
+                if (!always && !isNew && newValue == (oldValue ?? 0)) return;
+                if (isNew && !always && newValue == 0) return;
+                list.Add(new Setting(key, property, newValue.ToString(), column, null, newValue, $"{Label(key)}: {newValue}"));
+            }
+            void Flag(string key, string property, string column, bool? oldValue, bool? newValue, bool newDefault, bool asNumber = false)
+            {
+                bool value = newValue ?? (isNew && newDefault);
+                if (isNew ? !value && !newDefault : value == (oldValue ?? false)) return;
+                list.Add(new Setting(key, property, asNumber ? (value ? "1" : "0") : B(value), column, null, value ? 1 : 0, $"{Label(key)}: {(value ? "yes" : "no")}"));
+            }
+
+            Text("description", "PgmDescr", "DESCR", old.Description, after.Description, ManagedSql.MaxDescription);
+
+            // Long description: compared through a reloaded definition (DESCRLONG is a CLOB), so it has no column here.
+            string longText = ManagedSql.Normalize(after.LongDescription);
+            if (isNew ? longText.Length > 0 : longText != ManagedSql.Normalize(old.LongDescription))
+                list.Add(new Setting("long_description", "DescrLong", S(longText), "", null, null, isNew ? "Long description set" : "Long description changed"));
+
+            // Search records and page.
+            string search = U(after.SearchRecord), addSearch = U(after.AddSearchRecord), searchPage = U(after.SearchPage);
+            if (search.Length == 0 && (isNew || U(old.SearchRecord).Length > 0)) plan.Problems.Add(isNew
+                ? "search_record: a new component needs a search record (e.g. INSTALLATION for one with no keys)."
+                : "search_record: a component needs a search record. Put one back.");
+            foreach (var (key, value, oldValue, max) in new[]
+                     {
+                         ("search_record", search, U(old.SearchRecord), MaxRecord), ("add_search_record", addSearch, U(old.AddSearchRecord), MaxRecord),
+                         ("search_page", searchPage, U(old.SearchPage), MaxPage),
+                     })
+            {
+                if (BadName(value)) { plan.Problems.Add($"{key}: {value} may only use A-Z, 0-9 and _."); continue; }
+                if (value.Length > max) { plan.Problems.Add($"{key}: {value} is {value.Length} characters; at most {max}."); continue; }
+                if (value.Length == 0 || !isNew && value == oldValue) continue;
+                if (key == "search_page") RequirePage(plan, context, value, $"search_page {value}");
+                else RequireRecord(plan, context, value, key);
+            }
+            Text("search_record", "SearchRecName", "SEARCHRECNAME", old.SearchRecord, search, MaxRecord);
+            Text("add_search_record", "AddSearchRecName", "ADDSRCHRECNAME", old.AddSearchRecord, addSearch, MaxRecord);
+            Text("search_page", "SearchPnlName", "SEARCHPNLNAME", old.SearchPage, searchPage, MaxPage);
+
+            // Actions and action codes.
+            int actions = Actions(after.Actions), oldActions = Actions(old.Actions);
+            if (actions == 0 && (isNew || oldActions != 0)) plan.Problems.Add(isNew
+                ? "actions: a new component needs at least one action (add, update_display, update_display_all, correction)."
+                : "actions: a component needs at least one action. Put one back.");
+            if (isNew || actions != oldActions)
+                list.Add(new Setting("actions", "Actions", actions.ToString(), "ACTIONS", null, actions, $"Actions: {string.Join(", ", after.Actions ?? new())}"));
+            // A new component gets primary and default action 1 when the file gives none (as the spike's component, which rendered).
+            Number("primary_action_code", "PrimaryAction", "PRIMARYACTION", old.PrimaryActionCode, after.PrimaryActionCode ?? (isNew ? 1 : old.PrimaryActionCode ?? 0), isNew);
+            Number("default_action_code", "DefaultAction", "DFLTACTION", old.DefaultActionCode, after.DefaultActionCode ?? (isNew ? 1 : old.DefaultActionCode ?? 0), isNew);
+            Number("default_search_type_code", "DfltSrchType", "DFLTSRCHTYPE", old.DefaultSearchTypeCode, after.DefaultSearchTypeCode ?? 0);
+
+            // Flags: a new component gets deferred processing, navigation and action-mode selection (the file can't say false).
+            Flag("deferred_processing", "DeferProcMode", "DEFERPROC", old.DeferredProcessing, after.DeferredProcessing, true);
+            Flag("include_navigation", "InclNavigation", "INCLNAVIGATION", old.IncludeNavigation, after.IncludeNavigation, true);
+            Flag("allow_action_mode_selection", "AllowActModeSel", "ALLOWACTMODESEL", old.AllowActionModeSelection, after.AllowActionModeSelection, true);
+            Flag("disable_save", "DisableSave", "DISABLESAVE", old.DisableSave, after.DisableSave, false, asNumber: true);
+            Flag("force_search", "ForceSearch", "FORCESEARCH", old.ForceSearch, after.ForceSearch, false);
+            Flag("expert_entry", "AllowExpEntryProcMode", "EXPENTRYPROC", old.ExpertEntry, after.ExpertEntry, false);
+            Flag("require_ssl", "ReqSecureSSL", "REQSECURESSL", old.RequireSsl, after.RequireSsl, false);
+            Flag("wsrp_compliant", "WSRPCompliant", "WSRPCOMPLIANT", old.WsrpCompliant, after.WsrpCompliant, false);
+
+            // Toolbar: a new component shows it (ShowTbar 1) unless the file says otherwise; a key left out is unchanged.
+            int? showTbar = after.Toolbar?.ShowCode ?? (isNew ? 1 : null);
+            if (showTbar != null) Number("toolbar: show_code", "ShowTbar", "SHOWTBAR", old.Toolbar?.ShowCode, showTbar.Value, isNew);
+            if (after.Toolbar?.ButtonsCode is int buttons) Number("toolbar: buttons_code", "BtnFlags", "TBARBTNS", old.Toolbar?.ButtonsCode, buttons);
+
+            // Search page messages: a message left out is 0/0.
+            foreach (var (key, prefix, column, was, now) in new[]
+                     {
+                         ("add_link", "AddLink", "ADDLINK", old.SearchMessages?.AddLink, after.SearchMessages?.AddLink),
+                         ("search_link", "SrchLink", "SRCHLINK", old.SearchMessages?.SearchLink, after.SearchMessages?.SearchLink),
+                         ("search_text", "SrchText", "SRCHTEXT", old.SearchMessages?.SearchText, after.SearchMessages?.SearchText),
+                     })
+            {
+                Number($"search_messages: {key}: message_set", prefix + "MsgSet", column + "MSGSET", was?.MessageSet, now?.MessageSet ?? 0);
+                Number($"search_messages: {key}: message_number", prefix + "MsgNum", column + "MSGNUM", was?.MessageNumber, now?.MessageNumber ?? 0);
+            }
+            return list;
+        }
+
+        private static string Label(string key) => char.ToUpperInvariant(key[0]) + key[1..].Replace('_', ' ');
+
+        /// <summary>PSPNLGRPDEFN.ACTIONS bits (as the sync decodes them).</summary>
+        private static int Actions(List<string>? names)
+        {
+            int bits = 0;
+            foreach (string n in names ?? new())
+                bits |= (n ?? "").Trim().ToLowerInvariant() switch { "add" => 1, "update_display" => 2, "update_display_all" => 4, "correction" => 8, _ => 0 };
+            return bits;
+        }
+
+        // ------------------------------------------------------------------ pages
+
+        /// <summary>
+        /// The file's pages in order. With <paramref name="problems"/> null these are the synced pages, taken as they are;
+        /// otherwise blank or odd names, an item listed twice and a page listed twice (PSPNLGROUP's unique key) are problems.
+        /// </summary>
+        public static List<PageRow> Rows(ComponentDocument doc, List<string>? problems)
+        {
+            var rows = new List<PageRow>();
+            foreach (var p in doc.Pages ?? new())
+            {
+                string page = U(p.Page), item = U(p.ItemName);
+                if (item.Length == 0) item = page;
+                var row = new PageRow(item, page, ManagedSql.Normalize(p.Label), ManagedSql.Normalize(p.TabLabel), p.Hidden == true);
+                if (problems != null)
+                {
+                    if (page.Length == 0) { problems.Add("pages: a page has no name (page:)."); continue; }
+                    if (BadName(page) || BadName(item)) { problems.Add($"pages: page {page} / item {item} may only use A-Z, 0-9 and _."); continue; }
+                    if (NameLimits.TooLong(Database.PSCLASSID.PAGE, page) is { } tooLong) problems.Add($"pages: {tooLong}");
+                    if (item.Length > MaxItemName) problems.Add($"pages: item name {item} is {item.Length} characters; at most {MaxItemName}.");
+                    if (row.Label.Length > MaxLabel) problems.Add($"pages: page {row.Display} label is {row.Label.Length} characters; the field holds {MaxLabel}.");
+                    if (row.TabLabel.Length > MaxTabLabel) problems.Add($"pages: page {row.Display} tab_label is {row.TabLabel.Length} characters; the field holds {MaxTabLabel}.");
+                    if (rows.Any(r => r.Item == item)) { problems.Add($"pages: item {item} is listed twice."); continue; }
+                    if (rows.Any(r => r.Page == page)) { problems.Add($"pages: page {page} is listed twice; a page can be on a component once."); continue; }
+                }
+                rows.Add(row);
+            }
+            return rows;
+        }
+
+        private static string DescribeChange(PageRow was, PageRow row)
+        {
+            var parts = new List<string>();
+            if (was.Page != row.Page) parts.Add($"shows page {row.Page}");
+            if (was.Label != row.Label) parts.Add($"label \"{row.Label}\"");
+            if (was.TabLabel != row.TabLabel) parts.Add(row.TabLabel.Length > 0 ? $"tab label \"{row.TabLabel}\"" : "no tab label");
+            if (was.Hidden != row.Hidden) parts.Add(row.Hidden ? "hidden" : "not hidden");
+            return string.Join(", ", parts);
+        }
+
+        /// <summary>
+        /// The manager stores each row it writes (new, or Status set) at its position (1-based Pgt index); rows it doesn't write keep
+        /// their stored SUBITEMNUM (live, 8.63). Given the stored rows in SUBITEMNUM order, the rows' order after the save
+        /// (<paramref name="final"/>) and the rows written anyway, returns the untouched rows that must be written too because
+        /// their stored number would equal a written row's position. Repeats until nothing collides.
+        /// </summary>
+        public static List<string> Renumbered(IReadOnlyList<(string Key, int Num)> stored, IReadOnlyList<string> final, ISet<string> written)
+        {
+            var writing = new HashSet<string>(written);
+            var result = new List<string>();
+            bool more = true;
+            while (more)
+            {
+                more = false;
+                var positions = new HashSet<int>();
+                for (int i = 0; i < final.Count; i++)
+                    if (writing.Contains(final[i])) positions.Add(i + 1);
+                foreach (var (key, num) in stored)
+                    if (final.Contains(key) && !writing.Contains(key) && positions.Contains(num))
+                    {
+                        writing.Add(key);
+                        result.Add(key);
+                        more = true;
+                    }
+            }
+            return result;
+        }
+
+        // ------------------------------------------------------------------ checks
+
+        /// <summary>The page must exist, or be created by the agent's page file (then this waits for it).</summary>
+        private static void RequirePage(ManagedPlan plan, ManagedContext context, string page, string what)
+        {
+            if (ManagedSql.Exists(context.DataManager, "PSPNLDEFN", new[] { "PNLNAME" }, page)) return;
+            string path = PageSyncHandler.PathFor(page);
+            if (context.IsChanged(path) && context.ReadFile(path) != null)
+                AddWaiting(plan, new ManagedDependency("page", page, $"Page {page} doesn't exist yet: apply {path} first.", path));
+            else
+                plan.Problems.Add($"{what} doesn't exist. Create it ({path}) in the same changes, or fix the name.");
+        }
+
+        /// <summary>The record must exist, or be created by the agent's record file (then this waits for it).</summary>
+        private static void RequireRecord(ManagedPlan plan, ManagedContext context, string record, string key)
+        {
+            if (ManagedSql.Exists(context.DataManager, "PSRECDEFN", new[] { "RECNAME" }, record)) return;
+            string path = RecordSyncHandler.PathFor(record);
+            if (context.IsChanged(path) && context.ReadFile(path) != null)
+                AddWaiting(plan, new ManagedDependency("record", record, $"Record {record} doesn't exist yet: apply {path} first.", path));
+            else
+                plan.Problems.Add($"{key}: record {record} doesn't exist. Create it ({path}) in the same changes, or fix the name.");
+        }
+
+        /// <summary>The menu items (menu, bar, item) that open the component.</summary>
+        private static List<(string Menu, string Bar, string Item)> MenuItems(Database.IDataManager dm, string name, string market) =>
+            ManagedSql.Rows(dm, "PSMENUITEM", new[] { "PNLGRPNAME" }, new[] { name }, 500)
+                .Where(r => Market(ManagedSql.Text(r, "MARKET")) == market)
+                .Select(r => (ManagedSql.Text(r, "MENUNAME").ToUpperInvariant(), ManagedSql.Text(r, "BARNAME").ToUpperInvariant(), ManagedSql.Text(r, "ITEMNAME").ToUpperInvariant()))
+                .Distinct().ToList();
+
+        /// <summary>Removed pages that page access (PSAUTHITEM) still names: a warning (the rows stay behind, unused).</summary>
+        private static void WarnPageAccess(ManagedPlan plan, ManagedContext context, string name, string market, List<PageRow> removed)
+        {
+            if (removed.Count == 0) return;
+            var dm = context.DataManager;
+            foreach (var (menu, bar, item) in MenuItems(dm, name, market))
+            {
+                var rows = ManagedSql.Rows(dm, "PSAUTHITEM", new[] { "MENUNAME", "BARNAME", "BARITEMNAME" }, new[] { menu, bar, item }, 500);
+                foreach (var page in removed)
+                {
+                    var lists = rows.Where(r => Same(ManagedSql.Text(r, "PNLITEMNAME"), page.Item))
+                        .Select(r => ManagedSql.Text(r, "CLASSID").ToUpperInvariant()).Distinct()
+                        .Where(c => !context.IsChanged(PermissionListSyncHandler.PathFor(c))).ToList();
+                    if (lists.Count > 0)
+                        plan.Warnings.Add($"Permission list(s) {string.Join(", ", lists.Take(10))} give access to page {page.Item} through {menu}.{bar}.{item}; " +
+                                          "those rows stay behind unused. Remove them (permission_lists/CLASS.yaml pages) if you're tidying up.");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Before a delete: the manager deletes the component's menu items and their page access itself, so each menu item,
+        /// page access row and content reference that opens it must be in the agent's changes with a version that no longer
+        /// does (then the delete waits for that file: references first); any other refuses. Component PeopleCode and component
+        /// interfaces refuse it too.
+        /// </summary>
+        private static void CheckUnused(ManagedPlan plan, ManagedContext context, string name, string market)
+        {
+            var dm = context.DataManager;
+            string what = $"{name}.{market}";
+            var items = MenuItems(dm, name, market);
+
+            // Menus whose items open it.
+            var blockingMenus = new List<string>();
+            foreach (var menu in items.Select(i => i.Menu).Distinct())
+            {
+                string path = MenuChanges.PathFor(menu);
+                string? yaml = context.IsChanged(path) ? context.ReadFile(path) : null;
+                bool dropped = context.IsChanged(path) && (yaml == null ||
+                    ManagedSql.TryParse(yaml, out MenuDocument? doc, out _) && !MenuChanges.Items(doc!, null).Values.Any(i => Same(i.Component, name) && i.EffectiveMarket == market));
+                if (dropped) AddWaiting(plan, new ManagedDependency("menu", menu, $"Menu {menu} still has an item that opens {what}: apply {path} first.", path));
+                else blockingMenus.Add($"{menu} ({string.Join(", ", items.Where(i => i.Menu == menu).Select(i => $"{i.Bar}.{i.Item}"))})");
+            }
+            if (blockingMenus.Count > 0)
+                plan.Problems.Add($"Menu item(s) open {what}: {string.Join("; ", blockingMenus.Take(10))}{(blockingMenus.Count > 10 ? "; ..." : "")}. Deleting the component " +
+                                  "would delete those items too. Remove them from their menus (menus/MENU/menu.yaml) in the same changes, or keep the component.");
+
+            // Page access to those items.
+            foreach (var (menu, bar, item) in items)
+            {
+                var lists = ManagedSql.Rows(dm, "PSAUTHITEM", new[] { "MENUNAME", "BARNAME", "BARITEMNAME" }, new[] { menu, bar, item }, 500)
+                    .Select(r => ManagedSql.Text(r, "CLASSID").ToUpperInvariant()).Where(c => c.Length > 0).Distinct().ToList();
+                MenuChanges.CheckPermissionLists(plan, context, lists, $"menu item {menu}.{bar}.{item}",
+                    p => Same(p.Menu, menu) && Same(p.Bar, bar) && Same(p.Component, item));
+            }
+
+            // Content references that open it (URI segments 2 and 3).
+            var blockingCrefs = new List<string>();
+            foreach (var row in ManagedSql.Rows(dm, "PSPRSMDEFN", new[] { "PORTAL_REFTYPE", "PORTAL_URI_SEG2" }, new[] { "C", name }, 200)
+                         .Where(r => Market(ManagedSql.Text(r, "PORTAL_URI_SEG3")) == market))
+            {
+                string portal = ManagedSql.Text(row, "PORTAL_NAME"), cref = ManagedSql.Text(row, "PORTAL_OBJNAME");
+                var paths = MenuChanges.ContentReferencePaths(context, portal, cref, ManagedSql.Text(row, "PORTAL_PRNTOBJNAME"));
+                string? changedPath = paths.FirstOrDefault(context.IsChanged);
+                bool stillOpens = paths.Any(p => context.ReadFile(p) is { } yaml && ManagedSql.TryParse(yaml, out ContentReferenceDocument? doc, out _)
+                    && doc!.Target is { } t && Same(t.Component, name) && Market(t.Market) == market);
+                if (changedPath != null && !stillOpens)
+                    AddWaiting(plan, new ManagedDependency("content reference", $"{portal}.{cref}", $"Content reference {portal}/{cref} still opens {what}: apply {changedPath} first.", changedPath));
+                else blockingCrefs.Add($"{portal}/{cref}");
+            }
+            if (blockingCrefs.Count > 0)
+                plan.Problems.Add($"Content reference(s) {string.Join(", ", blockingCrefs.Take(10))}{(blockingCrefs.Count > 10 ? ", ..." : "")} open {what}. " +
+                                  "Delete them or point them elsewhere (their portal_registry files) in the same changes, or keep the component.");
+
+            // Component PeopleCode (not deleted from a file) and component interfaces built on it.
+            int programs = ManagedSql.Rows(dm, "PSPCMPROG", new[] { "OBJECTID1", "OBJECTVALUE1", "OBJECTID2", "OBJECTVALUE2" },
+                new[] { ((int)Database.PSCLASSID.COMPONENT).ToString(), name, ((int)Database.PSCLASSID.MARKET).ToString(), market }, 50).Count;
+            if (programs > 0)
+                plan.Problems.Add($"Component {what} has component PeopleCode ({programs} program{(programs == 1 ? "" : "s")}), which isn't deleted from a file. " +
+                                  "Ask the developer to delete the component in App Designer.");
+            var interfaces = ManagedSql.Rows(dm, "PSBCDEFN", new[] { "BCPGNAME", "MARKET" }, new[] { name, market }, 50)
+                .Select(r => ManagedSql.Text(r, "BCNAME")).Where(n => n.Length > 0).Distinct().ToList();
+            if (interfaces.Count > 0)
+                plan.Problems.Add($"Component interface(s) {string.Join(", ", interfaces.Take(10))} are built on {what}. Keep the component, or ask the developer to delete them first.");
+        }
+
+        private static void ReadOnly<T>(ManagedPlan plan, string key, T before, T after, bool derived)
+        {
+            if (System.Text.Json.JsonSerializer.Serialize(before) == System.Text.Json.JsonSerializer.Serialize(after)) return;
+            plan.Problems.Add(derived
+                ? $"{key}: is worked out from the pages (read-only). Put it back, and change the pages instead."
+                : $"{key}: is read-only. Put it back.");
+        }
+
+        private static string? N(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+        private static string Market(string? market) => string.IsNullOrWhiteSpace(market) ? DefaultMarket : market.Trim().ToUpperInvariant();
+
+        private static string U(string? value) => (value ?? "").Trim().ToUpperInvariant();
+
+        private static bool Same(string? a, string? b) => string.Equals((a ?? "").Trim(), (b ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+
+        private static void AddWaiting(ManagedPlan plan, ManagedDependency dependency)
+        {
+            if (!plan.Waiting.Any(w => w.SatisfiedBy == dependency.SatisfiedBy && w.Message == dependency.Message)) plan.Waiting.Add(dependency);
+        }
+
+        // ------------------------------------------------------------------ programs
+
+        private static string S(string value) => MetadataTemplates.Str(value);
+
+        private static string B(bool value) => value ? "True" : "False";
+
+        private static string Key(string name, string market) => $"create %metadata:Key(10, {S(name)}, 39, {S(market)})";
+
+        /// <summary>Lookups the programs share: the component header and its page rows, plus a row's index by item name.</summary>
+        private static string Functions() =>
+            // PSPNLGRPDEFN rows for the component plus an extra condition: with &val, &extra uses :3 for it.
+            "Function ArCompCount(&comp As string, &mkt As string, &extra As string, &val As string) Returns integer\n" +
+            "   Local integer &n;\n" +
+            "   If All(&val) Then\n" +
+            "      SQLExec(\"SELECT COUNT(*) FROM PSPNLGRPDEFN WHERE PNLGRPNAME = :1 AND MARKET = :2\" | &extra, &comp, &mkt, &val, &n);\n" +
+            "   Else\n" +
+            "      SQLExec(\"SELECT COUNT(*) FROM PSPNLGRPDEFN WHERE PNLGRPNAME = :1 AND MARKET = :2\" | &extra, &comp, &mkt, &n);\n" +
+            "   End-If;\n" +
+            "   Return &n;\n" +
+            "End-Function;\n\n" +
+            // PSPNLGROUP rows for one item plus an extra condition: with &val, &extra uses :4 for it.
+            "Function ArItemCount(&comp As string, &mkt As string, &item As string, &extra As string, &val As string) Returns integer\n" +
+            "   Local integer &n;\n" +
+            "   If All(&val) Then\n" +
+            "      SQLExec(\"SELECT COUNT(*) FROM PSPNLGROUP WHERE PNLGRPNAME = :1 AND MARKET = :2 AND ITEMNAME = :3\" | &extra, &comp, &mkt, &item, &val, &n);\n" +
+            "   Else\n" +
+            "      SQLExec(\"SELECT COUNT(*) FROM PSPNLGROUP WHERE PNLGRPNAME = :1 AND MARKET = :2 AND ITEMNAME = :3\" | &extra, &comp, &mkt, &item, &n);\n" +
+            "   End-If;\n" +
+            "   Return &n;\n" +
+            "End-Function;\n\n" +
+            "Function ArPageCount(&comp As string, &mkt As string, &page As string) Returns integer\n" +
+            "   Local integer &n;\n" +
+            "   SQLExec(\"SELECT COUNT(*) FROM PSPNLGROUP WHERE PNLGRPNAME = :1 AND MARKET = :2 AND PNLNAME = :3\", &comp, &mkt, &page, &n);\n" +
+            "   Return &n;\n" +
+            "End-Function;\n\n" +
+            // The Pgt index of an item (upper case), or -1.
+            "Function ArPgtIndex(&d As object, &item As string) Returns integer\n" +
+            "   Local integer &j;\n" +
+            "   For &j = 1 To &d.Count_Pgt\n" +
+            "      If Upper(RTrim(SecGet(&d.Get_Pgt(&j), \"ItemName\"))) = &item Then\n" +
+            "         Return &j;\n" +
+            "      End-If;\n" +
+            "   End-For;\n" +
+            "   Return - 1;\n" +
+            "End-Function;\n\n";
+
+        private static string SaveProgram(string name, string market, bool isNew, List<Setting> settings, List<PageRow> rows, List<PageRow> add,
+            List<PageRow> remove, List<(PageRow Old, PageRow New)> change, List<string> renumber)
+        {
+            string C = S(name), M = S(market), display = $"{name}.{market}";
+            var f = new StringBuilder(Functions());
+            f.Append("Function ArSaveComponent() Returns string\n");
+            f.Append("   Local %metadata:ComponentDefn:ComponentDefn_Manager &m = create %metadata:ComponentDefn:ComponentDefn_Manager();\n");
+            f.Append("   Local %metadata:ComponentDefn:ComponentDefn &d, &d2;\n");
+            f.Append("   Local object &row;\n   Local integer &i, &at;\n   Local integer &found = 0;\n   Local string &key;\n   Local boolean &ok;\n");
+            f.Append("   try\n      &secErr = \"\";\n");
+
+            // Checks before the save.
+            f.Append(isNew
+                ? $"      If ArCompCount({C}, {M}, \"\", \"\") > 0 Then\n         Return \"ERR: component {display} already exists\";\n      End-If;\n"
+                : $"      If ArCompCount({C}, {M}, \"\", \"\") = 0 Then\n         Return \"ERR: component {display} isn't in PSPNLGRPDEFN (re-sync it)\";\n      End-If;\n");
+            var pagesNeeded = (isNew ? rows : add.Concat(change.Where(c => c.Old.Page != c.New.Page).Select(c => c.New))).Select(r => r.Page).ToList();
+            if (settings.FirstOrDefault(s => s.Key == "search_page") is { Text: { Length: > 0 } sp }) pagesNeeded.Add(sp);
+            foreach (string page in pagesNeeded.Distinct())
+                f.Append($"      If SecCount1(\"PSPNLDEFN\", \"PNLNAME = :1\", {S(page)}) = 0 Then\n         Return \"ERR: page {page} doesn't exist\";\n      End-If;\n");
+            foreach (var s in settings.Where(s => s.Key is "search_record" or "add_search_record" && s.Text is { Length: > 0 }))
+                f.Append($"      If SecCount1(\"PSRECDEFN\", \"RECNAME = :1\", {S(s.Text!)}) = 0 Then\n         Return \"ERR: record {s.Text} doesn't exist\";\n      End-If;\n");
+            if (!isNew)
+            {
+                foreach (var row in add)
+                {
+                    f.Append($"      If ArPageCount({C}, {M}, {S(row.Page)}) > 0 Then\n         Return \"ERR: page {row.Page} is already on {display} (re-sync it)\";\n      End-If;\n");
+                    f.Append($"      If ArItemCount({C}, {M}, {S(row.Item)}, \"\", \"\") > 0 Then\n         Return \"ERR: item {row.Item} is already on {display} (re-sync it)\";\n      End-If;\n");
+                }
+                foreach (var (_, row) in change.Where(c => c.Old.Page != c.New.Page))
+                    f.Append($"      If ArPageCount({C}, {M}, {S(row.Page)}) > 0 Then\n         Return \"ERR: page {row.Page} is already on {display} (re-sync it)\";\n      End-If;\n");
+            }
+
+            if (isNew)
+            {
+                f.Append("      &d = &m.CreateDefn();\n");
+                f.Append($"      SecSet(&d, \"PnlGrpName\", {C});\n");
+                f.Append($"      SecSet(&d, \"Market\", {M});\n");
+                f.Append("      SecSet(&d, \"LanguageCd\", \"ENG\");\n");
+                f.Append("      SecSet(&d, \"Use\", 1);\n");
+            }
+            else
+            {
+                f.Append($"      &d = &m.GetDefnToUpdate({Key(name, market)});\n");
+                f.Append($"      If None(&d) Then\n         Return \"ERR: GetDefnToUpdate (component {display}) returned nothing\";\n      End-If;\n");
+            }
+            foreach (var s in settings) f.Append($"      SecSet(&d, \"{s.Property}\", {s.Value});\n");
+
+            void SetRow(PageRow row, PageRow? was)
+            {
+                if (was == null || was.Page != row.Page) f.Append($"{Indent(was)}SecSet(&row, \"PnlName\", {S(row.Page)});\n");
+                if (was == null || was.Label != row.Label) f.Append($"{Indent(was)}SecSet(&row, \"ItemLabel\", {S(row.Label)});\n");
+                if (was == null && row.TabLabel.Length > 0 || was != null && was.TabLabel != row.TabLabel) f.Append($"{Indent(was)}SecSet(&row, \"ItemTab\", {S(row.TabLabel)});\n");
+                if (was == null && row.Hidden || was != null && was.Hidden != row.Hidden) f.Append($"{Indent(was)}SecSet(&row, \"Hidden\", {B(row.Hidden)});\n");
+            }
+            static string Indent(PageRow? was) => was == null ? "      " : "            ";
+
+            if (isNew)
+            {
+                foreach (var row in rows)
+                {
+                    f.Append("      &row = &d.Append_Pgt(&d.Count_Pgt);\n");
+                    f.Append($"      SecSet(&row, \"ItemName\", {S(row.Item)});\n");
+                    SetRow(row, null);
+                }
+            }
+            else
+            {
+                // 1. Removed pages: one pass from the last row down.
+                if (remove.Count > 0)
+                {
+                    f.Append("      &found = 0;\n");
+                    f.Append("      For &i = &d.Count_Pgt To 1 Step - 1\n");
+                    f.Append("         &key = Upper(RTrim(SecGet(&d.Get_Pgt(&i), \"ItemName\")));\n");
+                    f.Append("         Evaluate &key\n");
+                    foreach (var row in remove) f.Append($"         When {S(row.Item)}\n            &d.Delete_Pgt(&i);\n            &found = &found + 1;\n            Break;\n");
+                    f.Append("         End-Evaluate;\n      End-For;\n");
+                    f.Append($"      If &found < {remove.Count} Then\n         Return \"ERR: found \" | &found | \" of the {remove.Count} pages to remove (re-sync the component)\";\n      End-If;\n");
+                }
+                // 2. New pages, each after the page before it in the file.
+                for (int k = 0; k < rows.Count; k++)
+                {
+                    var row = rows[k];
+                    if (!add.Contains(row)) continue;
+                    if (k == 0) f.Append("      &row = &d.Append_Pgt(0);\n");
+                    else
+                    {
+                        f.Append($"      &at = ArPgtIndex(&d, {S(rows[k - 1].Item)});\n");
+                        f.Append($"      If &at < 0 Then\n         Return \"ERR: page item {rows[k - 1].Item} isn't on the component (re-sync it)\";\n      End-If;\n");
+                        f.Append("      &row = &d.Append_Pgt(&at);\n");
+                    }
+                    f.Append($"      SecSet(&row, \"ItemName\", {S(row.Item)});\n");
+                    SetRow(row, null);
+                }
+                // 3. Edited rows (and rows renumbered so numbers don't repeat): Status 2, or the manager drops the edit.
+                int matched = change.Count + renumber.Count;
+                if (matched > 0)
+                {
+                    f.Append("      &found = 0;\n");
+                    f.Append("      For &i = 1 To &d.Count_Pgt\n");
+                    f.Append("         &row = &d.Get_Pgt(&i);\n");
+                    f.Append("         &key = Upper(RTrim(SecGet(&row, \"ItemName\")));\n");
+                    f.Append("         Evaluate &key\n");
+                    foreach (var (was, row) in change)
+                    {
+                        f.Append($"         When {S(row.Item)}\n");
+                        SetRow(row, was);
+                        f.Append($"            SecSet(&row, \"Status\", {ChangedStatus});\n            &found = &found + 1;\n            Break;\n");
+                    }
+                    foreach (string key in renumber)
+                        f.Append($"         When {S(key)}\n            SecSet(&row, \"Status\", {ChangedStatus});\n            &found = &found + 1;\n            Break;\n");
+                    f.Append("         End-Evaluate;\n      End-For;\n");
+                    f.Append($"      If &found < {matched} Then\n         Return \"ERR: found \" | &found | \" of the {matched} pages to change or renumber (re-sync the component)\";\n      End-If;\n");
+                }
+            }
+            f.Append("      If All(&secErr) Then\n         Return \"ERR: \" | &secErr;\n      End-If;\n");
+            // The save's return value isn't the test (a create once returned False with the rows written): the read-back is.
+            f.Append(isNew ? "      &ok = &d.SaveNewDefn();\n" : "      &ok = &d.UpdateDefn();\n");
+            string saveName = isNew ? "SaveNewDefn" : "UpdateDefn";
+
+            // Read-back. Blank text is stored as one space.
+            f.Append($"      If ArCompCount({C}, {M}, \"\", \"\") = 0 Then\n         Return \"ERR: component {display} isn't in PSPNLGRPDEFN after the save ({saveName} returned \" | &ok | \")\";\n      End-If;\n");
+            foreach (var s in settings.Where(s => s.Column.Length > 0))
+            {
+                if (s.Number != null)
+                    f.Append($"      If ArCompCount({C}, {M}, \" AND {s.Column} = {s.Number}\", \"\") = 0 Then\n");
+                else if (s.Text!.Length == 0)
+                    f.Append($"      If ArCompCount({C}, {M}, \" AND {s.Column} = ' '\", \"\") = 0 Then\n");
+                else
+                    f.Append($"      If ArCompCount({C}, {M}, \" AND {s.Column} = :3\", {S(s.Text)}) = 0 Then\n");
+                f.Append($"         Return \"ERR: PSPNLGRPDEFN.{s.Column} isn't what was saved ({saveName} returned \" | &ok | \")\";\n      End-If;\n");
+            }
+            if (settings.FirstOrDefault(s => s.Key == "long_description") is { } ld)
+            {
+                // DESCRLONG is a long (CLOB) column: compare through a freshly loaded definition instead of SQL.
+                f.Append($"      &d2 = &m.GetDefnToUpdate({Key(name, market)});\n");
+                f.Append($"      If None(&d2) Then\n         Return \"ERR: reloading component {display} returned nothing\";\n      End-If;\n");
+                f.Append($"      If Substitute(SecGet(&d2, \"DescrLong\"), Char(13), \"\") <> RTrim({ld.Value}) Then\n         Return \"ERR: DescrLong isn't what was saved\";\n      End-If;\n");
+            }
+            void ItemIs(PageRow row, string column, string value)
+            {
+                f.Append(value.Length == 0
+                    ? $"      If ArItemCount({C}, {M}, {S(row.Item)}, \" AND {column} = ' '\", \"\") = 0 Then\n"
+                    : $"      If ArItemCount({C}, {M}, {S(row.Item)}, \" AND {column} = :4\", {S(value)}) = 0 Then\n");
+                f.Append($"         Return \"ERR: PSPNLGROUP {row.Item}: {column} isn't what was saved\";\n      End-If;\n");
+            }
+            void HiddenIs(PageRow row) =>
+                f.Append($"      If ArItemCount({C}, {M}, {S(row.Item)}, \" AND HIDDEN = {(row.Hidden ? 1 : 0)}\", \"\") = 0 Then\n" +
+                         $"         Return \"ERR: PSPNLGROUP {row.Item}: HIDDEN isn't {(row.Hidden ? 1 : 0)}\";\n      End-If;\n");
+            foreach (var row in isNew ? rows : add)
+            {
+                f.Append($"      If ArItemCount({C}, {M}, {S(row.Item)}, \"\", \"\") = 0 Then\n         Return \"ERR: PSPNLGROUP has no page item {row.Item} ({saveName} returned \" | &ok | \")\";\n      End-If;\n");
+                ItemIs(row, "PNLNAME", row.Page);
+                ItemIs(row, "ITEMLABEL", row.Label);
+                ItemIs(row, "FOLDERTABLABEL", row.TabLabel);
+                HiddenIs(row);
+            }
+            foreach (var (was, row) in change)
+            {
+                if (was.Page != row.Page) ItemIs(row, "PNLNAME", row.Page);
+                if (was.Label != row.Label) ItemIs(row, "ITEMLABEL", row.Label);
+                if (was.TabLabel != row.TabLabel) ItemIs(row, "FOLDERTABLABEL", row.TabLabel);
+                if (was.Hidden != row.Hidden) HiddenIs(row);
+            }
+            foreach (var row in remove)
+                f.Append($"      If ArItemCount({C}, {M}, {S(row.Item)}, \"\", \"\") > 0 Then\n         Return \"ERR: PSPNLGROUP still has page item {row.Item}\";\n      End-If;\n");
+            if (isNew)
+                f.Append($"      If SecCount2(\"PSPNLGROUP\", \"PNLGRPNAME = :1 AND MARKET = :2\", {C}, {M}) <> {rows.Count} Then\n" +
+                         $"         Return \"ERR: PSPNLGROUP doesn't have the {rows.Count} pages written\";\n      End-If;\n");
+            if (isNew || add.Count + change.Count > 0)
+                f.Append($"      If SecCount2(\"PSPNLGROUP\", \"PNLGRPNAME = :1 AND MARKET = :2 AND SUBITEMNUM IN (SELECT SUBITEMNUM FROM PSPNLGROUP WHERE PNLGRPNAME = :1 AND MARKET = :2 GROUP BY SUBITEMNUM HAVING COUNT(*) > 1)\", {C}, {M}) > 0 Then\n" +
+                         "         Return \"ERR: two pages of the component share a SUBITEMNUM after the save\";\n      End-If;\n");
+            f.Append($"      If &ok Then\n         Return \"OK: saved component {display}\";\n      End-If;\n");
+            f.Append($"      Return \"OK: saved component {display} ({saveName} returned False; the read-back matches)\";\n");
+            f.Append("   catch Exception &e\n      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n");
+            var script = new MetadataTemplates.ScriptBuilder();
+            script.Step($"{(isNew ? "create" : "update")} component {display}", "ArSaveComponent()");
+            return MetadataTemplates.BuildProgram(new[] { "ComponentDefn" }, new[] { MetadataTemplates.SecurityHelpers }, f + script.Build());
+        }
+
+        private static string DeleteProgram(string name, string market)
+        {
+            string C = S(name), M = S(market), display = $"{name}.{market}";
+            var f = new StringBuilder();
+            f.Append("Function ArDeleteComponent() Returns string\n");
+            f.Append("   Local %metadata:ComponentDefn:ComponentDefn_Manager &m = create %metadata:ComponentDefn:ComponentDefn_Manager();\n");
+            f.Append("   try\n");
+            // The manager deletes the component's menu items and their page access too: none may be left by now.
+            f.Append($"      If SecCount2(\"PSMENUITEM\", \"PNLGRPNAME = :1 AND MARKET = :2\", {C}, {M}) > 0 Then\n" +
+                     $"         Return \"ERR: menu items still open {display}; the delete would remove them (nothing was deleted)\";\n      End-If;\n");
+            f.Append($"      If SecCount2(\"PSPRSMDEFN\", \"PORTAL_REFTYPE = 'C' AND PORTAL_URI_SEG2 = :1 AND PORTAL_URI_SEG3 = :2\", {C}, {M}) > 0 Then\n" +
+                     $"         Return \"ERR: content references still open {display} (nothing was deleted)\";\n      End-If;\n");
+            f.Append($"      If Not &m.DeleteDefn({Key(name, market)}) Then\n         Return \"ERR: DeleteDefn (component {display}) returned False\";\n      End-If;\n");
+            f.Append($"      If SecCount2(\"PSPNLGRPDEFN\", \"PNLGRPNAME = :1 AND MARKET = :2\", {C}, {M}) > 0 Then\n         Return \"ERR: component {display} is still in PSPNLGRPDEFN\";\n      End-If;\n");
+            f.Append($"      If SecCount2(\"PSPNLGROUP\", \"PNLGRPNAME = :1 AND MARKET = :2\", {C}, {M}) > 0 Then\n         Return \"ERR: PSPNLGROUP still has pages of {display}\";\n      End-If;\n");
+            f.Append($"      Return \"OK: deleted component {display}\";\n");
+            f.Append("   catch Exception &e\n      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n");
+            var script = new MetadataTemplates.ScriptBuilder();
+            script.Step($"delete component {display}", "ArDeleteComponent()");
+            return MetadataTemplates.BuildProgram(new[] { "ComponentDefn" }, new[] { MetadataTemplates.SecurityHelpers }, f + script.Build());
+        }
+    }
+}
