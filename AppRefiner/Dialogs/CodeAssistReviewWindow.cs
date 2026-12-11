@@ -414,7 +414,8 @@ namespace AppRefiner.Dialogs
         /// <summary>Saves a tablespace chosen in the dropdown (remembered for this database) and plans again: the plans show it.</summary>
         private void ChoosePendingTablespace()
         {
-            if (pendingTablespace is not { } space) return;
+            // Still blocked (a plan or Apply under way): keep it pending, so it's saved only when a plan with it actually runs.
+            if (pendingTablespace is not { } space || Blocked) return;
             pendingTablespace = null;
             session.ChooseTablespace(space);
             _ = LoadAsync();

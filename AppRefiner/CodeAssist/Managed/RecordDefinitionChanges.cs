@@ -225,7 +225,14 @@ namespace AppRefiner.CodeAssist.Managed
             {
                 if (!HasTablespace(before.Type))
                     plan.Problems.Add($"tablespace: a {before.Type?.Trim()} record has no tablespace (only tables and temporary tables do). Remove tablespace.");
-                else move = KnownTablespace(plan, newSpace, context);
+                else
+                {
+                    move = KnownTablespace(plan, newSpace, context);
+                    if (move != null && db.PlatformTablespaces(name) is { Count: > 0 } platformRows)
+                        plan.Warnings.Add($"{name} also has platform-specific tablespace rows ({string.Join(", ", platformRows.Select(r => $"DBTYPE {r.DbType}: {r.Space}"))}). " +
+                                          "Only the generic row changes here; App Designer builds on that platform with its own row, so change it there " +
+                                          "(Tools > Data Administration > Set Tablespace) if the table should move on that platform too.");
+                }
             }
             else if (newSpace.Length == 0 && oldSpace.Length > 0)
                 plan.Warnings.Add($"tablespace was left out, which changes nothing: {name} stays in {oldSpace}. To move the table, give another tablespace.");
@@ -655,9 +662,9 @@ namespace AppRefiner.CodeAssist.Managed
             if (given.Length > 0) return KnownTablespace(plan, given, context);
             plan.UsesDefaultTablespace = true;
             var chosen = context.DefaultTablespace();
+            // The default only fails when there's nothing to choose from (the review window offers PSTBLSPCCAT's list).
             if (chosen == null)
-                plan.Problems.Add("tablespace: AppRefiner has no tablespace to build the new table in: choose a tablespace in the review window " +
-                                  "(or give tablespace: in record.yaml).");
+                plan.Problems.Add("tablespace: PSTBLSPCCAT lists no tablespaces; give tablespace: in record.yaml or ask the DBA.");
             return chosen;
         }
 
@@ -817,6 +824,14 @@ namespace AppRefiner.CodeAssist.Managed
 
             public bool LabelExists(string field, string label) =>
                 DefinitionVersions.RowExists(dm, "PSDBFLDLABL", new[] { "FIELDNAME", "LABEL_ID" }, new[] { field, label });
+
+            /// <summary>The record's PSRECTBLSPC rows for one platform (DBTYPE not blank), as (DbType, Space).</summary>
+            public List<(string DbType, string Space)> PlatformTablespaces(string record) =>
+                Query("PSRECTBLSPC", new[] { "RECNAME" }, new[] { record }, 20)
+                    .Select(r => (DbType: Text(r, "DBTYPE"), Space: Text(r, "DDLSPACENAME")))
+                    .Where(r => r.DbType.Length > 0 && r.Space.Length > 0)
+                    .OrderBy(r => r.DbType, StringComparer.Ordinal)
+                    .ToList();
 
             public List<string> PagesUsing(string record, IEnumerable<string> fields)
             {
