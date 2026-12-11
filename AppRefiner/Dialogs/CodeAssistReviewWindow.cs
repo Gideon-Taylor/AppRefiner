@@ -830,6 +830,9 @@ namespace AppRefiner.Dialogs
             var failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             // Never attempted twice in one Apply, whatever the re-plan says: the loop always ends.
             var attempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Opened once the last round is done: an open record (page, component, menu) holds its PeopleCode, so opening it
+            // between rounds would make a program on it that a later round saves wait on the editor.
+            var opens = new ManagedApplier.DeferredOpens();
             var waitingBefore = items.Where(i => i.Managed != null && i.Readiness == Readiness.Waiting).Select(i => i.Path).ToHashSet();
             string selectPath = readyNow[0].Path;
             int n = 0;
@@ -889,7 +892,7 @@ namespace AppRefiner.Dialogs
                         ManagedApplyResult result;
                         try
                         {
-                            result = await Task.Run(() => ManagedApplier.ApplyAsync(session, item));
+                            result = await Task.Run(() => ManagedApplier.ApplyAsync(session, item, openNow: false));
                         }
                         catch (Exception ex)
                         {
@@ -912,6 +915,7 @@ namespace AppRefiner.Dialogs
                             }
                             result = result with { Message = $"{result.Message} {rebased.Message}" };
                         }
+                        opens.Add(result);
                         reload |= result.Applied || result.ChangedDatabase || result.Compile != null;
                         if (!result.Applied && result.Log is { Length: > 0 } log) logs.Add($"{item.Managed.Display}:\r\n{log.Replace("\n", "\r\n")}");
                         if (!result.Applied) failed.Add(item.Path); // what depends on it isn't attempted; the rest goes ahead
@@ -933,6 +937,7 @@ namespace AppRefiner.Dialogs
                 await LoadCoreAsync(selectPath);
             }
             if (IsDisposed) return;
+            if (opens.Targets.Count > 0) await Task.Run(() => opens.OpenAll(session.AppDesigner));
             // A record waiting for a field this applied is ready now (outside what was applied).
             int nowReady = items.Count(i => waitingBefore.Contains(i.Path) && !attempted.Contains(i.Path) && i.CanApply && i.Status == ReviewStatus.Pending);
             if (nowReady > 0) messages.Add($"{nowReady} change{(nowReady == 1 ? " that was" : "s that were")} waiting for this {(nowReady == 1 ? "is" : "are")} ready now: apply {(nowReady == 1 ? "it" : "them")} next.");
