@@ -115,33 +115,87 @@ namespace AppRefiner.CodeAssist
             if (item.Program != null) return ReadBackProgram(session, item, dataManager);
 
             // A view or App Engine SQL, HTML or style sheet, or a definition file (SQL objects included): read the definition back.
+            if (DefinitionOf(session, item) is not { } definition)
+                return new ResolveResult(false, $"AppRefiner can't tell which definition {item.Path} belongs to.");
+            return ReadBackDefinition(session, item, dataManager, definition.Item, definition.Display);
+        }
+
+        /// <summary>The definition a (non-program) item's file belongs to, and its display name; null when AppRefiner can't tell.</summary>
+        private static (LiveProjectItem Item, string Display)? DefinitionOf(CodeAssistSession session, ReviewItem item)
+        {
             var owner = OwningDefinition(session.Root, item.Path);
-            LiveProjectItem liveItem;
-            string display;
             if (owner != null)
             {
-                liveItem = new LiveProjectItem
+                var liveItem = new LiveProjectItem
                 {
                     ObjectType = owner.ObjectType,
                     ObjectTypeName = owner.TypeName,
                     Keys = owner.Keys.Select(k => new LiveProjectKey(k.ClassId, k.Value)).ToList(),
                 };
-                display = item.TextDefinition?.Display ?? owner.Identity;
+                return (liveItem, item.TextDefinition?.Display ?? owner.Identity);
             }
-            else if (item.TextDefinition != null)
+            // One the agent created: not synced before, so build its item from the path.
+            if (item.TextDefinition != null) return (item.TextDefinition.ToItem(), item.TextDefinition.Display);
+            // A definition the agent created (record.yaml...): not synced before.
+            if (Managed.ManagedDefinitions.For(item.Path)?.ItemFor(item.Path) is { } managed) return (managed, item.Managed?.Display ?? item.Path);
+            return null;
+        }
+
+        /// <summary>
+        /// After an Apply whose self-committing save went through but a later step failed (<see cref="Managed.ManagedApplyResult.SelfCommitted"/>):
+        /// re-reads the item's definition from the database (the sync export) and makes that its baseline, keeping the agent's
+        /// version, so the item is re-planned against the definition as it now is. Runs off the UI thread.
+        /// </summary>
+        public static async Task<ResolveResult> RebaselineAsync(CodeAssistSession session, ReviewItem item)
+        {
+            await session.ResyncLock.WaitAsync().ConfigureAwait(false);
+            try
             {
-                // One the agent created: not synced before, so build its item from the path.
-                liveItem = item.TextDefinition.ToItem();
-                display = item.TextDefinition.Display;
+                var dataManager = session.AppDesigner.DataManager;
+                if (dataManager?.IsConnected != true)
+                    return new ResolveResult(false, $"No database connection, so AppRefiner couldn't re-read {item.Path}: get it again (get_definition) before applying again.");
+                if (item.Program != null || DefinitionOf(session, item) is not { } definition)
+                    return new ResolveResult(false, $"AppRefiner can't tell which definition {item.Path} belongs to: get it again (get_definition) before applying again.");
+                var files = new ProjectSyncEngine().ExportDefinition(definition.Item, dataManager);
+                if (files == null) return new ResolveResult(false, $"AppRefiner can't read {definition.Display} back (no sync for its type).");
+                return Rebaseline(session, item, definition.Item, files);
             }
-            else if (Managed.ManagedDefinitions.For(item.Path)?.ItemFor(item.Path) is { } managed)
+            finally
             {
-                // A definition the agent created (record.yaml...): not synced before.
-                liveItem = managed;
-                display = item.Managed?.Display ?? item.Path;
+                session.ResyncLock.Release();
             }
-            else return new ResolveResult(false, $"AppRefiner can't tell which definition {item.Path} belongs to.");
-            return ReadBackDefinition(session, item, dataManager, liveItem, display);
+        }
+
+        /// <summary>
+        /// Makes <paramref name="files"/> (the definition as the database has it, exported the way sync writes it) the baseline of
+        /// the definition's files, through the session repository and the sync manifest like any read-back: the agent's pending
+        /// files stay on disk as they are (now changes against the fresh baseline), files the agent didn't change are written
+        /// as the database has them. No files (the definition is gone) takes the item's file out of the baseline. The caller
+        /// holds <c>session.ResyncLock</c>.
+        /// </summary>
+        public static ResolveResult Rebaseline(CodeAssistSession session, ReviewItem item, LiveProjectItem liveItem, IReadOnlyList<SyncFile> files)
+        {
+            var repository = session.Repository;
+            var pending = new HashSet<string>(repository.Changes().Select(c => c.Path), StringComparer.OrdinalIgnoreCase) { item.Path };
+            var baselines = new Dictionary<string, byte[]?>(StringComparer.OrdinalIgnoreCase);
+            if (files.Count > 0)
+            {
+                var manifest = SyncManifest.Load(session.Root, out _);
+                string identity = SyncedDefinition.IdentityOf(liveItem.ObjectType, liveItem.Keys);
+                var previous = manifest?.Definitions.FirstOrDefault(d => d.Identity == identity)?.Files.Select(f => f.Path).ToList() ?? new List<string>();
+                var keepLocal = new HashSet<string>(files.Select(f => f.RelativePath).Where(pending.Contains), StringComparer.OrdinalIgnoreCase);
+                ProjectSyncEngine.RecordDefinition(session.Root, liveItem, files, keepLocal);
+                foreach (var file in files) baselines[file.RelativePath] = file.ToBytes();
+                // Files the definition no longer has: RecordDefinition removed them from disk, so they leave the baseline too.
+                foreach (var stale in previous.Where(p => !baselines.ContainsKey(p))) baselines[stale] = null;
+            }
+            if (!baselines.ContainsKey(item.Path)) baselines[item.Path] = null; // the database has no such file (now)
+            bool moved = repository.CommitContent(baselines,
+                $"Re-read after a save that committed before the Apply failed: {item.Path} ({DateTime.Now:yyyy-MM-dd HH:mm})");
+            Debug.Log($"CodeAssist: re-baselined {item.Path} from the database ({files.Count} file(s); baseline {(moved ? "moved" : "unchanged")})");
+            return new ResolveResult(true, moved
+                ? $"Re-read {item.Path} from the database as its new baseline (the agent's version is kept): applying again only does what's still missing."
+                : $"{item.Path}'s baseline already matches the database (the agent's version is kept).");
         }
 
         /// <summary>

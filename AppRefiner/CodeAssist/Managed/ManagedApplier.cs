@@ -23,6 +23,13 @@ namespace AppRefiner.CodeAssist.Managed
         /// </summary>
         public bool NoSelection { get; init; }
 
+        /// <summary>
+        /// A self-committing save (<see cref="ManagedPlan.SelfCommits"/>) went through before a later step failed: the program said
+        /// so (<see cref="ManagedApplier.SavedMarker"/>). <see cref="ChangedDatabase"/> is set too; review re-reads the item's
+        /// baseline from the database (<see cref="ReviewResolver.RebaselineAsync"/>) so the next plan only does what's still missing.
+        /// </summary>
+        public bool SelfCommitted { get; init; }
+
         /// <summary>A cycle (<see cref="CycleApplier"/>): each member's own result, in path order.</summary>
         public IReadOnlyList<(string Path, ManagedApplyResult Result)>? Members { get; init; }
     }
@@ -87,7 +94,7 @@ namespace AppRefiner.CodeAssist.Managed
 
             string log = CombinedLog(first, second);
             if (Outcome(plan.Display, first, second, plan.SecondProgram != null) is { } failed)
-                return failed with { SubmittedText = plan.SubmittedText };
+                return SelfCommitOutcome(plan.SelfCommits, plan.Display, first, failed) with { SubmittedText = plan.SubmittedText };
 
             if (!plan.SettlesFile)
             {
@@ -286,8 +293,58 @@ namespace AppRefiner.CodeAssist.Managed
             return null;
         }
 
-        /// <summary>One run of a %Metadata program: committed (every step returned OK), why not, and its log.</summary>
-        public sealed record RunOutcome(bool Ok, string Why, string Log);
+        /// <summary>
+        /// One run of a %Metadata program: committed (every step returned OK), why not, and its log. <paramref name="StepsRan"/>
+        /// is false when the run itself failed (compile, execute, time-out), so the log may not say how far it got.
+        /// </summary>
+        public sealed record RunOutcome(bool Ok, string Why, string Log, bool StepsRan = true);
+
+        /// <summary>
+        /// What a self-committing type's program returns for a failure after its save (pages, content references): "ERR: " then
+        /// this, then what failed. The save committed, so the database changed even though the run didn't. The kinds emit it from
+        /// this constant; <see cref="SelfCommitOutcome"/> reads it back from the run log.
+        /// </summary>
+        public const string SavedMarker = "saved (the save commits), but";
+
+        /// <summary>
+        /// A failed run of a self-committing type (<paramref name="selfCommits"/>), told apart by the program's own output rather
+        /// than guessed: a step that returned "ERR: <see cref="SavedMarker"/> ..." saved before it failed, so the result says so
+        /// and sets <see cref="ManagedApplyResult.ChangedDatabase"/> and <see cref="ManagedApplyResult.SelfCommitted"/> (review
+        /// re-baselines the item). Any other ERR came before the save (the programs check and look up everything first): nothing
+        /// changed, the result stands. A run that stopped without step output (<see cref="RunOutcome.StepsRan"/> false) can't say:
+        /// not re-baselined (the stale check on the next Apply catches a save), but the message says to check. Other types and
+        /// compile errors come back unchanged.
+        /// </summary>
+        public static ManagedApplyResult SelfCommitOutcome(bool selfCommits, string display, RunOutcome run, ManagedApplyResult failed)
+        {
+            if (!selfCommits || failed.Applied || failed.Compile != null) return failed;
+            if (SavedThenFailed(run.Log) is { } after)
+                return failed with
+                {
+                    Message = $"{display} was saved (its save commits by itself), but {after}. The database has changed.",
+                    ChangedDatabase = true,
+                    SelfCommitted = true,
+                };
+            if (!run.StepsRan)
+                return failed with
+                {
+                    Message = $"{failed.Message} Its save commits by itself, so it may have saved before the run stopped: " +
+                              "check it in App Designer before applying again.",
+                };
+            return failed;
+        }
+
+        /// <summary>What failed after the save, from the first step that returned "ERR: <see cref="SavedMarker"/> ...", or null.</summary>
+        private static string? SavedThenFailed(string log)
+        {
+            string marker = "ERR: " + SavedMarker;
+            int at = log.IndexOf(marker, StringComparison.Ordinal);
+            if (at < 0) return null;
+            string rest = log[(at + marker.Length)..];
+            int end = rest.IndexOf('\n');
+            rest = (end < 0 ? rest : rest[..end]).Trim().TrimEnd('.');
+            return rest.Length > 0 ? rest : "a step after it failed";
+        }
 
         private static RunOutcome Run(SqlProxy proxy, ManagedPlan plan, string program, string path, string what) =>
             RunProgram(proxy, program, plan.PatchMode, path, what, $"{plan.Action} {plan.Display}");
@@ -309,7 +366,7 @@ namespace AppRefiner.CodeAssist.Managed
             Debug.Log($"CodeAssist: apply {path}{what} log:\n{log}");
             bool ok = result.ResultIsOk && result.WasCommitted;
             string why = ok ? "" : !result.Succeeded ? $"the run failed at {result.Stage} ({result.Status})" : "a step didn't return OK, so nothing was saved (rolled back)";
-            return new RunOutcome(ok, why, log);
+            return new RunOutcome(ok, why, log, result.Succeeded);
         }
 
         /// <summary>Both runs' logs (one run: just its log).</summary>

@@ -78,6 +78,9 @@ namespace AppRefiner.CodeAssist.Managed
 
         public string Kind => "page";
 
+        /// <summary>A page save commits the open transaction (see the class remarks).</summary>
+        public bool SelfCommits => true;
+
         public bool Owns(string path) => Parse(path) != null;
 
         public LiveProjectItem? ItemFor(string path) => Parse(path) is { } p ? new LiveProjectItem
@@ -1720,7 +1723,7 @@ namespace AppRefiner.CodeAssist.Managed
             _ => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? "0",
         };
 
-        private const string Saved = "saved (the save commits), but";
+        private const string Saved = ManagedApplier.SavedMarker;
 
         /// <summary>
         /// The catch of the save: an exception after the manager call (&amp;saved set) says so, because the save committed and the
