@@ -16,7 +16,7 @@ namespace AppRefiner.CodeAssist
 
     /// <summary>
     /// A re-read file. <paramref name="FilledIn"/>: for <see cref="ResyncKind.AgentVersionSaved"/> YAML whose read-back only
-    /// added keys the agent left out (defaults), those keys (<see cref="YamlDefaults.FilledIn"/>); otherwise null.
+    /// added keys the agent left out (defaults), those keys' paths (<see cref="YamlDefaults.FilledIn"/>); otherwise null.
     /// </summary>
     public sealed record ResyncedFile(string Path, ResyncKind Kind, IReadOnlyList<string>? FilledIn = null);
 
@@ -398,7 +398,7 @@ namespace AppRefiner.CodeAssist
             string mine = ReviewPlanner.Decode(disk!), saved = ReviewPlanner.Decode(database);
             if (SameSavedText(path, mine, saved)) return new ResyncedFile(path, ResyncKind.AgentVersionSaved);
             if ((path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".yml", StringComparison.OrdinalIgnoreCase)) &&
-                YamlDefaults.FilledIn(mine, saved) is { } filled)
+                YamlDefaults.FilledIn(mine, saved, baseline == null ? null : ReviewPlanner.Decode(baseline)) is { } filled)
                 return new ResyncedFile(path, ResyncKind.AgentVersionSaved, filled);
             return new ResyncedFile(path, ResyncKind.SavedDifferently);
         }
