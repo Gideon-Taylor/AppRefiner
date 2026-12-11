@@ -24,6 +24,14 @@ namespace AppRefiner.CodeAssist.Managed
 
         public const string DefaultMarket = "GBL";
 
+        /// <summary>PSMENUITEM.BARLABEL length (PSDBFIELD).</summary>
+        public const int MaxBarLabel = 10;
+
+        private static readonly System.Text.RegularExpressions.Regex NamePattern = new("^[A-Z0-9_]+$");
+
+        /// <summary>Names go into generated PeopleCode and SQL: only A-Z, 0-9 and _.</summary>
+        private static bool BadName(string upper) => upper.Length > 0 && !NamePattern.IsMatch(upper);
+
         public string Kind => "menu";
 
         public bool Owns(string path) => NameOf(path) != null;
@@ -56,12 +64,16 @@ namespace AppRefiner.CodeAssist.Managed
 
             /// <summary>The market the item opens (GBL when the file gives none).</summary>
             public string EffectiveMarket => Market.Length == 0 ? DefaultMarket : Market;
+
+            /// <summary>The bar label written (the bar name when the file gives none).</summary>
+            public string EffectiveBarLabel => BarLabel.Length > 0 ? BarLabel : Bar;
         }
 
         public ManagedPlan Plan(ManagedContext context)
         {
             string name = NameOf(context.Path) ?? throw new ArgumentException($"{context.Path} isn't a menu file.");
             var plan = new ManagedPlan(this, name, context.Action);
+            if (BadName(name)) return ManagedPlan.Refused(this, name, context.Action, $"Menu name {name} may only use A-Z, 0-9 and _.");
             if (!ManagedSql.ParseBoth(plan, context, "menu.yaml", out MenuDocument? before, out MenuDocument? after)) return plan;
             var dm = context.DataManager;
             bool exists = ManagedSql.Exists(dm, "PSMENUDEFN", new[] { "MENUNAME" }, name);
@@ -231,6 +243,11 @@ namespace AppRefiner.CodeAssist.Managed
                     problems.Add("bars: a bar has no name (bar:).");
                     continue;
                 }
+                if (problems != null && BadName(barName))
+                {
+                    problems.Add($"bars: bar {barName} may only use A-Z, 0-9 and _ in its name.");
+                    continue;
+                }
                 if (problems != null && !bars.Add(barName)) problems.Add($"bars: bar {barName} is listed twice. Put its items under one entry.");
                 foreach (var i in bar.Items ?? new())
                 {
@@ -242,6 +259,17 @@ namespace AppRefiner.CodeAssist.Managed
                     }
                     var row = new ItemRow(barName, ManagedSql.Normalize(bar.Label), item, ManagedSql.Normalize(i.Label),
                         string.IsNullOrWhiteSpace(i.Type) ? null : i.Type.Trim().ToLowerInvariant(), U(i.Component), U(i.Market), U(i.SearchRecord), i.TransferCount);
+                    if (problems != null)
+                    {
+                        bool bad = false;
+                        foreach (var (key, value) in new[] { ("item", row.Item), ("component", row.Component), ("market", row.Market), ("search_record", row.SearchRecord) })
+                            if (BadName(value))
+                            {
+                                problems.Add($"bars: item {barName}.{row.Item} {key} {value} may only use A-Z, 0-9 and _.");
+                                bad = true;
+                            }
+                        if (bad) continue;
+                    }
                     if (!rows.TryAdd(row.Key, row) && problems != null) problems.Add($"bars: item {row.Key} is listed twice.");
                 }
             }
@@ -249,14 +277,14 @@ namespace AppRefiner.CodeAssist.Managed
         }
 
         private static bool Differs(ItemRow was, ItemRow row) =>
-            was.Label != row.Label || was.BarLabel != row.BarLabel || !Same(was.Component, row.Component) || was.EffectiveMarket != row.EffectiveMarket
+            was.Label != row.Label || was.EffectiveBarLabel != row.EffectiveBarLabel || !Same(was.Component, row.Component) || was.EffectiveMarket != row.EffectiveMarket
             || was.SearchRecord != row.SearchRecord;
 
         private static string DescribeChange(ItemRow was, ItemRow row)
         {
             var parts = new List<string>();
             if (was.Label != row.Label) parts.Add($"label \"{row.Label}\"");
-            if (was.BarLabel != row.BarLabel) parts.Add($"bar label \"{row.BarLabel}\"");
+            if (was.EffectiveBarLabel != row.EffectiveBarLabel) parts.Add($"bar label \"{row.EffectiveBarLabel}\"");
             if (!Same(was.Component, row.Component) || was.EffectiveMarket != row.EffectiveMarket) parts.Add($"opens {row.Component}.{row.EffectiveMarket}");
             if (was.SearchRecord != row.SearchRecord) parts.Add(row.SearchRecord.Length > 0 ? $"search record {row.SearchRecord}" : "no search record override");
             return string.Join(", ", parts);
@@ -267,7 +295,8 @@ namespace AppRefiner.CodeAssist.Managed
             if (NameLimits.TooLong(Database.PSCLASSID.MENUBAR, row.Bar) is { } bar) plan.Problems.Add(bar);
             if (NameLimits.TooLong(Database.PSCLASSID.MENUITEM, row.Item) is { } item) plan.Problems.Add(item);
             ManagedSql.CheckLength(plan, $"bars: item {row.Key} label", row.Label);
-            ManagedSql.CheckLength(plan, $"bars: bar {row.Bar} label", row.BarLabel, 10);
+            // PSMENUITEM.BARLABEL holds 10 (PSDBFIELD, EP92U058); the bar name stands in when there's no label.
+            ManagedSql.CheckLength(plan, $"bars: bar {row.Bar} label{(row.BarLabel.Length == 0 ? " (the bar name, as there's no label)" : "")}", row.EffectiveBarLabel, MaxBarLabel);
             ManagedSql.CheckLength(plan, $"bars: item {row.Key} component", row.Component, 18);
             ManagedSql.CheckLength(plan, $"bars: item {row.Key} market", row.Market, 3);
             ManagedSql.CheckLength(plan, $"bars: item {row.Key} search_record", row.SearchRecord, 15);
@@ -427,28 +456,19 @@ namespace AppRefiner.CodeAssist.Managed
         private static string SaveProgram(string name, MenuValues v, List<ItemRow> add, List<ItemRow> remove, List<(ItemRow Old, ItemRow New)> change)
         {
             var f = new StringBuilder();
-            // PSMENUITEM rows for one item, optionally with one more column equal to a value (read-back only).
-            f.Append("Function ArMenuItemCount(&menu As string, &bar As string, &item As string, &col As string, &val As string) Returns integer\n");
+            // PSMENUITEM rows for one item plus an extra condition: with &val, &extra uses :4 for it; without, &extra is literal (read-back only).
+            f.Append("Function ArMenuItemCount(&menu As string, &bar As string, &item As string, &extra As string, &val As string) Returns integer\n");
             f.Append("   Local integer &n;\n");
-            f.Append("   If All(&col) Then\n");
-            f.Append("      SQLExec(\"SELECT COUNT(*) FROM PSMENUITEM WHERE MENUNAME = :1 AND BARNAME = :2 AND ITEMNAME = :3 AND \" | &col | \" = :4\", &menu, &bar, &item, &val, &n);\n");
+            f.Append("   If All(&val) Then\n");
+            f.Append("      SQLExec(\"SELECT COUNT(*) FROM PSMENUITEM WHERE MENUNAME = :1 AND BARNAME = :2 AND ITEMNAME = :3\" | &extra, &menu, &bar, &item, &val, &n);\n");
             f.Append("   Else\n");
-            f.Append("      SQLExec(\"SELECT COUNT(*) FROM PSMENUITEM WHERE MENUNAME = :1 AND BARNAME = :2 AND ITEMNAME = :3\", &menu, &bar, &item, &n);\n");
+            f.Append("      SQLExec(\"SELECT COUNT(*) FROM PSMENUITEM WHERE MENUNAME = :1 AND BARNAME = :2 AND ITEMNAME = :3\" | &extra, &menu, &bar, &item, &n);\n");
             f.Append("   End-If;\n");
             f.Append("   Return &n;\n");
             f.Append("End-Function;\n\n");
-            if (add.Count > 0 && !v.IsNew)
-            {
-                // The next item number in a bar of the stored menu.
-                f.Append("Function ArNextItemNum(&menu As string, &bar As string) Returns integer\n");
-                f.Append("   Local integer &n;\n");
-                f.Append("   SQLExec(\"SELECT MAX(ITEMNUM) FROM PSMENUITEM WHERE MENUNAME = :1 AND BARNAME = :2\", &menu, &bar, &n);\n");
-                f.Append("   Return &n + 1;\n");
-                f.Append("End-Function;\n\n");
-            }
             f.Append("Function ArSaveMenu() Returns string\n");
             f.Append("   Local %metadata:MenuDefn:MenuDefn_Manager &m = create %metadata:MenuDefn:MenuDefn_Manager();\n");
-            f.Append("   Local %metadata:MenuDefn:MenuDefn &d;\n");
+            f.Append("   Local %metadata:MenuDefn:MenuDefn &d, &d2;\n");
             f.Append("   Local object &row;\n   Local integer &i;\n   Local integer &found = 0;\n   Local string &key;\n");
             f.Append("   try\n      &secErr = \"\";\n");
             if (v.IsNew)
@@ -479,7 +499,7 @@ namespace AppRefiner.CodeAssist.Managed
                 // One pass from the last row down: delete or edit the matched items. An edited row needs Status or the edit is dropped.
                 f.Append("      For &i = &d.Count_Mit To 1 Step - 1\n");
                 f.Append("         &row = &d.Get_Mit(&i);\n");
-                f.Append("         &key = Upper(SecGet(&row, \"BarName\")) | \".\" | Upper(SecGet(&row, \"ItemName\"));\n");
+                f.Append("         &key = Upper(RTrim(SecGet(&row, \"BarName\"))) | \".\" | Upper(RTrim(SecGet(&row, \"ItemName\")));\n");
                 f.Append("         Evaluate &key\n");
                 foreach (var row in remove)
                     f.Append($"         When {S(row.Key)}\n            &d.Delete_Mit(&i);\n            &found = &found + 1;\n            Break;\n");
@@ -487,7 +507,7 @@ namespace AppRefiner.CodeAssist.Managed
                 {
                     f.Append($"         When {S(row.Key)}\n");
                     if (was.Label != row.Label) f.Append($"            SecSet(&row, \"ItemLabel\", {S(row.Label)});\n");
-                    if (was.BarLabel != row.BarLabel) f.Append($"            SecSet(&row, \"BarLabel\", {S(row.BarLabel)});\n");
+                    if (was.EffectiveBarLabel != row.EffectiveBarLabel) f.Append($"            SecSet(&row, \"BarLabel\", {S(row.EffectiveBarLabel)});\n");
                     if (!Same(was.Component, row.Component) || was.EffectiveMarket != row.EffectiveMarket)
                     {
                         f.Append($"            SecSet(&row, \"PnlGrpName\", {S(row.Component)});\n");
@@ -502,22 +522,30 @@ namespace AppRefiner.CodeAssist.Managed
                 f.Append($"      If &found < {remove.Count + change.Count} Then\n" +
                          $"         Return \"ERR: found \" | &found | \" of the {remove.Count + change.Count} items to remove or change (re-sync the menu)\";\n      End-If;\n");
             }
-            var numbered = new Dictionary<string, int>();
+            bool renumber = !v.IsNew && add.Count + remove.Count > 0;
+            if (renumber)
+            {
+                // The manager ignores ItemNum and stores a written row's position (live, 8.63): rows it doesn't write keep their old
+                // number, so after a remove or add two items could share one. Write every stored row that's out of position (Status 2)
+                // so the menu is numbered 1..n in its order. New rows are appended after this, at the end.
+                f.Append("      For &i = 1 To &d.Count_Mit\n");
+                f.Append("         &row = &d.Get_Mit(&i);\n");
+                f.Append("         If Value(SecGet(&row, \"ItemNum\")) <> &i Then\n");
+                f.Append($"            SecSet(&row, \"Status\", {ChangedStatus});\n");
+                f.Append("         End-If;\n");
+                f.Append("      End-For;\n");
+            }
             foreach (var row in add)
             {
-                int k = numbered.TryGetValue(row.Bar, out int seen) ? seen : 0;
-                numbered[row.Bar] = k + 1;
                 if (!v.IsNew)
                     f.Append($"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \"\", \"\") > 0 Then\n" +
                              $"         Return \"ERR: menu {name} already has item {row.Key} (re-sync the menu)\";\n      End-If;\n");
+                // ItemNum isn't set: the manager numbers the row by its position.
                 f.Append("      &row = &d.Append_Mit(&d.Count_Mit);\n");
                 f.Append($"      SecSet(&row, \"ItemType\", {ComponentItem});\n");
-                f.Append(v.IsNew
-                    ? $"      SecSet(&row, \"ItemNum\", {k + 1});\n"
-                    : $"      SecSet(&row, \"ItemNum\", ArNextItemNum({S(name)}, {S(row.Bar)}) + {k});\n");
                 f.Append($"      SecSet(&row, \"Market\", {S(row.EffectiveMarket)});\n");
                 f.Append($"      SecSet(&row, \"BarName\", {S(row.Bar)});\n");
-                f.Append($"      SecSet(&row, \"BarLabel\", {S(row.BarLabel.Length > 0 ? row.BarLabel : row.Bar)});\n");
+                f.Append($"      SecSet(&row, \"BarLabel\", {S(row.EffectiveBarLabel)});\n");
                 f.Append($"      SecSet(&row, \"ItemName\", {S(row.Item)});\n");
                 f.Append($"      SecSet(&row, \"ItemLabel\", {S(row.Label)});\n");
                 f.Append($"      SecSet(&row, \"PnlGrpName\", {S(row.Component)});\n");
@@ -528,41 +556,60 @@ namespace AppRefiner.CodeAssist.Managed
                 ? $"      If Not &d.SaveNewDefn() Then\n         Return \"ERR: SaveNewDefn (menu {name}) returned False\";\n      End-If;\n"
                 : $"      If Not &d.UpdateDefn() Then\n         Return \"ERR: UpdateDefn (menu {name}) returned False\";\n      End-If;\n");
 
-            // Read-back.
+            // Read-back. Blank text is stored as one space.
             f.Append($"      If SecCount1(\"PSMENUDEFN\", \"MENUNAME = :1\", {S(name)}) = 0 Then\n         Return \"ERR: menu {name} isn't in PSMENUDEFN after the save\";\n      End-If;\n");
             void MenuIs(string column, string? value)
             {
-                if (string.IsNullOrEmpty(value)) return;
-                f.Append($"      If SecCount2(\"PSMENUDEFN\", \"MENUNAME = :1 AND {column} = :2\", {S(name)}, {S(value)}) = 0 Then\n" +
-                         $"         Return \"ERR: PSMENUDEFN.{column} isn't what was saved\";\n      End-If;\n");
+                if (value == null) return;
+                f.Append(value.Length == 0
+                    ? $"      If SecCount1(\"PSMENUDEFN\", \"MENUNAME = :1 AND {column} = ' '\", {S(name)}) = 0 Then\n"
+                    : $"      If SecCount2(\"PSMENUDEFN\", \"MENUNAME = :1 AND {column} = :2\", {S(name)}, {S(value)}) = 0 Then\n");
+                f.Append($"         Return \"ERR: PSMENUDEFN.{column} isn't what was saved\";\n      End-If;\n");
             }
+            void MenuNumber(string column, int? value)
+            {
+                if (value == null) return;
+                f.Append($"      If SecCount1(\"PSMENUDEFN\", \"MENUNAME = :1 AND {column} = {value}\", {S(name)}) = 0 Then\n" +
+                         $"         Return \"ERR: PSMENUDEFN.{column} isn't {value}\";\n      End-If;\n");
+            }
+            static int? Flag(bool? value) => value == null ? null : value.Value ? 1 : 0;
             MenuIs("MENULABEL", v.Label);
             MenuIs("DESCR", v.Description);
             MenuIs("MENUGROUP", v.Group);
-            if (v.MenuOrder != null)
-                f.Append($"      If SecCount1(\"PSMENUDEFN\", \"MENUNAME = :1 AND MENUORDER = {v.MenuOrder}\", {S(name)}) = 0 Then\n" +
-                         "         Return \"ERR: PSMENUDEFN.MENUORDER isn't what was saved\";\n      End-If;\n");
-            if (v.GroupOrder != null)
-                f.Append($"      If SecCount1(\"PSMENUDEFN\", \"MENUNAME = :1 AND GROUPORDER = {v.GroupOrder}\", {S(name)}) = 0 Then\n" +
-                         "         Return \"ERR: PSMENUDEFN.GROUPORDER isn't what was saved\";\n      End-If;\n");
+            MenuNumber("MENUORDER", v.MenuOrder);
+            MenuNumber("GROUPORDER", v.GroupOrder);
+            MenuNumber("INSTALLED", Flag(v.Installed));
+            MenuNumber("GROUPSEP", Flag(v.GroupSeparator));
+            MenuNumber("MENUSEP", Flag(v.MenuSeparator));
+            if (v.LongDescription != null)
+            {
+                // DESCRLONG is a long (CLOB) column: compare through a freshly loaded definition instead of SQL.
+                f.Append($"      &d2 = &m.GetDefnToUpdate(create %metadata:Key(Key:Class_Menu, {S(name)}));\n");
+                f.Append($"      If None(&d2) Then\n         Return \"ERR: reloading menu {name} returned nothing\";\n      End-If;\n");
+                f.Append($"      If Substitute(SecGet(&d2, \"DescrLong\"), Char(13), \"\") <> RTrim({S(v.LongDescription)}) Then\n" +
+                         "         Return \"ERR: DescrLong isn't what was saved\";\n      End-If;\n");
+            }
             void ItemIs(ItemRow row, string column, string value)
             {
-                if (value.Length == 0) return;
-                f.Append($"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \"{column}\", {S(value)}) = 0 Then\n" +
-                         $"         Return \"ERR: PSMENUITEM {row.Key}: {column} isn't {value.Replace("\"", "'")}\";\n      End-If;\n");
+                f.Append(value.Length == 0
+                    ? $"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \" AND {column} = ' '\", \"\") = 0 Then\n"
+                    : $"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \" AND {column} = :4\", {S(value)}) = 0 Then\n");
+                f.Append($"         Return \"ERR: PSMENUITEM {row.Key}: {column} isn't what was saved\";\n      End-If;\n");
             }
             foreach (var row in add)
             {
                 f.Append($"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \"\", \"\") = 0 Then\n" +
                          $"         Return \"ERR: PSMENUITEM has no item {row.Key}\";\n      End-If;\n");
                 ItemIs(row, "ITEMLABEL", row.Label);
+                ItemIs(row, "BARLABEL", row.EffectiveBarLabel);
                 ItemIs(row, "PNLGRPNAME", row.Component);
                 ItemIs(row, "MARKET", row.EffectiveMarket);
+                if (row.SearchRecord.Length > 0) ItemIs(row, "SEARCHRECNAME", row.SearchRecord);
             }
             foreach (var (was, row) in change)
             {
                 if (was.Label != row.Label) ItemIs(row, "ITEMLABEL", row.Label);
-                if (was.BarLabel != row.BarLabel) ItemIs(row, "BARLABEL", row.BarLabel);
+                if (was.EffectiveBarLabel != row.EffectiveBarLabel) ItemIs(row, "BARLABEL", row.EffectiveBarLabel);
                 if (!Same(was.Component, row.Component) || was.EffectiveMarket != row.EffectiveMarket)
                 {
                     ItemIs(row, "PNLGRPNAME", row.Component);
@@ -573,6 +620,9 @@ namespace AppRefiner.CodeAssist.Managed
             foreach (var row in remove)
                 f.Append($"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \"\", \"\") > 0 Then\n" +
                          $"         Return \"ERR: PSMENUITEM still has item {row.Key}\";\n      End-If;\n");
+            if (renumber || v.IsNew)
+                f.Append($"      If SecCount1(\"PSMENUITEM\", \"MENUNAME = :1 AND ITEMNUM IN (SELECT ITEMNUM FROM PSMENUITEM WHERE MENUNAME = :1 GROUP BY ITEMNUM HAVING COUNT(*) > 1)\", {S(name)}) > 0 Then\n" +
+                         "         Return \"ERR: two items of the menu share an ITEMNUM after the save\";\n      End-If;\n");
             f.Append($"      Return \"OK: saved menu {name}\";\n");
             f.Append("   catch Exception &e\n      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n");
             var script = new MetadataTemplates.ScriptBuilder();
