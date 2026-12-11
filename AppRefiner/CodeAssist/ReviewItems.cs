@@ -146,6 +146,8 @@ namespace AppRefiner.CodeAssist
                 item.Status = state.StatusOf(session.Root, change.Path);
                 items.Add(item);
             }
+            // Classes that import each other: Ready together once nothing outside the cycle stops them.
+            ApplyOrder.MarkCycles(items);
             int marks = state.Marks.Count;
             state.Prune(changes.Select(c => c.Path));
             if (state.Marks.Count != marks) state.Save(session.Root);

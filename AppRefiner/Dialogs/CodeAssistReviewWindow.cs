@@ -217,7 +217,9 @@ namespace AppRefiner.Dialogs
             Style(doneButton, "Mark Done", new Point(216, y), 120, Color.FromArgb(100, 100, 100));
             applyButton.Click += async (s, e) =>
             {
-                if (list.SelectedItems.Count > 1) await ApplyAsync(SelectedAll.Where(i => i.CanApply).ToList());
+                // Waiting managed changes come too: they follow the selected changes they wait on.
+                if (list.SelectedItems.Count > 1)
+                    await ApplyAsync(SelectedAll.Where(i => i.CanApply || (i.Managed != null && i.Status == ReviewStatus.Pending)).ToList());
                 else if (Selected is { } item) await ApplyAsync(new[] { item });
             };
             rejectButton.Click += (s, e) => Reject();
@@ -231,7 +233,7 @@ namespace AppRefiner.Dialogs
             Style(refreshButton, "Check Again", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
             Style(applyAllButton, "Apply All Ready", new Point(0, y), 140, Color.FromArgb(100, 100, 100));
             applyAllButton.Click += async (s, e) =>
-                await ApplyAsync(items.Where(i => i.CanApply && i.Status == ReviewStatus.Pending).ToList());
+                await ApplyAsync(items.Where(i => i.CanApply && i.Status == ReviewStatus.Pending).ToList(), all: true);
             refreshButton.Click += async (s, e) => await LoadAsync();
             closeButton.Click += (s, e) => Close();
             Style(requestsButton, "Requests", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
@@ -620,12 +622,17 @@ namespace AppRefiner.Dialogs
         [DllImport("user32.dll")]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
-        private async Task ApplyAsync(IReadOnlyList<ReviewItem> toApply)
+        /// <summary>
+        /// Applies <paramref name="toApply"/>: managed changes in dependency rounds (a selected change that waits on another
+        /// selected change follows it), then editor-backed ones. <paramref name="all"/>: Apply All Ready, which also takes
+        /// every pending change that will follow.
+        /// </summary>
+        private async Task ApplyAsync(IReadOnlyList<ReviewItem> toApply, bool all = false)
         {
             if (busy || toApply.Count == 0) return;
             if (toApply.Any(i => i.Managed != null))
             {
-                await ApplyManagedAsync(toApply.Where(i => i.Managed != null).ToList());
+                await ApplyManagedAsync(toApply.Where(i => i.Managed != null).ToList(), all);
                 // Definitions first: what the code goes into may only exist now, so plan the rest again.
                 var rest = toApply.Where(i => i.Managed == null).Select(i => i.Path).ToList();
                 if (rest.Count == 0) return;
@@ -739,72 +746,152 @@ namespace AppRefiner.Dialogs
         }
 
         /// <summary>
-        /// Definition files AppRefiner applies itself (<see cref="ManagedApplier"/>): asks once, then makes each change in
-        /// the database and reads it back. These are saved changes, not editor changes: there's no undo in App Designer.
+        /// Definition files AppRefiner applies itself (<see cref="ManagedApplier"/>): asks once, then applies in rounds
+        /// (<see cref="ApplyOrder"/>): what's Ready, plan again, what that made Ready, until a round is empty. A change whose
+        /// dependency failed (or didn't compile) isn't attempted; anything independent still goes ahead. Classes that import
+        /// each other go as one unit. These are saved changes, not editor changes: there's no undo in App Designer.
+        /// <paramref name="all"/>: Apply All Ready, so the scope also takes every pending change that will follow.
         /// </summary>
-        private async Task ApplyManagedAsync(List<ReviewItem> toApply)
+        private async Task ApplyManagedAsync(List<ReviewItem> selected, bool all)
         {
-            var question = new StringBuilder(toApply.Count == 1
-                ? $"Apply {toApply[0].Managed!.Display} to the database now?"
-                : $"Apply these {toApply.Count} changes to the database now?");
-            foreach (var item in toApply)
+            var scope = new HashSet<string>(selected.Select(i => i.Path), StringComparer.OrdinalIgnoreCase);
+            IReadOnlyList<ReviewItem> follow = all
+                ? ApplyOrder.WillFollow(items, items.Where(i => i.Managed != null && i.Status == ReviewStatus.Pending)
+                    .Select(i => i.Path).ToHashSet(StringComparer.OrdinalIgnoreCase))
+                : ApplyOrder.WillFollow(items, scope);
+            scope.UnionWith(follow.Select(i => i.Path));
+            var readyNow = ApplyOrder.NextRound(items, scope, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            scope.UnionWith(readyNow.Select(i => i.Path)); // a cycle's members come together, selected or not
+            if (readyNow.Count == 0)
+            {
+                resultLabel.Text = "None of these can be applied yet: what they wait on isn't among them.";
+                return;
+            }
+
+            int total = readyNow.Count + follow.Count;
+            var question = new StringBuilder(total == 1
+                ? $"Apply {readyNow[0].Managed!.Display} to the database now?"
+                : $"Apply these {total} changes to the database now?");
+            foreach (var item in readyNow)
             {
                 question.Append($"\n\n{item.Managed!.Display}:");
                 foreach (string op in item.Managed.Operations.Take(12)) question.Append($"\n  - {op}");
                 if (item.Managed.Operations.Count > 12) question.Append($"\n  ... {item.Managed.Operations.Count - 12} more");
             }
-            question.Append($"\n\nThis saves {(toApply.Count == 1 ? "it" : "them")} (it isn't an unsaved editor change).");
-            if (toApply.Any(i => i.Managed!.SavesProgram != null)) question.Append(" PeopleCode that doesn't compile goes into the editor instead.");
+            if (follow.Count > 0)
+            {
+                question.Append("\n\nThen, as what they wait on is applied:");
+                foreach (var item in follow.Take(20)) question.Append($"\n  - {item.Managed!.Display}");
+                if (follow.Count > 20) question.Append($"\n  ... {follow.Count - 20} more");
+            }
+            question.Append($"\n\nThis saves {(total == 1 ? "it" : "them")} (it isn't an unsaved editor change).");
+            if (readyNow.Concat(follow).Any(i => i.Managed!.SavesProgram != null)) question.Append(" PeopleCode that doesn't compile goes into the editor instead.");
             question.Append(" Open App Designer windows on them show the old version: close them first.");
             if (!Confirm(question.ToString())) return;
 
             var messages = new List<string>();
             var logs = new List<string>();
-            bool reload = false;
+            var failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Never attempted twice in one Apply, whatever the re-plan says: the loop always ends.
+            var attempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var waitingBefore = items.Where(i => i.Managed != null && i.Readiness == Readiness.Waiting).Select(i => i.Path).ToHashSet();
-            try
+            string selectPath = readyNow[0].Path;
+            int n = 0;
+            while (true)
             {
-                for (int i = 0; i < toApply.Count; i++)
+                var round = ApplyOrder.NextRound(items, scope, failed).Where(i => !attempted.Contains(i.Path)).ToList();
+                if (round.Count == 0) break;
+                bool reload = false;
+                try
                 {
-                    var item = toApply[i];
-                    SetBusy(true, $"Applying {item.Managed!.Display}{(toApply.Count > 1 ? $" ({i + 1} of {toApply.Count})" : "")}...");
-                    ManagedApplyResult result;
-                    try
+                    var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var item in round)
                     {
-                        result = await Task.Run(() => ManagedApplier.ApplyAsync(session, item));
+                        if (done.Contains(item.Path)) continue;
+                        if (item.Managed!.CycleWith.Count > 0)
+                        {
+                            var members = round.Where(r => r.Path.Equals(item.Path, StringComparison.OrdinalIgnoreCase) ||
+                                                           item.Managed.CycleWith.Contains(r.Path, StringComparer.OrdinalIgnoreCase)).ToList();
+                            foreach (var m in members) { done.Add(m.Path); attempted.Add(m.Path); }
+                            n += members.Count;
+                            string names = string.Join(", ", members.Select(m => m.Managed!.Name));
+                            SetBusy(true, $"Applying {names} together ({n} of {Math.Max(n, total)})...");
+                            ManagedApplyResult cycleResult;
+                            try
+                            {
+                                cycleResult = await ApplyCycleAsync(members);
+                            }
+                            catch (Exception ex)
+                            {
+                                Debug.LogException(ex, $"CodeAssist: applying the cycle {names} failed");
+                                cycleResult = new ManagedApplyResult(false, $"{names}: {ex.Message}");
+                            }
+                            Debug.Log($"CodeAssist: apply cycle {names}: {cycleResult.Applied} {cycleResult.Message}");
+                            reload |= cycleResult.Applied || cycleResult.ChangedDatabase || cycleResult.Compile != null;
+                            if (!cycleResult.Applied && cycleResult.Log is { Length: > 0 } cycleLog) logs.Add($"{names}:\r\n{cycleLog.Replace("\n", "\r\n")}");
+                            messages.Add(cycleResult.Message);
+                            if (!cycleResult.Applied) failed.UnionWith(members.Select(m => m.Path));
+                            continue;
+                        }
+
+                        done.Add(item.Path);
+                        attempted.Add(item.Path);
+                        n++;
+                        SetBusy(true, $"Applying {item.Managed.Display}{(total > 1 ? $" ({n} of {Math.Max(n, total)})" : "")}...");
+                        ManagedApplyResult result;
+                        try
+                        {
+                            result = await Task.Run(() => ManagedApplier.ApplyAsync(session, item));
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.LogException(ex, $"CodeAssist: applying {item.Path} failed");
+                            result = new ManagedApplyResult(false, $"{item.Managed.Display}: {ex.Message}");
+                        }
+                        reload |= result.Applied || result.ChangedDatabase || result.Compile != null;
+                        if (!result.Applied && result.Log is { Length: > 0 } log) logs.Add($"{item.Managed.Display}:\r\n{log.Replace("\n", "\r\n")}");
+                        if (!result.Applied) failed.Add(item.Path); // what depends on it isn't attempted; the rest goes ahead
+                        if (result.Compile is { } compile)
+                        {
+                            // Nothing was saved: the code goes into the editor with the error selected.
+                            messages.Add(await ApplyToEditorAfterCompileErrorAsync(item, result, compile));
+                            continue;
+                        }
+                        messages.Add(result.Message);
                     }
-                    catch (Exception ex)
-                    {
-                        Debug.LogException(ex, $"CodeAssist: applying {item.Path} failed");
-                        result = new ManagedApplyResult(false, $"{item.Managed.Display}: {ex.Message}");
-                    }
-                    reload |= result.Applied || result.ChangedDatabase || result.Compile != null;
-                    if (!result.Applied && result.Log is { Length: > 0 } log) logs.Add($"{item.Managed.Display}:\r\n{log.Replace("\n", "\r\n")}");
-                    if (result.Compile is { } compile)
-                    {
-                        // Nothing was saved: the code goes into the editor with the error selected. The rest still goes ahead.
-                        messages.Add(await ApplyToEditorAfterCompileErrorAsync(item, result, compile));
-                        continue;
-                    }
-                    messages.Add(result.Message);
-                    if (!result.Applied) break; // later ones may depend on this one
                 }
-            }
-            finally
-            {
-                SetBusy(false, null);
+                finally
+                {
+                    SetBusy(false, null);
+                }
+                if (IsDisposed) return;
+                if (!reload) break; // nothing changed, so a new plan makes nothing else Ready
+                await LoadAsync(selectPath);
             }
             if (IsDisposed) return;
-            if (reload) await LoadAsync(toApply[0].Path);
-            // A record waiting for a field this applied is ready now.
-            int nowReady = items.Count(i => waitingBefore.Contains(i.Path) && i.CanApply && i.Status == ReviewStatus.Pending);
+            // A record waiting for a field this applied is ready now (outside what was applied).
+            int nowReady = items.Count(i => waitingBefore.Contains(i.Path) && !attempted.Contains(i.Path) && i.CanApply && i.Status == ReviewStatus.Pending);
             if (nowReady > 0) messages.Add($"{nowReady} change{(nowReady == 1 ? " that was" : "s that were")} waiting for this {(nowReady == 1 ? "is" : "are")} ready now: apply {(nowReady == 1 ? "it" : "them")} next.");
+            int skipped = scope.Count(p => !attempted.Contains(p) && items.Any(i => i.Path.Equals(p, StringComparison.OrdinalIgnoreCase) && i.Status == ReviewStatus.Pending));
+            if (skipped > 0 && failed.Count > 0)
+                messages.Add($"{skipped} change{(skipped == 1 ? "" : "s")} that depend{(skipped == 1 ? "s" : "")} on one that wasn't applied {(skipped == 1 ? "wasn't" : "weren't")} attempted.");
             resultLabel.Text = string.Join(" ", messages);
             if (logs.Count > 0 || messages.Count > 1)
             {
                 using var dialog = new TextViewDialog(string.Join("\r\n\r\n", messages.Concat(logs)), "Apply", Handle);
                 dialog.ShowDialog(this);
             }
+        }
+
+        /// <summary>
+        /// Classes that import each other (<see cref="ApplyOrder.MarkCycles"/>), applied as one unit: new classes created
+        /// empty, all but one saved as a stub, then each in full. Not built yet: nothing is applied.
+        /// </summary>
+        private Task<ManagedApplyResult> ApplyCycleAsync(IReadOnlyList<ReviewItem> members)
+        {
+            string names = string.Join(", ", members.Select(m => m.Managed!.Name));
+            return Task.FromResult(new ManagedApplyResult(false,
+                $"{names} import each other and have to be applied together; applying classes that import each other comes next. Nothing was applied."));
         }
 
         private void Reject()
