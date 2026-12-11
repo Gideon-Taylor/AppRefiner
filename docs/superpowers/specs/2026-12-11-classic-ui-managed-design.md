@@ -291,6 +291,26 @@ and deleted.
 - Applied through `PermissionListDefn` `Ait` rows (verified on ALLPAGES with 15,912 rows).
 - A row needs the menu item and the page to exist or be created by the agent's changes.
 
+### SQL objects (`sql/<NAME>[.<MKT>][.<PLATFORM>].sql`) (user request, 2026-12-11)
+
+Larger SQL usually lives in SQL objects (`SQL.NAME`, `GetSQL`, `CreateSQL`) rather than inline PeopleCode, so the
+one-shot needs them. Today an edit to an existing SQL object's base file is applied through App Designer's SQL
+editor (`EditorTargets`), and market / platform variants are manual; nothing creates or deletes one.
+
+- New managed kind `SqlObjectChanges` (SQLTYPE 0) through `SqlRepositoryDefn` — the manager AppRefiner already uses
+  for view SQL (`record-helpers.pcode` `ArViewSql` / `ArDeleteViewSql`: `CreateDefn`, `SqlId`, `SqlType`,
+  `Append_StmtT` with Market, DbType, EffDt 1900-01-01, SqlText; `DeleteDefn(Key(Key:Class_Sql, name,
+  Key:Class_SqlType, "0"))`).
+- Adding `sql/NAME.sql` for a SQL object that doesn't exist creates it (GBL, generic platform). Adding a variant file
+  adds that statement row (market from `.MKT`, DbType from `.PLATFORM`); editing a variant file updates its row;
+  deleting a variant file removes its row; deleting the base file deletes the object (all its variants — refused if
+  a variant file the agent didn't delete would be left behind).
+- Edits to an existing object's base file keep today's editor route (my call: no regression in a path that works,
+  and it opens the SQL in App Designer as developers expect).
+- Delete is refused while stored PeopleCode or App Engine references the object (lookup only), unless the agent's
+  changes remove those references.
+- Read-back: PSSQLTEXTDEFN rows (count per variant and text) decide OK.
+
 ### Self-committing saves
 
 Pages and content references commit as soon as they save. Each review item is already its own program, so this
