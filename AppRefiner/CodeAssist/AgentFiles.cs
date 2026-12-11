@@ -12,11 +12,11 @@ namespace AppRefiner.CodeAssist
         Busy,
     }
 
-    /// <summary>One of the agent's files is still being written; the next refresh reads it.</summary>
+    /// <summary>One of the agent's files is still being written (another process has it open): try again in a moment.</summary>
     public sealed class AgentFileBusyException : IOException
     {
         public AgentFileBusyException(string path, Exception inner)
-            : base($"{Path.GetFileName(path)} is being written; it's read again on the next refresh.", inner)
+            : base($"The agent is still writing {Path.GetFileName(path)}; try again in a moment.", inner)
         {
             FilePath = path;
         }
@@ -35,17 +35,16 @@ namespace AppRefiner.CodeAssist
         /// over the target), <c>*.tmp</c>, backups <c>*~</c>, Emacs locks <c>.#*</c>, Vim swap files <c>*.swp</c> / <c>*.swx</c>.
         /// </summary>
         private static readonly Regex TempName = new(
-            @"(\.tmp\.\d+\.[0-9a-f]+|\.tmp|~|\.sw[px])$|^\.#",
+            @"^(?:\.#.*|.*(?:\.tmp\.\d+\.[0-9a-f]+|\.tmp|~|\.sw[px]))\z",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         /// <summary>
-        /// The same rules as git ignore patterns, for the session repository's .git/info/exclude, so a baseline
-        /// taken while the agent is mid-write doesn't commit its temp file. <see cref="IsTempFile"/> is what decides
-        /// a change; these only keep temp files out of git.
+        /// The exact-suffix rules as git ignore patterns, for the session repository's .git/info/exclude. The atomic-write
+        /// name has no exact git glob (one broad enough would hide real files such as x.tmp.1.csv): <see cref="IsTempFile"/>
+        /// decides changes, and baselines unstage what it matches (<see cref="SessionRepository"/>).
         /// </summary>
         public static readonly IReadOnlyList<string> ExcludePatterns = new[]
         {
-            "*.tmp.[0-9]*.[0-9a-fA-F]*",
             "*.tmp",
             "*.TMP",
             "*~",
@@ -104,6 +103,30 @@ namespace AppRefiner.CodeAssist
                 AgentFileRead.Missing => null,
                 _ => throw new AgentFileBusyException(fullPath, new IOException("in use by another process")),
             };
+        }
+
+        /// <summary>How long a save's read-back waits for the agent to finish writing a file before giving up on it.</summary>
+        public static readonly TimeSpan SaveReadWait = TimeSpan.FromSeconds(1);
+
+        /// <summary>Patterns an earlier version wrote to .git/info/exclude that are too broad: <see cref="SessionRepository.Ensure"/> removes them.</summary>
+        public static readonly IReadOnlyList<string> ObsoleteExcludePatterns = new[] { "*.tmp.[0-9]*.[0-9a-fA-F]*" };
+
+        /// <summary>
+        /// <see cref="ReadBytes"/>, waiting up to <paramref name="wait"/> for a writer to finish (an agent's write takes
+        /// milliseconds). For reads that can't simply happen again on the next refresh, such as a save's read-back.
+        /// Throws <see cref="AgentFileBusyException"/> if it's still being written after that.
+        /// </summary>
+        public static byte[]? ReadBytesWaiting(string fullPath, TimeSpan wait)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                var result = TryRead(fullPath, out var bytes);
+                if (result == AgentFileRead.Ok) return bytes;
+                if (result == AgentFileRead.Missing) return null;
+                if (clock.Elapsed >= wait) throw new AgentFileBusyException(fullPath, new IOException("in use by another process"));
+                Thread.Sleep(50);
+            }
         }
 
         /// <summary>The file as text (UTF-8, BOM dropped), or "" when it isn't there; throws <see cref="AgentFileBusyException"/> while it's being written.</summary>

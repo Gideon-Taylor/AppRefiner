@@ -123,9 +123,17 @@ namespace AppRefiner.CodeAssist
             {
                 var program = programs.Find(change.Path, out bool isReference);
                 if (program == null || isReference) continue;
-                overlay[QualifiedName(program)] = change.Change == FileChange.Deleted
-                    ? null
-                    : ReviewPlanner.ReadText(session, change.Path);
+                try
+                {
+                    overlay[QualifiedName(program)] = change.Change == FileChange.Deleted
+                        ? null
+                        : ReviewPlanner.ReadText(session, change.Path);
+                }
+                catch (AgentFileBusyException ex)
+                {
+                    // Being written: left out of the overlay (the database's version stands in); its own check says busy.
+                    Debug.Log($"CodeAssist: check overlay skips {change.Path}: {ex.Message}");
+                }
             }
             return overlay;
         }

@@ -67,16 +67,36 @@ namespace AppRefiner.CodeAssist
             // older session folders get it too.
             string excludePath = Path.Combine(repo.Info.Path, "info", "exclude");
             var excluded = File.Exists(excludePath) ? File.ReadAllLines(excludePath).ToList() : new List<string>();
+            int removed = excluded.RemoveAll(l => AgentFiles.ObsoleteExcludePatterns.Contains(l));
             var add = AgentFiles.ExcludePatterns.Where(p => !excluded.Contains(p)).ToList();
-            if (add.Count > 0)
+            if (add.Count > 0 || removed > 0)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(excludePath)!);
-                if (!excluded.Contains(ExcludeHeader)) add.Insert(0, ExcludeHeader);
+                if (add.Count > 0 && !excluded.Contains(ExcludeHeader)) add.Insert(0, ExcludeHeader);
                 File.WriteAllLines(excludePath, excluded.Concat(add));
             }
         }
 
-        private const string ExcludeHeader = "# AppRefiner: editor and atomic-write temp files are never changes";
+        /// <summary>
+        /// Keeps a temp file the agent is mid-way through writing (<see cref="AgentFiles.IsTempFile"/>; the atomic-write
+        /// name has no exact git glob) out of a baseline that stages everything.
+        /// </summary>
+        private static void UnstageTempFiles(Git.Repository repo)
+        {
+            var temp = repo.RetrieveStatus(new Git.StatusOptions()).Where(e => AgentFiles.IsTempFile(e.FilePath) &&
+                (e.State.HasFlag(Git.FileStatus.NewInIndex) || e.State.HasFlag(Git.FileStatus.ModifiedInIndex)))
+                .Select(e => e.FilePath).ToList();
+            if (temp.Count == 0) return;
+            if (repo.Head.Tip != null)
+            {
+                Git.Commands.Unstage(repo, temp);
+                return;
+            }
+            foreach (var path in temp) repo.Index.Remove(path);   // first baseline: nothing to unstage back to
+            repo.Index.Write();
+        }
+
+        private const string ExcludeHeader ="# AppRefiner: editor and atomic-write temp files are never changes";
 
         /// <summary>
         /// Commits everything as the new baseline. Returns false when nothing differs from the last
@@ -86,6 +106,7 @@ namespace AppRefiner.CodeAssist
         {
             using var repo = new Git.Repository(Root);
             Git.Commands.Stage(repo, "*");
+            UnstageTempFiles(repo);
             bool firstCommit = repo.Head.Tip == null;
             if (!firstCommit && !repo.RetrieveStatus(new Git.StatusOptions()).IsDirty) return false;
             var signature = new Git.Signature("AppRefiner", "apprefiner@localhost", DateTimeOffset.Now);
@@ -102,6 +123,7 @@ namespace AppRefiner.CodeAssist
         {
             using var repo = new Git.Repository(Root);
             Git.Commands.Stage(repo, "*");
+            UnstageTempFiles(repo);
             foreach (var path in keepPending) Git.Commands.Unstage(repo, path.Replace('\\', '/'));
             if (!repo.RetrieveStatus(new Git.StatusOptions()).Any(e =>
                     e.State.HasFlag(Git.FileStatus.NewInIndex) || e.State.HasFlag(Git.FileStatus.ModifiedInIndex) ||
