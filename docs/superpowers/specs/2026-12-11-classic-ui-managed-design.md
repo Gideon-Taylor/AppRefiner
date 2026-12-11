@@ -197,8 +197,12 @@ boxes or know whether two controls overlap. Two tools (my call on their shape; a
   after the widest label in their group, one control per row, 4 px grid, group boxes grown to fit what they hold,
   push buttons on their own row unless placed. Missing `size` is filled the same way Apply would. It writes the
   result back to the agent's file (a normal pending change) and returns a short summary plus the sketch below.
-- **`preview_page`** — takes a page file path and returns the `layout.txt`-style sketch of the agent's version
-  (the existing `PageLayoutSketch`, run on the file rather than the database) plus a list of problems:
+- **`preview_page`** — takes a page file path and returns a **PNG picture** of the agent's version (user question,
+  my call: a multimodal model judges spacing and alignment from an image far better than from ASCII art or SVG
+  source, which it would only read as numbers it already has in page.yaml). AppRefiner draws it with GDI+ at 1:1
+  App Designer pixels: controls as App Designer-like boxes with their labels in the page font, group boxes and
+  grids outlined, problem controls outlined in red. It is returned as MCP image content, with the problem list as
+  text beside it and the `layout.txt`-style sketch as a text fallback for clients that don't show images. Problems:
   overlapping controls, controls outside the page size, a label running into the next control, a control listed in
   a group box but placed outside it.
 
