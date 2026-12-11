@@ -391,8 +391,8 @@ namespace AppRefiner.CodeAssist
         /// </summary>
         public static ResyncedFile ClassifyFile(string root, string path, byte[]? baseline, byte[] database)
         {
-            string full = SyncPaths.Absolute(root, path);
-            byte[]? disk = File.Exists(full) ? File.ReadAllBytes(full) : null;
+            // The agent may be writing it right now: wait a moment, else AgentFileBusyException (before anything is written).
+            byte[]? disk = AgentFiles.ReadBytesWaiting(SyncPaths.Absolute(root, path), AgentFiles.SaveReadWait);
             bool agentChanged = disk != null && (baseline == null || !disk.AsSpan().SequenceEqual(baseline));
             if (!agentChanged) return new ResyncedFile(path, ResyncKind.ChangedInAppDesigner);
             string mine = ReviewPlanner.Decode(disk!), saved = ReviewPlanner.Decode(database);

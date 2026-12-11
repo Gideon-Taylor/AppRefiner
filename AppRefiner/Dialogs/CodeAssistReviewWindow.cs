@@ -718,7 +718,18 @@ namespace AppRefiner.Dialogs
                     if (result.Applied)
                     {
                         applied.Add(item.Path);
-                        if (await RecordEditorApplyAsync(item, result, state) is { } note) notes.Add(note);
+                        try
+                        {
+                            if (await RecordEditorApplyAsync(item, result, state) is { } note) notes.Add(note);
+                        }
+                        catch (AgentFileBusyException ex)
+                        {
+                            applied.Remove(item.Path);
+                            // In the editor, but the agent is writing the file again: it stays pending (the mark would be stale
+                            // anyway); the rest go on, and the items already recorded keep their marks.
+                            Debug.Log($"CodeAssist: {item.Path} applied but not recorded: {ex.Message}");
+                            failures.Add($"{item.Target?.Display ?? item.Path}: put into App Designer, but the agent is writing {Path.GetFileName(ex.FilePath)} again, so it stays pending: apply it again once it's done.");
+                        }
                     }
                     else failures.Add($"{item.Target?.Display ?? item.Path}: {result.Message}");
                 }
@@ -789,7 +800,13 @@ namespace AppRefiner.Dialogs
                 string? submitted = result.SubmittedText ?? item.Managed.SubmittedText;
                 // A stub's compile offsets don't refer to the text in the editor: the message alone says what's wrong.
                 if (!result.NoSelection && editorResult.Editor is { } editor && submitted != null) EditorApplier.SelectCompileError(editor, submitted, compile);
-                string? note = await RecordEditorApplyAsync(item, editorResult, ReviewState.Load(session.Root));
+                string? note;
+                try { note = await RecordEditorApplyAsync(item, editorResult, ReviewState.Load(session.Root)); }
+                catch (AgentFileBusyException ex)
+                {
+                    Debug.Log($"CodeAssist: {item.Path} put into the editor but not recorded: {ex.Message}");
+                    return $"{result.Message} It's in App Designer's editor, but the agent is writing {Path.GetFileName(ex.FilePath)} again, so it stays pending: apply it again once it's done.";
+                }
                 return $"{result.Message} Save it there once it's fixed; AppRefiner reads it back.{(note != null ? " " + note : "")}";
             }
             catch (Exception ex)

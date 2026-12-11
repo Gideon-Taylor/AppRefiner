@@ -512,7 +512,7 @@ namespace AppRefiner.CodeAssist.Managed
         {
             var notes = new List<string>();
             var present = plan.Related.Distinct(StringComparer.OrdinalIgnoreCase)
-                .Where(p => File.Exists(ProjectSync.SyncPaths.Absolute(session.Root, p))).ToList();
+                .Where(p => !AgentFiles.IsTempFile(p) && File.Exists(ProjectSync.SyncPaths.Absolute(session.Root, p))).ToList();
             if (present.Count == 0) return notes;
             await session.ResyncLock.WaitAsync().ConfigureAwait(false);
             try

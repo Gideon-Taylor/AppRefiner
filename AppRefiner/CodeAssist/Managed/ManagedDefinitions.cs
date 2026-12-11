@@ -235,7 +235,8 @@ namespace AppRefiner.CodeAssist.Managed
                 string full = ProjectSync.SyncPaths.Absolute(session.Root, folder);
                 if (!Directory.Exists(full)) return Array.Empty<string>();
                 return Directory.GetFiles(full, "*", SearchOption.AllDirectories)
-                    .Select(f => Path.GetRelativePath(session.Root, f).Replace('\\', '/')).ToList();
+                    .Select(f => Path.GetRelativePath(session.Root, f).Replace('\\', '/'))
+                    .Where(f => !AgentFiles.IsTempFile(f)).ToList();
             }
             return type.Plan(new ManagedContext(change.Path,
                 baseline == null ? null : ReviewPlanner.Decode(baseline), proposed, dataManager, ReadFile, changed.Contains, ListFiles));

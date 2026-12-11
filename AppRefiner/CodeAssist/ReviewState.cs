@@ -56,7 +56,11 @@ namespace AppRefiner.CodeAssist
         public ReviewStatus StatusOf(string root, string relativePath)
         {
             if (!Marks.TryGetValue(relativePath, out var mark)) return ReviewStatus.Pending;
-            return mark.Sha256 == HashOf(root, relativePath) ? mark.Status : ReviewStatus.Pending;
+            string hash;
+            // The agent is writing it again: it isn't the version that was marked (any more), so it's pending.
+            try { hash = HashOf(root, relativePath); }
+            catch (AgentFileBusyException) { return ReviewStatus.Pending; }
+            return mark.Sha256 == hash ? mark.Status : ReviewStatus.Pending;
         }
 
         public void Mark(string root, string relativePath, ReviewStatus status)

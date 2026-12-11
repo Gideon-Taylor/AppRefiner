@@ -198,9 +198,13 @@ namespace AppRefiner.CodeAssist
             // The save did everything (a check after it failed): the agent's file is the new baseline, so the item leaves review.
             // Settle it like Mark Done would, rather than let it vanish with its ticket open.
             string full = SyncPaths.Absolute(session.Root, item.Path);
-            byte[]? disk = File.Exists(full) ? File.ReadAllBytes(full) : null;
+            byte[]? disk;
+            bool busy = false;
+            // The agent is writing it again: don't settle now (the baseline already moved); review plans it again.
+            try { disk = AgentFiles.ReadBytesWaiting(full, AgentFiles.SaveReadWait); }
+            catch (AgentFileBusyException) { disk = null; busy = true; }
             byte[]? now = baselines[item.Path];
-            if (disk == null ? now == null : now != null && disk.AsSpan().SequenceEqual(now))
+            if (!busy && (disk == null ? now == null : now != null && disk.AsSpan().SequenceEqual(now)))
             {
                 PruneMarks(session);
                 session.Tickets.Settle(item.Path, TicketOutcome.Accepted, "saved; a check after the save failed, the read-back matches your version");
