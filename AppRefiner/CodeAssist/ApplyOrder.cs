@@ -105,8 +105,9 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>
         /// What to apply next: managed items in <paramref name="scope"/> that can be applied now (not done), skipping any in
-        /// <paramref name="failed"/> or waiting on one. A cycle's members come together, one after another (all of them,
-        /// or none if any member can't go).
+        /// <paramref name="failed"/> or waiting on one. A cycle's members come together, one after another: all of them, or
+        /// none if any member can't go or isn't in the scope (the scope is what the developer confirmed; nothing outside it
+        /// is applied).
         /// </summary>
         public static IReadOnlyList<ReviewItem> NextRound(IReadOnlyList<ReviewItem> items, ISet<string> scope, ISet<string> failed)
         {
@@ -125,9 +126,9 @@ namespace AppRefiner.CodeAssist
                     round.Add(item);
                     continue;
                 }
-                // The whole cycle or none of it: a member can't be saved without the others.
+                // The whole cycle or none of it: a member can't be saved without the others, and none is pulled in from outside the scope.
                 var members = new[] { item.Path }.Concat(cycle).Distinct(Paths).OrderBy(p => p, Paths).ToList();
-                if (!members.All(p => byPath.TryGetValue(p, out var m) && Eligible(m))) continue;
+                if (!members.All(p => Contains(scope, p) && byPath.TryGetValue(p, out var m) && Eligible(m))) continue;
                 foreach (string p in members)
                 {
                     taken.Add(p);
@@ -140,7 +141,8 @@ namespace AppRefiner.CodeAssist
         /// <summary>
         /// Waiting managed items in <paramref name="scope"/> that applying the scope's Ready items would make Ready: every
         /// change they wait on is in the scope and is Ready or itself will follow (members of the same cycle don't count
-        /// against each other). For the confirmation's "will follow" list.
+        /// against each other; a cycle is listed only when all its members are in the scope). For the confirmation's
+        /// "will follow" list.
         /// </summary>
         public static IReadOnlyList<ReviewItem> WillFollow(IReadOnlyList<ReviewItem> items, ISet<string> scope)
         {

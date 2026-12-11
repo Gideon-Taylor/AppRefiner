@@ -761,10 +761,9 @@ namespace AppRefiner.Dialogs
                 : ApplyOrder.WillFollow(items, scope);
             scope.UnionWith(follow.Select(i => i.Path));
             var readyNow = ApplyOrder.NextRound(items, scope, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-            scope.UnionWith(readyNow.Select(i => i.Path)); // a cycle's members come together, selected or not
             if (readyNow.Count == 0)
             {
-                resultLabel.Text = "None of these can be applied yet: what they wait on isn't among them.";
+                resultLabel.Text = "None of these can be applied yet: what they wait on, or a class they import each other with, isn't among them.";
                 return;
             }
 
@@ -788,6 +787,9 @@ namespace AppRefiner.Dialogs
             if (readyNow.Concat(follow).Any(i => i.Managed!.SavesProgram != null)) question.Append(" PeopleCode that doesn't compile goes into the editor instead.");
             question.Append(" Open App Designer windows on them show the old version: close them first.");
             if (!Confirm(question.ToString())) return;
+            // Frozen: every round applies only what the developer just confirmed (a change that becomes Ready for some other
+            // reason, or a cycle member outside it, waits for the next Apply).
+            var confirmed = new HashSet<string>(readyNow.Concat(follow).Select(i => i.Path), StringComparer.OrdinalIgnoreCase);
 
             var messages = new List<string>();
             var logs = new List<string>();
@@ -799,7 +801,7 @@ namespace AppRefiner.Dialogs
             int n = 0;
             while (true)
             {
-                var round = ApplyOrder.NextRound(items, scope, failed).Where(i => !attempted.Contains(i.Path)).ToList();
+                var round = ApplyOrder.NextRound(items, confirmed, failed).Where(i => !attempted.Contains(i.Path)).ToList();
                 if (round.Count == 0) break;
                 bool reload = false;
                 try
@@ -872,7 +874,7 @@ namespace AppRefiner.Dialogs
             // A record waiting for a field this applied is ready now (outside what was applied).
             int nowReady = items.Count(i => waitingBefore.Contains(i.Path) && !attempted.Contains(i.Path) && i.CanApply && i.Status == ReviewStatus.Pending);
             if (nowReady > 0) messages.Add($"{nowReady} change{(nowReady == 1 ? " that was" : "s that were")} waiting for this {(nowReady == 1 ? "is" : "are")} ready now: apply {(nowReady == 1 ? "it" : "them")} next.");
-            int skipped = scope.Count(p => !attempted.Contains(p) && items.Any(i => i.Path.Equals(p, StringComparison.OrdinalIgnoreCase) && i.Status == ReviewStatus.Pending));
+            int skipped = confirmed.Count(p => !attempted.Contains(p) && items.Any(i => i.Path.Equals(p, StringComparison.OrdinalIgnoreCase) && i.Status == ReviewStatus.Pending));
             if (skipped > 0 && failed.Count > 0)
                 messages.Add($"{skipped} change{(skipped == 1 ? "" : "s")} that depend{(skipped == 1 ? "s" : "")} on one that wasn't applied {(skipped == 1 ? "wasn't" : "weren't")} attempted.");
             resultLabel.Text = string.Join(" ", messages);
