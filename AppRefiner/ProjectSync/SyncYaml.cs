@@ -1,4 +1,7 @@
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YamlDotNet.Serialization;
+using YamlDotNet.Serialization.EventEmitters;
 using YamlDotNet.Serialization.NamingConventions;
 
 namespace AppRefiner.ProjectSync
@@ -15,6 +18,7 @@ namespace AppRefiner.ProjectSync
             .WithQuotingNecessaryStrings()
             .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull | DefaultValuesHandling.OmitEmptyCollections)
             .DisableAliases()
+            .WithEventEmitter(next => new FlowListEmitter(next))
             .Build();
 
         /// <summary>Reads sync's own files; tolerates keys an agent added.</summary>
@@ -29,5 +33,23 @@ namespace AppRefiner.ProjectSync
         public static string? NullIfEmpty(string value) => value.Length == 0 ? null : value;
 
         public static int? NullIfZero(int value) => value == 0 ? null : value;
+
+        /// <summary>Writes a <see cref="FlowList"/> on one line, <c>[20, 36]</c>.</summary>
+        private sealed class FlowListEmitter : ChainedEventEmitter
+        {
+            public FlowListEmitter(IEventEmitter next) : base(next) { }
+
+            public override void Emit(SequenceStartEventInfo eventInfo, IEmitter emitter)
+            {
+                if (eventInfo.Source.Value is FlowList) eventInfo.Style = SequenceStyle.Flow;
+                base.Emit(eventInfo, emitter);
+            }
+        }
+    }
+
+    /// <summary>Numbers written as a flow sequence (<c>at: [20, 36]</c>); reads back as any int list.</summary>
+    internal sealed class FlowList : List<int>
+    {
+        public FlowList(params int[] values) : base(values) { }
     }
 }

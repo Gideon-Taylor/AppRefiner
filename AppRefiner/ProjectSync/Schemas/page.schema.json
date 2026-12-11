@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PeopleSoft page",
-  "description": "pages/<PAGE>/page.yaml (PSPNLDEFN, PSPNLFIELD). The page's controls as a tree, in tab order: grids, scroll areas and scroll bars hold the controls at the level below them; frames and group boxes hold the controls inside them. Each control is a map whose first key is its type, with the field it's bound to (REC.FIELD) or its name as the value. Layout (positions, fonts, styles) isn't included: describe layout changes in words. used_by says where the page sits in each component's buffer, which is the context its PeopleCode runs in.",
+  "description": "pages/<PAGE>/page.yaml (PSPNLDEFN, PSPNLFIELD). The page's controls as a tree, in tab order: grids, scroll areas and scroll bars hold the controls at the level below them; frames and group boxes hold the controls inside them. Each control is a map whose first key is its type, with the field it's bound to (REC.FIELD) or its name as the value. at and size are the control's position and size in App Designer pixels, absolute on the page (not relative to a container); fonts and styles aren't included. used_by says where the page sits in each component's buffer, which is the context its PeopleCode runs in.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -215,6 +215,25 @@
         },
         "analytic_grid": {
           "type": "string"
+        },
+        "at": {
+          "type": "array",
+          "description": "[left, top]: App Designer pixels, absolute on the page. Grid columns have none (their order is the column order).",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "size": {
+          "type": "array",
+          "description": "[width, height] in pixels. A grid column's is [column width, row height]. Static text, check boxes and radio buttons have none (they size to their text).",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
         },
         "name": {
           "type": "string",
