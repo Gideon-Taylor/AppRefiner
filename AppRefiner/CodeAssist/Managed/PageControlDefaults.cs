@@ -4,17 +4,30 @@ namespace AppRefiner.CodeAssist.Managed
     /// The property values a new page control gets, by page.yaml control type. Taken from the most common values on
     /// delivered classic pages and checked live (EP92U058, 8.63, 2026-12-11): a page with one control of every type
     /// below was created through <c>PageDefn</c>, read back, and rendered in PIA. Keys are <c>Pft</c> field names as
-    /// <c>GetFieldIndex</c> takes them.
-    /// <para>Not in these sets (the generated program sets them per control): <c>PnlFldID</c>, position and size
-    /// (<c>Field.left/top/right/bottom</c>), <c>RecName</c> / <c>FieldName</c>, <c>OccursLevel</c> and the scroll's
-    /// row count in <c>OccursCount[level-1]</c>, <c>FieldSize</c> (edit box: the field length), <c>OnValue</c> of a radio
-    /// button, <c>SubPnlName</c>, grid <c>PnlFieldName</c> / <c>GrdColumnCount</c>, the file's flags (OR'ed into
-    /// <c>Use</c>: display only 1, invisible 2, display control 8, related 16) and a label from the file
-    /// (<c>LblType</c> 1, <c>UseDefaultLabel</c> False, <c>LblText</c>; setting <c>LblText</c> under <c>LblType</c> 3
-    /// doesn't persist).</para>
-    /// <para>A scroll area also needs its <c>ScrollArea</c> child (header/footer button data, PSPNLCNTRLDATA /
-    /// PSPNLBTNDATA): without it the page saves but neither the manager nor PIA can load it again. The probe copied
-    /// that child from a delivered scroll area (PT_GEN_MSG_DEFN field 13) field by field.</para>
+    /// <c>GetFieldIndex</c> takes them: <c>.</c> for a member (<c>Field.left</c>, <c>EditLbl.right</c>,
+    /// <c>LabelText.nMsgSet</c>) and <c>[n]</c> for an array slot (<c>OccursCount[0]</c>). <c>GetFieldName</c> returns
+    /// the same names as <c>Field#left</c> / <c>OccursCount#0#</c>.
+    /// <para><b>Rectangle.</b> A control's position and size are stored as <c>Field.left</c>, <c>Field.top</c>,
+    /// <c>Field.right</c>, <c>Field.bottom</c> in page pixels, absolute on the page (not relative to a group box or
+    /// scroll area): right = left + width, bottom = top + height. A page.yaml <c>at: [x, y]</c> / <c>size: [w, h]</c>
+    /// becomes left = x, top = y, right = x + w, bottom = y + h. Types that store no size (static text, check box,
+    /// radio button) keep right = bottom = 0. <b>Grid columns</b> are the exception: they are positioned by the
+    /// grid, so left = top = 0, right = the column width and bottom = the row height (15); they follow the grid row
+    /// in field order at the grid's <c>OccursLevel</c>.</para>
+    /// <para>Not in these sets (the generated program sets them per control): <c>PnlFldID</c>, the rectangle,
+    /// <c>RecName</c> / <c>FieldName</c>, <c>OccursLevel</c> and the scroll's row count in
+    /// <c>OccursCount[level-1]</c>, <c>FieldSize</c> (edit box: the field length), <c>OnValue</c> of a radio button,
+    /// <c>SubPnlName</c>, grid <c>PnlFieldName</c> / <c>GrdColumnCount</c>, the file's flags (OR'ed into <c>Use</c>:
+    /// display only 1, invisible 2, display control 8, related 16) and a label from the file (<c>LblType</c> 1,
+    /// <c>UseDefaultLabel</c> False, <c>LblText</c>; setting <c>LblText</c> under <c>LblType</c> 3 doesn't
+    /// persist).</para>
+    /// <para><b>Scroll area.</b> A new scroll area also needs its <c>ScrollArea</c> child (PSPNLCNTRLDATA) with its
+    /// four button lists (PSPNLBTNDATA): without them the page saves but neither the manager nor PIA can load it
+    /// again. <see cref="ScrollArea"/> and <see cref="ScrollAreaChildren"/> hold those values (copied from
+    /// delivered PT_GEN_MSG_DEFN field 13); the program does <c>&amp;sa = &amp;row.Append_ScrollArea(0)</c>, sets
+    /// <see cref="ScrollArea"/> on it, then for each entry of <see cref="ScrollAreaChildren"/> in order
+    /// <c>&amp;sa.Append_&lt;Child&gt;(n)</c> (n = rows of that child already added) and sets its values. Verified
+    /// live: a page built from these explicit values loaded in a fresh run and rendered in PIA.</para>
     /// </summary>
     public static class PageControlDefaults
     {
@@ -31,6 +44,13 @@ namespace AppRefiner.CodeAssist.Managed
         {
             var d = new Dictionary<string, object>(StringComparer.Ordinal);
             foreach (var (n, v) in Common) d[n] = v;
+            foreach (var (n, v) in values) d[n] = v;
+            return d;
+        }
+
+        private static IReadOnlyDictionary<string, object> Values(params (string Name, object Value)[] values)
+        {
+            var d = new Dictionary<string, object>(StringComparer.Ordinal);
             foreach (var (n, v) in values) d[n] = v;
             return d;
         }
@@ -60,26 +80,68 @@ namespace AppRefiner.CodeAssist.Managed
                 ["secondary_page"] = Set(("FieldType", 18), ("DsplFormat", 524288), ("LblType", 1), ("FieldSizeType", 3)),
             };
 
+        /// <summary>Values for the <c>ScrollArea</c> child row of a new scroll area (blank, 0 and False fields left out).</summary>
+        public static IReadOnlyDictionary<string, object> ScrollArea { get; } =
+            Values(("HdrShow", "X"), ("HdrRowActBtns", "X"), ("HdrRowActBtnsAlign", 3), ("HdrNavBarBtns", "X"), ("HdrNavBarAlign", 3), ("BodyAreaHideRowSep", "O"), ("BodyAreaShowGridLines", "O"), ("FooterShow", "O"), ("FooterRowActButtons", "O"), ("FooterRowActBtnsAlign", 1), ("FooterNavBarButtons", "O"), ("FooterNavBarAlign", 3), ("GrdScrollbar", 2), ("GridRows", 1));
+
+        /// <summary>The scroll area's button rows, in the order to append them; <c>Child</c> is the child collection
+        /// name (<c>Append_&lt;Child&gt;</c>).</summary>
+        public static IReadOnlyList<(string Child, IReadOnlyDictionary<string, object> Values)> ScrollAreaChildren { get; } =
+            new (string, IReadOnlyDictionary<string, object>)[]
+            {
+                ("HdrRowActBtnsData", Values(("ButtonFieldType", 2), ("Invisible", "O"), ("ButtonLabelType", 6), ("LabelText.eLblType", 7), ("LabelText2.eLblType", 7))),
+                ("HdrRowActBtnsData", Values(("ButtonFieldType", 3), ("Invisible", "O"), ("ButtonLabelType", 6), ("LabelText.eLblType", 7), ("LabelText2.eLblType", 7))),
+                ("HdrNavBarBtnsData", Values(("ButtonFieldType", 5), ("Invisible", "O"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 42), ("LabelText2.eLblType", 7))),
+                ("HdrNavBarBtnsData", Values(("ButtonFieldType", 6), ("Invisible", "O"), ("ButtonLabelType", 6), ("LabelText.eLblType", 7), ("LabelText2.eLblType", 7))),
+                ("HdrNavBarBtnsData", Values(("ButtonFieldType", 7), ("Invisible", "O"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 1), ("LabelText2.eLblType", 7), ("LabelText2.nMsgSet", 126), ("LabelText2.nMsgNum", 2))),
+                ("HdrNavBarBtnsData", Values(("ButtonFieldType", 8), ("Invisible", "O"), ("ButtonLabelType", 6), ("LabelText.eLblType", 7), ("LabelText2.eLblType", 7))),
+                ("HdrNavBarBtnsData", Values(("ButtonFieldType", 9), ("Invisible", "O"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 43), ("LabelText2.eLblType", 7))),
+                ("HdrNavBarBtnsData", Values(("ButtonFieldType", 10), ("Invisible", "O"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 24), ("LabelText2.eLblType", 7))),
+                ("HdrNavBarBtnsData", Values(("ButtonFieldType", 11), ("Invisible", "O"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 25), ("LabelText2.eLblType", 7))),
+                ("HdrNavBarBtnsData", Values(("ButtonFieldType", 14), ("Invisible", "O"), ("ButtonLabelType", 6), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 75), ("LabelText2.eLblType", 7))),
+                ("HdrNavBarBtnsData", Values(("ButtonFieldType", 15), ("Invisible", "O"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 97), ("LabelText2.eLblType", 7))),
+                ("HdrNavBarBtnsData", Values(("ButtonFieldType", 19), ("Invisible", "O"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 1), ("LabelText2.eLblType", 7), ("LabelText2.nMsgSet", 126), ("LabelText2.nMsgNum", 2))),
+                ("HdrNavBarBtnsData", Values(("ButtonFieldType", 22), ("Invisible", "X"), ("ButtonLabelType", 6), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 529), ("LabelText2.eLblType", 7))),
+                ("FooterRowActBtnsData", Values(("ButtonFieldType", 2), ("Invisible", "O"), ("ButtonLabelType", 6), ("LabelText.eLblType", 7), ("LabelText2.eLblType", 7))),
+                ("FooterRowActBtnsData", Values(("ButtonFieldType", 3), ("Invisible", "X"), ("ButtonLabelType", 6), ("ContName", "PT_DELETE"), ("LabelText.eLblType", 7), ("LabelText2.eLblType", 7))),
+                ("FooterNavBarBtnsData", Values(("ButtonFieldType", 5), ("Invisible", "X"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 42), ("LabelText2.eLblType", 7))),
+                ("FooterNavBarBtnsData", Values(("ButtonFieldType", 6), ("Invisible", "X"), ("ButtonLabelType", 6), ("LabelText.eLblType", 7), ("LabelText2.eLblType", 7))),
+                ("FooterNavBarBtnsData", Values(("ButtonFieldType", 7), ("Invisible", "X"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 1), ("LabelText2.eLblType", 7), ("LabelText2.nMsgSet", 126), ("LabelText2.nMsgNum", 2))),
+                ("FooterNavBarBtnsData", Values(("ButtonFieldType", 8), ("Invisible", "X"), ("ButtonLabelType", 6), ("LabelText.eLblType", 7), ("LabelText2.eLblType", 7))),
+                ("FooterNavBarBtnsData", Values(("ButtonFieldType", 9), ("Invisible", "X"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 43), ("LabelText2.eLblType", 7))),
+                ("FooterNavBarBtnsData", Values(("ButtonFieldType", 10), ("Invisible", "X"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 24), ("LabelText2.eLblType", 7))),
+                ("FooterNavBarBtnsData", Values(("ButtonFieldType", 11), ("Invisible", "X"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 25), ("LabelText2.eLblType", 7))),
+                ("FooterNavBarBtnsData", Values(("ButtonFieldType", 14), ("Invisible", "X"), ("ButtonLabelType", 6), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 75), ("LabelText2.eLblType", 7))),
+                ("FooterNavBarBtnsData", Values(("ButtonFieldType", 15), ("Invisible", "X"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 97), ("LabelText2.eLblType", 7))),
+                ("FooterNavBarBtnsData", Values(("ButtonFieldType", 19), ("Invisible", "X"), ("ButtonLabelType", 1), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 1), ("LabelText2.eLblType", 7), ("LabelText2.nMsgSet", 126), ("LabelText2.nMsgNum", 2))),
+                ("FooterNavBarBtnsData", Values(("ButtonFieldType", 22), ("Invisible", "X"), ("ButtonLabelType", 6), ("LabelText.eLblType", 7), ("LabelText.nMsgSet", 126), ("LabelText.nMsgNum", 529), ("LabelText2.eLblType", 7))),
+            };
+
         /// <summary>
-        /// Width and height for a new control the file gives no <c>size</c> for. (0, 0) means the type stores no size
+        /// Width and height for a new control the file gives no <c>size</c> for (turn into right/bottom with
+        /// right = left + width, bottom = top + height; see the class remarks). (0, 0) means the type stores no size
         /// (static text, check box, radio button: App Designer sizes them from the label) or takes it from elsewhere
         /// (subpage: the subpage's own rectangle).
-        /// <para>Edit box and drop-down width: 4 px per character + 12, on the 4 px grid, between 24 and 300. That is
-        /// within about 20% of the median custom width delivered pages use for character fields of 10 to 60
-        /// characters (10 → 52, 30 → 128, 60 → 236 px) and caps long fields where delivered pages also stop growing
-        /// (100 and 254 characters: about 290 px). Heights are the delivered medians. Grid columns use the same width
-        /// with height 15; their position stays 0, 0.</para>
+        /// <para>Edit box and drop-down width is derived from the field length: 4 px per character + 12, on the 4 px
+        /// grid, between 24 and 300 (drop-down at least 132, the median for 1-4-character drop-downs). A fit to the
+        /// median custom width delivered pages use per character length, which scatters (8: 40, 10: 52, 12: 93,
+        /// 18: 56, 20: 80, 30: 128, 40: 186, 50: 180, 60: 236 px; rule: 44, 52, 60, 84, 92, 132, 172, 212, 252); it
+        /// caps long fields where delivered pages also stop growing (100 and 254 characters: about 290 px). Every other size is the delivered median (FIELDRIGHT - FIELDLEFT,
+        /// FIELDBOTTOM - FIELDTOP over PSPNLFIELD rows of that type with FIELDLEFT &gt; 0; push button and edit box
+        /// over the custom-size rows; the rule's 335.5 rounded up). Grid columns use the edit box width with
+        /// height 15.</para>
         /// </summary>
         public static (int Width, int Height) DefaultSize(string type, int fieldLength) => type switch
         {
             "edit_box" => (CharWidth(fieldLength), 18),
-            "drop_down" => (Math.Max(CharWidth(fieldLength), 112), 13),
-            "long_edit" => (400, 48),
-            "push_button" => (96, 24),
-            "frame" or "group_box" => (560, 96),
-            "horizontal_rule" => (560, 2),
-            "grid" => (560, 120),
-            "scroll_area" => (560, 160),
+            "drop_down" => (Math.Max(CharWidth(fieldLength), 132), 13),
+            "long_edit" => (456, 48),
+            "push_button" => (93, 22),
+            "frame" => (552, 52),
+            "group_box" => (588, 96),
+            "horizontal_rule" => (336, 2),
+            "grid" => (648, 88),
+            "scroll_area" => (740, 212),
             "secondary_page" => (24, 22),
             _ => (0, 0), // static_text, check_box, radio_button, subpage, unknown
         };
