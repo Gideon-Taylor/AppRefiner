@@ -146,10 +146,10 @@ public:
         return true;
     }
 
-    bool ReadWString(std::wstring& s) {
+    bool ReadWString(std::wstring& s, uint32_t maxChars = kMaxSqlChars) {
         uint32_t cch = 0;
         if (!ReadU32(cch)) return false;
-        if (cch > kMaxSqlChars) return false;
+        if (cch > maxChars) return false;
         const size_t bytes = static_cast<size_t>(cch) * sizeof(wchar_t);
         if (m_pos + bytes > m_data.size()) return false;
         s.assign(reinterpret_cast<const wchar_t*>(m_data.data() + m_pos), cch);
@@ -286,7 +286,7 @@ bool ParseExecPeopleCode(const std::vector<uint8_t>& payload, PeopleCodeRequest&
         err = L"ExecPeopleCode: missing flags";
         return false;
     }
-    if (!r.ReadWString(req.program)) {
+    if (!r.ReadWString(req.program, kMaxProgramChars)) {
         err = L"ExecPeopleCode: bad program text";
         return false;
     }

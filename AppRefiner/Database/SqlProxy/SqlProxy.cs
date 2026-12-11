@@ -332,7 +332,7 @@ namespace AppRefiner.Database.SqlProxy
                 if (msgType == SqlProxyMsgType.Error)
                 {
                     var err = ReadErrorPayload(responsePayload);
-                    return new PeopleCodeRunResult { Status = err.status, Message = err.message };
+                    return new PeopleCodeRunResult { Status = err.status, Message = ProgramErrorMessage(err.message, program.Length) };
                 }
 
                 if (msgType != SqlProxyMsgType.ExecPeopleCodeResult)
@@ -352,6 +352,17 @@ namespace AppRefiner.Database.SqlProxy
                 };
             }
         }
+
+        /// <summary>
+        /// The hook's refusal of a request, as shown to the developer: a program longer than an older hook reads
+        /// (<see cref="SqlProxyProtocol.LegacyMaxProgramChars"/>) comes back as "bad program text", which means that hook
+        /// predates <see cref="SqlProxyProtocol.MaxProgramChars"/> and needs rebuilding.
+        /// </summary>
+        public static string ProgramErrorMessage(string hookMessage, int programChars) =>
+            programChars > SqlProxyProtocol.LegacyMaxProgramChars && hookMessage.Contains("bad program text", StringComparison.OrdinalIgnoreCase)
+                ? $"{hookMessage}: the program is {programChars:N0} characters, more than this AppRefiner hook reads " +
+                  $"({SqlProxyProtocol.LegacyMaxProgramChars:N0}). Rebuild the AppRefiner hook (AppRefinerHook) and restart App Designer."
+                : hookMessage;
 
         public void Dispose()
         {

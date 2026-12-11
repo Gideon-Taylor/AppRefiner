@@ -225,7 +225,7 @@ namespace AppRefiner.CodeAssist
                 return new ReviewItem(change, ReviewCategory.Code) { Readiness = Readiness.Waiting, Reason = why };
             }
             if (program == null && !isReference && CodeAssist.Managed.ManagedDefinitions.For(change.Path) != null)
-                return PlanManaged(session, dataManager, change);
+                return PlanManaged(session, dataManager, change, open);
             if (program == null)
             {
                 var category = change.Path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) && !change.Path.StartsWith(SyncPaths.NotesDir + "/", StringComparison.OrdinalIgnoreCase)
@@ -350,7 +350,8 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>A definition file AppRefiner applies through %Metadata (<see cref="Managed.ManagedDefinitions"/>).</summary>
-        private static ReviewItem PlanManaged(CodeAssistSession session, IDataManager? dataManager, ChangedFile change)
+        private static ReviewItem PlanManaged(CodeAssistSession session, IDataManager? dataManager, ChangedFile change,
+            Lazy<IReadOnlyList<AppRefiner.LiveProject.OpenDefinition>?> open)
         {
             if (dataManager?.IsConnected != true)
                 return new ReviewItem(change, ReviewCategory.Definition)
@@ -358,7 +359,40 @@ namespace AppRefiner.CodeAssist
             var plan = CodeAssist.Managed.ManagedDefinitions.Plan(session, change, dataManager)!;
             var item = new ReviewItem(change, ReviewCategory.Definition) { Managed = plan };
             SetManagedReadiness(item, plan);
+            if (plan.CanApply && ChecksOpenDefinition(plan) && OpenDefinitionWarning(plan, change.Path, open.Value) is { } openWarning)
+            {
+                item.Warnings.Add(openWarning);
+                if (item.Readiness == Readiness.Ready) item.Readiness = Readiness.ReadyWithWarnings;
+            }
             return item;
+        }
+
+        /// <summary>SQL objects and HTML: text definitions App Designer edits in its own window, which a save there would write back.</summary>
+        private static bool ChecksOpenDefinition(CodeAssist.Managed.ManagedPlan plan) =>
+            plan.Type is CodeAssist.Managed.SqlObjectChanges or CodeAssist.Managed.HtmlObjectChanges;
+
+        /// <summary>
+        /// A SQL object or HTML definition that's open in App Designer: Apply changes the database under that window, and saving
+        /// the window afterwards would put its old text back. Matched by the window's keys or, failing those, its caption
+        /// ("NAME (HTML)", "NAME.0 (SQL Definition)"). Null when it isn't open, the open editors are unknown, or the kind isn't one of those.
+        /// </summary>
+        public static string? OpenDefinitionWarning(CodeAssist.Managed.ManagedPlan plan, string path, IReadOnlyList<AppRefiner.LiveProject.OpenDefinition>? open)
+        {
+            if (open == null || !ChecksOpenDefinition(plan) || plan.Type.ItemFor(path) is not { Keys.Count: > 0 } item) return null;
+            var first = item.Keys[0];
+            foreach (var definition in open)
+            {
+                var keys = definition.Keys.TakeWhile(k => k.ClassId != 0).ToList();
+                bool byKeys = keys.Count > 0 && keys[0].ClassId == first.ClassId &&
+                              string.Equals(keys[0].Value?.Trim(), first.Value?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                              (item.ObjectType != ProjectSync.ProjectObjectType.Sql || keys.Count < 2 || keys[1].Value?.Trim() is null or "" or "0");
+                bool byCaption = !byKeys && SavedDefinition.FromCaption(definition.Title, out _) is { } saved && saved.ObjectType == item.ObjectType &&
+                                 string.Equals(saved.Name.Trim(), first.Value?.Trim(), StringComparison.OrdinalIgnoreCase);
+                if (byKeys || byCaption)
+                    return $"{plan.Display} is open in App Designer. After Apply, close that window without saving it: " +
+                           "saving it would put its old text back over this change.";
+            }
+            return null;
         }
 
         private static void SetManagedReadiness(ReviewItem item, CodeAssist.Managed.ManagedPlan plan)

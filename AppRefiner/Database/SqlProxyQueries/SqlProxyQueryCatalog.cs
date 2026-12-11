@@ -27,7 +27,8 @@ SELECT APPCLASSID
 
         public const string GetAllHtmlDefinitionNames = @"
 SELECT DISTINCT CONTNAME
-  FROM %Table(PSCONTENT)
+  FROM %Table(PSCONTDEFN)
+ WHERE CONTTYPE = 4
 ";
 
         public const string GetAllSqlDefinitionNames = @"
@@ -206,11 +207,16 @@ SELECT DISTINCT
    AND OBJECTID3 = 12 AND OBJECTVALUE3 = 'FieldFormula'
 ";
 
+        // CONTTYPE 4 from PSCONTDEFN: CONTNAME is shared with images and style sheets, and PSCONTENT.CONTTYPE doesn't always
+        // agree with PSCONTDEFN (10 rows on EP92U058).
         public const string GetHtmlDefinition = @"
-SELECT CONTDATA
-  FROM %Table(PSCONTENT)
- WHERE CONTNAME = :1
- ORDER BY SEQNUM
+SELECT C.CONTDATA
+  FROM %Table(PSCONTENT) C, %Table(PSCONTDEFN) D
+ WHERE C.CONTNAME = :1
+   AND D.CONTNAME = C.CONTNAME
+   AND D.ALTCONTNUM = C.ALTCONTNUM
+   AND D.CONTTYPE = 4
+ ORDER BY C.SEQNUM
 ";
 
         public const string GetMessageCatalogEntry = @"
