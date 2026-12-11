@@ -272,8 +272,9 @@ whose dependency is in your other files waits for it. Review applies them in thi
 7. `portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml`: `content_reference`, `portal`, `label`,
    `target` (`type: component`, `menu`, `component`, `market`) and `security` (`permission_lists:` or
    `roles:`, at least one). Folders aren't created from files: put it in an existing folder's
-   directory. Submit says where a folder is if the path is wrong. A portal has one content reference
-   per component URL.
+   directory. Find one with `find_definitions` (`kinds: ["portal_folder"]`, `name` or `description`
+   for its label, `portal` if not EMPLOYEE): each match gives its `contentReferenceDirectory`. Submit
+   says where a folder is if the path is wrong. A portal has one content reference per component URL.
 
 Positions: `at: [left, top]` and `size: [width, height]` are App Designer pixels, absolute on the page
 (not relative to a group box). Both are optional on a new control. A missing `size` comes from the type
@@ -309,7 +310,9 @@ is only applied when the developer clicks Apply.
   to the project after the sync. Files you changed are never overwritten.
 - `find_definitions`: searches the database by name prefix (`ZZ_`, with `%` or `*` as wildcards) and/or
   description, per kind (field, record, page, component, sql, ...). Each match is a `kind:name` for
-  `get_definition`. Use it to find what exists before naming something new or guessing a name.
+  `get_definition`. Use it to find what exists before naming something new or guessing a name. Kind
+  `portal_folder` (only when asked for) lists a portal's folders with the directory a content
+  reference in each goes in.
 - `sync_project`: re-reads what was saved in App Designer since the last sync, and definitions added to
   the project since. Use it when definitions may have changed without you knowing (the developer worked
   in App Designer). Your changes are kept. `conflicts` lists files you changed that were changed in the

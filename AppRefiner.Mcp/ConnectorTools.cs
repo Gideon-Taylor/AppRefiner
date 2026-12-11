@@ -80,12 +80,15 @@ namespace AppRefiner.Mcp
                      "prefix: \"ZZ_\" finds ZZ_..., _ is a literal underscore, and % or * match anything (\"%STATUS\" finds names " +
                      "containing STATUS). 'description' finds descriptions containing the text, ignoring case. Each match is " +
                      "'kind:name', ready for get_definition, with its description. Kinds: field, record, page, component, sql, " +
-                     "html, image, menu, message, app_engine, app_class (app_class names are PKG:SUB:Class and match anywhere). " +
-                     "Changes nothing." + ChangedNote)]
+                     "html, image, menu, message, app_engine, app_class (app_class names are PKG:SUB:Class and match anywhere), and " +
+                     "portal_folder (only when asked for): a portal's folders by object name ('name') and/or label ('description'), " +
+                     "each with its label, parent and contentReferenceDirectory, the directory a new content reference file in that " +
+                     "folder goes in (portal_registry/PORTAL/...). Changes nothing." + ChangedNote)]
         public Task<string> FindDefinitions(
             [Description("Name prefix, with % or * as wildcards, e.g. \"ZZ_\" or \"%_STATUS\".")] string? name = null,
             [Description("Text the description contains.")] string? description = null,
-            [Description("Kinds to search (default: all of them), e.g. [\"field\"].")] string[]? kinds = null,
+            [Description("Kinds to search (default: all of them but portal_folder), e.g. [\"field\"] or [\"portal_folder\"].")] string[]? kinds = null,
+            [Description("For portal_folder: the portal (default EMPLOYEE).")] string? portal = null,
             [Description("Most matches per kind (default 100, at most 500). The answer says when a kind had more.")] int? limit = null,
             CancellationToken cancellation = default)
         {
@@ -93,6 +96,7 @@ namespace AppRefiner.Mcp
             if (name != null) args["name"] = name;
             if (description != null) args["description"] = description;
             if (kinds != null) args["kinds"] = new JsonArray(kinds.Select(k => (JsonNode?)k).ToArray());
+            if (portal != null) args["portal"] = portal;
             if (limit != null) args["limit"] = limit;
             return Forward(ConnectorProtocol.FindDefinitions, args, ShortCall, cancellation);
         }
