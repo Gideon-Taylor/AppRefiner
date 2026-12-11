@@ -148,21 +148,29 @@ namespace AppRefiner.CodeAssist.Managed
             if (plan.Problems.Count > 0) return null;
 
             var change = new FieldChange { Action = FieldChange.Update, Field = name };
-            if ((before.Format ?? 0) != (after.Format ?? 0))
+            // format: left out of the file means unchanged (not 0).
+            if (after.Format is { } newFormat && newFormat != (before.Format ?? 0))
             {
-                if (FieldChanges.CheckFormat(current.Type, after.Format ?? 0) is { } bad) plan.Problems.Add(bad);
-                else change.Format = after.Format ?? 0;
+                if (FieldChanges.CheckFormat(current.Type, newFormat) is { } bad) plan.Problems.Add(bad);
+                else change.Format = newFormat;
             }
             if (Normalize(before.OwnerId) != Normalize(after.OwnerId)) OwnerId(plan, context, after.OwnerId ?? "", change);
 
-            if (Yaml(before.TranslateValues) != Yaml(after.TranslateValues))
+            bool lengthChanged = after.Length != before.Length && after.Length is not null;
+            if (Yaml(before.TranslateValues) == Yaml(after.TranslateValues))
+            {
+                // The values stay, but a shorter field must still hold them.
+                if (lengthChanged && after.TranslateValues.Count > 0)
+                    FieldTranslates.CheckField(name, FieldTranslates.Parse(after.TranslateValues, new List<string>(), lenient: true), current.Type, after.Length!.Value, plan.Problems);
+            }
+            else
             {
                 var baselineProblems = new List<string>();
                 var oldRows = FieldTranslates.Parse(before.TranslateValues, baselineProblems, lenient: true);
                 if (baselineProblems.Count > 0)
                     plan.Problems.Add($"The synced translate_values of {name} don't read ({baselineProblems[0]}). Re-sync the field.");
                 var newRows = FieldTranslates.Parse(after.TranslateValues, plan.Problems);
-                int length = after.Length != before.Length && after.Length is { } l ? l : current.Length;
+                int length = lengthChanged ? after.Length!.Value : current.Length;
                 FieldTranslates.CheckField(name, newRows, current.Type, length, plan.Problems);
                 bool exists = FieldTranslates.Exists(context.DataManager, name);
                 if (oldRows.Count > 0 && !exists)
@@ -273,9 +281,14 @@ namespace AppRefiner.CodeAssist.Managed
         /// A char field a user types free text into: long enough, or named like text. Without format: it's upper case, which
         /// upper-cases what's typed (App Designer's default for a new char field too).
         /// </summary>
+        /// <remarks>
+        /// Length 20 or more, or length 10+ with a whole name part (between underscores) starting with a text word: CUST_NAME,
+        /// ZZ_CF_COMMENT, DESCR100. RECNAME / FIELDNAME-style codes and short fields don't count.
+        /// </remarks>
         private static bool LooksLikeText(string name, int? length) =>
-            length >= 20 || new[] { "DESCR", "NAME", "COMMENT", "NOTE", "TEXT", "EMAIL", "ADDR", "MSG", "MESSAGE", "TITLE", "REASON", "URL", "REMARK" }
-                .Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
+            length >= 20 || length >= 10 && name.Split('_').Any(part =>
+                new[] { "DESCR", "NAME", "COMMENT", "NOTE", "TEXT", "EMAIL", "ADDR", "MSG", "MESSAGE", "TITLE", "REASON", "URL", "REMARK" }
+                    .Any(w => part.StartsWith(w, StringComparison.OrdinalIgnoreCase)));
 
         /// <summary>owner_id: one of the OBJECTOWNERID translate values; blank clears it (update).</summary>
         private static void OwnerId(ManagedPlan plan, ManagedContext context, string? ownerId, FieldChange change)

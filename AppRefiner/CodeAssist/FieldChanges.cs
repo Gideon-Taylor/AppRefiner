@@ -113,7 +113,7 @@ namespace AppRefiner.CodeAssist
         /// <summary>The formats a field type (PSDBFIELD.FIELDTYPE) can have, from what delivered fields of that type use.</summary>
         public static IReadOnlyList<int> FormatsFor(int fieldType) => fieldType switch
         {
-            0 => new[] { 0, 1, 2, 3, 4, 6, 8, 9, 10, 11 },
+            0 => new[] { 0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11 },
             1 or 2 or 3 => new[] { 0, 7 },
             5 or 6 => new[] { 0, 12, 13 },
             _ => new[] { 0 },
@@ -397,10 +397,12 @@ namespace AppRefiner.CodeAssist
                 }
             }
             string functions = "";
-            if (change.Format != null || !string.IsNullOrEmpty(change.OwnerId))
+            // A create checks a given owner id; an update checks any owner id change, a cleared one included.
+            bool checkOwner = change.Action == FieldChange.Create ? !string.IsNullOrEmpty(change.OwnerId) : change.OwnerId != null;
+            if (change.Format != null || checkOwner)
             {
                 functions += FieldIsFunction;
-                script.Step($"check {change.Field}'s format / owner id", $"ArFieldIs({name}, {change.Format ?? -1}, {S(change.OwnerId)})");
+                script.Step($"check {change.Field}'s format / owner id", $"ArFieldIs({name}, {change.Format ?? -1}, {S(change.OwnerId)}, {(checkOwner ? "True" : "False")})");
             }
             script.Step($"read {change.Field}", $"GetField({name})");
             if (change.Translates is { Empty: false } translates)
@@ -412,16 +414,21 @@ namespace AppRefiner.CodeAssist
             return MetadataTemplates.BuildProgram(new[] { "RecordFieldDefn", "TranslateDefn" }, templates, functions + script.Build());
         }
 
-        /// <summary>Read-back of PSDBFIELD.FORMAT (-1: not checked) and OBJECTOWNERID ("": not checked).</summary>
+        /// <summary>Read-back of PSDBFIELD.FORMAT (-1: not checked) and OBJECTOWNERID (when &amp;checkOwner; "" = cleared, stored ' ').</summary>
         private const string FieldIsFunction =
-            "Function ArFieldIs(&fld As string, &format As integer, &owner As string) Returns string\n" +
+            "Function ArFieldIs(&fld As string, &format As integer, &owner As string, &checkOwner As boolean) Returns string\n" +
             "   Local integer &n;\n" +
             "   If &format >= 0 Then\n" +
             "      SQLExec(\"SELECT COUNT(*) FROM PSDBFIELD WHERE FIELDNAME = :1 AND FORMAT = :2\", &fld, &format, &n);\n" +
             "      If &n = 0 Then\n         Return \"ERR: PSDBFIELD \" | &fld | \" doesn't have format \" | &format | \" after the save\";\n      End-If;\n" +
             "   End-If;\n" +
-            "   If All(&owner) Then\n" +
+            "   If &checkOwner And All(&owner) Then\n" +
             "      SQLExec(\"SELECT COUNT(*) FROM PSDBFIELD WHERE FIELDNAME = :1 AND OBJECTOWNERID = :2\", &fld, &owner, &n);\n" +
+            "      If &n = 0 Then\n         Return \"ERR: PSDBFIELD \" | &fld | \" doesn't have owner id \" | &owner | \" after the save\";\n      End-If;\n" +
+            "   End-If;\n" +
+            "   If &checkOwner And None(&owner) Then\n" +
+            "      SQLExec(\"SELECT COUNT(*) FROM PSDBFIELD WHERE FIELDNAME = :1 AND OBJECTOWNERID = ' '\", &fld, &n);\n" +
+            "      If &n = 0 Then\n         Return \"ERR: PSDBFIELD \" | &fld | \" still has an owner id after clearing it\";\n      End-If;\n" +
             "      If &n = 0 Then\n         Return \"ERR: PSDBFIELD \" | &fld | \" doesn't have owner id \" | &owner | \" after the save\";\n      End-If;\n" +
             "   End-If;\n" +
             "   Return \"OK: \" | &fld | \" format and owner id as given\";\n" +

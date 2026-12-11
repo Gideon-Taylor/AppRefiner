@@ -160,7 +160,7 @@ Fields:
   the field's name is the usual label id).
 - `format`: a char field without it is upper case (0, App Designer's default), so what users type is
   upper-cased. Give `format: 6` (mixed case) for names, descriptions, comments and other free text.
-  Others: 1 name, 2/10 phone, 3/11 postal code, 4 SSN, 8 numbers; time and datetime 12 / 13.
+  Others: 1 name, 2/10 phone, 3/11 postal code, 4 SSN, 7 raw binary, 8 numbers; time and datetime 12 / 13.
 - `owner_id`: an owner ID from the database (e.g. `PPT`), or leave it out.
 - `translate_values` (char fields of length 4 or less): a list of `value`, `long` (up to 30, the
   drop-down shows it), `short` (up to 10), and optionally `effective_date` (default 1900-01-01) and
