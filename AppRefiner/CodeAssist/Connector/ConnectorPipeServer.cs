@@ -10,9 +10,11 @@ namespace AppRefiner.CodeAssist.Connector
 
     /// <summary>
     /// The connector's named pipe. Only the Windows account AppRefiner runs as can open it, and
-    /// never over the network. One request per connection; requests are handled one at a time,
-    /// and a request that arrives while another is being handled is answered "busy" at once,
-    /// never queued.
+    /// never over the network. One request per connection; requests are handled one at a time
+    /// (the handler touches the session, App Designer and the UI), so a request that arrives while
+    /// another is being handled waits its turn, in order, for up to the queue wait
+    /// (<see cref="DefaultQueueTimeout"/>), and only then is answered "busy". Agents call tools in
+    /// parallel: those calls queue instead of failing.
     /// <para>
     /// The server exists only while it runs: <see cref="Stop"/> (or never starting it) means no
     /// pipe by that name exists at all.
@@ -20,14 +22,18 @@ namespace AppRefiner.CodeAssist.Connector
     /// </summary>
     public sealed class ConnectorPipeServer : IDisposable
     {
-        /// <summary>One instance handles a request; the second only answers "busy".</summary>
-        private const int MaxInstances = 2;
+        /// <summary>One instance handles a request; the others are connected callers waiting their turn (and one listening).</summary>
+        private const int MaxInstances = 16;
+
+        /// <summary>How long a request waits for the one before it before it's answered "busy".</summary>
+        public static readonly TimeSpan DefaultQueueTimeout = TimeSpan.FromSeconds(60);
 
         public static readonly TimeSpan RequestReadTimeout = TimeSpan.FromSeconds(10);
 
         private readonly string pipeName;
         private readonly Func<ConnectorRequest, ConnectorCaller?, CancellationToken, Task<ConnectorResponse>> handler;
         private readonly Func<string> busyMessage;
+        private readonly TimeSpan queueTimeout;
         private readonly SemaphoreSlim working = new(1, 1);
         private readonly SemaphoreSlim slots = new(MaxInstances, MaxInstances);
         private readonly object sync = new();
@@ -42,14 +48,16 @@ namespace AppRefiner.CodeAssist.Connector
 
         /// <param name="pipeName">Normally <see cref="ConnectorProtocol.PipeNameForCurrentUser"/>; tests use their own.</param>
         /// <param name="handler">Answers one request. Runs on a pool thread, one at a time.</param>
-        /// <param name="busyMessage">What a refused second caller is told is going on.</param>
+        /// <param name="busyMessage">What a caller that waited past the queue wait is told is going on.</param>
+        /// <param name="queueTimeout">How long a request waits for the one before it; <see cref="DefaultQueueTimeout"/> if null.</param>
         public ConnectorPipeServer(string pipeName,
             Func<ConnectorRequest, ConnectorCaller?, CancellationToken, Task<ConnectorResponse>> handler,
-            Func<string>? busyMessage = null)
+            Func<string>? busyMessage = null, TimeSpan? queueTimeout = null)
         {
             this.pipeName = pipeName;
             this.handler = handler;
             this.busyMessage = busyMessage ?? (() => "AppRefiner is handling another connector request.");
+            this.queueTimeout = queueTimeout ?? DefaultQueueTimeout;
         }
 
         /// <summary>
@@ -201,9 +209,18 @@ namespace AppRefiner.CodeAssist.Connector
                 if (request == null) return;
 
                 ConnectorResponse response;
-                if (!await working.WaitAsync(0, cancellation).ConfigureAwait(false))
+                // Its turn: requests are handled one at a time, in the order they arrive.
+                if (!await working.WaitAsync(queueTimeout, cancellation).ConfigureAwait(false))
                 {
-                    response = ConnectorResponse.Failure(request.Id, ConnectorProtocol.ErrorBusy, busyMessage());
+                    response = ConnectorResponse.Failure(request.Id, ConnectorProtocol.ErrorBusy,
+                        $"{busyMessage()} (waited {queueTimeout.TotalSeconds:F0} s for it to finish; try again)".Replace(". (", " ("));
+                }
+                else if (!pipe.IsConnected)
+                {
+                    // The caller gave up while it waited (the agent stopped the call): don't run it.
+                    working.Release();
+                    Debug.Log($"Connector: '{request.Tool}' was dropped while it waited for its turn.");
+                    return;
                 }
                 else
                 {
