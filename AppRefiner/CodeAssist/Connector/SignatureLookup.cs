@@ -56,6 +56,10 @@ namespace AppRefiner.CodeAssist.Connector
 
         private const int MaxClose = 8;
         private const int MaxChain = 20;
+        /// <summary>A listing longer than this gives each entry as name + one-liner only.</summary>
+        public const int ShortListing = 60;
+        /// <summary>A listing is cut here.</summary>
+        public const int MaxListing = 200;
         private static readonly Regex DefnName = new("^[A-Z0-9_#@$]{1,30}$");
         private static readonly Regex ClassSegment = new("^[A-Za-z0-9_]{1,30}$");
         private static readonly Regex MemberName = new("^%?[A-Za-z0-9_#@$]{1,100}$");
@@ -131,7 +135,7 @@ namespace AppRefiner.CodeAssist.Connector
                 ["kind"] = KindFunction,
                 ["found"] = true,
                 ["source"] = "builtin",
-                ["signatures"] = BuiltinSignatures(function, null, notes),
+                ["signatures"] = BuiltinSignatures(function, Display(function, name), null, notes),
             };
             notes.AddTo(result);
             return result;
@@ -163,23 +167,24 @@ namespace AppRefiner.CodeAssist.Connector
             var notes = new Notes();
             if (member == null)
             {
+                // Methods the catalog has no name for can't be listed (nor asked for by name).
                 var result = new JsonObject
                 {
                     ["kind"] = KindBuiltinType,
                     ["found"] = true,
                     ["type"] = canonical,
-                    ["methods"] = new JsonArray(obj.GetAllMethods().Where(m => m.Name.Length > 0).OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
-                        .Select(m => (JsonNode)Compact(new JsonObject
-                        {
-                            ["name"] = m.Name,
-                            ["signature"] = BuiltinOneLiner(m, m.ParameterOverloads[0], canonical, new Notes()),
-                            ["overloads"] = m.HasMultipleSignatures ? m.ParameterOverloads.Count : null,
-                            ["default"] = m.IsDefaultMethod ? true : null,
-                        })).ToArray()),
-                    ["properties"] = new JsonArray(obj.GetAllProperties().Where(p => p.Name.Length > 0).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
-                        .Select(p => (JsonNode)new JsonObject { ["name"] = p.Name, ["type"] = PropertyType(p) }).ToArray()),
                     ["note"] = "Ask again with 'member' for a method's parameters. The catalog doesn't say which properties are read-only.",
                 };
+                Listing(result, "methods", obj.GetAllMethods().Where(m => m.Name.Length > 0).OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(m => Compact(new JsonObject
+                    {
+                        ["name"] = m.Name,
+                        ["signature"] = BuiltinOneLiner(m, m.Name, m.Parameters, canonical, new Notes()),
+                        ["overloads"] = m.HasMultipleSignatures ? m.ParameterOverloads.Count : null,
+                        ["default"] = m.IsDefaultMethod ? true : null,
+                    })).ToList(), "signature");
+                Listing(result, "properties", obj.GetAllProperties().Where(p => p.Name.Length > 0).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(p => new JsonObject { ["name"] = p.Name, ["type"] = PropertyType(p) }).ToList(), "type");
                 return result;
             }
 
@@ -191,7 +196,7 @@ namespace AppRefiner.CodeAssist.Connector
                     ["kind"] = KindBuiltinType,
                     ["found"] = true,
                     ["type"] = canonical,
-                    ["signatures"] = BuiltinSignatures(method, canonical, notes),
+                    ["signatures"] = BuiltinSignatures(method, Display(method, member), canonical, notes),
                 };
                 notes.AddTo(result);
                 return result;
@@ -226,7 +231,10 @@ namespace AppRefiner.CodeAssist.Connector
                    ?? obj.LookupMethod(methodName);
         }
 
-        private static JsonArray BuiltinSignatures(FunctionInfo function, string? declaringType, Notes notes)
+        /// <summary>The catalog's name, or the one asked for when the catalog has none (its name table lacks it); the shared entry isn't changed.</summary>
+        private static string Display(FunctionInfo function, string asked) => function.Name.Length > 0 ? function.Name : asked;
+
+        private static JsonArray BuiltinSignatures(FunctionInfo function, string name, string? declaringType, Notes notes)
         {
             var list = new JsonArray();
             foreach (var overload in function.ParameterOverloads)
@@ -235,12 +243,12 @@ namespace AppRefiner.CodeAssist.Connector
                 foreach (var p in overload) AddParameter(p, false, null, parameters, notes);
                 var sig = new JsonObject
                 {
-                    ["name"] = function.Name,
+                    ["name"] = name,
                     ["declaringType"] = declaringType,
                     ["default"] = function.IsDefaultMethod ? true : null,
                     ["parameters"] = parameters,
                     ["returns"] = Returns(function),
-                    ["peopleCode"] = BuiltinOneLiner(function, overload, declaringType, notes),
+                    ["peopleCode"] = BuiltinOneLiner(function, name, overload, declaringType, notes),
                 };
                 list.Add(Compact(sig));
             }
@@ -322,11 +330,11 @@ namespace AppRefiner.CodeAssist.Connector
         private static string RepeatText(int min, int max) => max == int.MaxValue ? $"{min}+" : min == max ? $"{min}" : $"{min}-{max}";
 
         /// <summary>A PeopleCode-style one-liner: <c>Split(str As string [, separator As string]) Returns array of string</c>.</summary>
-        private static string BuiltinOneLiner(FunctionInfo function, IReadOnlyList<Parameter> overload, string? declaringType, Notes notes)
+        private static string BuiltinOneLiner(FunctionInfo function, string name, IReadOnlyList<Parameter> overload, string? declaringType, Notes notes)
         {
             var sb = new StringBuilder();
             if (declaringType != null) sb.Append(declaringType).Append('.');
-            sb.Append(function.Name).Append('(');
+            sb.Append(name).Append('(');
             bool first = true;
             foreach (var p in overload) AppendParameter(sb, p, false, ref first, notes, null);
             sb.Append(')');
@@ -455,8 +463,9 @@ namespace AppRefiner.CodeAssist.Connector
         private static JsonObject AppClass(string name, string? member, ISignatureSources sources)
         {
             var segments = name.Split(':');
-            if (segments.Length < 2 || segments.Length > 5)
-                throw Invalid($"'name' for app_class is the full PKG:Class (or PKG:SUB:Class) path, not {name}.");
+            // PSPCMPROG keys a class as package (104), up to two subpackages (105, 106) and the class (107).
+            if (segments.Length < 2 || segments.Length > 4)
+                throw Invalid($"'name' for app_class is the full PKG:Class, PKG:SUB:Class or PKG:SUB:SUB:Class path, not {name}.");
             if (segments.Any(s => !ClassSegment.IsMatch(s)))
                 throw Invalid($"'name' {name}: each part of a class path is letters, digits and _.");
 
@@ -468,13 +477,18 @@ namespace AppRefiner.CodeAssist.Connector
             var top = LoadClass(name, sources, cache, Classes, out string? note);
             if (top == null)
             {
+                if (note == null && !sources.HasDatabase)
+                    throw new ConnectorRefusal($"{name} isn't in your files (changed, project or .refs/), and AppRefiner has no database connection to read it. " +
+                                               "Builtin functions and types work without one; ask the developer to connect for classes and record programs.");
                 if (note != null)
                     return new JsonObject { ["kind"] = KindAppClass, ["found"] = false, ["name"] = name, ["note"] = note };
                 string package = string.Join(":", segments[..^1]);
                 var inPackage = Classes(package);
-                if (inPackage.Count == 0 && package != package.ToUpperInvariant())
+                string rootUpper = RootUpper(package);
+                foreach (string candidate in new[] { rootUpper, package.ToUpperInvariant() })
                 {
-                    package = package.ToUpperInvariant();
+                    if (inPackage.Count > 0 || candidate == package) continue;
+                    package = candidate;
                     inPackage = Classes(package);
                 }
                 var close = CloseMatches(inPackage, segments[^1]).Select(c => package + ":" + c).ToList();
@@ -485,12 +499,21 @@ namespace AppRefiner.CodeAssist.Connector
 
             // The chain: the class, then what it extends, as far as it resolves.
             var chain = new List<ParsedClass> { top };
-            string? builtinBase = null, unresolvedBase = null;
+            string? builtinBase = null, unresolvedBase = null, chainNote = null;
             var current = top;
-            while (current.BaseName != null && chain.Count < MaxChain)
+            while (current.BaseName != null)
             {
                 if (current.BaseIsBuiltin) { builtinBase = current.BaseName; break; }
-                if (chain.Any(c => c.Name.Equals(current.BaseName, StringComparison.OrdinalIgnoreCase))) break; // a cycle
+                if (chain.Any(c => c.Name.Equals(current.BaseName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    chainNote = $"{current.Name} extends {current.BaseName}, which is already in the chain (a cycle): the walk stops there.";
+                    break;
+                }
+                if (chain.Count >= MaxChain)
+                {
+                    chainNote = $"The chain is longer than {MaxChain} classes: the walk stops at {current.Name}.";
+                    break;
+                }
                 var next = current.BaseName.Contains(':') ? LoadClass(current.BaseName, sources, cache, Classes, out _) : null;
                 if (next == null) { unresolvedBase = current.BaseName; break; }
                 chain.Add(next);
@@ -511,7 +534,10 @@ namespace AppRefiner.CodeAssist.Connector
             if (builtinBase != null)
                 result["note"] = $"The chain ends at the builtin type {builtinBase}: its members (get_signature kind builtin_type) are inherited too.";
             else if (unresolvedBase != null)
-                result["note"] = $"The base class {unresolvedBase} couldn't be read, so members it adds are missing here.";
+                result["note"] = $"The base class {unresolvedBase} couldn't be read" + (sources.HasDatabase ? "" : " (no database connection)") +
+                                 ", so members it adds are missing here.";
+            else if (chainNote != null)
+                result["note"] = chainNote;
 
             // Members, nearest declaration first; private ones are left out (only the class itself can use them).
             var methods = new List<(MethodNode Node, ParsedClass Owner)>();
@@ -538,15 +564,15 @@ namespace AppRefiner.CodeAssist.Connector
                 result["constructor"] = constructor != null
                     ? MethodSignature(constructor, top, top, constructorOf: true)
                     : new JsonObject { ["peopleCode"] = $"method {top.Class.Name}()", ["note"] = "No constructor declared: create it with no arguments." };
-                result["methods"] = new JsonArray(methods.Select(x => (JsonNode)Compact(new JsonObject
+                Listing(result, "methods", methods.Select(x => Compact(new JsonObject
                 {
                     ["name"] = x.Node.Name,
                     ["signature"] = MethodOneLiner(x.Node, x.Owner, false),
                     ["declaredIn"] = x.Owner.Name,
                     ["visibility"] = x.Node.Visibility == VisibilityModifier.Protected ? "protected" : null,
                     ["abstract"] = x.Node.IsAbstract ? true : null,
-                })).ToArray());
-                result["properties"] = new JsonArray(properties.Select(x => (JsonNode)PropertyJson(x.Node, x.Owner)).ToArray());
+                })).ToList(), "signature");
+                Listing(result, "properties", properties.Select(x => PropertyJson(x.Node, x.Owner)).ToList(), "peopleCode");
                 return result;
             }
 
@@ -590,7 +616,8 @@ namespace AppRefiner.CodeAssist.Connector
             {
                 // The database matches names exactly: take the package's own spelling of the class (packages as given, then upper case).
                 string given = string.Join(":", segments[..^1]);
-                foreach (string package in new[] { given, given.ToUpperInvariant() }.Distinct(StringComparer.Ordinal))
+                // Tried as given, then root upper-cased (subpackages as given), then all upper case.
+                foreach (string package in new[] { given, RootUpper(given), given.ToUpperInvariant() }.Distinct(StringComparer.Ordinal))
                 {
                     string? spelled = classes(package).FirstOrDefault(c => c.Equals(segments[^1], StringComparison.OrdinalIgnoreCase));
                     if (spelled == null || package + ":" + spelled == name) continue;
@@ -599,13 +626,7 @@ namespace AppRefiner.CodeAssist.Connector
                     if (source != null) break;
                 }
             }
-            if (source == null)
-            {
-                if (!sources.HasDatabase)
-                    throw new ConnectorRefusal($"{name} isn't in your changed files, and AppRefiner has no database connection to read it. " +
-                                               "Builtin functions and types work without one; ask the developer to connect for classes and record programs.");
-                return cache[name] = null;
-            }
+            if (source == null) return cache[name] = null;
             if (source.Text == null)
             {
                 note = $"{resolved} is deleted in your pending changes.";
@@ -619,6 +640,10 @@ namespace AppRefiner.CodeAssist.Connector
                 note = $"{resolved} doesn't parse as a class or interface.";
                 return cache[name] = null;
             }
+
+            // The class's own spelling from its source (the package's from the key it was found under).
+            if (program.AppClass.Name.Equals(resolved.Split(':')[^1], StringComparison.OrdinalIgnoreCase))
+                resolved = string.Join(":", resolved.Split(':')[..^1]) + ":" + program.AppClass.Name;
 
             var importMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var wildcards = new List<string>();
@@ -743,13 +768,16 @@ namespace AppRefiner.CodeAssist.Connector
             if (source == null)
             {
                 if (!sources.HasDatabase)
-                    throw new ConnectorRefusal($"{program} isn't in your changed files, and AppRefiner has no database connection to read it. " +
+                    throw new ConnectorRefusal($"{program} isn't in your files (changed, project or .refs/), and AppRefiner has no database connection to read it. " +
                                                "Builtin functions and types work without one; ask the developer to connect for classes and record programs.");
                 var missing = Missing(KindRecordFunction, program, new List<string>(),
                     $"No PeopleCode program {program}." + (evt == null ? " Function libraries are usually FieldFormula; give 'event' if it's in another one." : ""));
-                var others = sources.RecordPrograms(record).Where(p => !p.Equals(program, StringComparison.OrdinalIgnoreCase)).ToList();
-                if (others.Count > 0) missing["otherPrograms"] = new JsonArray(others.Select(o => (JsonNode)o).ToArray());
-                missing.Remove("closeMatches");
+                // The record's other field programs (your files and PSPCMPROG): the same field's events first.
+                var others = sources.RecordPrograms(record).Where(p => !p.Equals(program, StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(p => p.StartsWith($"{record}.{field}.", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+                missing["closeMatches"] = new JsonArray(others.Take(MaxClose).Select(o => (JsonNode)o).ToArray());
+                if (others.Count > 0) missing["otherPrograms"] = new JsonArray(others.Take(MaxListing).Select(o => (JsonNode)o).ToArray());
                 return missing;
             }
             if (source.Text == null)
@@ -782,7 +810,7 @@ namespace AppRefiner.CodeAssist.Connector
             };
             if (member == null)
             {
-                result["functions"] = new JsonArray(functions.Select(f => (JsonNode)Signature(f)).ToArray());
+                Listing(result, "functions", functions.Select(Signature).ToList(), "peopleCode");
                 if (functions.Count == 0) result["note"] = "The program defines no functions.";
                 else result["note"] = $"Import one with its 'declare' line (Declare Function NAME PeopleCode {record}.{field} {eventName};).";
                 return result;
@@ -800,6 +828,35 @@ namespace AppRefiner.CodeAssist.Connector
         }
 
         // ---------------------------------------------------------------- shared
+
+        /// <summary>The package path with its root upper-cased (roots are upper case by convention; subpackages keep the case given).</summary>
+        private static string RootUpper(string package)
+        {
+            int colon = package.IndexOf(':');
+            return colon < 0 ? package.ToUpperInvariant() : package[..colon].ToUpperInvariant() + package[colon..];
+        }
+
+        /// <summary>
+        /// Puts a listing in <paramref name="result"/>. Past <see cref="ShortListing"/> entries each is name + its one-liner
+        /// (<paramref name="lineKey"/>) only, with the total; past <see cref="MaxListing"/> it's cut, with a note.
+        /// </summary>
+        private static void Listing(JsonObject result, string key, List<JsonObject> entries, string lineKey)
+        {
+            if (entries.Count <= ShortListing)
+            {
+                result[key] = new JsonArray(entries.Select(e => (JsonNode)e).ToArray());
+                return;
+            }
+            result[key] = new JsonArray(entries.Take(MaxListing)
+                .Select(e => (JsonNode)new JsonObject { ["name"] = e["name"]?.DeepClone(), [lineKey] = e[lineKey]?.DeepClone() }).ToArray());
+            result[key + "Total"] = entries.Count;
+            if (entries.Count > MaxListing)
+            {
+                result["truncated"] = true;
+                string cut = $"Only the first {MaxListing} of {entries.Count} {key} are listed: ask with 'member' for one by name (a miss gives close matches).";
+                result["note"] = result["note"] is { } n ? n + " " + cut : cut;
+            }
+        }
 
         private static JsonObject Missing(string kind, string name, IReadOnlyList<string> close, string note)
         {
@@ -845,9 +902,13 @@ namespace AppRefiner.CodeAssist.Connector
         }
     }
 
-    /// <summary>The session's sources: the agent's changed program files (as check_files overlays them), then the database.</summary>
+    /// <summary>
+    /// The session's sources: the agent's changed program files (as check_files overlays them), then the database.
+    /// Without a database, the unchanged project files and .refs/ copies on disk stand in (possibly stale).
+    /// </summary>
     public sealed class SessionSignatureSources : ISignatureSources
     {
+        private const int MaxRecordPrograms = 200;
         private readonly CodeAssistSession session;
         private readonly Lazy<Dictionary<string, string?>> pending;
 
@@ -865,7 +926,7 @@ namespace AppRefiner.CodeAssist.Connector
         {
             if (pending.Value.TryGetValue(qualifiedName, out var text)) return new ProgramSource(text, "pending");
             var db = Db;
-            if (db == null) return null;
+            if (db == null) return FromDisk(ProjectSync.Handlers.PeopleCodeSyncHandler.AppClassFields(qualifiedName));
             string? source = db.GetAppClassSourceByPath(qualifiedName);
             return string.IsNullOrEmpty(source) ? null : new ProgramSource(source, "database");
         }
@@ -875,16 +936,58 @@ namespace AppRefiner.CodeAssist.Connector
             string key = $"{record}.{field}.{evt}";
             if (pending.Value.TryGetValue(key, out var text)) return new ProgramSource(text, "pending");
             var db = Db;
-            if (db == null) return null;
+            if (db == null) return FromDisk(ProjectSync.Handlers.PeopleCodeSyncHandler.RecordFieldFields(record, field, evt));
             var target = new OpenTarget(OpenTargetType.RecordFieldPeopleCode, key, "",
                 new[] { (PSCLASSID.RECORD, record), (PSCLASSID.FIELD, field), (PSCLASSID.METHOD, evt) });
             string? source = db.GetPeopleCodeProgram(target);
             return string.IsNullOrEmpty(source) ? null : new ProgramSource(source, "database");
         }
 
+        /// <summary>No database: the program's synced project file, else its .refs/ copy (what the last sync or get_definition read).</summary>
+        private ProgramSource? FromDisk(List<Tuple<int, string>> fields)
+        {
+            string path;
+            try
+            {
+                path = ProjectSync.Handlers.PeopleCodeSyncHandler.PathFor(fields);
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"get_signature: no sync path for the program: {ex.Message}");
+                return null;
+            }
+            foreach (var (relative, from) in new[] { (path, "project file (no database: as last synced)"),
+                         ($"{ProjectSync.SyncPaths.ReferencesDir}/{path}", ".refs copy (no database: as last fetched)") })
+            {
+                string full = ProjectSync.SyncPaths.Absolute(session.Root, relative);
+                if (!File.Exists(full)) continue;
+                try
+                {
+                    return new ProgramSource(File.ReadAllText(full), from);
+                }
+                catch (IOException ex)
+                {
+                    Debug.Log($"get_signature: couldn't read {relative}: {ex.Message}");
+                }
+            }
+            return null;
+        }
+
         public IReadOnlyList<string> ClassesInPackage(string packagePath)
         {
-            var classes = new HashSet<string>(Db?.GetAllClassesForPackage(packagePath) ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            var db = Db;
+            var classes = new HashSet<string>(db?.GetAllClassesForPackage(packagePath) ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            if (db == null)
+            {
+                // The package's class files on disk, project and .refs/.
+                string relative = "app_packages/" + packagePath.Replace(':', '/');
+                foreach (string dir in new[] { relative, $"{ProjectSync.SyncPaths.ReferencesDir}/{relative}" })
+                {
+                    string full = ProjectSync.SyncPaths.Absolute(session.Root, dir);
+                    if (!Directory.Exists(full)) continue;
+                    foreach (string file in Directory.EnumerateFiles(full, "*.pcode")) classes.Add(Path.GetFileNameWithoutExtension(file));
+                }
+            }
             string prefix = packagePath + ":";
             foreach (var (name, text) in pending.Value)
             {
@@ -897,8 +1000,36 @@ namespace AppRefiner.CodeAssist.Connector
             return classes.ToList();
         }
 
-        public IReadOnlyList<string> RecordPrograms(string record) =>
-            pending.Value.Where(p => p.Value != null && p.Key.StartsWith(record + ".", StringComparison.OrdinalIgnoreCase) && p.Key.Count(c => c == '.') == 2)
+        public IReadOnlyList<string> RecordPrograms(string record)
+        {
+            var list = pending.Value.Where(p => p.Value != null && p.Key.StartsWith(record + ".", StringComparison.OrdinalIgnoreCase) && p.Key.Count(c => c == '.') == 2)
                 .Select(p => p.Key).ToList();
+            if (Db is { } db) list.AddRange(RecordProgramsInDatabase(db, record));
+            return list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        /// <summary>
+        /// The record's field PeopleCode programs (REC.FIELD.Event) from PSPCMPROG: one bound SELECT on the record name
+        /// (OBJECTID1 = 1, first chunk only), at most <see cref="MaxRecordPrograms"/>. Empty when the read fails.
+        /// </summary>
+        public static List<string> RecordProgramsInDatabase(IDataManager db, string record)
+        {
+            try
+            {
+                var rows = db.QueryRecordRows("PSPCMPROG", string.Empty, new[] { "OBJECTID1", "OBJECTVALUE1", "PROGSEQ" },
+                    new[] { ((int)PSCLASSID.RECORD).ToString(), record, "0" }, MaxRecordPrograms);
+                string Cell(System.Data.DataRow row, string column) =>
+                    row.Table.Columns.Contains(column) ? row[column]?.ToString()?.Trim() ?? string.Empty : string.Empty;
+                return rows.Rows.Cast<System.Data.DataRow>()
+                    .Where(r => Cell(r, "OBJECTID2") == ((int)PSCLASSID.FIELD).ToString() && Cell(r, "OBJECTID3") == ((int)PSCLASSID.METHOD).ToString())
+                    .Select(r => $"{Cell(r, "OBJECTVALUE1")}.{Cell(r, "OBJECTVALUE2")}.{Cell(r, "OBJECTVALUE3")}")
+                    .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"get_signature: listing {record}'s programs failed: {ex.Message}");
+                return new List<string>();
+            }
+        }
     }
 }

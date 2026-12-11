@@ -108,12 +108,14 @@ namespace AppRefiner.Mcp
                      "or a function from a record program, whenever you aren't sure of the arguments. Kinds: 'function' (a builtin " +
                      "function, e.g. name \"Split\"; a %name gives a system variable's type), 'builtin_type' (a builtin object type, " +
                      "e.g. name \"Rowset\", \"Record\", \"Field\", \"SQL\", \"Array\", with 'member' the method or property), " +
-                     "'app_class' (name the full path PKG:SUB:Class, 'member' the method or property; your changed files first, then " +
-                     "the database; inherited members are included, each with declaredIn) and 'record_function' (name RECORD.FIELD, " +
+                     "'app_class' (name the full path PKG:SUB:Class, 'member' the method or property, or the class name for its " +
+                     "constructor; your changed files first, then the database; inherited members are included, each with declaredIn; " +
+                     "'implements' is reported as extends; a builtin base's members need a second builtin_type call) and 'record_function' (name RECORD.FIELD, " +
                      "'event' FieldFormula by default: the functions that program defines, each with the exact 'Declare Function' line " +
                      "to paste). Leave 'member' out to list a type's or class's methods (one-line signatures) and properties, or a " +
                      "record program's functions: do that when unsure of a name. Names ignore case; a miss returns closeMatches. " +
-                     "Builtins work without a database connection. Changes nothing." + ChangedNote)]
+                     "Long lists give name + one-liner only (and are cut past 200). Builtins work without a database connection; without " +
+                     "one, classes and record programs come from your files (changed, project, .refs/). Changes nothing." + ChangedNote)]
         public Task<string> GetSignature(
             [Description("function, builtin_type, app_class or record_function.")] string kind,
             [Description("The function name (\"Split\"), builtin type (\"Rowset\"), class path (\"PKG:SUB:Class\") or record program (\"FUNCLIB_X.FIELD\").")] string name,
