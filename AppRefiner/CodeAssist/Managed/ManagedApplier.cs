@@ -1,6 +1,7 @@
 using AppRefiner.Database.SqlProxy;
 using AppRefiner.Database;
 using AppRefiner.LiveProject;
+using AppRefiner.ProjectSync;
 using AppRefiner.Metadata;
 
 namespace AppRefiner.CodeAssist.Managed
@@ -124,9 +125,46 @@ namespace AppRefiner.CodeAssist.Managed
         }
 
         /// <summary>
+        /// The project item of a PeopleCode program (its type and keys), or null for a kind this can't map with
+        /// confidence. A project item's keys are the program's key pairs (at most four); an app class's drop the
+        /// implicit OnExecute. Record field, page and component (record) programs map; the rest are inserted by hand.
+        /// </summary>
+        public static LiveProjectItem? ProjectItemForProgram(ProgramKeys program)
+        {
+            var pairs = program.Pairs.ToList();
+            if (pairs.Count == 0) return null;
+            int type;
+            switch (program.Root)
+            {
+                case PSCLASSID.APPLICATION_PACKAGE:
+                    type = AppPackagePathCompleter.AppPackagePeopleCodeType;
+                    pairs = pairs.Where(p => p.Id != PSCLASSID.METHOD).ToList();
+                    break;
+                case PSCLASSID.RECORD:
+                    if (pairs.Any(p => p.Id != PSCLASSID.RECORD && p.Id != PSCLASSID.FIELD && p.Id != PSCLASSID.METHOD)) return null;
+                    type = ProjectObjectType.RecordPeopleCode;
+                    break;
+                case PSCLASSID.PAGE:
+                    if (pairs.Any(p => p.Id != PSCLASSID.PAGE && p.Id != PSCLASSID.METHOD)) return null;
+                    type = ProjectObjectType.PagePeopleCode;
+                    break;
+                case PSCLASSID.COMPONENT:
+                    if (pairs.Any(p => p.Id != PSCLASSID.COMPONENT && p.Id != PSCLASSID.MARKET && p.Id != PSCLASSID.RECORD && p.Id != PSCLASSID.METHOD)) return null;
+                    type = pairs.Any(p => p.Id == PSCLASSID.RECORD) ? ProjectObjectType.ComponentRecordPeopleCode : ProjectObjectType.ComponentPeopleCode;
+                    break;
+                default:
+                    return null;
+            }
+            if (pairs.Count == 0 || pairs.Count > 4) return null;
+            return new LiveProjectItem { ObjectType = type, Keys = pairs.Select(p => new LiveProjectKey((int)p.Id, p.Value)).ToList() };
+        }
+
+        /// <summary>
         /// Adds a created PeopleCode program to the open project; for an app class also its package and every parent
         /// package up to the root (root first, skipping any already there: a class without its packages won't import
-        /// into another database). Stops at the first insert that fails. No project open is a note, not an error.
+        /// into another database). No project open is one note, before anything is inserted. A package that fails to
+        /// insert is re-checked against a fresh snapshot (the package watcher may have added it); the chain stops at a
+        /// package that is still missing.
         /// </summary>
         private static async Task<List<string>> AddProgramToProjectAsync(CodeAssistSession session, string path, string display, ProgramKeys program)
         {
@@ -134,24 +172,22 @@ namespace AppRefiner.CodeAssist.Managed
             bool isClass = AppClassChanges.Supports(program);
             try
             {
-                // The sync manifest knows only programs sync wrote; a class made just now is built from its keys
-                // (the package path, then the class; OnExecute is implicit).
-                var projectItem = new ProgramPaths(session.Root).ItemFor(path);
-                int objectType;
-                IReadOnlyList<LiveProjectKey> keys;
-                if (projectItem != null) { objectType = projectItem.ObjectType; keys = projectItem.Keys; }
-                else if (isClass)
+                var snap = await SnapshotAsync(session).ConfigureAwait(false);
+                if (snap?.Status == LiveProjectStatus.NoProject)
                 {
-                    objectType = AppPackagePathCompleter.AppPackagePeopleCodeType;
-                    keys = program.Pairs.Where(p => p.Id != PSCLASSID.METHOD).Select(p => new LiveProjectKey((int)p.Id, p.Value)).ToList();
+                    notes.Add("No project is open: add it to a project by hand.");
+                    return notes;
                 }
-                else
+
+                // The sync manifest knows only programs sync wrote; one created just now is built from its keys.
+                var projectItem = new ProgramPaths(session.Root).ItemFor(path) ?? ProjectItemForProgram(program);
+                if (projectItem == null)
                 {
                     notes.Add("Couldn't work out its project item: insert it by hand.");
                     return notes;
                 }
 
-                var inserted = await session.AppDesigner.RestoreProjectItemAsync(objectType, keys).ConfigureAwait(false);
+                var inserted = await session.AppDesigner.RestoreProjectItemAsync(projectItem.ObjectType, projectItem.Keys).ConfigureAwait(false);
                 if (!inserted.Succeeded)
                 {
                     notes.Add($"Couldn't add it to the project ({inserted.Status} {inserted.Error}): insert it by hand.");
@@ -162,27 +198,28 @@ namespace AppRefiner.CodeAssist.Managed
                     notes.Add("Added to the project (save the project in App Designer).");
                     return notes;
                 }
-
-                var snap = await SnapshotAsync(session).ConfigureAwait(false);
                 if (snap == null)
                 {
                     notes.Add("Added to the project, but its packages couldn't be checked: add them by hand (save the project in App Designer).");
                     return notes;
                 }
-                if (snap.Status == LiveProjectStatus.NoProject)
+
+                var packages = AppClassChanges.Packages(program);
+                foreach (var (packagePath, packageKeys) in AppPackagePathCompleter.MissingPackagesFor(snap, packages))
                 {
-                    notes.Add("No project is open: add it to a project by hand.");
-                    return notes;
-                }
-                foreach (var (packagePath, packageKeys) in AppPackagePathCompleter.MissingPackagesFor(snap, AppClassChanges.Packages(program)))
-                {
+                    // Our own insert raised a change the package watcher may be acting on: look again before each insert.
+                    var fresh = await SnapshotAsync(session).ConfigureAwait(false);
+                    if (fresh != null && !AppPackagePathCompleter.MissingPackagesFor(fresh, packages).Any(m => m.Path == packagePath)) continue;
+
                     var result = await session.AppDesigner.RestoreProjectItemAsync(AppPackagePathCompleter.AppPackageType, packageKeys).ConfigureAwait(false);
-                    if (!result.Succeeded)
-                    {
-                        Debug.Log($"CodeAssist: couldn't add package {packagePath} [{LiveProjectKeyText.Format(packageKeys)}]: {result.Status} {result.Error}");
-                        notes.Add($"Added to the project, but not package {packagePath} ({result.Status} {result.Error}): add its packages by hand.");
-                        return notes;
-                    }
+                    if (result.Succeeded) continue;
+
+                    var after = await SnapshotAsync(session).ConfigureAwait(false);
+                    if (after != null && !AppPackagePathCompleter.MissingPackagesFor(after, packages).Any(m => m.Path == packagePath)) continue;
+
+                    Debug.Log($"CodeAssist: couldn't add package {packagePath} [{LiveProjectKeyText.Format(packageKeys)}]: {result.Status} {result.Error}");
+                    notes.Add($"Added to the project, but not package {packagePath} ({result.Status} {result.Error}): add its packages by hand.");
+                    return notes;
                 }
                 notes.Add("Added to the project with its packages (save the project in App Designer).");
             }
