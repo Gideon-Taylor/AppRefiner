@@ -60,6 +60,9 @@ namespace AppRefiner.CodeAssist
 
         public Readiness Readiness { get; set; } = Readiness.Review;
 
+        /// <summary>Waiting only because the program is open in an App Designer editor (close it, check again). Review-only: never part of <see cref="Managed"/>'s plan.</summary>
+        public bool WaitingOnEditor { get; set; }
+
         /// <summary>Pending, applied into App Designer, or done (see <see cref="ReviewState"/>).</summary>
         public ReviewStatus Status { get; set; }
 
@@ -127,12 +130,13 @@ namespace AppRefiner.CodeAssist
             var dataManager = session.AppDesigner.DataManager;
             var state = ReviewState.Load(session.Root);
             var items = new List<ReviewItem>();
+            var open = new Lazy<IReadOnlyList<AppRefiner.LiveProject.OpenDefinition>?>(() => OpenEditors.Read(session.AppDesigner));
             foreach (var change in changes)
             {
                 ReviewItem item;
                 try
                 {
-                    item = PlanOne(session, paths, dataManager, change);
+                    item = PlanOne(session, paths, dataManager, change, open);
                 }
                 catch (Exception ex)
                 {
@@ -151,7 +155,8 @@ namespace AppRefiner.CodeAssist
                 .ToList();
         }
 
-        private static ReviewItem PlanOne(CodeAssistSession session, ProgramPaths paths, IDataManager? dataManager, ChangedFile change)
+        private static ReviewItem PlanOne(CodeAssistSession session, ProgramPaths paths, IDataManager? dataManager, ChangedFile change,
+            Lazy<IReadOnlyList<AppRefiner.LiveProject.OpenDefinition>?> open)
         {
             var program = paths.Find(change.Path, out bool isReference);
             if (program == null && TextDefinition.FromPath(change.Path, out string? manual) is { } textDefinition)
@@ -230,8 +235,6 @@ namespace AppRefiner.CodeAssist
                 return item;
             }
 
-            if (change.Change == FileChange.Added) item.Notes.Add("New program: it opens as an empty event, and App Designer creates it when you save.");
-
             if (dataManager == null)
             {
                 item.Readiness = Readiness.Waiting;
@@ -239,16 +242,9 @@ namespace AppRefiner.CodeAssist
                 return item;
             }
 
-            string? missing = MissingContainer(dataManager, program);
-            if (missing != null && change.Change == FileChange.Added && CodeAssist.Managed.AppClassChanges.Supports(program) &&
-                CodeAssist.Managed.ManagedDefinitions.Plan(session, change, dataManager) is { Program: not null } create)
-            {
-                // A new class: Apply creates it (and any missing package levels), then its code is applied as usual.
-                item.Managed = create;
-                SetManagedReadiness(item, create);
-                item.Notes.Add("The class doesn't exist yet: Apply creates it first, then this code is ready to apply.");
-                return item;
-            }
+            // An app class that doesn't exist yet is created by Apply (PeopleCodeChanges plans it), so only other containers wait here.
+            bool planned = CodeAssist.Managed.PeopleCodeChanges.Supports(program);
+            string? missing = planned && program.Root == Database.PSCLASSID.APPLICATION_PACKAGE ? null : MissingContainer(dataManager, program);
             if (missing != null)
             {
                 item.Readiness = Readiness.Waiting;
@@ -257,8 +253,23 @@ namespace AppRefiner.CodeAssist
             }
 
             string text = ReadText(session, change.Path);
+            if (planned && CodeAssist.Managed.ManagedDefinitions.Plan(session, change, dataManager) is { } plan)
+            {
+                item.Managed = plan;
+                SetManagedReadiness(item, plan);
+            }
+            else item.Readiness = Readiness.Ready;
             CheckCode(dataManager, session, change, text, item);
-            item.Readiness = item.Warnings.Count > 0 ? Readiness.ReadyWithWarnings : Readiness.Ready;
+            if (item.Readiness == Readiness.Ready && item.Warnings.Count > 0) item.Readiness = Readiness.ReadyWithWarnings;
+
+            // Last: an open editor holds the program, so it can't be saved until the developer closes it.
+            if ((item.Readiness == Readiness.Ready || item.Readiness == Readiness.ReadyWithWarnings) &&
+                open.Value is { } defs && OpenEditors.IsOpenIn(program, defs))
+            {
+                item.Readiness = Readiness.Waiting;
+                item.WaitingOnEditor = true;
+                item.Reason = $"{program.Display} is open in App Designer. Close it there (save or discard your edits first), then check again.";
+            }
             return item;
         }
 
@@ -435,7 +446,8 @@ namespace AppRefiner.CodeAssist
             }
             if (impossible.Count > 0)
                 item.Warnings.Add($"Refers to names too long to ever exist: {string.Join("; ", impossible)}. App Designer may save it, but it can't work until the names are shortened.");
-            foreach (var reference in scan.References.Where(r => !before.Contains(r) && NameLimits.TooLong(r) == null).Take(MaxReferenceChecks))
+            // App class references are handled by the PeopleCodeChanges plan (missing or pending classes).
+            foreach (var reference in scan.References.Where(r => !before.Contains(r) && r.Kind != ReferenceKind.AppClass && NameLimits.TooLong(r) == null).Take(MaxReferenceChecks))
             {
                 if (DefinitionVersions.Exists(dm, reference) == false) missing.Add(reference.Label);
             }

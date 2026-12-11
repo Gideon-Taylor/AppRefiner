@@ -310,6 +310,13 @@ namespace AppRefiner.Dialogs
             initialNote = null;
         }
 
+        /// <summary>Coming back from App Designer: a program that was waiting because it was open there may be closed now.</summary>
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            if (!busy && items.Any(i => i.Status == ReviewStatus.Pending && i.WaitingOnEditor)) _ = LoadAsync();
+        }
+
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
