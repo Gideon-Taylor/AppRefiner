@@ -311,6 +311,11 @@ editor (`EditorTargets`), and market / platform variants are manual; nothing cre
 - Delete is refused while stored PeopleCode or App Engine references the object (lookup only), unless the agent's
   changes remove those references.
 - Read-back: PSSQLTEXTDEFN rows (count per variant and text) decide OK.
+- Probe results (Task 10c, EP92U058, 8.63): `StmtT.DbType` is the character code of PSSQLTEXTDEFN.DBTYPE (32 = generic
+  `' '`, 48 + n for DBTYPE `n`, e.g. ORACLE `'2'` = 50); the text is one CLOB row (SEQNUM 0, longest delivered 10836
+  characters); editing a `StmtT` row's `SqlText` in place persists without a Status; saves don't commit by
+  themselves; PeopleCode using `SQL.X` has PSPCMNAME rows RECNAME `SQL`, REFNAME `X`. App Engine / SQL text
+  `%SQL(X)` uses have no reference table: a delete warns instead of checking them.
 
 ### Self-committing saves
 

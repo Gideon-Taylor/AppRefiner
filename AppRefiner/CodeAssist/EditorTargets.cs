@@ -50,8 +50,6 @@ namespace AppRefiner.CodeAssist
 
     public enum TextKind
     {
-        /// <summary>SQL object (SQLTYPE 0): <c>sql/NAME.sql</c>.</summary>
-        SqlObject,
         /// <summary>A view's SQL (SQLTYPE 2, named for its record): <c>records/REC/view.sql</c>.</summary>
         ViewSql,
         /// <summary>An App Engine action's SQL (SQLTYPE 1): <c>app_engines/AE/SECTION.STEP.Action.sql</c>.</summary>
@@ -63,11 +61,11 @@ namespace AppRefiner.CodeAssist
     }
 
     /// <summary>
-    /// One text in its own App Designer editor: SQL (object, view text or App Engine statement), HTML,
+    /// One text in its own App Designer editor: SQL (view text or App Engine statement), HTML,
     /// or a free-form style sheet. The open targets follow what Find In writes in the Results list,
     /// e.g. "SQL.PTIAMDJOB   MAIN    Step01  S.SQLTYPE.1.MARKET.GBL.DBTYPE. .EFFDT.1900-01-01".
-    /// A SQL object or view opens by name and type alone ("SQL.NAME.SQLTYPE.0"), which gives the window
-    /// the same caption ("NAME.0") as opening it in App Designer; an App Engine statement needs the full key.
+    /// A view opens by name and type alone ("SQL.NAME.SQLTYPE.2"), which gives the window the same caption
+    /// ("NAME.2") as opening it in App Designer; an App Engine statement needs the full key.
     /// </summary>
     public sealed class TextDefinition : IEditorTarget
     {
@@ -88,7 +86,7 @@ namespace AppRefiner.CodeAssist
         private string VariantKey { get; init; } = string.Empty;
         private string AeDisplay { get; init; } = string.Empty;
 
-        public bool IsSql => Kind is TextKind.SqlObject or TextKind.ViewSql or TextKind.AppEngineSql;
+        public bool IsSql => Kind is TextKind.ViewSql or TextKind.AppEngineSql;
 
         public string SqlType => Kind switch
         {
@@ -99,7 +97,7 @@ namespace AppRefiner.CodeAssist
 
         public string OpenTarget => Kind switch
         {
-            TextKind.SqlObject or TextKind.ViewSql => $"SQL.{Name}.SQLTYPE.{SqlType}",
+            TextKind.ViewSql => $"SQL.{Name}.SQLTYPE.{SqlType}",
             TextKind.AppEngineSql => $"SQL.{Name}.SQLTYPE.1.{VariantKey}",
             TextKind.Html => $"HTML.{Name}",
             _ => $"STYLESHEET.{Name}",
@@ -107,7 +105,6 @@ namespace AppRefiner.CodeAssist
 
         public string Display => Kind switch
         {
-            TextKind.SqlObject => $"SQL {Name}",
             TextKind.ViewSql => $"view SQL of record {Name}",
             TextKind.AppEngineSql => $"App Engine SQL {AeDisplay}",
             TextKind.Html => $"HTML {Name}",
@@ -117,7 +114,6 @@ namespace AppRefiner.CodeAssist
         /// <summary>The project item type whose sync writes the file (SavedDefinition uses the same).</summary>
         public int ObjectType => Kind switch
         {
-            TextKind.SqlObject => ProjectObjectType.Sql,
             TextKind.ViewSql => ProjectObjectType.Record,
             TextKind.AppEngineSql => ProjectObjectType.AppEngineSection,
             TextKind.Html => ProjectObjectType.Html,
@@ -157,7 +153,6 @@ namespace AppRefiner.CodeAssist
             ObjectType = ObjectType,
             Keys = Kind switch
             {
-                TextKind.SqlObject => new List<LiveProjectKey> { new((int)PSCLASSID.SQL, Name), new((int)PSCLASSID.SQLTYPE, "0") },
                 TextKind.ViewSql => new List<LiveProjectKey> { new((int)PSCLASSID.RECORD, Name) },
                 TextKind.AppEngineSql => new List<LiveProjectKey> { new((int)PSCLASSID.AEAPPLICATIONID, AeId), new((int)PSCLASSID.AESECTION, Section) },
                 TextKind.Html => new List<LiveProjectKey> { new((int)PSCLASSID.HTML, Name) },
@@ -170,7 +165,6 @@ namespace AppRefiner.CodeAssist
         {
             switch (Kind)
             {
-                case TextKind.SqlObject:
                 case TextKind.ViewSql:
                 {
                     var variants = dataManager.GetSqlDefinitionVariants(Name, SqlType);
@@ -178,9 +172,7 @@ namespace AppRefiner.CodeAssist
                     if (variants.Count > 0)
                         return $"The {Display} has no generic GBL version (only platform or market variants), so AppRefiner can't open it. " +
                                "Copy the change in by hand, then mark it done.";
-                    return Kind == TextKind.ViewSql
-                        ? $"Record {Name} has no view SQL yet. Create the record as a view in App Designer (and save it), then check again."
-                        : $"{Display} doesn't exist yet. Create it in App Designer (an empty one is enough) and save it, then check again.";
+                    return $"Record {Name} has no view SQL yet. Create the record as a view in App Designer (and save it), then check again.";
                 }
                 case TextKind.AppEngineSql:
                     return null; // found in the database by FromAppEnginePath
@@ -199,8 +191,9 @@ namespace AppRefiner.CodeAssist
             string.Equals(Regex.Replace(a.Trim(), @"\s+", " "), Regex.Replace(b.Trim(), @"\s+", " "), StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// A SQL object, view SQL, HTML or style sheet file in the session folder, from its path alone; null
-        /// if it isn't one (App Engine SQL needs the database: <see cref="FromAppEnginePath"/>).
+        /// A view SQL, HTML or style sheet file in the session folder, from its path alone; null if it isn't one
+        /// (App Engine SQL needs the database: <see cref="FromAppEnginePath"/>). SQL objects (<c>sql/*.sql</c>) aren't
+        /// applied through their editor: <see cref="Managed.SqlObjectChanges"/> applies every change to them through %Metadata.
         /// <paramref name="manual"/> says why one can't be applied (a platform or market variant).
         /// </summary>
         public static TextDefinition? FromPath(string relativePath, out string? manual)
@@ -225,15 +218,6 @@ namespace AppRefiner.CodeAssist
 
             switch (parts[0].ToLowerInvariant())
             {
-                case "sql" when file.EndsWith(".sql", StringComparison.OrdinalIgnoreCase):
-                {
-                    string stem = Stem(".sql");
-                    int dot = stem.IndexOf('.');
-                    var sql = new TextDefinition(TextKind.SqlObject, dot > 0 ? stem[..dot] : stem);
-                    if (sql.Name.Length == 0) return null;
-                    if (dot > 0) manual = Variant(sql.Display); // NAME.MKT / NAME.PLATFORM
-                    return sql;
-                }
                 case "html" when file.EndsWith(".html", StringComparison.OrdinalIgnoreCase):
                     return Stem(".html") is { Length: > 0 } html ? new TextDefinition(TextKind.Html, html) : null;
                 case "style_sheets" when file.EndsWith(".css", StringComparison.OrdinalIgnoreCase):

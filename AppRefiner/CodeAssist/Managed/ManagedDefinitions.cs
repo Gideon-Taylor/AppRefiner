@@ -182,6 +182,7 @@ namespace AppRefiner.CodeAssist.Managed
             new ComponentChanges(),
             new MenuChanges(),
             new ContentReferenceChanges(),
+            new SqlObjectChanges(),
         };
 
         public static IManagedDefinition? For(string path) => All.FirstOrDefault(t => t.Owns(path));
