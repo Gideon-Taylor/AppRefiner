@@ -158,15 +158,24 @@ Fields:
   `signed_number`, `date`, `time`, `datetime`), `length` (char, long, number), `decimals` (number),
   `description` and `labels` (at least one: `id`, `long` up to 30, `short` up to 15, one `default: true`;
   the field's name is the usual label id).
+- `format`: a char field without it is upper case (0, App Designer's default), so what users type is
+  upper-cased. Give `format: 6` (mixed case) for names, descriptions, comments and other free text.
+  Others: 1 name, 2/10 phone, 3/11 postal code, 4 SSN, 8 numbers; time and datetime 12 / 13.
+- `owner_id`: an owner ID from the database (e.g. `PPT`), or leave it out.
+- `translate_values` (char fields of length 4 or less): a list of `value`, `long` (up to 30, the
+  drop-down shows it), `short` (up to 10), and optionally `effective_date` (default 1900-01-01) and
+  `status` (`active` default / `inactive`). Values can come with the new field or be added, changed
+  and removed later; removing deletes the row, so set `status: inactive` to retire a value data uses.
+  For a drop-down, also set `translate_table_edit: true` on the field in each `record.yaml` that has it.
 - A number's `length` is the stored length: integer digits plus decimals, +1 if it has decimals, +1 if
   signed (a signed 7.2 number is length 11). That's how synced fields show it.
-- Change a field: its `length` / `decimals`, `description` and `labels` (add, change, remove; another
-  label must be default before the default one goes). The type can't change. Records using a field
+- Change a field: its `length` / `decimals`, `description`, `format`, `owner_id`, `translate_values`
+  and `labels` (add, change, remove; another label must be default before the default one goes). The type can't change. Records using a field
   whose size changed need building (altering).
 - Delete a field: delete its file. It must be off every record first: remove it from their `record.yaml`
   files and submit those with the delete.
-- Not applied: `translate_values` (refused: ask with `request_definition_work`), `format`,
-  `format_length`, `display_format`, `use_edit`, `owner_id`.
+- Not applied: `format_length`, `display_format` (custom formats), `use_edit` (edits are set per
+  record, in `record.yaml`).
 
 Records:
 

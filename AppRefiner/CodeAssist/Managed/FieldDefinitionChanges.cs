@@ -57,14 +57,15 @@ namespace AppRefiner.CodeAssist.Managed
             var current = FieldChanges.ReadCurrent(context.DataManager, name);
             FieldChange? change = context.Action switch
             {
-                ManagedAction.Create => ToCreate(plan, name, after!),
-                ManagedAction.Update => ToUpdate(plan, name, before!, after!, current),
+                ManagedAction.Create => ToCreate(plan, name, after!, context),
+                ManagedAction.Update => ToUpdate(plan, name, before!, after!, current, context),
                 _ => new FieldChange { Action = FieldChange.Delete, Field = name },
             };
             if (change == null || plan.Problems.Count > 0) return plan;
 
             if (context.Action == ManagedAction.Update && change.Length == null && change.IntegerPositions == null &&
-                change.DecimalPositions == null && change.Description == null && change.Labels.Count == 0)
+                change.DecimalPositions == null && change.Description == null && change.Labels.Count == 0 &&
+                change.Format == null && change.OwnerId == null && (change.Translates == null || change.Translates.Empty))
                 return plan; // only keys that aren't applied changed
             if (context.Action == ManagedAction.Delete && current != null && !CheckUnused(plan, name, context)) return plan;
             try
@@ -78,6 +79,12 @@ namespace AppRefiner.CodeAssist.Managed
             }
 
             plan.Operations.AddRange(FieldChanges.Describe(change));
+            if (change.Translates is { Empty: false } translates)
+            {
+                plan.Warnings.AddRange(FieldTranslates.Warnings(name, translates));
+                // UpdateDefn commits by itself when nothing else in the run wrote first: say so, it runs last.
+                if (translates.SelfCommits) plan.SelfCommits = true;
+            }
             if (context.Action == ManagedAction.Delete)
                 plan.AfterApply = $"If {name} is in the App Designer project, remove it from the project there.";
             plan.Program = FieldChanges.BuildProgram(change, current);
@@ -91,7 +98,7 @@ namespace AppRefiner.CodeAssist.Managed
             return plan;
         }
 
-        private static FieldChange? ToCreate(ManagedPlan plan, string name, FieldDocument doc)
+        private static FieldChange? ToCreate(ManagedPlan plan, string name, FieldDocument doc, ManagedContext context)
         {
             if (doc.Field.Length > 0 && !doc.Field.Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
                 plan.Problems.Add($"field: is {doc.Field} but the file is fields/{name}.yaml. Make them the same.");
@@ -99,31 +106,70 @@ namespace AppRefiner.CodeAssist.Managed
             var change = new FieldChange { Action = FieldChange.Create, Field = name, Type = type, Description = NullIfEmpty(doc.Description) };
             SetSize(plan, change, type, doc.Length, doc.Decimals);
             change.Labels = doc.Labels.Select(l => new FieldLabelChange { Id = l.Id, LongName = l.Long, ShortName = l.Short, Default = l.Default == true }).ToList();
-            if (doc.TranslateValues.Count > 0)
-                plan.Problems.Add("translate_values can't be applied yet. Create the field without them and ask for the values with request_definition_work.");
+            if (FieldChanges.Types.TryGetValue(type, out int fieldType))
+            {
+                if (doc.Format is { } format)
+                {
+                    if (FieldChanges.CheckFormat(fieldType, format) is { } bad) plan.Problems.Add(bad);
+                    else change.Format = format;
+                }
+                else if (fieldType == 0 && LooksLikeText(name, doc.Length))
+                    plan.Warnings.Add($"{name} has no format:, so it's upper case (format: 0, App Designer's default): what users type is upper-cased. " +
+                                      "For names, descriptions and other free text give format: 6 (mixed case).");
+                var rows = FieldTranslates.Parse(doc.TranslateValues, plan.Problems);
+                FieldTranslates.CheckField(name, rows, fieldType, doc.Length ?? 0, plan.Problems);
+                if (rows.Count > 0)
+                {
+                    if (FieldTranslates.Exists(context.DataManager, name))
+                        plan.Problems.Add($"translate_values: {name} already has translate values in the database (PSXLATITEM) without the field. Remove them in App Designer first.");
+                    change.Translates = FieldTranslates.Diff(Array.Empty<TranslateRow>(), rows, isNew: true);
+                }
+            }
+            OwnerId(plan, context, doc.OwnerId, change);
             IgnoredOnCreate(plan, doc);
             return change;
         }
 
-        private static FieldChange? ToUpdate(ManagedPlan plan, string name, FieldDocument before, FieldDocument after, FieldChanges.CurrentField? current)
+        private static FieldChange? ToUpdate(ManagedPlan plan, string name, FieldDocument before, FieldDocument after, FieldChanges.CurrentField? current,
+            ManagedContext context)
         {
             if (!after.Field.Trim().Equals(before.Field.Trim(), StringComparison.OrdinalIgnoreCase))
                 plan.Problems.Add($"field: renaming ({before.Field} to {after.Field}) isn't supported. Put the name back.");
             if (!TypeKey(after.Type).Equals(TypeKey(before.Type), StringComparison.OrdinalIgnoreCase))
                 plan.Problems.Add($"type: a field's type can't change ({before.Type} to {after.Type}). Put it back, or create a new field.");
-            if (Yaml(before.TranslateValues) != Yaml(after.TranslateValues))
-                plan.Problems.Add("translate_values can't be applied yet. Put them back and ask for the change with request_definition_work.");
             if (current == null)
             {
                 plan.Problems.Add($"Field {name} isn't in the database (deleted since the sync?). Re-sync it.");
                 return null;
             }
-            Ignored(plan, "format", before.Format != after.Format || before.FormatLength != after.FormatLength || before.DisplayFormat != after.DisplayFormat);
-            Ignored(plan, "owner_id", before.OwnerId != after.OwnerId);
+            Ignored(plan, "format_length", before.FormatLength != after.FormatLength);
+            Ignored(plan, "display_format", before.DisplayFormat != after.DisplayFormat);
             Ignored(plan, "use_edit", before.UseEdit != after.UseEdit || before.UseEdit2 != after.UseEdit2);
             if (plan.Problems.Count > 0) return null;
 
             var change = new FieldChange { Action = FieldChange.Update, Field = name };
+            if ((before.Format ?? 0) != (after.Format ?? 0))
+            {
+                if (FieldChanges.CheckFormat(current.Type, after.Format ?? 0) is { } bad) plan.Problems.Add(bad);
+                else change.Format = after.Format ?? 0;
+            }
+            if (Normalize(before.OwnerId) != Normalize(after.OwnerId)) OwnerId(plan, context, after.OwnerId ?? "", change);
+
+            if (Yaml(before.TranslateValues) != Yaml(after.TranslateValues))
+            {
+                var baselineProblems = new List<string>();
+                var oldRows = FieldTranslates.Parse(before.TranslateValues, baselineProblems, lenient: true);
+                if (baselineProblems.Count > 0)
+                    plan.Problems.Add($"The synced translate_values of {name} don't read ({baselineProblems[0]}). Re-sync the field.");
+                var newRows = FieldTranslates.Parse(after.TranslateValues, plan.Problems);
+                int length = after.Length != before.Length && after.Length is { } l ? l : current.Length;
+                FieldTranslates.CheckField(name, newRows, current.Type, length, plan.Problems);
+                bool exists = FieldTranslates.Exists(context.DataManager, name);
+                if (oldRows.Count > 0 && !exists)
+                    plan.Problems.Add($"{name} has no translate values in the database any more (changed since the sync?). Re-sync the field.");
+                var translates = FieldTranslates.Diff(oldRows, newRows, isNew: !exists);
+                if (!translates.Empty) change.Translates = translates;
+            }
             if (before.Length != after.Length || before.Decimals != after.Decimals)
                 SetSize(plan, change, TypeKey(after.Type), after.Length, after.Decimals);
             string oldDescription = Normalize(before.Description), newDescription = Normalize(after.Description);
@@ -218,10 +264,34 @@ namespace AppRefiner.CodeAssist.Managed
 
         private static void IgnoredOnCreate(ManagedPlan plan, FieldDocument doc)
         {
-            if (doc.Format != 0 || doc.FormatLength != null || doc.DisplayFormat != null)
-                plan.Warnings.Add("format, format_length and display_format aren't applied: the field gets the default format.");
-            if (doc.UseEdit != null || doc.UseEdit2 != null) plan.Warnings.Add("use_edit and use_edit2 aren't applied.");
-            if (doc.OwnerId != null) plan.Warnings.Add("owner_id isn't applied.");
+            if (doc.FormatLength != null || doc.DisplayFormat != null)
+                plan.Warnings.Add("format_length and display_format aren't applied.");
+            if (doc.UseEdit != null || doc.UseEdit2 != null) plan.Warnings.Add("use_edit and use_edit2 aren't applied (a field's edits are set per record, in record.yaml).");
+        }
+
+        /// <summary>
+        /// A char field a user types free text into: long enough, or named like text. Without format: it's upper case, which
+        /// upper-cases what's typed (App Designer's default for a new char field too).
+        /// </summary>
+        private static bool LooksLikeText(string name, int? length) =>
+            length >= 20 || new[] { "DESCR", "NAME", "COMMENT", "NOTE", "TEXT", "EMAIL", "ADDR", "MSG", "MESSAGE", "TITLE", "REASON", "URL", "REMARK" }
+                .Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>owner_id: one of the OBJECTOWNERID translate values; blank clears it (update).</summary>
+        private static void OwnerId(ManagedPlan plan, ManagedContext context, string? ownerId, FieldChange change)
+        {
+            if (ownerId == null) return;
+            string owner = ownerId.Trim().ToUpperInvariant();
+            if (owner.Length > 0)
+            {
+                var rows = context.DataManager.QueryRecordRows("PSXLATITEM", string.Empty, new[] { "FIELDNAME", "FIELDVALUE" }, new[] { "OBJECTOWNERID", owner }, 1);
+                if (!rows.Rows.Cast<System.Data.DataRow>().Any(r => string.Equals(r["FIELDVALUE"]?.ToString()?.Trim(), owner, StringComparison.OrdinalIgnoreCase)))
+                {
+                    plan.Problems.Add($"owner_id: {owner} isn't an owner id (a translate value of OBJECTOWNERID). Use one from the database or leave owner_id out.");
+                    return;
+                }
+            }
+            change.OwnerId = owner;
         }
 
         private static void Ignored(ManagedPlan plan, string key, bool changed)

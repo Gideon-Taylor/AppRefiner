@@ -15,11 +15,11 @@
     },
     "length": { "type": "integer", "description": "Stored length. char: 1-254. long: 0 = no limit. number and signed_number: integer digits + decimals, +1 if it has decimals, +1 if signed (a signed 7.2 number is 11)." },
     "decimals": { "type": "integer", "description": "Decimal places; number and signed_number only." },
-    "format": { "type": "integer", "description": "Raw PSDBFIELD.FORMAT (field format family, e.g. upper case, mixed case, phone, SSN). Shown for reference; not applied from the file." },
-    "format_length": { "type": "integer" },
-    "display_format": { "type": "string" },
+    "format": { "type": "integer", "description": "PSDBFIELD.FORMAT, applied on create and change. char: 0 upper case (the default when left out: what users type is upper-cased), 6 mixed case (names, descriptions, free text), 1 name, 2 phone number (North America), 3 postal code (North America), 4 SSN, 8 numbers, 9 SIN, 10 phone number (international), 11 postal code (international). long, number, signed_number: 0 or 7 (raw binary). time, datetime: 0, 12 seconds, 13 microseconds. date: 0. 14 (custom) isn't applied." },
+    "format_length": { "type": "integer", "description": "Not applied from the file." },
+    "display_format": { "type": "string", "description": "Custom format's display format; not applied from the file." },
     "description": { "type": "string", "description": "Long description." },
-    "owner_id": { "type": "string" },
+    "owner_id": { "type": "string", "description": "Owner ID (a translate value of OBJECTOWNERID, e.g. PPT); applied on create and change." },
     "labels": {
       "type": "array",
       "items": {
@@ -36,16 +36,17 @@
     },
     "translate_values": {
       "type": "array",
+      "description": "The field's translate values (PSXLATITEM), applied on create and change: rows are added, changed (status, long, short) and removed by value + effective_date, as App Designer's Translates dialog does. Only for a char field of length 4 or less. A drop-down shows them when the record field has translate_table_edit: true (records/<REC>/record.yaml).",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["value", "effective_date", "status", "long", "short"],
+        "required": ["value", "long", "short"],
         "properties": {
-          "value": { "type": "string" },
-          "effective_date": { "type": "string", "description": "YYYY-MM-DD." },
-          "status": { "enum": ["active", "inactive"] },
-          "long": { "type": "string" },
-          "short": { "type": "string" }
+          "value": { "type": "string", "description": "The stored code: 1 to the field's length (at most 4), no surrounding spaces. Usually upper case." },
+          "effective_date": { "type": "string", "description": "YYYY-MM-DD; 1900-01-01 when left out. A value can have several rows with different dates." },
+          "status": { "enum": ["active", "inactive"], "description": "active when left out. Set inactive to retire a value data may still use (removing deletes the row)." },
+          "long": { "type": "string", "description": "Long name, 1-30 characters (the drop-down shows it)." },
+          "short": { "type": "string", "description": "Short name, 1-10 characters." }
         }
       }
     },

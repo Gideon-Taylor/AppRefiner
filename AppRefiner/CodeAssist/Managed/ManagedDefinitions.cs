@@ -112,10 +112,17 @@ namespace AppRefiner.CodeAssist.Managed
         public string Display => $"{char.ToUpperInvariant(Type.Kind[0])}{Type.Kind[1..]} {Name}";
 
         /// <summary>
-        /// The program's save commits by itself (<see cref="IManagedDefinition.SelfCommits"/>): a failure after it leaves the
+        /// The program's save commits by itself (<see cref="IManagedDefinition.SelfCommits"/>, or set for this plan, e.g. a
+        /// field's translate values update): a failure after it leaves the
         /// database changed, and review re-reads the item's baseline from the database (<see cref="ReviewResolver.Rebaseline"/>).
         /// </summary>
-        public bool SelfCommits => Type.SelfCommits;
+        public bool SelfCommits
+        {
+            get => selfCommits ?? Type.SelfCommits;
+            set => selfCommits = value;
+        }
+
+        private bool? selfCommits;
 
         /// <summary>What Apply does, one line each, in order.</summary>
         public List<string> Operations { get; } = new();

@@ -7,7 +7,7 @@
 import %metadata:*;
 import %metadata:RecordFieldDefn:*;
 
-Function CreateField(&fieldName As string, &fieldType As integer, &length As integer, &decimalPos As integer, &descrLong As string, &labelId As string, &longName As string, &shortName As string) Returns string
+Function CreateField(&fieldName As string, &fieldType As integer, &length As integer, &decimalPos As integer, &descrLong As string, &labelId As string, &longName As string, &shortName As string, &format As integer, &ownerId As string) Returns string
    Local %metadata:RecordFieldDefn:RecordFieldDefn_Manager &mgr = create %metadata:RecordFieldDefn:RecordFieldDefn_Manager();
    Local %metadata:RecordFieldDefn:RecordFieldDefn &defn;
    Local %metadata:RecordFieldDefn:DBFldLabel &lbl;
@@ -24,6 +24,10 @@ Function CreateField(&fieldName As string, &fieldType As integer, &length As int
       &defn.Length = &length;
       &defn.DecimalPos = &decimalPos;
       &defn.DescrLong = &descrLong;
+      &defn.Format = &format; /* PSDBFIELD.FORMAT: 0 upper case (App Designer's default for a new field), 6 mixed case... */
+      If All(&ownerId) Then
+         &defn.ObjectOwnerId = &ownerId;
+      End-If;
       &lbl = &defn.Append_DBFldLabel(0); /* 0 = insert as first row; returns the new row */
       &lbl.LabelID = &labelId;
       &lbl.LongName = &longName;
@@ -39,4 +43,4 @@ Function CreateField(&fieldName As string, &fieldType As integer, &length As int
 End-Function;
 
 /* ---- call ---- */
-Local string &result = CreateField("{{FIELDNAME}}", {{FIELDTYPE}}, {{LENGTH}}, {{DECIMALPOS}}, "{{DESCRLONG}}", "{{LABELID}}", "{{LONGNAME}}", "{{SHORTNAME}}");
+Local string &result = CreateField("{{FIELDNAME}}", {{FIELDTYPE}}, {{LENGTH}}, {{DECIMALPOS}}, "{{DESCRLONG}}", "{{LABELID}}", "{{LONGNAME}}", "{{SHORTNAME}}", {{FORMAT}}, "{{OWNERID}}");

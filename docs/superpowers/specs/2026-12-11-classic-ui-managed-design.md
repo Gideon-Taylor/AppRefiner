@@ -710,3 +710,47 @@ SELECT only, then %Metadata through PcRun `--commit`, `ZZ_PF_` names, all delete
 | g5 create cref ZZ_PF_GCREF in it (planned first while the folder was only the agent's file: Waiting on its `_folder.yaml`) | OK; PIA folder page lists it, `/psp/.../c/UTILITIES.PTS_SRCHCFG_SRCH.GBL` titled "ZZ PF Gen Cref" |
 | g6 update folder: label, description, sequence 85, add role, attribute ZZ_PF_NOTE | OK; PIA shows "ZZ PF Gen Two" / "ZZ PF edited" |
 | g7 delete cref (the folder delete planned before it: refused; with the cref deleted in the same changes: Waiting on it), g8 delete folder | OK; nothing left |
+
+## Field translate values, format and owner id (2026-12-11, developer gap)
+
+An agent couldn't give ZZ_CF_PAY_METHOD translate values (refused in a field file), so its page showed plain text instead of a
+drop-down; and 8 free-text ZZ_CF_ char fields came out upper case because `format` wasn't applied. Now `fields/<FIELD>.yaml`
+applies `translate_values`, `format` and `owner_id` on create and change. The sync format is unchanged (rows were already keyed
+by value + `effective_date`); `effective_date` (1900-01-01) and `status` (active) may be left out of a new row.
+
+- Translate values go through `TranslateDefn` after every field step, in the same Apply: a new field's values follow its
+  `CreateField`. Rows are matched by value + effective date: changed status / names are edited in place, a removed row is
+  `Delete_Fvt`, a new one (a new date included) `Append_Fvt`; the step is skipped when a step before it failed. Read-back:
+  PSXLATITEM row count and each row's status and names. Only char fields of length 4 or less; values fit the field, names
+  1-30 / 1-10, no value + date twice. A removal warns that stored data may use the value (suggests `status: inactive`).
+- An update's `UpdateDefn` may commit by itself (below), so such a plan is marked self-committing, saves last and says
+  "saved (the save commits), but ..." for a read-back failure after it.
+- `format`: codes per type from delivered fields (char 0/1/2/3/4/6/8/9/10/11; long and numbers 0/7; time and datetime
+  0/12/13; date 0); 14 (custom) refused. A new char field without `format` is 0 (upper case), as in App Designer; a
+  free-text-looking one (length 20+ or a name like DESCR/NAME/COMMENT/NOTE/TEXT...) gets a plan warning to give `format: 6`.
+  `owner_id` must be an OBJECTOWNERID translate value. Both read back from PSDBFIELD.
+- Pages: a drop-down's table edit comes from the agent's changed `record.yaml` first (`translate_table_edit: true`), else
+  PSRECFIELD; a translate edit with no translate values (the agent's changed field file, else PSXLATITEM) warns that the list
+  is empty.
+
+### Probe results (EP92U058, 8.63, PcRun; ZZ_XL_ objects all deleted, a later session shows 0 rows)
+
+| Question | Answer |
+|---|---|
+| Key | `create %metadata:Key(Key:Class_Field, FIELD)` (also 6 / 127 / with 16 "ENG"); `LanguageCd` comes back ENG. |
+| Rows | `Fvt` (XtmValue): `FieldValue`, `EffDt` (date; `Date3`), `EffStatus` A/I, `LongName`, `ShortName`; SyncId, LastUpdDttm / OprId set by the manager (a new date row of an existing value reuses its SYNCID). PSXLATITEMLANG: no rows on this DB. |
+| PSXLATDEFN | Exists in 8.63 (FIELDNAME, VERSION; 13,655 rows = one per field with values); the manager writes it and bumps VERSION. |
+| Field needed first? | No: TranslateDefn `SaveNewDefn` saved values for a field that doesn't exist. So AppRefiner checks the field; after a `CreateField` in the same run it works. |
+| Create | `CreateDefn` + `FieldName` + `Append_Fvt(Count)` rows + `SaveNewDefn` = True. Doesn't commit by itself. A `FieldValue` longer than 4 throws "Failed to set value". |
+| Update | `GetDefnToUpdate`; in-place edits (names, status, even `EffDt`), `Delete_Fvt(i)`, `Append_Fvt` all persist through `UpdateDefn`. GetDefnToUpdate on a field without values returns None (then CreateDefn + SaveNewDefn works in the same session). |
+| Self-commit | `UpdateDefn` **commits when it's the run's first write** (append, date change, delete, name-only change each survived `--hostrollback`), but not when a field save came first in the same run (a field create + UpdateDefn both rolled back). SaveNewDefn and DeleteDefn don't commit. |
+| Remove all | `UpdateDefn` with no rows left = True and removes the PSXLATDEFN row too. `DeleteDefn` also removes rows and PSXLATDEFN. |
+| Field delete | `RecordFieldDefn` DeleteDefn removes the field's PSXLATITEM and PSXLATDEFN rows too. |
+| Deleted row object | After `Delete_Fvt(i)` the row object is "no longer valid": read a row's key before deleting (found by the first live run of the generated program). |
+| Effective dating | Delivered: 47 value keys have 2 rows (e.g. AP_EZ_GNV_STATUS CLZ 1900-01-01 and 2000-01-01, both I). App Designer's Translates dialog edits a row in place and deletes rows outright; the file mirrors that (rows keyed by value + date). |
+| Format | PSDBFIELD.FORMAT is `Format` on RecordFieldDefn; CreateDefn defaults it to 0; UpdateDefn sets it; the manager stores any number (99 saved) so values are checked. Delivered: char 0 (70,700) / 6 (13,280) / 8 (295) / 14 (106) / 1 / 2 / 3 / 4 / 7 / 9 / 10 / 11; long 0/7; numbers 0/7; time and datetime 0/12/13. `ObjectOwnerId` sets OBJECTOWNERID (blank stored ' '). |
+
+Live runs of the generated programs (`scratch xl/live/xl-l1..l7`, committed): create a field with three values (quotes in a
+name), create a mixed-case field with owner PPT, values-only update (change + remove + add + second date), a failing label
+step first (translate step "not run", rolled back), label + new value, remove all, format 6 -> 1 and clear owner, first values
+on an existing field, delete both fields. All read back OK. PIA drop-down not checked live (no ZZ_XL_ page chain built).
