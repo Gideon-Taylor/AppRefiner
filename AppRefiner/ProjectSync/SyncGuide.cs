@@ -349,6 +349,11 @@ is only applied when the developer clicks Apply.
   `get_definition`. Use it to find what exists before naming something new or guessing a name. Kind
   `portal_folder` (only when asked for) lists a portal's folders with the directory a content
   reference in each goes in.
+- `get_signature`: a signature (parameter names and types, optional and repeated parameters, return type)
+  instead of guessing one: a builtin function (`kind: function`), a builtin object's method or property
+  (`builtin_type`, e.g. `Rowset` + `Fill`), an app class's method or property (`app_class`, `PKG:SUB:Class`,
+  inherited members too; your changed files first) or a function a record program defines (`record_function`,
+  `RECORD.FIELD`, with the `Declare Function` line to paste). Leave `member` out to list what's there.
 - `sync_project`: re-reads what was saved in App Designer since the last sync, and definitions added to
   the project since. Use it when definitions may have changed without you knowing (the developer worked
   in App Designer). Your changes are kept. `conflicts` lists files you changed that were changed in the
