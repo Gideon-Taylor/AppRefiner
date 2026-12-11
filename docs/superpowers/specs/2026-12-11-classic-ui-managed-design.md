@@ -247,8 +247,11 @@ and deleted.
   the action codes, the boolean flags, `toolbar`, `search_messages`, and `pages` (add, remove, reorder, relabel,
   hide).
 - Read-only: `structure`, `subpages`, `secondary_pages` (derived from the pages), `owner_id`, `fluid`.
-- A new component gets the defaults that rendered in PIA: `LanguageCd` ENG, deferred processing, include
-  navigation, allow action-mode selection, `ShowTbar` 1, `Use` 1, with the file's values on top. Planning refuses a
+- A new component gets the defaults that rendered in PIA: `LanguageCd` ENG, `processing_mode: deferred`, include
+  navigation, allow action-mode selection, `Use` 1, and (component toolbar fix, see "Component toolbar, pagebar and
+  multi-page navigation" below) the toolbar shown with Save, Cancel, Refresh, Notify (plus Return to List, Next /
+  Previous in List when it has a search page or a search record with keys), the pagebar with all links, and folder
+  tabs when more than one page is visible; the file's values on top, and each default named on the plan line. Planning refuses a
   new component with no pages, no search record, or no actions, with what to add.
 - Edited page rows get `Status` set. Removed pages leave gaps in SUBITEMNUM (what the manager does); that is
   harmless and not corrected.
@@ -755,3 +758,42 @@ Live runs of the generated programs (`scratch xl/live/xl-l1..l7`, committed): cr
 name), create a mixed-case field with owner PPT, values-only update (change + remove + add + second date), a failing label
 step first (translate step "not run", rolled back), label + new value, remove all, format 6 -> 1 and clear owner, first values
 on an existing field, delete both fields. All read back OK. PIA drop-down not checked live (no ZZ_XL_ page chain built).
+
+## Component toolbar, pagebar and multi-page navigation (fix, 2026-12-11)
+
+Agent-created components had no toolbar actions (no Save) and no folder tabs: the file only offered
+`toolbar: {show_code, buttons_code}` and a new component got `BtnFlags` 0 and `NavFlags` 0. The file now names them
+(`processing_mode`, `toolbar: {show, buttons, fluid_header, other_buttons_code}`, `pagebar: {show, links, other_code}`,
+`multi_page_navigation: {folder_tabs, hyperlinks, page_navigation_in_history, return_to_last_page_in_history,
+other_code}`); the old keys (`deferred_processing`, `show_code`, `buttons_code`) are still read with a warning, and a
+synced copy in the old format is upgraded before the stale check so it isn't refused.
+
+### Probe results (EP92U058, 8.63; psded.dll Internet tab dialog 14108 and Fluid tab 14110, live ZZ_CT_ chain)
+
+- **TBARBTNS** (`BtnFlags`): save 0x1, return_to_list 0x2, next_page_in_component 0x4, previous_page_in_component 0x8,
+  add 0x10, update_display 0x20, update_display_all 0x40, correction 0x80, next_in_list 0x100, previous_in_list 0x200,
+  refresh 0x800, view_worklist 0x1000, next_in_worklist 0x2000, previous_in_worklist 0x4000, notify 0x8000,
+  cancel 0x10000, spell_check 0x20000; Fluid header: home 0x40000, logout 0x80000, back 0x100000, nav_bar 0x200000,
+  notifications 0x800000, add_to 0x1000000; page_navigation_in_history 0x4000000, hide_back_button 0x10000000,
+  return_to_last_page_in_history 0x20000000. 0x400 has no checkbox (legacy, not seen on delivered rows); 0x2000000
+  is set on new components by App Designer but no dialog control writes it (153 delivered rows): kept as
+  `other_buttons_code`.
+- **SHOWTBAR** (`ShowTbar`): 1 toolbar shown (Disable Toolbar unticked; the Fluid "Disable All Actions" is the same
+  control), 2 Disable Pagebar, 4 help link hidden, 8 copy URL hidden, 16 new window hidden, 32 customize page hidden.
+- **PNLNAVFLAGS** (`NavFlags`): 1 Display Folder Tabs (top), 2 Display Hyperlinks (bottom). 4, 8 (55% of delivered
+  components) and 0x40 are loaded and saved without a checkbox: kept as `other_code`.
+- **DEFERPROC** (`DeferProcMode`) 1 deferred, 0 interactive. `DisableSave` (object +0x1B0) set makes the dialog show
+  Save unticked and disabled: never set by the apply.
+- **App Designer's own new-component defaults** (psded 0x2ce0c): deferred; `ShowTbar` 1; `NavFlags` 3 (tabs and
+  hyperlinks); `BtnFlags` 0x3BDF333 = save, return_to_list, add, update_display, next/previous in list, the three
+  worklist buttons, notify, cancel, the Fluid header bits and 0x2000000 (2 delivered rows carry exactly this). Ours
+  differ on purpose: refresh in, add / update_display / worklist / Fluid header out, list buttons only with keys,
+  hyperlinks off, tabs only with more than one visible page.
+- **Live** (generated programs, committed runs): create stored TBARBTNS 101123, SHOWTBAR 1, PNLNAVFLAGS 1, DEFERPROC 1
+  (read-back OK). PIA (VP1, ALLPAGES access added through PermissionListDefn and removed afterwards): search page,
+  then the component showed `#ICSave`, `#ICList` (Return to Search), `#ICNextInList`, `#ICPrevInList`, `#ICRefresh`,
+  `#ICSendNotify`, and folder tabs CT One / CT Two (clicking the second tab rendered page two with Save still there).
+  Update (interactive, refresh out, next_page_in_component in, hyperlinks on, help link hidden) stored 99079 / 5 / 3 /
+  0; PIA showed `#ICNext`, no `#ICRefresh`, tabs plus bottom hyperlinks, no Help link. Back to defaults read back
+  OK. Everything ZZ_CT_ deleted; zero rows left in PSPNLDEFN, PSPNLFIELD, PSPNLCNTRLDATA, PSPNLGRPDEFN, PSPNLGROUP,
+  PSMENUDEFN, PSMENUITEM, PSAUTHITEM, PSPCMPROG, PSPRSMDEFN.

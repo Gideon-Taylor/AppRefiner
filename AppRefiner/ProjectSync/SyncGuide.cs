@@ -284,6 +284,15 @@ whose dependency is in your other files waits for it. Review applies them in thi
 4. `components/<COMP>.<MARKET>/component.yaml`: `component`, `market`, `description`, `search_record`
    (`INSTALLATION` when the component has no keys), `actions` (at least one) and `pages` (each `page`
    and `label`). Leave `structure`, `subpages` and `secondary_pages` out: they come from the pages.
+   Left out, a new component gets App Designer's Internet tab settings as: `processing_mode: deferred`;
+   `toolbar` shown with `buttons` `save`, `cancel`, `refresh`, `notify` (plus `return_to_list`,
+   `next_in_list`, `previous_in_list` when it has a `search_page` or its search record has keys);
+   `pagebar` shown with all its links; `multi_page_navigation: {folder_tabs: true}` when more than one
+   page is visible (else no tabs). The plan names each default it applies. To choose, write them:
+   `toolbar: {show: true, buttons: [save, cancel, ...]}` (no `save`, no Save button),
+   `multi_page_navigation: {folder_tabs: true, hyperlinks: false}` (without tabs, hyperlinks or a
+   `next_page_in_component` button only the first page can be reached), `processing_mode: interactive`.
+   On an existing component a key left out of these is unchanged.
 5. `menus/<MENU>/menu.yaml`: an item in a bar (`item`, `label`, `component`, `market`). Add it to an
    existing menu, or make a new one (`menu`, `label`, `bars`).
 6. `permission_lists/<CLASSID>.yaml`: `pages` rows (`menu`, `bar`, `component`: the menu item's name,
