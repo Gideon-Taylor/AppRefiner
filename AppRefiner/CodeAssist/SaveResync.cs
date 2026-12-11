@@ -398,7 +398,7 @@ namespace AppRefiner.CodeAssist
             string mine = ReviewPlanner.Decode(disk!), saved = ReviewPlanner.Decode(database);
             if (SameSavedText(path, mine, saved)) return new ResyncedFile(path, ResyncKind.AgentVersionSaved);
             if ((path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".yml", StringComparison.OrdinalIgnoreCase)) &&
-                YamlDefaults.FilledIn(mine, saved, baseline == null ? null : ReviewPlanner.Decode(baseline)) is { } filled)
+                YamlDefaults.FilledIn(mine, saved, baseline == null ? null : ReviewPlanner.Decode(baseline), path) is { } filled)
                 return new ResyncedFile(path, ResyncKind.AgentVersionSaved, filled);
             return new ResyncedFile(path, ResyncKind.SavedDifferently);
         }
