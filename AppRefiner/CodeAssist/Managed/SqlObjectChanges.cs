@@ -169,7 +169,10 @@ namespace AppRefiner.CodeAssist.Managed
                 if (!rowExists) return plan;
                 if (rows.Count == 1)
                 {
-                    plan.Problems.Add($"The {variant.Label} variant is SQL object {name}'s only statement. Delete {PathFor(name)} to delete the object, or keep the file.");
+                    plan.Problems.Add(rows.Contains((DefaultMarket, ""))
+                        ? $"The {variant.Label} variant is SQL object {name}'s only statement. Delete {PathFor(name)} to delete the object, or keep the file."
+                        : $"The {variant.Label} variant is SQL object {name}'s only statement, and a SQL object can't be left without one. " +
+                          "Keep the file, or ask the developer to delete the object in App Designer.");
                     return plan;
                 }
                 plan.Operations.Add($"Remove {variant.Label} variant");
@@ -186,7 +189,7 @@ namespace AppRefiner.CodeAssist.Managed
 
             if (context.Action == ManagedAction.Update)
             {
-                if (text == ManagedSql.Normalize(context.Baseline)) return plan;
+                if (SameSql(text, context.Baseline ?? "")) return plan; // the synced text is formatted: layout alone isn't a change
                 if (!rowExists)
                 {
                     plan.Problems.Add($"The {what} isn't in the database (deleted since the sync?). Re-sync it.");
@@ -214,6 +217,7 @@ namespace AppRefiner.CodeAssist.Managed
                     plan.Problems.Add($"SQL object {name} doesn't exist. Create it ({basePath}) in the same changes, or fix the name.");
                 return plan;
             }
+            plan.AddsToProject = !exists;
             plan.Operations.Add(!exists ? $"Create SQL object {name}" : variant.IsBase ? $"Add the GBL generic statement to SQL object {name}" : $"Add {variant.Label} variant");
             plan.Program = exists ? SaveProgram(variant, text, isNew: true) : CreateProgram(variant, text);
             return plan;
@@ -270,6 +274,16 @@ namespace AppRefiner.CodeAssist.Managed
                 plan.Problems.Add($"PeopleCode {string.Join(", ", blocking.Take(10))}{(blocking.Count > 10 ? ", ..." : "")} uses SQL.{name} (PSPCMNAME). " +
                                   "Change that code in the same changes so it no longer uses it, or keep the SQL object.");
         }
+
+        /// <summary>
+        /// The same SQL once both are laid out the way sync writes it (<see cref="Shared.SQL.SqlTextFormatter.TryFormat"/>), line
+        /// endings and trailing spaces aside.
+        /// </summary>
+        public static bool SameSql(string a, string b) =>
+            Canonical(a) == Canonical(b) || Canonical(Shared.SQL.SqlTextFormatter.TryFormat(Canonical(a))) == Canonical(Shared.SQL.SqlTextFormatter.TryFormat(Canonical(b)));
+
+        private static string Canonical(string text) =>
+            string.Join("\n", text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(l => l.TrimEnd())).Trim();
 
         private static string S(string value) => MetadataTemplates.Str(value);
 

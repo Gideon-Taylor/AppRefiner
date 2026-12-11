@@ -383,7 +383,7 @@ namespace AppRefiner.CodeAssist
             byte[]? disk = File.Exists(full) ? File.ReadAllBytes(full) : null;
             bool agentChanged = disk != null && (baseline == null || !disk.AsSpan().SequenceEqual(baseline));
             return !agentChanged ? ResyncKind.ChangedInAppDesigner
-                : SameText(disk!, database) ? ResyncKind.AgentVersionSaved
+                : SameSavedText(path, ReviewPlanner.Decode(disk!), ReviewPlanner.Decode(database)) ? ResyncKind.AgentVersionSaved
                 : ResyncKind.SavedDifferently;
         }
 
@@ -495,9 +495,17 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>Line endings and trailing whitespace don't count.</summary>
-        private static bool SameText(byte[] a, byte[] b) => Canonical(a) == Canonical(b);
+        /// <summary>
+        /// Whether the database's text is the agent's, line endings and trailing whitespace aside. A SQL object's export is
+        /// formatted (<see cref="Shared.SQL.SqlTextFormatter"/>) while its text is saved as the agent wrote it, so SQL objects
+        /// compare once both are formatted.
+        /// </summary>
+        public static bool SameSavedText(string path, string disk, string database) =>
+            Canonical(disk) == Canonical(database) ||
+            (Managed.ManagedDefinitions.For(path) is Managed.SqlObjectChanges && Managed.SqlObjectChanges.SameSql(disk, database));
 
-        private static string Canonical(byte[] bytes) =>
-            string.Join("\n", ReviewPlanner.Decode(bytes).Replace("\r\n", "\n").Split('\n').Select(l => l.TrimEnd())).TrimEnd();
+        private static string Canonical(string text) =>
+            string.Join("\n", text.Replace("\r\n", "\n").Split('\n').Select(l => l.TrimEnd())).TrimEnd();
+
     }
 }
