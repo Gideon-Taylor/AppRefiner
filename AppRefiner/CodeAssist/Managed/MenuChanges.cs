@@ -585,7 +585,7 @@ namespace AppRefiner.CodeAssist.Managed
             {
                 if (!v.IsNew)
                     f.Append($"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \"\", \"\") > 0 Then\n" +
-                             $"         Return \"ERR: menu {name} already has item {row.Key} (re-sync the menu)\";\n      End-If;\n");
+                             $"         Return \"ERR: menu {name} already has item \" | {S(row.Key)} | \" (re-sync the menu)\";\n      End-If;\n");
                 // ItemNum isn't set: the manager numbers the row by its position.
                 f.Append(index < 0 ? "      &row = &d.Append_Mit(&d.Count_Mit);\n" : $"      &row = &d.Append_Mit({index});\n");
                 f.Append($"      SecSet(&row, \"ItemType\", {ComponentItem});\n");
@@ -640,12 +640,12 @@ namespace AppRefiner.CodeAssist.Managed
                 f.Append(value.Length == 0
                     ? $"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \" AND {column} = ' '\", \"\") = 0 Then\n"
                     : $"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \" AND {column} = :4\", {S(value)}) = 0 Then\n");
-                f.Append($"         Return \"ERR: PSMENUITEM {row.Key}: {column} isn't what was saved\";\n      End-If;\n");
+                f.Append($"         Return \"ERR: PSMENUITEM \" | {S(row.Key)} | \": {column} isn't what was saved\";\n      End-If;\n");
             }
             foreach (var row in add)
             {
                 f.Append($"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \"\", \"\") = 0 Then\n" +
-                         $"         Return \"ERR: PSMENUITEM has no item {row.Key}\";\n      End-If;\n");
+                         $"         Return \"ERR: PSMENUITEM has no item \" | {S(row.Key)};\n      End-If;\n");
                 ItemIs(row, "ITEMLABEL", row.Label);
                 ItemIs(row, "BARLABEL", row.EffectiveBarLabel);
                 ItemIs(row, "PNLGRPNAME", row.Component);
@@ -665,7 +665,7 @@ namespace AppRefiner.CodeAssist.Managed
             }
             foreach (var row in remove)
                 f.Append($"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \"\", \"\") > 0 Then\n" +
-                         $"         Return \"ERR: PSMENUITEM still has item {row.Key}\";\n      End-If;\n");
+                         $"         Return \"ERR: PSMENUITEM still has item \" | {S(row.Key)};\n      End-If;\n");
             if (!v.IsNew && add.Count + change.Count > 0)
             {
                 // Rows show in ITEMNUM order: it must increase in the order the file gives.
@@ -674,7 +674,7 @@ namespace AppRefiner.CodeAssist.Managed
                 {
                     var parts = key.Split('.', 2);
                     f.Append($"      &num = ArItemNum({S(name)}, {S(parts[0])}, {S(parts[1])});\n");
-                    f.Append($"      If &num <= &prev Then\n         Return \"ERR: ITEMNUM doesn't increase in the file's order at item {key} (\" | &num | \" after \" | &prev | \")\";\n      End-If;\n");
+                    f.Append($"      If &num <= &prev Then\n         Return \"ERR: ITEMNUM doesn't increase in the file's order at item \" | {S(key)} | \" (\" | &num | \" after \" | &prev | \")\";\n      End-If;\n");
                     f.Append("      &prev = &num;\n");
                 }
             }

@@ -147,6 +147,9 @@ namespace AppRefiner.CodeAssist.Managed
                 .ToDictionary(g => g.Key, g => g.First().FullAccess == true ? FullAccess : g.First().AuthorizedActions ?? FullAccess);
 
         /// <summary>One page access row: names upper case, <see cref="Actions"/> the PSAUTHITEM.AUTHORIZEDACTIONS bits.</summary>
+        /// <summary>The names a new page access row may use (they also reach the program only through Str()).</summary>
+        private static readonly System.Text.RegularExpressions.Regex NamePattern = new("^[A-Z0-9_]+$");
+
         public sealed record PageRow(string Menu, string Bar, string Item, string Page, bool DisplayOnly, int Actions)
         {
             public string Key => $"{Menu}.{Bar}.{Item}.{Page}";
@@ -197,6 +200,11 @@ namespace AppRefiner.CodeAssist.Managed
                     continue;
                 }
                 synced.TryGetValue(where, out var before);
+                if (before == null && new[] { menu, bar, item, page }.Any(n => !NamePattern.IsMatch(n)))
+                {
+                    problems.Add($"pages: {where}: menu, bar, component and page names may only use A-Z, 0-9 and _.");
+                    continue;
+                }
                 bool touched = before == null || before.AuthorizedActions != p.AuthorizedActions || ActionList(before) != ActionList(p);
                 if (touched)
                 {
@@ -418,7 +426,7 @@ namespace AppRefiner.CodeAssist.Managed
             foreach (var row in addPages)
             {
                 f.Append($"      If ArPageAccessCount({S(name)}, {S(row.Menu)}, {S(row.Bar)}, {S(row.Item)}, {S(row.Page)}, \"\") > 0 Then\n" +
-                         $"         Return \"ERR: permission list {name} already has page {row.Key} (re-sync the permission list)\";\n      End-If;\n");
+                         $"         Return \"ERR: permission list {name} already has page \" | {S(row.Key)} | \" (re-sync the permission list)\";\n      End-If;\n");
                 f.Append("      &row = &d.Append_Ait(&d.Count_Ait);\n");
                 f.Append($"      SecSet(&row, \"MenuName\", {S(row.Menu)});\n");
                 f.Append($"      SecSet(&row, \"BarName\", {S(row.Bar)});\n");
@@ -440,16 +448,16 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append($"      If SecCount1(\"PSCLASSDEFN\", \"CLASSID = :1\", {S(name)}) = 0 Then\n         Return \"ERR: permission list {name} isn't in PSCLASSDEFN after the save\";\n      End-If;\n");
             foreach (var row in addPages.Concat(changePages))
                 f.Append($"      If ArPageAccessCount({S(name)}, {S(row.Menu)}, {S(row.Bar)}, {S(row.Item)}, {S(row.Page)}, \" AND AUTHORIZEDACTIONS = {row.Actions} AND DISPLAYONLY = {(row.DisplayOnly ? 1 : 0)}\") = 0 Then\n" +
-                         $"         Return \"ERR: PSAUTHITEM has no row for page {row.Key} with actions {row.Actions}{(row.DisplayOnly ? ", display only" : "")}\";\n      End-If;\n");
+                         $"         Return \"ERR: PSAUTHITEM has no row for page \" | {S(row.Key)} | \" with actions {row.Actions}{(row.DisplayOnly ? ", display only" : "")}\";\n      End-If;\n");
             foreach (var row in removePages)
                 f.Append($"      If ArPageAccessCount({S(name)}, {S(row.Menu)}, {S(row.Bar)}, {S(row.Item)}, {S(row.Page)}, \"\") > 0 Then\n" +
-                         $"         Return \"ERR: PSAUTHITEM still has page {row.Key}\";\n      End-If;\n");
+                         $"         Return \"ERR: PSAUTHITEM still has page \" | {S(row.Key)};\n      End-If;\n");
             foreach (var (op, actions) in expected.Where(e => add.Any(a => a.Key == e.Key) || change.Any(c => c.Key == e.Key)))
                 f.Append($"      If SecCount2(\"PSAUTHWS\", \"CLASSID = :1 AND IB_OPERATIONNAME = :2 AND AUTHORIZEDACTIONS = {actions}\", {S(name)}, {S(op)}) = 0 Then\n" +
-                         $"         Return \"ERR: PSAUTHWS has no row for {op} with actions {actions}\";\n      End-If;\n");
+                         $"         Return \"ERR: PSAUTHWS has no row for \" | {S(op)} | \" with actions {actions}\";\n      End-If;\n");
             foreach (string op in remove)
                 f.Append($"      If SecCount2(\"PSAUTHWS\", \"CLASSID = :1 AND IB_OPERATIONNAME = :2\", {S(name)}, {S(op)}) > 0 Then\n" +
-                         $"         Return \"ERR: PSAUTHWS still has {op}\";\n      End-If;\n");
+                         $"         Return \"ERR: PSAUTHWS still has \" | {S(op)};\n      End-If;\n");
             f.Append($"      Return \"OK: saved permission list {name}\";\n");
             f.Append("   catch Exception &e\n      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n");
             var script = new MetadataTemplates.ScriptBuilder();
