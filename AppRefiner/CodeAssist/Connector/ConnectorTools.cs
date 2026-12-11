@@ -690,7 +690,7 @@ namespace AppRefiner.CodeAssist.Connector
         /// <summary>
         /// What page layout needs from the session, cached for one call: a field's length (the session's fields/FIELD.yaml,
         /// the agent's version or the synced one, else PSDBFIELD.LENGTH), the label a bound control shows without label:
-        /// (the record field's label, else the field's default label, PSDBFLDLABL), and a subpage's size (the session's
+        /// (<see cref="PageFieldLabels"/>: the session's fields/FIELD.yaml and record file, else PSRECFIELD / PSDBFLDLABL), and a subpage's size (the session's
         /// pages/SUB/page.yaml, else PSPNLDEFN). Each is null when it doesn't read; no database connection is fine.
         /// </summary>
         private sealed class PageLookups
@@ -698,12 +698,14 @@ namespace AppRefiner.CodeAssist.Connector
             private readonly CodeAssistSession session;
             private readonly Database.IDataManager? dataManager;
             private readonly Dictionary<string, object?> cache = new(StringComparer.OrdinalIgnoreCase);
+            private readonly PageFieldLabels labels;
 
             public PageLookups(CodeAssistSession session)
             {
                 this.session = session;
-                var dm = session.AppDesigner.DataManager;
+                var dm = session.AppDesigner?.DataManager;
                 dataManager = dm?.IsConnected == true ? dm : null;
+                labels = new PageFieldLabels(path => SessionText(path), dataManager);
             }
 
             private T? Cached<T>(string key, Func<T?> read)
@@ -716,11 +718,15 @@ namespace AppRefiner.CodeAssist.Connector
                 return value;
             }
 
-            private T? SessionFile<T>(string path) where T : class, new()
+            /// <summary>A file in the session folder (the agent's version, or the synced one), or null.</summary>
+            private string? SessionText(string path)
             {
                 string full = SyncPaths.Absolute(session.Root, path);
-                return File.Exists(full) && ManagedSql.TryParse(ReviewPlanner.Decode(File.ReadAllBytes(full)), out T? doc, out _) ? doc : null;
+                return File.Exists(full) ? ReviewPlanner.Decode(File.ReadAllBytes(full)) : null;
             }
+
+            private T? SessionFile<T>(string path) where T : class, new() =>
+                SessionText(path) is { } text && ManagedSql.TryParse(text, out T? doc, out _) ? doc : null;
 
             private System.Data.DataRow? Row(string table, string[] columns, string[] values) =>
                 dataManager == null ? null : ManagedSql.Rows(dataManager, table, columns, values, 1).FirstOrDefault();
@@ -734,13 +740,8 @@ namespace AppRefiner.CodeAssist.Connector
                     : null);
             }
 
-            public string? DefaultLabel(string rec, string field) => Cached($"dl|{rec}|{field}", () =>
-            {
-                string labelId = Row("PSRECFIELD", new[] { "RECNAME", "FIELDNAME" }, new[] { rec, field }) is { } rf ? ManagedSql.Text(rf, "LABEL_ID") : "";
-                var row = (labelId.Length > 0 ? Row("PSDBFLDLABL", new[] { "FIELDNAME", "LABEL_ID" }, new[] { field, labelId }) : null)
-                          ?? Row("PSDBFLDLABL", new[] { "FIELDNAME", "DEFAULT_LABEL" }, new[] { field, "1" });
-                return row != null && ManagedSql.Text(row, "LONGNAME") is { Length: > 0 } name ? name : null;
-            });
+            /// <summary>The label a bound control without label: shows: <see cref="PageFieldLabels"/> over the session's files, then the database.</summary>
+            public string? DefaultLabel(string rec, string field) => labels.DefaultLabel(rec, field);
 
             public (int, int)? PageSize(string page) => Cached<(int, int)?>($"ps|{page}", () =>
                 SessionFile<PageDocument>(PageSyncHandler.PathFor(page))?.Size is { Width: int w, Height: int h } && w > 0 && h > 0 ? (w, h)
