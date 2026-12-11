@@ -36,7 +36,7 @@ namespace AppRefiner.CodeAssist
         /// </summary>
         public static bool IsOpenIn(ProgramKeys program, IEnumerable<OpenDefinition> open)
         {
-            var mine = program.Pairs.Select(p => p.Value ?? string.Empty).ToList();
+            var mine = program.Pairs.Select(p => ((int)p.Id, p.Value ?? string.Empty)).ToList();
             var withoutMethod = mine;
             if (program.Root == PSCLASSID.APPLICATION_PACKAGE && program.Pairs.Count > 1 && program.Pairs[^1].Id == PSCLASSID.METHOD &&
                 string.Equals(program.Pairs[^1].Value, "OnExecute", StringComparison.OrdinalIgnoreCase))
@@ -44,16 +44,17 @@ namespace AppRefiner.CodeAssist
 
             foreach (var definition in open)
             {
-                var theirs = definition.Keys.Where(k => k.ClassId != 0 && !string.IsNullOrWhiteSpace(k.Value))
-                    .Select(k => k.Value.Trim()).ToList();
-                if (theirs.Count == 0) continue;
+                // Keys end at the first class id 0; a blank value with a class id is a wildcard for that position.
+                var theirs = definition.Keys.TakeWhile(k => k.ClassId != 0).ToList();
+                if (theirs.Count == 0 || theirs.All(k => string.IsNullOrWhiteSpace(k.Value))) continue;
                 if (IsPrefix(theirs, mine) || IsPrefix(theirs, withoutMethod)) return true;
             }
             return false;
         }
 
-        private static bool IsPrefix(List<string> prefix, List<string> full) =>
+        private static bool IsPrefix(List<LiveProjectKey> prefix, List<(int Id, string Value)> full) =>
             prefix.Count <= full.Count &&
-            prefix.Zip(full).All(z => string.Equals(z.First, z.Second.Trim(), StringComparison.OrdinalIgnoreCase));
+            prefix.Zip(full).All(z => z.First.ClassId == z.Second.Id &&
+                (string.IsNullOrWhiteSpace(z.First.Value) || string.Equals(z.First.Value.Trim(), z.Second.Value.Trim(), StringComparison.OrdinalIgnoreCase)));
     }
 }
