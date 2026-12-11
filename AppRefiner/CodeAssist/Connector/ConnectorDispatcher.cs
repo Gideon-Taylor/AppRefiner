@@ -26,7 +26,7 @@ namespace AppRefiner.CodeAssist.Connector
         Task<JsonObject> RequestDefinitionWorkAsync(CodeAssistSession session, string title, string reason, IReadOnlyList<string> steps,
             IReadOnlyList<string>? files, IReadOnlyList<string>? verify, bool canDefer, CancellationToken cancellation);
         Task<JsonObject> FindDefinitionsAsync(CodeAssistSession session, IReadOnlyList<string>? kinds, string? name, string? description,
-            int? limit, CancellationToken cancellation);
+            string? portal, int? limit, CancellationToken cancellation);
         Task<JsonObject> LayoutPageAsync(CodeAssistSession session, string file, CancellationToken cancellation);
         Task<JsonObject> PreviewPageAsync(CodeAssistSession session, string file, CancellationToken cancellation);
     }
@@ -49,7 +49,7 @@ namespace AppRefiner.CodeAssist.Connector
             [ConnectorProtocol.ListTickets] = Array.Empty<string>(),
             [ConnectorProtocol.FormatSql] = new[] { "files" },
             [ConnectorProtocol.RequestDefinitionWork] = new[] { "title", "reason", "steps", "files", "verify", "canDefer" },
-            [ConnectorProtocol.FindDefinitions] = new[] { "kinds", "name", "description", "limit" },
+            [ConnectorProtocol.FindDefinitions] = new[] { "kinds", "name", "description", "portal", "limit" },
             [ConnectorProtocol.LayoutPage] = new[] { "file" },
             [ConnectorProtocol.PreviewPage] = new[] { "file" },
         };
@@ -94,7 +94,7 @@ namespace AppRefiner.CodeAssist.Connector
                         Text(args, "reason"), Strings(args, "steps", required: true)!, Strings(args, "files", required: false),
                         Strings(args, "verify", required: false), Bool(args, "canDefer", true), cancellation).ConfigureAwait(false),
                     ConnectorProtocol.FindDefinitions => await backend.FindDefinitionsAsync(session, Strings(args, "kinds", required: false),
-                        OptionalText(args, "name"), OptionalText(args, "description"), Int(args, "limit"), cancellation).ConfigureAwait(false),
+                        OptionalText(args, "name"), OptionalText(args, "description"), OptionalText(args, "portal"), Int(args, "limit"), cancellation).ConfigureAwait(false),
                     ConnectorProtocol.LayoutPage => await backend.LayoutPageAsync(session, Text(args, "file"), cancellation).ConfigureAwait(false),
                     ConnectorProtocol.PreviewPage => await backend.PreviewPageAsync(session, Text(args, "file"), cancellation).ConfigureAwait(false),
                     _ => await backend.CheckFilesAsync(session, Strings(args, "files", required: false), cancellation).ConfigureAwait(false),

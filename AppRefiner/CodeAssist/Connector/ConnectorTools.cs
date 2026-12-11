@@ -458,10 +458,12 @@ namespace AppRefiner.CodeAssist.Connector
         /// <summary>
         /// Searches the database for definitions by name (a prefix: "ZZ_" finds ZZ_..., % or * as wildcards,
         /// _ literal) and/or description (contains), through the open-definition search. Each match is a
-        /// 'kind:name' get_definition takes. Changes nothing.
+        /// 'kind:name' get_definition takes. The portal_folder kind (only when asked for) lists a portal's folders
+        /// (<paramref name="portal"/>, EMPLOYEE by default) by object name and/or label, with the directory a content
+        /// reference in each goes in (<see cref="PortalFolderSearch"/>). Changes nothing.
         /// </summary>
         public Task<JsonObject> FindDefinitionsAsync(CodeAssistSession session, IReadOnlyList<string>? kinds, string? name, string? description,
-            int? limit, CancellationToken cancellation)
+            string? portal, int? limit, CancellationToken cancellation)
         {
             name = name?.Trim() ?? string.Empty;
             description = description?.Trim() ?? string.Empty;
@@ -474,14 +476,23 @@ namespace AppRefiner.CodeAssist.Connector
                 throw new ConnectorRefusal($"'limit' is 1 to {ConnectorProtocol.MaxFindPerKind} per kind.", ConnectorProtocol.ErrorInvalid);
 
             var selected = new List<(string Kind, OpenTargetType[] Types)>();
+            bool folders = false;
             foreach (string kind in kinds ?? FindKinds.Select(k => k.Kind).ToList())
             {
+                if (string.Equals(kind.Trim(), PortalFolderSearch.Kind, StringComparison.OrdinalIgnoreCase))
+                {
+                    folders = true;
+                    continue;
+                }
                 var match = FindKinds.FirstOrDefault(k => string.Equals(k.Kind, kind.Trim(), StringComparison.OrdinalIgnoreCase));
                 if (match.Kind == null)
-                    throw new ConnectorRefusal($"find_definitions can't search '{kind}'. Kinds: {string.Join(", ", FindKinds.Select(k => k.Kind))}.",
-                        ConnectorProtocol.ErrorInvalid);
+                    throw new ConnectorRefusal($"find_definitions can't search '{kind}'. Kinds: {string.Join(", ", FindKinds.Select(k => k.Kind))}, " +
+                        $"{PortalFolderSearch.Kind}.", ConnectorProtocol.ErrorInvalid);
                 if (!selected.Contains(match)) selected.Add(match);
             }
+            string portalName = string.IsNullOrWhiteSpace(portal) ? PortalFolderSearch.DefaultPortal : portal.Trim().ToUpperInvariant();
+            if (folders && !System.Text.RegularExpressions.Regex.IsMatch(portalName, "^[A-Z0-9_]+$"))
+                throw new ConnectorRefusal($"'portal' {portalName} may only use A-Z, 0-9 and _.", ConnectorProtocol.ErrorInvalid);
 
             var dataManager = session.AppDesigner.DataManager;
             if (dataManager?.IsConnected != true)
@@ -519,9 +530,32 @@ namespace AppRefiner.CodeAssist.Connector
                 });
             }
 
+            if (folders)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var found = PortalFolderSearch.Find(dataManager, portalName, pattern, description, perKind, out bool truncated);
+                anyTruncated |= truncated;
+                total += found.Count;
+                if (found.Count > 0)
+                    groups.Add(new JsonObject
+                    {
+                        ["kind"] = PortalFolderSearch.Kind,
+                        ["count"] = found.Count,
+                        ["truncated"] = truncated ? true : null,
+                        ["matches"] = Array(found.Select(f => (JsonNode?)new JsonObject
+                        {
+                            ["portal"] = f.Portal,
+                            ["folder"] = f.Folder,
+                            ["label"] = f.Label.Length > 0 ? f.Label : null,
+                            ["parent"] = f.Parent.Length > 0 ? f.Parent : null,
+                            ["contentReferenceDirectory"] = f.CrefDirectory,
+                        })),
+                    });
+            }
+
             var result = new JsonObject
             {
-                ["searched"] = Array(selected.Select(k => k.Kind)),
+                ["searched"] = Array(selected.Select(k => k.Kind).Concat(folders ? new[] { PortalFolderSearch.Kind } : System.Array.Empty<string>())),
                 ["total"] = total,
                 ["results"] = groups,
             };
