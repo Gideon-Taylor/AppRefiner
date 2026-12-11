@@ -31,6 +31,18 @@ namespace AppRefiner.CodeAssist.Managed
     /// </summary>
     public static class PageControlDefaults
     {
+        /// <summary>
+        /// A push button's <c>PbDisplayType</c> (PSPNLFIELD.PBDISPLAYTYPE), the Type of App Designer's push button / hyperlink
+        /// properties. Probed live (EP92U058, 8.63, 2026-12-11): six text buttons with 0-5 on one page, rendered in PIA: 0 is
+        /// <c>&lt;input type='button' class='PSPUSHBUTTON'&gt;</c> (a push button), 1 is <c>&lt;a class='PSHYPERLINK'&gt;</c> (a
+        /// hyperlink); 2 and 3 drew nothing without an image (delivered rows with them nearly all have one), 4 and 5 an unstyled
+        /// <c>&lt;a&gt;&lt;span class='ps-text'&gt;</c>. page.yaml <c>style:</c> sets 0 (<c>button</c>, the default) or 1
+        /// (<c>hyperlink</c>); the others sync as <c>code_N</c> and aren't set from a file. The label and size conventions are the
+        /// same for both (DSPLFORMAT 540672, LBLTYPE 3 the commonest); the delivered median size is 104 x 24 for a button and
+        /// 66 x 22 for a hyperlink, around the 93 x 22 a new one gets.
+        /// </summary>
+        public const int ButtonStyle = 0, HyperlinkStyle = 1;
+
         // Every control: delivered rows carry 1 / 20 in all three occurs slots; new rows default to 0, which a scroll
         // area doesn't survive.
         private static readonly (string Name, object Value)[] Common =
@@ -71,7 +83,7 @@ namespace AppRefiner.CodeAssist.Managed
                     ("UseDefaultLabel", true), ("Use", 16384), ("OnValue", "Y"), ("OffValue", "N")),
                 ["radio_button"] = Set(("FieldType", 8), ("LblType", 5), ("LblLoc", 1), ("UseDefaultLabel", true), ("Use", 16384)),
                 ["push_button"] = Set(("FieldType", 12), ("DsplFormat", 540672), ("LblType", 3), ("FieldSizeType", 2),
-                    ("PbDisplayType", 1), ("UseDefaultLabel", true), ("Use", 16384)),
+                    ("PbDisplayType", ButtonStyle), ("UseDefaultLabel", true), ("Use", 16384)),
                 ["horizontal_rule"] = Set(("FieldType", 23)),
                 ["grid"] = Set(("FieldType", 19), ("DsplFormat", 131072), ("LblType", 1), ("UseDefaultLabel", false),
                     ("GrdShowColHdg", true), ("GrdAllowColSort", true), ("ShowTabCntlBtn", true), ("Use", 4096)),
