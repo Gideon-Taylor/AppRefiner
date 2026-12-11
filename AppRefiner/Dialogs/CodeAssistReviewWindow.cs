@@ -777,9 +777,18 @@ namespace AppRefiner.Dialogs
                 state.Marks[item.Path].Stamp = await Task.Run(() => DefinitionStamp.Take(target, dataManager));
             // On disk before anything after the apply can save (the read-back reads it).
             state.Save(session.Root);
-            if (item.Target is { } appliedTarget &&
-                await AppliedChangeHandler.AfterAppliedAsync(new AppliedChange(session, item.Path, appliedTarget, result.Editor)) is { } note)
-                return note;
+            // Marked Applied and saved from here on: a busy file now is a note, not a failure (callers treat busy as "not recorded").
+            try
+            {
+                if (item.Target is { } appliedTarget &&
+                    await AppliedChangeHandler.AfterAppliedAsync(new AppliedChange(session, item.Path, appliedTarget, result.Editor)) is { } note)
+                    return note;
+            }
+            catch (AgentFileBusyException ex)
+            {
+                Debug.Log($"CodeAssist: after applying {item.Path}: {ex.Message}");
+                return $"The agent is still writing {Path.GetFileName(ex.FilePath)}; its review state updates on the next refresh.";
+            }
             return null;
         }
 
