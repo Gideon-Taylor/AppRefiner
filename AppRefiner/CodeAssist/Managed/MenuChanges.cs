@@ -371,7 +371,7 @@ namespace AppRefiner.CodeAssist.Managed
         /// Permission lists with page access to <paramref name="what"/>: each must be in the agent's changes with a version
         /// that drops those rows (then this waits for it); any other refuses.
         /// </summary>
-        private static void CheckPermissionLists(ManagedPlan plan, ManagedContext context, List<string> lists, string what, Func<PageAccessDocument, bool> names)
+        internal static void CheckPermissionLists(ManagedPlan plan, ManagedContext context, List<string> lists, string what, Func<PageAccessDocument, bool> names)
         {
             var blocking = new List<string>();
             foreach (string list in lists)
@@ -423,7 +423,7 @@ namespace AppRefiner.CodeAssist.Managed
         /// Where the content reference's file is (portal_registry/PORTAL/FOLDER/.../CREF.yaml, folders from the parent chain
         /// below the root), plus any file of that name now in the portal's folder (a moved file).
         /// </summary>
-        private static List<string> ContentReferencePaths(ManagedContext context, string portal, string cref, string parent)
+        internal static List<string> ContentReferencePaths(ManagedContext context, string portal, string cref, string parent)
         {
             var folders = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { cref };
