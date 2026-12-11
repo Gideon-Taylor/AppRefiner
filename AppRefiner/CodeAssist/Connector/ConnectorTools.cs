@@ -1,6 +1,8 @@
+using AppRefiner.CodeAssist.Managed;
 using AppRefiner.Commands.BuiltIn;
 using AppRefiner.Database.Models;
 using AppRefiner.ProjectSync;
+using AppRefiner.ProjectSync.Handlers;
 using AppRefiner.ProjectSync.References;
 using PeopleCodeParser.SelfHosted.Compilation;
 using System.Text.Json.Nodes;
@@ -528,6 +530,145 @@ namespace AppRefiner.CodeAssist.Connector
             else if (total == 0)
                 result["note"] = "Nothing matched. 'name' is a prefix (use % or * for anything before or between, e.g. \"%STATUS\"); 'description' is text it contains.";
             return Task.FromResult(result);
+        }
+
+        /// <summary>
+        /// Fills the missing <c>at</c> / <c>size</c> of a page file's controls (<see cref="PageLayoutHelper.Layout"/>: labels
+        /// measured, bound controls lined up after the widest label, one per row, group boxes sized to hold them) and writes
+        /// them into the agent's file in place, as format_sql does: a change in the session folder like the agent's own,
+        /// shown in review. Returns what it did, the problems still there and the sketch.
+        /// </summary>
+        public Task<JsonObject> LayoutPageAsync(CodeAssistSession session, string file, CancellationToken cancellation)
+        {
+            var page = ReadPageFile(session, file);
+            var fieldLength = FieldLengths(session);
+            Func<string, int> width = t => PageLayoutHelper.MeasureText(t, page.Doc.StyleSheet);
+            var laidOut = PageLayoutHelper.Layout(page.Doc, width, fieldLength);
+            string text;
+            int filled;
+            try
+            {
+                (text, filled) = PageLayoutHelper.WriteLayout(page.Text, laidOut);
+            }
+            catch (Exception ex)
+            {
+                throw new ConnectorRefusal($"{page.Path} doesn't read as YAML: {ex.Message}", ConnectorProtocol.ErrorInvalid);
+            }
+            bool changed = filled > 0 && text != page.Text;
+            if (changed)
+            {
+                File.WriteAllBytes(page.FullPath, page.Encoding.GetPreamble().Concat(page.Encoding.GetBytes(text)).ToArray());
+                session.RefreshWindow();
+                Debug.Log($"Connector: layout_page placed {filled} controls in {page.Path}");
+            }
+            int notWritten = CountMissing(ParseWritten(text) ?? laidOut) - CountMissing(laidOut);
+            var problems = PageLayoutHelper.Check(laidOut, width);
+            return Task.FromResult(new JsonObject
+            {
+                ["path"] = page.Path,
+                ["result"] = changed
+                    ? $"{filled} control(s) given at and/or size; {page.Path} was rewritten in place (only those keys added). Read it again before editing it further."
+                    : "Every control already has at and size: nothing changed.",
+                ["notWritten"] = notWritten > 0
+                    ? $"{notWritten} control(s) written as a flow mapping ({{edit_box: ...}}) were left as they are: write them as block mappings to have them placed."
+                    : null,
+                ["problems"] = Array(problems),
+                ["sketch"] = PageSyncHandler.Sketch(laidOut, fieldLength),
+                ["note"] = "Controls that already had at keep it; to move one, change its at, or delete its at / size and call layout_page again. " +
+                           "Text is measured in MS Sans Serif 8 pt; a control without label: is measured by its field name. preview_page shows a picture.",
+            });
+        }
+
+        /// <summary>
+        /// A picture of a page file as Apply would place it (<see cref="PageLayoutHelper.PlaceLikeApply"/>), PNG as base64 in
+        /// <c>png</c> (the MCP server turns it into image content), with <see cref="PageLayoutHelper.Check"/>'s problems and
+        /// the sketch. Changes nothing.
+        /// </summary>
+        public Task<JsonObject> PreviewPageAsync(CodeAssistSession session, string file, CancellationToken cancellation)
+        {
+            var page = ReadPageFile(session, file);
+            var fieldLength = FieldLengths(session);
+            Func<string, int> width = t => PageLayoutHelper.MeasureText(t, page.Doc.StyleSheet);
+            var placed = PageLayoutHelper.PlaceLikeApply(page.Doc, fieldLength);
+            var problems = PageLayoutHelper.Check(placed, width);
+            byte[] png = PageLayoutHelper.RenderPng(placed, problems);
+            int missing = CountMissing(page.Doc);
+            return Task.FromResult(new JsonObject
+            {
+                ["path"] = page.Path,
+                ["png"] = Convert.ToBase64String(png),
+                ["problems"] = Array(problems),
+                ["sketch"] = PageSyncHandler.Sketch(placed, fieldLength),
+                ["note"] = (missing > 0
+                               ? $"{missing} control(s) have no at: drawn where Apply would put them (8 px below the control before, same left). " +
+                                 "layout_page gives them proper positions. "
+                               : "") +
+                           "1:1 App Designer pixels; labels of edit boxes sit left of the box; problem controls are outlined in red. " +
+                           "Text is drawn in MS Sans Serif 8 pt; a control without label: shows its field name in place of the field's label.",
+            });
+        }
+
+        private sealed record PageFile(string Path, string FullPath, string Text, System.Text.Encoding Encoding, PageDocument Doc);
+
+        /// <summary>The agent's pages/PAGE/page.yaml, read and parsed; refused when it isn't one or doesn't read.</summary>
+        private static PageFile ReadPageFile(CodeAssistSession session, string file)
+        {
+            string path;
+            try { path = SessionPaths.Relative(session.Root, file); }
+            catch (ArgumentException ex) { throw new ConnectorRefusal(ex.Message, ConnectorProtocol.ErrorInvalid); }
+            if (PageChanges.Parse(path) is not { IsLayout: false })
+                throw new ConnectorRefusal($"{path} isn't a page file: give pages/<PAGE>/page.yaml.", ConnectorProtocol.ErrorInvalid);
+            string full = SyncPaths.Absolute(session.Root, path);
+            if (!File.Exists(full)) throw new ConnectorRefusal($"{path} doesn't exist.", ConnectorProtocol.ErrorInvalid);
+            byte[] bytes = File.ReadAllBytes(full);
+            bool bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+            string text = ReviewPlanner.Decode(bytes);
+            if (!ManagedSql.TryParse(text, out PageDocument? doc, out string? why))
+                throw new ConnectorRefusal($"{path} doesn't read as a page file: {why}", ConnectorProtocol.ErrorInvalid);
+            return new PageFile(path, full, text, new System.Text.UTF8Encoding(bom), doc!);
+        }
+
+        private static PageDocument? ParseWritten(string text) => ManagedSql.TryParse(text, out PageDocument? doc, out _) ? doc : null;
+
+        /// <summary>Controls (not grid columns) without at.</summary>
+        private static int CountMissing(PageDocument doc)
+        {
+            static int Count(List<PageControlDocument>? controls) =>
+                (controls ?? new()).Where(c => c != null).Sum(c => (c.At == null ? 1 : 0) + Count(c.Controls));
+            return Count(doc.Controls);
+        }
+
+        /// <summary>
+        /// A field's length for an edit box's width: the session's fields/FIELD.yaml (the agent's version, or the synced one),
+        /// else PSDBFIELD.LENGTH when AppRefiner has a database connection, else unknown.
+        /// </summary>
+        private static Func<string, int?> FieldLengths(CodeAssistSession session)
+        {
+            var dataManager = session.AppDesigner.DataManager;
+            var cache = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
+            return field =>
+            {
+                field = field.Trim().ToUpperInvariant();
+                if (cache.TryGetValue(field, out var known)) return known;
+                int? length = null;
+                try
+                {
+                    string full = SyncPaths.Absolute(session.Root, FieldSyncHandler.PathFor(field));
+                    if (File.Exists(full) && ManagedSql.TryParse(ReviewPlanner.Decode(File.ReadAllBytes(full)), out FieldDocument? doc, out _)
+                        && doc!.Length is int l && l > 0)
+                        length = l;
+                    else if (dataManager?.IsConnected == true
+                             && ManagedSql.Rows(dataManager, "PSDBFIELD", new[] { "FIELDNAME" }, new[] { field }, 1).FirstOrDefault() is { } row
+                             && int.TryParse(ManagedSql.Text(row, "LENGTH"), out int dbLength) && dbLength > 0)
+                        length = dbLength;
+                }
+                catch (Exception ex)
+                {
+                    Debug.Log($"Connector: field length of {field} for a page layout failed: {ex.Message}");
+                }
+                cache[field] = length;
+                return length;
+            };
         }
 
         /// <summary>

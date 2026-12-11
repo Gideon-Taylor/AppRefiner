@@ -280,6 +280,9 @@ Positions: `at: [left, top]` and `size: [width, height]` are App Designer pixels
 (an edit box's width from the field's length). A missing `at` puts the control 8 px below the one before
 it in the same list, at the same left edge; the first one goes at 8, 8 on the page, or inside its
 container. Grid columns have no `at`; give `size: [width, 15]` or nothing.
+Rather than work out pixels, leave them out and call `layout_page` on the file: AppRefiner measures the
+labels, lines the fields up and writes `at` / `size` in. `preview_page` returns a picture of the page with
+any overlaps listed; check it before you submit.
 
 Edits: existing page controls can be moved, resized, relabelled and deleted, and new ones added anywhere.
 Existing controls, component pages and menu items keep their order. Read the schemas for what else is

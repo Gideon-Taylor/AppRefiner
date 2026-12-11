@@ -1,3 +1,4 @@
+using AppRefiner.CodeAssist.Managed;
 using AppRefiner.Database;
 using AppRefiner.Database.Models;
 using System.Data;
@@ -7,6 +8,75 @@ namespace AppRefiner.ProjectSync.Handlers
 {
     public sealed partial class PageSyncHandler
     {
+        /// <summary>
+        /// The layout.txt sketch of a page file (the agent's version, as layout_page and preview_page return it): the
+        /// same drawing sync makes, from the file's controls instead of PSPNLFIELD. Controls without <c>at</c> are drawn
+        /// at the top. A bound control without <c>label</c> shows no label (its field's label isn't looked up).
+        /// </summary>
+        public static string Sketch(PageDocument doc, Func<string, int?> fieldLength)
+        {
+            var table = new DataTable();
+            foreach (string column in new[]
+                     {
+                         "FIELDTYPE", "FIELDNUM", "OCCURSLEVEL", "FIELDLEFT", "FIELDTOP", "FIELDRIGHT", "FIELDBOTTOM", "FIELDUSE", "LBLTYPE",
+                         "LBLLOC", "EDITLBLLEFT", "FIELDSIZETYPE", "RECNAME", "FIELDNAME", "PNLFIELDNAME", "CONTNAME", "SUBPNLNAME", "LBLTEXT",
+                     })
+                table.Columns.Add(column);
+            int num = 0;
+
+            List<Control> Convert(List<PageControlDocument>? controls, bool columns, int level)
+            {
+                var list = new List<Control>();
+                foreach (var c in controls ?? new())
+                {
+                    if (c == null) continue;
+                    var (type, value) = c.TypeAndValue();
+                    value = (value ?? string.Empty).Trim();
+                    int code = TypeCodes.TryGetValue(type, out int known) ? known : -1;
+                    bool scroll = IsScroll(code);
+                    int dot = value.IndexOf('.');
+                    bool bound = dot > 0 && code is 4 or 5 or 6 or 7 or 8 or 9 or 12 or 25 or 30;
+                    string label = type == "static_text" ? value : c.Label ?? (type is "group_box" ? value : string.Empty);
+                    var row = table.NewRow();
+                    row["FIELDTYPE"] = code;
+                    row["FIELDNUM"] = ++num;
+                    row["OCCURSLEVEL"] = scroll ? level + 1 : level;
+                    int left = c.At is [int x, _] ? x : 0, top = c.At is [_, int y] ? y : 0;
+                    row["FIELDLEFT"] = columns ? 0 : left;
+                    row["FIELDTOP"] = columns ? 0 : top;
+                    row["FIELDRIGHT"] = c.Size is [int w, _] ? (columns ? 0 : left) + w : 0;
+                    row["FIELDBOTTOM"] = c.Size is [_, int h] ? (columns ? 0 : top) + h : 0;
+                    row["FIELDUSE"] = (c.DisplayOnly == true ? DisplayOnly : 0) | (c.Invisible == true ? Invisible : 0);
+                    row["LBLTYPE"] = label.Length > 0 ? 1 : 0;
+                    row["LBLLOC"] = type is "check_box" ? 1 : 0;
+                    row["EDITLBLLEFT"] = 0;
+                    row["FIELDSIZETYPE"] = c.Size != null ? 1 : 0;
+                    row["RECNAME"] = bound ? value[..dot] : scroll || type is "subpage" ? c.Record ?? value : string.Empty;
+                    row["FIELDNAME"] = bound ? value[(dot + 1)..] : string.Empty;
+                    row["PNLFIELDNAME"] = c.Name ?? (scroll ? value : string.Empty);
+                    row["CONTNAME"] = type == "static_image" ? value : c.ButtonImage ?? string.Empty;
+                    row["SUBPNLNAME"] = type is "subpage" or "secondary_page" ? value : c.Opens ?? string.Empty;
+                    row["LBLTEXT"] = label;
+                    table.Rows.Add(row);
+                    var control = new Control(row);
+                    control.Children.AddRange(Convert(c.Columns, true, scroll ? level + 1 : level));
+                    control.Children.AddRange(Convert(c.Controls, false, scroll ? level + 1 : level));
+                    list.Add(control);
+                }
+                return list;
+            }
+
+            var top = Convert(doc.Controls, false, 0);
+            int width = doc.Size?.Width is int pw && pw > 0 ? pw : 600;
+            return new LayoutSketch(null, c => c.Text("LBLTEXT"), fieldLength).Render(doc.Page, top, width);
+        }
+
+        /// <summary>page.yaml type key to PSPNLFIELD.FIELDTYPE (a push button as a PeopleCode button: the sketch draws them alike).</summary>
+        private static readonly Dictionary<string, int> TypeCodes = Enumerable.Range(0, 40)
+            .Select(code => (Name: TypeName(code), Code: code))
+            .Where(t => !t.Name.StartsWith("control_", StringComparison.Ordinal))
+            .GroupBy(t => t.Name).ToDictionary(g => g.Key, g => g.First().Code, StringComparer.Ordinal);
+
         /// <summary>
         /// An approximate ASCII sketch of a page (pages/&lt;PAGE&gt;/layout.txt), drawn from the same
         /// control tree as page.yaml: containers (frames, group boxes, grids, scroll areas) are boxes,
@@ -19,14 +89,17 @@ namespace AppRefiner.ProjectSync.Handlers
             private const double PxPerChar = 7.0;
             private const int SameLinePx = 8;
 
-            private readonly IDataManager dataManager;
+            private readonly IDataManager? dataManager;
             private readonly Func<Control, string> labelOf;
+            private readonly Func<string, int?>? fieldLength;
             private readonly Dictionary<string, (int Type, int Length, int Decimals)?> fieldInfo = new(StringComparer.OrdinalIgnoreCase);
 
-            public LayoutSketch(IDataManager dataManager, Func<Control, string> labelOf)
+            /// <summary>Field types and lengths from the database, or (no database) lengths from <paramref name="fieldLength"/>, as character fields.</summary>
+            public LayoutSketch(IDataManager? dataManager, Func<Control, string> labelOf, Func<string, int?>? fieldLength = null)
             {
                 this.dataManager = dataManager;
                 this.labelOf = labelOf;
+                this.fieldLength = fieldLength;
             }
 
             public string Render(string page, List<Control> top, int pageWidthPx)
@@ -302,6 +375,12 @@ namespace AppRefiner.ProjectSync.Handlers
                 if (field.Length == 0) return null;
                 if (fieldInfo.TryGetValue(field, out var cached)) return cached;
                 (int, int, int)? info = null;
+                if (dataManager == null)
+                {
+                    info = fieldLength?.Invoke(field) is int length && length > 0 ? (0, length, 0) : null;
+                    fieldInfo[field] = info;
+                    return info;
+                }
                 try
                 {
                     var rows = dataManager.QueryRecordRows("PSDBFIELD", string.Empty, new[] { "FIELDNAME" }, new[] { field }, 1);

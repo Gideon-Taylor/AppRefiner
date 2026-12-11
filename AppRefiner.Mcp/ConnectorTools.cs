@@ -1,5 +1,6 @@
 using AppRefiner.CodeAssist.Connector;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using System.ComponentModel;
 using System.Text.Json;
@@ -96,6 +97,49 @@ namespace AppRefiner.Mcp
             return Forward(ConnectorProtocol.FindDefinitions, args, ShortCall, cancellation);
         }
 
+        [McpServerTool(Name = ConnectorProtocol.LayoutPage, Idempotent = true),
+         Description("Lay out a classic page file (pages/<PAGE>/page.yaml, yours: new or edited) so you don't work out pixels. " +
+                     "Every control without 'at' is placed (controls that have 'at' stay put, and the others avoid them): labels are " +
+                     "measured in the page font, bound controls lined up in a column after the widest label of their list, one per row, " +
+                     "on App Designer's 4 px grid, push buttons on their own row, group boxes sized to hold what they contain. A missing " +
+                     "'size' is filled as Apply would (an edit box's width from the field's length). AppRefiner adds only the at / size " +
+                     "keys to your file in place (a normal pending change; comments and order are kept): re-read it before editing further. " +
+                     "Returns what it did, the layout problems left (overlaps, outside the page...) and a text sketch. To move a control, " +
+                     "change its at, or delete its at / size and call this again. preview_page shows a picture." + ChangedNote)]
+        public Task<string> LayoutPage(
+            [Description("The page file, relative to the session folder, e.g. \"pages/ZZ_MY_PG/page.yaml\".")] string file,
+            CancellationToken cancellation = default) =>
+            Forward(ConnectorProtocol.LayoutPage, new JsonObject { ["file"] = file }, ShortCall, cancellation);
+
+        [McpServerTool(Name = ConnectorProtocol.PreviewPage, ReadOnly = true, Idempotent = true),
+         Description("See a classic page file (pages/<PAGE>/page.yaml, your version) as a picture: a PNG at 1:1 App Designer pixels, " +
+                     "controls drawn as App Designer shows them (edit boxes with their labels to the left, buttons, check boxes, group " +
+                     "boxes and grids with their titles and column headings), controls placed where Apply would put them. Beside it, as " +
+                     "text: the layout problems (overlapping controls, controls outside the page size, a label running into another " +
+                     "control, a control listed in a group box but placed outside it; those controls are outlined in red) and a text " +
+                     "sketch. Use it to judge spacing and alignment before submitting. Changes nothing." + ChangedNote)]
+        public async Task<IEnumerable<ContentBlock>> PreviewPage(
+            [Description("The page file, relative to the session folder, e.g. \"pages/ZZ_MY_PG/page.yaml\".")] string file,
+            CancellationToken cancellation = default)
+        {
+            var result = await Call(ConnectorProtocol.PreviewPage, new JsonObject { ["file"] = file }, ShortCall, cancellation).ConfigureAwait(false);
+            var blocks = new List<ContentBlock>();
+            if (result["png"] is JsonValue png && png.TryGetValue(out string? base64) && base64 != null)
+            {
+                result.Remove("png");
+                try
+                {
+                    blocks.Add(ImageContentBlock.FromBytes(Convert.FromBase64String(base64), "image/png"));
+                }
+                catch (FormatException)
+                {
+                    result["pictureNote"] = "AppRefiner's picture couldn't be read; the sketch below shows the layout.";
+                }
+            }
+            blocks.Add(new TextContentBlock { Text = result.ToJsonString(Pretty) });
+            return blocks;
+        }
+
         [McpServerTool(Name = ConnectorProtocol.CheckFiles, ReadOnly = true, Idempotent = true),
          Description("Parse and compile-check PeopleCode files (.pcode) in the session folder, as App Designer would compile them. Types " +
                      "resolve from your changed files first (so new methods you added elsewhere count), then the database. Errors (fails " +
@@ -184,7 +228,11 @@ namespace AppRefiner.Mcp
             Forward(ConnectorProtocol.ListTickets, null, ShortCall, cancellation);
 
         /// <summary>Sends one call and returns AppRefiner's answer as indented JSON, or throws its refusal as a tool error.</summary>
-        public async Task<string> Forward(string tool, JsonObject? args, TimeSpan timeout, CancellationToken cancellation)
+        public async Task<string> Forward(string tool, JsonObject? args, TimeSpan timeout, CancellationToken cancellation) =>
+            (await Call(tool, args, timeout, cancellation).ConfigureAwait(false)).ToJsonString(Pretty);
+
+        /// <summary>Sends one call and returns AppRefiner's answer, or throws its refusal as a tool error.</summary>
+        public async Task<JsonObject> Call(string tool, JsonObject? args, TimeSpan timeout, CancellationToken cancellation)
         {
             ConnectorResponse response;
             try
@@ -202,7 +250,7 @@ namespace AppRefiner.Mcp
 
             if (!response.Ok)
                 throw new McpException($"{response.ErrorKind ?? "failed"}: {response.Error}");
-            return (response.Result ?? new JsonObject()).ToJsonString(Pretty);
+            return response.Result ?? new JsonObject();
         }
     }
 }
