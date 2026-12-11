@@ -66,7 +66,19 @@ namespace AppRefiner.CodeAssist.Managed
 
                 first = Run(proxy, plan, plan.Program, item.Path, "");
                 // A new class: the package and class are committed first, then its code is saved in its own run.
-                if (first.Ok && plan.SecondProgram != null) second = Run(proxy, plan, plan.SecondProgram, item.Path, " (save)");
+                if (first.Ok && plan.SecondProgram != null)
+                {
+                    try
+                    {
+                        second = Run(proxy, plan, plan.SecondProgram, item.Path, " (save)");
+                    }
+                    catch (Exception ex)
+                    {
+                        // Run 1 is committed: say the class was created rather than lose that with the exception.
+                        Debug.LogException(ex, $"CodeAssist: saving the code of {item.Path} after creating its class failed");
+                        second = new RunOutcome(false, $"running the save failed ({ex.Message})", ex.Message);
+                    }
+                }
             }
             finally
             {
@@ -316,6 +328,9 @@ namespace AppRefiner.CodeAssist.Managed
             if (save != null && PeopleCodeSave.ParseCompileError(save.Log) is { } compile)
                 return new ManagedApplyResult(false, $"{display} doesn't compile: {compile.Message}. It's in the editor to fix.", log)
                     { Compile = compile, ChangedDatabase = twoRuns };
+            if (!twoRuns && !first.Ok && PeopleCodeSave.IsAlreadyExists(first.Log))
+                return new ManagedApplyResult(false, $"{display} not applied: it already exists in the database (created since review checked it). " +
+                    "Get it (get_definition) and edit that instead.", log);
             if (!first.Ok) return new ManagedApplyResult(false, $"{display} not applied: {first.Why}.", log);
             if (twoRuns && second is { Ok: false })
                 return new ManagedApplyResult(false, $"{display} not applied: {second.Why}. The class was created, but its code wasn't saved: " +

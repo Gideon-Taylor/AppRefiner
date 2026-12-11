@@ -43,13 +43,21 @@ namespace AppRefiner.CodeAssist.Managed
             string name = program.Display;
             if (context.Action == ManagedAction.Delete || context.Proposed == null)
                 return ManagedPlan.Refused(this, name, context.Action, "Only adding or editing a program is applied this way.");
+            var dm = context.DataManager;
+            // An added file must not replace a program someone already has (the save would take GetDefnToUpdate). A class
+            // created empty by an earlier Apply has no program yet, so it still counts as new.
+            if (context.Action == ManagedAction.Create && ProgramExists(dm, program))
+            {
+                var refused = new ManagedPlan(this, name, context.Action);
+                refused.Problems.Add($"{refused.Display} already exists in the database: get it (get_definition) and edit that instead.");
+                return refused;
+            }
             var plan = new ManagedPlan(this, name, context.Action)
             {
                 PatchMode = true,
                 SavesProgram = program,
                 SubmittedText = PeopleCodeSave.NormalisedText(context.Proposed),
             };
-            var dm = context.DataManager;
 
             string? createProgram = null;
             if (AppClassChanges.Supports(program))
@@ -70,7 +78,8 @@ namespace AppRefiner.CodeAssist.Managed
             plan.Operations.Add($"Save the PeopleCode {name} (compiled; if it doesn't compile it goes into the editor instead)");
             CheckReferences(context, plan);
 
-            string save = PeopleCodeSave.BuildSaveProgram(program, name, context.Proposed);
+            // Adding: the save refuses (rather than replaces) a program that appears between planning and running.
+            string save = PeopleCodeSave.BuildSaveProgram(program, name, context.Proposed, expectNew: context.Action == ManagedAction.Create);
             if (createProgram != null)
             {
                 plan.Program = createProgram;
@@ -78,6 +87,32 @@ namespace AppRefiner.CodeAssist.Managed
             }
             else plan.Program = save;
             return plan;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="program"/> has a PSPCMPROG row (exactly these keys: a shorter key doesn't match a longer
+        /// program). Throws on query failures.
+        /// </summary>
+        public static bool ProgramExists(IDataManager dm, ProgramKeys program)
+        {
+            var columns = new List<string>();
+            var values = new List<string>();
+            for (int i = 0; i < program.Pairs.Count; i++)
+            {
+                columns.Add($"OBJECTID{i + 1}");
+                values.Add(((int)program.Pairs[i].Id).ToString());
+                columns.Add($"OBJECTVALUE{i + 1}");
+                values.Add(program.Pairs[i].Value);
+            }
+            if (program.Pairs.Count < 7)
+            {
+                columns.Add($"OBJECTID{program.Pairs.Count + 1}");
+                values.Add("0");
+            }
+            var rows = dm.QueryRecordRows("PSPCMPROG", string.Empty, columns, values, 1);
+            // The SQL proxy can return one empty row when nothing matches: only count rows that really match.
+            return rows.Rows.Cast<System.Data.DataRow>().Any(row => columns.Select((c, i) =>
+                string.Equals(row[c]?.ToString()?.Trim(), values[i].Trim(), StringComparison.OrdinalIgnoreCase)).All(m => m));
         }
 
         private void CheckReferences(ManagedContext context, ManagedPlan plan)
