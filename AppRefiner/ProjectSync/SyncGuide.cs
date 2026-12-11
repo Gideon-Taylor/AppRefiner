@@ -131,6 +131,7 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - PeopleCode for a definition that doesn't exist yet (an event on a record that hasn't been created,
   a method of a class not created in its package yet) waits until that definition exists. When no
   file of yours creates it, list it in `.docs/changes.md` too.
+- `Declare Function X PeopleCode REC.FIELD EVENT` from one of your own programs is applied in order: that program first (it must define `X`), in the same Apply; programs declaring each other's functions go together.
 - Comments belong inside PeopleCode, SQL and HTML, where they survive the round trip. The YAML
   files are regenerated whole from the definition, so comments added to them are lost.
 - File paths inside the files (`file:`, `view_sql`, `schema:`, `peoplecode`...) are relative to the

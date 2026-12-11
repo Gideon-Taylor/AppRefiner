@@ -12,7 +12,8 @@ namespace AppRefiner.CodeAssist.Managed
     /// first is committed). Not path-owned, so it isn't in <see cref="ManagedDefinitions.All"/>:
     /// <see cref="ManagedDefinitions.For(CodeAssistSession, ChangedFile)"/> picks it for added and edited program files.
     /// Code that refers to an application class (or package) that doesn't exist yet waits for the change that creates it,
-    /// or is refused if no change does: PeopleCode doesn't compile with a missing class.
+    /// or is refused if no change does: PeopleCode doesn't compile with a missing class. Functions it declares
+    /// (<c>Declare Function X PeopleCode REC.FIELD EVENT</c>) are checked the same way by <see cref="DeclaredFunctions"/>.
     /// </summary>
     public sealed class PeopleCodeChanges : IManagedDefinition
     {
@@ -77,6 +78,17 @@ namespace AppRefiner.CodeAssist.Managed
 
             plan.Operations.Add($"Save the PeopleCode {name} (compiled; if it doesn't compile it goes into the editor instead)");
             CheckReferences(context, plan);
+            // Declare Function: a declared program of the agent's is applied first; one that doesn't exist waits.
+            DeclaredFunctions.Check(program, context, plan);
+            try
+            {
+                if (DeclaredFunctions.RemovedFunctionsWarning(program, context) is { } removed) plan.Warnings.Add(removed);
+            }
+            catch (Exception ex)
+            {
+                // Only a warning: a failed lookup doesn't stop the change.
+                Debug.Log($"PeopleCodeChanges: couldn't look for programs declaring {name}'s functions: {ex.Message}");
+            }
 
             // Adding: the save refuses (rather than replaces) a program that appears between planning and running.
             string save = PeopleCodeSave.BuildSaveProgram(program, name, context.Proposed, expectNew: context.Action == ManagedAction.Create);

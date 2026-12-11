@@ -3,8 +3,9 @@ namespace AppRefiner.CodeAssist
     /// <summary>
     /// The order managed changes are applied in when several are applied at once: what's Ready goes first, review plans
     /// again, and whatever that made Ready goes next (definitions before the code that uses them, a class before the classes
-    /// that import it). Classes that import each other (a cycle of <see cref="AppRefiner.CodeAssist.Managed.ManagedPlan.Waiting"/>
-    /// edges) never wait on each other: once nothing outside the cycle stops them they're Ready together and applied as one unit.
+    /// that import it, a program before the programs that declare its functions). Classes that import each other, or programs
+    /// that declare each other's functions (a cycle of <see cref="AppRefiner.CodeAssist.Managed.ManagedPlan.Waiting"/>
+    /// edges), never wait on each other: once nothing outside the cycle stops them they're Ready together and applied as one unit.
     /// </summary>
     public static class ApplyOrder
     {
@@ -113,7 +114,7 @@ namespace AppRefiner.CodeAssist
                     plan.CycleWith.AddRange(others.Select(o => o.Path));
                     m.Readiness = m.Warnings.Count > 0 ? Readiness.ReadyWithWarnings : Readiness.Ready;
                     m.Reason = null;
-                    m.Notes.Add($"Applied together with {string.Join(", ", others.Select(o => o.Managed!.Name))} (they import each other): one is saved as a stub first.");
+                    m.Notes.Add($"Applied together with {string.Join(", ", others.Select(o => o.Managed!.Name))} ({AppRefiner.CodeAssist.Managed.CycleApplier.Why(members.Select(x => x.Program))}): one is saved as a stub first.");
                 }
             }
         }
