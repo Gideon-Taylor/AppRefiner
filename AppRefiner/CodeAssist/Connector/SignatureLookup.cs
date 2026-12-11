@@ -28,8 +28,11 @@ namespace AppRefiner.CodeAssist.Connector
         /// <summary>The classes (short names) of a package, not its subpackages'.</summary>
         IReadOnlyList<string> ClassesInPackage(string packagePath);
 
-        /// <summary>Record programs of <paramref name="record"/> the sources can list cheaply (REC.FIELD.Event), for a miss.</summary>
-        IReadOnlyList<string> RecordPrograms(string record);
+        /// <summary>
+        /// Record programs of <paramref name="record"/> (REC.FIELD.Event) for a miss, <paramref name="field"/>'s first;
+        /// <paramref name="truncated"/> when the list was cut.
+        /// </summary>
+        IReadOnlyList<string> RecordPrograms(string record, string field, out bool truncated);
     }
 
     /// <summary>
@@ -470,7 +473,8 @@ namespace AppRefiner.CodeAssist.Connector
                 throw Invalid($"'name' {name}: each part of a class path is letters, digits and _.");
 
             var cache = new Dictionary<string, ParsedClass?>(StringComparer.OrdinalIgnoreCase);
-            var packages = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+            // Ordinal: the database matches package names exactly, so each spelling tried is its own query.
+            var packages = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
             IReadOnlyList<string> Classes(string package) =>
                 packages.TryGetValue(package, out var list) ? list : packages[package] = sources.ClassesInPackage(package);
 
@@ -773,11 +777,16 @@ namespace AppRefiner.CodeAssist.Connector
                 var missing = Missing(KindRecordFunction, program, new List<string>(),
                     $"No PeopleCode program {program}." + (evt == null ? " Function libraries are usually FieldFormula; give 'event' if it's in another one." : ""));
                 // The record's other field programs (your files and PSPCMPROG): the same field's events first.
-                var others = sources.RecordPrograms(record).Where(p => !p.Equals(program, StringComparison.OrdinalIgnoreCase))
+                var others = sources.RecordPrograms(record, field, out bool cut).Where(p => !p.Equals(program, StringComparison.OrdinalIgnoreCase))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(p => p.StartsWith($"{record}.{field}.", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
                 missing["closeMatches"] = new JsonArray(others.Take(MaxClose).Select(o => (JsonNode)o).ToArray());
                 if (others.Count > 0) missing["otherPrograms"] = new JsonArray(others.Take(MaxListing).Select(o => (JsonNode)o).ToArray());
+                if (cut || others.Count > MaxListing)
+                {
+                    missing["truncated"] = true;
+                    missing["note"] += $" otherPrograms holds only the first {MaxListing} of the record's programs ({field}'s first).";
+                }
                 return missing;
             }
             if (source.Text == null)
@@ -1000,36 +1009,44 @@ namespace AppRefiner.CodeAssist.Connector
             return classes.ToList();
         }
 
-        public IReadOnlyList<string> RecordPrograms(string record)
+        public IReadOnlyList<string> RecordPrograms(string record, string field, out bool truncated)
         {
+            truncated = false;
             var list = pending.Value.Where(p => p.Value != null && p.Key.StartsWith(record + ".", StringComparison.OrdinalIgnoreCase) && p.Key.Count(c => c == '.') == 2)
                 .Select(p => p.Key).ToList();
-            if (Db is { } db) list.AddRange(RecordProgramsInDatabase(db, record));
+            if (Db is { } db)
+            {
+                var (programs, cut) = RecordProgramsInDatabase(db, record, field);
+                list.AddRange(programs);
+                truncated = cut;
+            }
             return list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         /// <summary>
-        /// The record's field PeopleCode programs (REC.FIELD.Event) from PSPCMPROG: one bound SELECT on the record name
-        /// (OBJECTID1 = 1, first chunk only), at most <see cref="MaxRecordPrograms"/>. Empty when the read fails.
+        /// The record's field PeopleCode programs (REC.FIELD.Event) from PSPCMPROG, without program text: <paramref name="field"/>'s
+        /// events first (their own small query, so a cut never loses them), then the record's, by field and event, at most
+        /// <see cref="MaxRecordPrograms"/>. Empty when the read fails.
         /// </summary>
-        public static List<string> RecordProgramsInDatabase(IDataManager db, string record)
+        public static (List<string> Programs, bool Truncated) RecordProgramsInDatabase(IDataManager db, string record, string field)
         {
             try
             {
-                var rows = db.QueryRecordRows("PSPCMPROG", string.Empty, new[] { "OBJECTID1", "OBJECTVALUE1", "PROGSEQ" },
-                    new[] { ((int)PSCLASSID.RECORD).ToString(), record, "0" }, MaxRecordPrograms);
-                string Cell(System.Data.DataRow row, string column) =>
-                    row.Table.Columns.Contains(column) ? row[column]?.ToString()?.Trim() ?? string.Empty : string.Empty;
-                return rows.Rows.Cast<System.Data.DataRow>()
-                    .Where(r => Cell(r, "OBJECTID2") == ((int)PSCLASSID.FIELD).ToString() && Cell(r, "OBJECTID3") == ((int)PSCLASSID.METHOD).ToString())
-                    .Select(r => $"{Cell(r, "OBJECTVALUE1")}.{Cell(r, "OBJECTVALUE2")}.{Cell(r, "OBJECTVALUE3")}")
-                    .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+                var sameField = db.GetRecordFieldPrograms(record, field, RecordEvents) ?? new();
+                var all = db.GetRecordFieldPrograms(record, null, MaxRecordPrograms + 1) ?? new();
+                bool truncated = all.Count > MaxRecordPrograms;
+                var programs = sameField.Concat(all).Where(p => p.Field.Length > 0 && p.Event.Length > 0)
+                    .Select(p => $"{record}.{p.Field}.{p.Event}")
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxRecordPrograms).ToList();
+                return (programs, truncated);
             }
             catch (Exception ex)
             {
                 Debug.Log($"get_signature: listing {record}'s programs failed: {ex.Message}");
-                return new List<string>();
+                return (new List<string>(), false);
             }
         }
+
+        private static int RecordEvents => SignatureLookup.RecordEvents.Length + 5;
     }
 }

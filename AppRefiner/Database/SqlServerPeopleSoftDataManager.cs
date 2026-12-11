@@ -414,6 +414,29 @@ namespace AppRefiner.Database
                 .ToList();
         }
 
+        public List<(string Field, string Event)> GetRecordFieldPrograms(string record, string? field, int maxRows)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            // ODBC: positional ? binds, bound in dictionary insertion order.
+            var parameters = new Dictionary<string, object> { ["rec"] = record };
+            string fieldFilter = string.Empty;
+            if (field != null)
+            {
+                fieldFilter = " AND OBJECTVALUE2 = ?";
+                parameters["fld"] = field;
+            }
+            DataTable result = _connection.ExecuteQuery(
+                $"SELECT DISTINCT TOP {Math.Max(1, maxRows)} OBJECTVALUE2, OBJECTVALUE3 FROM PSPCMPROG WHERE OBJECTID1 = 1 AND OBJECTVALUE1 = ? AND OBJECTID2 = 2 AND OBJECTID3 = 12" +
+                fieldFilter + " ORDER BY OBJECTVALUE2, OBJECTVALUE3", parameters);
+            return result.Rows.Cast<DataRow>()
+                .Select(r => (r["OBJECTVALUE2"]?.ToString()?.Trim() ?? string.Empty, r["OBJECTVALUE3"]?.ToString()?.Trim() ?? string.Empty))
+                .ToList();
+        }
+
         public DataTable QueryRecordRows(string recName, string sqlTableName, IReadOnlyList<string> keyColumns, IReadOnlyList<string> keyValues, int maxRows)
         {
             if (!IsConnected)

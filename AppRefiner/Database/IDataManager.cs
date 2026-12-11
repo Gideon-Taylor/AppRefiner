@@ -245,6 +245,14 @@ namespace AppRefiner.Database
         List<(string Name, string DbName)> GetTablespaces();
 
         /// <summary>
+        /// A record's field PeopleCode programs (field, event) from PSPCMPROG, by field then event, at most
+        /// <paramref name="maxRows"/>: <c>SELECT DISTINCT OBJECTVALUE2, OBJECTVALUE3 FROM PSPCMPROG WHERE OBJECTID1 = 1
+        /// AND OBJECTVALUE1 = :rec AND OBJECTID2 = 2 AND OBJECTID3 = 12</c> (and <c>OBJECTVALUE2 = :field</c> when given).
+        /// Values bound; no program text read.
+        /// </summary>
+        List<(string Field, string Event)> GetRecordFieldPrograms(string record, string? field, int maxRows);
+
+        /// <summary>
         /// <c>SELECT *</c> from one record's table where each key column equals its value, at most
         /// <paramref name="maxRows"/> rows. Names must be plain identifiers (checked); values are bound.
         /// </summary>
