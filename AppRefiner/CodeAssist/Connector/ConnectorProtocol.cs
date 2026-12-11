@@ -30,7 +30,7 @@ namespace AppRefiner.CodeAssist.Connector
         public JsonObject? Result { get; set; }
         public string? Error { get; set; }
         /// <summary>
-        /// For a refusal: "refused" (a rule said no), "busy" (another request is running),
+        /// For a refusal: "refused" (a rule said no), "busy" (another request ran past the queue wait),
         /// "invalid" (bad request), or "failed" (something went wrong).
         /// </summary>
         public string? ErrorKind { get; set; }
