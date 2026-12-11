@@ -1623,7 +1623,13 @@ namespace AppRefiner.CodeAssist.Managed
             private readonly ManagedContext context;
             private readonly Dictionary<string, object?> cache = new(StringComparer.Ordinal);
 
-            public Lookups(ManagedContext context) { this.context = context; }
+            private readonly PageFieldLabels labels;
+
+            public Lookups(ManagedContext context)
+            {
+                this.context = context;
+                labels = new PageFieldLabels(path => context.IsChanged(path) ? context.ReadFile(path) : null, context.DataManager);
+            }
 
             private T Cached<T>(string key, Func<T> make)
             {
@@ -1674,17 +1680,9 @@ namespace AppRefiner.CodeAssist.Managed
                 return context.IsChanged(path) && context.ReadFile(path) is { } yaml && ManagedSql.TryParse(yaml, out FieldDocument? doc, out _) && doc!.Length is int l ? l : 0;
             });
 
-            /// <summary>
-            /// The label a bound control without <c>label:</c> shows: the record field's label (PSRECFIELD.LABEL_ID), else the
-            /// field's default label (PSDBFLDLABL DEFAULT_LABEL = 1), its long name; null when neither reads.
-            /// </summary>
-            public string? DefaultLabel(string rec, string fld) => Cached($"dl|{rec}|{fld}", () =>
-            {
-                string labelId = RecField(rec, fld) is { } rf ? ManagedSql.Text(rf, "LABEL_ID") : "";
-                var row = (labelId.Length > 0 ? ManagedSql.Rows(Dm, "PSDBFLDLABL", new[] { "FIELDNAME", "LABEL_ID" }, new[] { fld, labelId }, 1).FirstOrDefault() : null)
-                          ?? ManagedSql.Rows(Dm, "PSDBFLDLABL", new[] { "FIELDNAME", "DEFAULT_LABEL" }, new[] { fld, "1" }, 1).FirstOrDefault();
-                return row != null && ManagedSql.Text(row, "LONGNAME") is { Length: > 0 } name ? name : null;
-            });
+            /// <summary>The label a bound control without <c>label:</c> shows (<see cref="PageFieldLabels"/>: the agent's field and record
+            /// files first, else the database).</summary>
+            public string? DefaultLabel(string rec, string fld) => labels.DefaultLabel(rec, fld);
 
             /// <summary>An edit box's FieldSize: the field length (10 when it isn't known).</summary>
             public int FieldLength(string fld) => KnownFieldLength(fld) is int l && l > 0 ? l : 10;
