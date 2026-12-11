@@ -340,12 +340,31 @@ at `/psc/ps/EMPLOYEE/ERP/c/<MENU>.<COMP>.GBL`. Each type was also tried alone on
 | `push_button` | yes | yes | |
 | `horizontal_rule` | yes | yes (PSHORIZONTALRULE) | |
 | `grid` + columns | yes | yes | Columns: same level as the grid, `IsGridColumn` not set by the program; left/top 0, right = width, bottom = 15. No PSPNLCNTRLDATA row needed. |
-| `scroll_area` | yes | yes, **only with its `ScrollArea` child** | Without the child (PSPNLCNTRLDATA + PSPNLBTNDATA) the save "works" but the page can't be loaded again: `GetDefn` / `GetDefnToUpdate` return Null and PIA says "Page not found" (15,14), so it can't even be edited to fix it (it was replaced by a `SaveNewDefn` of the same name, then deleted). Copying the `ScrollArea` child and its four button lists field by field from a delivered scroll area (PT_GEN_MSG_DEFN field 13) made it load and render. Recommendation: keep create, with that copy. |
+| `scroll_area` | yes | yes, **only with its `ScrollArea` child** | Without the child (PSPNLCNTRLDATA + PSPNLBTNDATA) the save "works" but the page can't be loaded again: `GetDefn` / `GetDefnToUpdate` return Null in every later run and PIA says "Page not found" (15,14), so it can't be edited to fix it (it was replaced by a `SaveNewDefn` of the same name, then deleted). With the child it loads and renders: ZZ_P1_PG3 (child copied from delivered PT_GEN_MSG_DEFN field 13), and on re-probe ZZ_P1_T27E (child set from the explicit values now in `PageControlDefaults.ScrollArea` / `ScrollAreaChildren`) and ZZ_P1_T27F (copied) both loaded with `GetDefn` and `GetDefnToUpdate` in a fresh run and rendered in PIA. **Decision: create stays offered, built from those committed values** (no dependency on a delivered page). |
 | `subpage` | yes | yes | The subpage must already exist **in an earlier run**: a subpage saved earlier in the same program isn't found ("Subpage X not found" popup, page not saved). |
 | `secondary_page` | yes | loads; never visible | Delivered ones are nearly all invisible (`Use` 2); the control is opened by `DoModal` or a push button. Same "earlier run" rule as subpages. |
 
+Same-run read-only load: right after `SaveNewDefn`, `GetDefn` on the **same manager instance** returns Null
+for any new page (ZZ_P1_T27D, ZZ_P1_T27E/F, and a plain one-static-text page ZZ_P1_T0X alike), while
+`GetDefnToUpdate` on it returns the page, and a second manager instance's `GetDefn` works. The first probe's
+"T27D GetDefn null" was this, not a scroll-area fault: T27D's `GetDefnToUpdate` was non-Null in that run. Page
+read-back therefore uses SQL (or `GetDefnToUpdate`), never `GetDefn` on the manager that saved.
+
 No type is "create refused". Level-1 scrolls (grid, scroll area) over a **derived** record load but PIA stops with
 "No data for scroll" (15,19); over a table they render. Planning should warn on a derived-only level-1 scroll.
+
+### Rectangle and property names
+
+- `Pft` names as `GetFieldIndex` takes them: `.` for a member (`Field.left`, `EditLbl.right`,
+  `LabelText.nMsgSet`), `[n]` for an array slot (`OccursCount[0]`); `GetFieldName` returns `Field#left`,
+  `OccursCount#0#`.
+- `Field.left/top/right/bottom` are absolute page pixels: right = left + width, bottom = top + height. So
+  `at: [x, y]`, `size: [w, h]` → left x, top y, right x + w, bottom y + h. Static text, check box and radio button
+  store no size (right = bottom = 0).
+- Grid columns follow the grid row in field order at the grid's `OccursLevel`, with left = top = 0, right = column
+  width, bottom = row height (15). Their file `size` is `[width, 15]`; they have no `at`.
+- `PageControlDefaults.DefaultSize` gives sizes for a control without `size`: edit box / drop-down width from the
+  field length (4 px per character + 12, 24–300; drop-down at least 132), every other type the delivered median.
 
 ### Status on edited child rows
 
