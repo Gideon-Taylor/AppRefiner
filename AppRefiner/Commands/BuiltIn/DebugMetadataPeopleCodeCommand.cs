@@ -76,13 +76,48 @@ namespace AppRefiner.Commands.BuiltIn
                                      "   Local ZZ_ARPC:Hello &h = create ZZ_ARPC:Hello();\n   Return &h.Greet();\nend-method;\n";
             const string usesMissing = "import ZZ_ARPC:Missing;\nclass Uses\n   method Go() Returns string;\nend-class;\n\nmethod Go\n   /+ Returns String +/\n" +
                                        "   Local ZZ_ARPC:Missing &m = create ZZ_ARPC:Missing();\n   Return \"x\";\nend-method;\n";
+            // Probe class texts (value-returning methods with empty bodies, a call cycle, a call across classes made in one run).
+            const string cycBStub = "import ZZ_ARPC:CycA;\nclass CycB\n   method Get() Returns ZZ_ARPC:CycA;\n   method Count() Returns integer;\nend-class;\n\n" +
+                                    "method Get\n   /+ Returns ZZ_ARPC:CycA +/\nend-method;\n\nmethod Count\n   /+ Returns Number +/\nend-method;\n";
+            const string cycAFull = "import ZZ_ARPC:CycB;\nclass CycA\n   method Run() Returns integer;\nend-class;\n\n" +
+                                    "method Run\n   /+ Returns Number +/\n   Local ZZ_ARPC:CycB &b = create ZZ_ARPC:CycB();\n   Return &b.Count();\nend-method;\n";
+            const string cycBFull = "import ZZ_ARPC:CycA;\nclass CycB\n   method Get() Returns ZZ_ARPC:CycA;\n   method Count() Returns integer;\nend-class;\n\n" +
+                                    "method Get\n   /+ Returns ZZ_ARPC:CycA +/\n   Return create ZZ_ARPC:CycA();\nend-method;\n\n" +
+                                    "method Count\n   /+ Returns Number +/\n   Return create ZZ_ARPC:CycA().Run();\nend-method;\n";
+            const string oneA = "class OneA\n   method X() Returns integer;\nend-class;\n\nmethod X\n   /+ Returns Number +/\n   Return 1;\nend-method;\n";
+            const string oneB = "import ZZ_ARPC:OneA;\nclass OneB\n   method Y() Returns integer;\nend-class;\n\n" +
+                                "method Y\n   /+ Returns Number +/\n   Return create ZZ_ARPC:OneA().X();\nend-method;\n";
+            const string deep = "class Deep\n   method Run();\nend-class;\n\nmethod Run\nend-method;\n";
+            string Ensure(string cls) => $"ApEnsurePackage({S(Package)}, {S(Package)}, \".\", 0, \"\", \"\", {S(cls)}, \":\")";
+            string DeepKey = "104, \"ZZ_ARPC\", 105, \"Sub\", 107, \"Deep\", 12, \"OnExecute\"";
+
             string cleanup = Script(
                 ("delete Uses program", "PcDelete(\"Uses\")", true),
                 ("delete Hello program", "PcDelete(\"Hello\")", true),
+                ("delete CycA program", "PcDelete(\"CycA\")", true),
+                ("delete CycB program", "PcDelete(\"CycB\")", true),
+                ("delete OneA program", "PcDelete(\"OneA\")", true),
+                ("delete OneB program", "PcDelete(\"OneB\")", true),
+                ("delete Sub:Deep program", $"PcDeleteAt({DeepKey})", true),
+                ("remove class Sub:Deep", $"ApRemoveClass(\"Sub\", {S(Package)}, \":\", \"Deep\", \"Sub\")", true),
+                ("take Sub off the package", $"ApRemoveChild({S(Package)}, {S(Package)}, \".\", \"Sub\")", true),
+                ("delete package Sub", $"ApDeletePackage(\"Sub\", {S(Package)}, \":\")", true),
                 ("remove class Uses", $"ApRemoveClass({S(Package)}, {S(Package)}, \".\", \"Uses\", \":\")", true),
                 ("remove class Hello", $"ApRemoveClass({S(Package)}, {S(Package)}, \".\", \"Hello\", \":\")", true),
+                ("remove class CycA", $"ApRemoveClass({S(Package)}, {S(Package)}, \".\", \"CycA\", \":\")", true),
+                ("remove class CycB", $"ApRemoveClass({S(Package)}, {S(Package)}, \".\", \"CycB\", \":\")", true),
+                ("remove class OneA", $"ApRemoveClass({S(Package)}, {S(Package)}, \".\", \"OneA\", \":\")", true),
+                ("remove class OneB", $"ApRemoveClass({S(Package)}, {S(Package)}, \".\", \"OneB\", \":\")", true),
                 ("delete package", $"ApDeletePackage({S(Package)}, {S(Package)}, \".\")", true),
                 ("nothing left", "PcLeft()", true));
+
+            // Probes: each a stage of its own; the report gets a "PROBE name: OK|ERR" line the developer pastes back.
+            void Probe(string stageName, string probe, string body)
+            {
+                bool ok = Stage(stageName, body);
+                report.AppendLine($"PROBE {probe}: {(ok ? "OK" : "ERR (details above)")}");
+                report.AppendLine();
+            }
 
             report.AppendLine($"Database rows for {Package} are checked after each stage. Stages 1 and 6 clean up (missing is fine).");
             report.AppendLine();
@@ -105,6 +140,33 @@ namespace AppRefiner.Commands.BuiltIn
                 }
             }
             Stage("6 clean up", cleanup);
+
+            report.AppendLine("---- Probes (each stage is one ExecPeopleCode run; the lines starting PROBE are the answers) ----");
+            report.AppendLine();
+            Probe("7 probe stub: save a class whose value-returning methods have empty bodies", "stub", Script(
+                ("ensure CycA", Ensure("CycA"), true),
+                ("ensure CycB", Ensure("CycB"), true),
+                ("save CycB stub", $"PcSave(\"CycB\", {S(cycBStub)})", true)));
+            Probe("8 probe cycle: CycA and CycB call each other", "cycle", Script(
+                ("ensure CycA", Ensure("CycA"), true),
+                ("ensure CycB", Ensure("CycB"), true),
+                ("save CycB stub", $"PcSave(\"CycB\", {S(cycBStub)})", true),
+                ("save CycA full", $"PcSave(\"CycA\", {S(cycAFull)})", true),
+                ("save CycB full", $"PcSave(\"CycB\", {S(cycBFull)})", true)));
+            Probe("9 probe onerun: create OneA, save it, save OneB calling it, all in one run (ERR is an acceptable answer)", "onerun", Script(
+                ("ensure OneA", Ensure("OneA"), true),
+                ("ensure OneB", Ensure("OneB"), true),
+                ("save OneA", $"PcSave(\"OneA\", {S(oneA)})", true),
+                ("save OneB calling OneA", $"PcSave(\"OneB\", {S(oneB)})", true)));
+            Probe("10 probe subpkg: ZZ_ARPC:Sub:Deep", "subpkg", Script(
+                ("ensure root lists Sub", $"ApEnsurePackage({S(Package)}, {S(Package)}, \".\", 0, \"Sub\", \":\", \"\", \"\")", true),
+                ("ensure Sub with class Deep", $"ApEnsurePackage(\"Sub\", {S(Package)}, \":\", 1, \"\", \"\", \"Deep\", \"Sub\")", true),
+                ("save Deep (104, 105, 107, 12)", $"PcSaveAt({S(deep)}, {DeepKey})", true)));
+            // record / component / page: PcProbeKind finds a target with SELECTs only, saves a program, deletes it again.
+            Probe("11 probe record: field event program on a delivered record", "record", Script(("save then delete", "PcProbeKind(\"record\")", true)));
+            Probe("12 probe component: component event program", "component", Script(("save then delete", "PcProbeKind(\"component\")", true)));
+            Probe("13 probe page: Activate program", "page", Script(("save then delete", "PcProbeKind(\"page\")", true)));
+            Stage("14 clean up everything the probes made (should report nothing left)", cleanup);
             return report.ToString();
         }
 
@@ -191,6 +253,150 @@ Function PcLeft() Returns string
       Return ""OK: nothing left"";
    End-If;
    Return ""ERR: left PSPACKAGEDEFN="" | &a | "" PSAPPCLASSDEFN="" | &b | "" PSPCMPROG="" | &c | "" PSPCMTXT="" | &d | "" PSPCMNAME="" | &e;
+End-Function;
+
+/* Generic key helpers: a program is keyed by 2 to 4 (id, value) pairs, e.g. 104 ZZ_ARPC, 105 Sub, 107 Deep, 12 OnExecute.
+   A pair with id 0 is unused. */
+Function PcWhere(&i1 As integer, &v1 As string, &i2 As integer, &v2 As string, &i3 As integer, &v3 As string, &i4 As integer, &v4 As string) Returns string
+   Local string &w = ""OBJECTID1 = "" | &i1 | "" AND OBJECTVALUE1 = '"" | Substitute(&v1, ""'"", ""''"") | ""' AND OBJECTID2 = "" | &i2 | "" AND OBJECTVALUE2 = '"" | Substitute(&v2, ""'"", ""''"") | ""'"";
+   If &i3 <> 0 Then
+      &w = &w | "" AND OBJECTID3 = "" | &i3 | "" AND OBJECTVALUE3 = '"" | Substitute(&v3, ""'"", ""''"") | ""'"";
+      If &i4 <> 0 Then
+         &w = &w | "" AND OBJECTID4 = "" | &i4 | "" AND OBJECTVALUE4 = '"" | Substitute(&v4, ""'"", ""''"") | ""' AND OBJECTID5 = 0"";
+      Else
+         &w = &w | "" AND OBJECTID4 = 0"";
+      End-If;
+   Else
+      &w = &w | "" AND OBJECTID3 = 0"";
+   End-If;
+   Return &w;
+End-Function;
+
+Function PcCountAt(&i1 As integer, &v1 As string, &i2 As integer, &v2 As string, &i3 As integer, &v3 As string, &i4 As integer, &v4 As string) Returns integer
+   Local integer &n;
+   SQLExec(""SELECT COUNT(*) FROM PSPCMPROG WHERE "" | PcWhere(&i1, &v1, &i2, &v2, &i3, &v3, &i4, &v4), &n);
+   Return &n;
+End-Function;
+
+Function PcKey(&i1 As integer, &v1 As string, &i2 As integer, &v2 As string, &i3 As integer, &v3 As string, &i4 As integer, &v4 As string) Returns %metadata:Key
+   If &i4 <> 0 Then
+      Return create %metadata:Key(&i1, &v1, &i2, &v2, &i3, &v3, &i4, &v4);
+   End-If;
+   If &i3 <> 0 Then
+      Return create %metadata:Key(&i1, &v1, &i2, &v2, &i3, &v3);
+   End-If;
+   Return create %metadata:Key(&i1, &v1, &i2, &v2);
+End-Function;
+
+/* As PcSave, but for any key. */
+Function PcSaveAt(&text As string, &i1 As integer, &v1 As string, &i2 As integer, &v2 As string, &i3 As integer, &v3 As string, &i4 As integer, &v4 As string) Returns string
+   Local %metadata:PeopleCodeProgram:PeopleCodeProgram_Manager &pm = create %metadata:PeopleCodeProgram:PeopleCodeProgram_Manager();
+   Local %metadata:PeopleCodeProgram:PeopleCodeProgram &d;
+   Local string &msg;
+   Local integer &st, &en;
+   Local boolean &ok, &isNew;
+   try
+      &isNew = (PcCountAt(&i1, &v1, &i2, &v2, &i3, &v3, &i4, &v4) = 0);
+      If &isNew Then
+         &d = &pm.CreateDefn();
+         &d.ObjectID#0# = &i1;
+         &d.ObjectValue#0# = &v1;
+         &d.ObjectID#1# = &i2;
+         &d.ObjectValue#1# = &v2;
+         If &i3 <> 0 Then
+            &d.ObjectID#2# = &i3;
+            &d.ObjectValue#2# = &v3;
+         End-If;
+         If &i4 <> 0 Then
+            &d.ObjectID#3# = &i4;
+            &d.ObjectValue#3# = &v4;
+         End-If;
+      Else
+         &d = &pm.GetDefnToUpdate(PcKey(&i1, &v1, &i2, &v2, &i3, &v3, &i4, &v4));
+         If None(&d) Then
+            Return ""ERR: GetDefnToUpdate returned nothing"";
+         End-If;
+      End-If;
+      &st = -1;
+      &en = -1;
+      If Not &d.UpdateProgram(&text, &msg, &st, &en) Then
+         Return ""ERR: compile: "" | &msg | "" (start "" | &st | "", end "" | &en | "")"";
+      End-If;
+      If &isNew Then
+         &ok = &d.SaveNewDefn();
+      Else
+         &ok = &d.UpdateDefn();
+      End-If;
+      If Not &ok Then
+         Return ""ERR: save returned False"";
+      End-If;
+      Return ""OK: saved (new="" | &isNew | "", PSPCMPROG rows="" | PcCountAt(&i1, &v1, &i2, &v2, &i3, &v3, &i4, &v4) | "")"";
+   catch Exception &e
+      Return ""ERR: "" | &e.ToString();
+   end-try;
+End-Function;
+
+Function PcDeleteAt(&i1 As integer, &v1 As string, &i2 As integer, &v2 As string, &i3 As integer, &v3 As string, &i4 As integer, &v4 As string) Returns string
+   Local %metadata:PeopleCodeProgram:PeopleCodeProgram_Manager &pm = create %metadata:PeopleCodeProgram:PeopleCodeProgram_Manager();
+   try
+      If PcCountAt(&i1, &v1, &i2, &v2, &i3, &v3, &i4, &v4) = 0 Then
+         Return ""OK: no program"";
+      End-If;
+      If Not &pm.DeleteDefn(PcKey(&i1, &v1, &i2, &v2, &i3, &v3, &i4, &v4)) Then
+         Return ""ERR: DeleteDefn returned False"";
+      End-If;
+      Return ""OK: deleted (PSPCMPROG rows="" | PcCountAt(&i1, &v1, &i2, &v2, &i3, &v3, &i4, &v4) | "")"";
+   catch Exception &e
+      Return ""ERR: "" | &e.ToString();
+   end-try;
+End-Function;
+
+/* Saves a throwaway program at the key (which must have none), then deletes it. OK covers both the save and the delete. */
+Function PcRoundTrip(&what As string, &i1 As integer, &v1 As string, &i2 As integer, &v2 As string, &i3 As integer, &v3 As string, &i4 As integer, &v4 As string) Returns string
+   Local string &s, &x;
+   If PcCountAt(&i1, &v1, &i2, &v2, &i3, &v3, &i4, &v4) <> 0 Then
+      Return ""ERR: "" | &what | "" already has a program"";
+   End-If;
+   &s = PcSaveAt(""Local string &probe;"" | Char(10), &i1, &v1, &i2, &v2, &i3, &v3, &i4, &v4);
+   &x = PcDeleteAt(&i1, &v1, &i2, &v2, &i3, &v3, &i4, &v4);
+   If Left(&s, 2) <> ""OK"" Then
+      Return ""ERR: save "" | &what | "": "" | &s | "" (cleanup: "" | &x | "")"";
+   End-If;
+   If Left(&x, 2) <> ""OK"" Then
+      Return ""ERR: delete "" | &what | "": "" | &x;
+   End-If;
+   Return ""OK: "" | &what | "": "" | &s | ""; "" | &x;
+End-Function;
+
+/* Finds a target of the kind with SELECTs only (nothing is written but through %Metadata), then PcRoundTrip. */
+Function PcProbeKind(&kind As string) Returns string
+   Local string &a, &b;
+   Local boolean &found;
+   If &kind = ""record"" Then
+      &found = SQLExec(""SELECT A.RECNAME, A.FIELDNAME FROM PSRECFIELD A WHERE A.RECNAME LIKE 'PS%' AND NOT EXISTS (SELECT 'X' FROM PSPCMPROG P WHERE P.OBJECTID1 = 1 AND P.OBJECTVALUE1 = A.RECNAME AND P.OBJECTID2 = 2 AND P.OBJECTVALUE2 = A.FIELDNAME)"", &a, &b);
+      If Not &found Or
+            None(&a) Then
+         Return ""ERR: no candidate"";
+      End-If;
+      Return PcRoundTrip(""record field "" | &a | ""."" | &b | "" FieldChange"", 1, &a, 2, &b, 12, ""FieldChange"", 0, """");
+   End-If;
+   If &kind = ""component"" Then
+      &found = SQLExec(""SELECT G.PNLGRPNAME, G.MARKET FROM PSPNLGRPDEFN G WHERE NOT EXISTS (SELECT 'X' FROM PSPCMPROG P WHERE P.OBJECTID1 = 10 AND P.OBJECTVALUE1 = G.PNLGRPNAME)"", &a, &b);
+      If Not &found Or
+            None(&a) Then
+         Return ""ERR: no candidate"";
+      End-If;
+      Return PcRoundTrip(""component "" | &a | "" market "" | &b | "" PreBuild"", 10, &a, 39, &b, 12, ""PreBuild"", 0, """");
+   End-If;
+   If &kind = ""page"" Then
+      &found = SQLExec(""SELECT D.PNLNAME FROM PSPNLDEFN D WHERE NOT EXISTS (SELECT 'X' FROM PSPCMPROG P WHERE P.OBJECTID1 = 9 AND P.OBJECTVALUE1 = D.PNLNAME)"", &a);
+      If Not &found Or
+            None(&a) Then
+         Return ""ERR: no candidate"";
+      End-If;
+      Return PcRoundTrip(""page "" | &a | "" Activate"", 9, &a, 12, ""Activate"", 0, """", 0, """");
+   End-If;
+   Return ""ERR: unknown kind "" | &kind;
 End-Function;
 
 ";
