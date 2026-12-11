@@ -14,13 +14,14 @@ namespace AppRefiner.CodeAssist.Managed
     /// page under the same item). Pages are keyed by item name. Live facts (8.63, EP92U058):
     /// <list type="bullet">
     /// <item>An edited <c>Pgt</c> row needs <c>Status</c> 2 or the edit is dropped. Each written row (new, or Status set) is
-    /// stored at its position (SUBITEMNUM); rows not written keep theirs, so a removed page leaves a gap (kept) and a row
-    /// whose number a written row's position would repeat is written too.</item>
+    /// stored at its position (SUBITEMNUM); rows not written keep theirs, so a removed page leaves a gap (kept), and the
+    /// fewest untouched rows are written too so SUBITEMNUM keeps the file's order (pages show in SUBITEMNUM order).</item>
     /// <item>PSPNLGROUP's unique key is component, market, page: a page is on a component once, and removing a page and
     /// adding it again in the same save is silently dropped. So existing pages can't be reordered from a file.</item>
     /// <item>SaveNewDefn once returned False with the rows written: the program's result comes from read-back.</item>
     /// <item>DeleteDefn also deletes the component's menu items (PSMENUITEM) and their page access (PSAUTHITEM), so a
-    /// delete waits for, or is refused by, anything outside the agent's changes that still opens the component.</item>
+    /// delete waits for, or is refused by, anything outside the agent's changes that still opens the component. It leaves
+    /// the component's PeopleCode behind, so the delete program deletes those programs first (PeopleCodeProgram DeleteDefn).</item>
     /// </list>
     /// Saves don't commit by themselves (normal CommitOnOk). Fluid components are read-only.
     /// </summary>
@@ -99,11 +100,15 @@ namespace AppRefiner.CodeAssist.Managed
                 if (!exists) return plan;
                 CheckUnused(plan, context, name, market);
                 if (plan.Problems.Count > 0) return plan;
+                var programs = ComponentPrograms(dm, name, market);
                 plan.Operations.Add($"Delete component {display}");
+                if (programs.Count > 0)
+                    plan.Operations.Add($"This also deletes {programs.Count} component PeopleCode program{(programs.Count == 1 ? "" : "s")} first " +
+                                        "(the component delete leaves them behind); their .pcode files go with the folder");
                 if (plan.Waiting.Count > 0) return plan;
                 plan.AfterApply = $"If {display} is in the App Designer project, remove it from the project there.";
                 plan.RemovesFolder = true;
-                plan.Program = DeleteProgram(name, market);
+                plan.Program = DeleteProgram(name, market, programs);
                 return plan;
             }
 
@@ -170,6 +175,9 @@ namespace AppRefiner.CodeAssist.Managed
                 if (remove.FirstOrDefault(o => o.Page == row.Page) is { } gone)
                     plan.Problems.Add($"pages: page {row.Page} is removed (item {gone.Item}) and added again (item {row.Item}) in one change, which the manager drops. " +
                                       "Keep its item name, or remove it in one change and add it in the next.");
+                else if (change.FirstOrDefault(c => c.Old.Page == row.Page && c.New.Page != row.Page) is { Old: { } moved })
+                    plan.Problems.Add($"pages: page {row.Page} is added (item {row.Item}) while item {moved.Item} moves off it in the same change; a page is on a component once " +
+                                      "and the manager checks before the move. Point the new item at it in the next change.");
             }
             foreach (var (was, row) in change.Where(c => c.Old.Page != c.New.Page))
                 if (oldRows.FirstOrDefault(o => o.Item != row.Item && o.Page == row.Page) is { } other)
@@ -196,7 +204,7 @@ namespace AppRefiner.CodeAssist.Managed
                     .Select(r => (ManagedSql.Text(r, "ITEMNAME").ToUpperInvariant(), int.TryParse(ManagedSql.Text(r, "SUBITEMNUM"), out int n) ? n : 0))
                     .OrderBy(r => r.Item2).ToList();
                 renumber = Renumbered(stored, newRows.Select(r => r.Item).ToList(), add.Concat(change.Select(c => c.New)).Select(r => r.Item).ToHashSet());
-                foreach (string key in renumber) plan.Operations.Add($"Renumber page {key} (its number would repeat a written page's)");
+                foreach (string key in renumber) plan.Operations.Add($"Renumber page {key} (so the pages stay in the file's order)");
             }
             if (plan.Waiting.Count > 0) return plan;
 
@@ -260,6 +268,8 @@ namespace AppRefiner.CodeAssist.Managed
 
             // Actions and action codes.
             int actions = Actions(after.Actions), oldActions = Actions(old.Actions);
+            foreach (string unknown in (after.Actions ?? new()).Where(n => Actions(new List<string> { n }) == 0))
+                plan.Problems.Add($"actions: {unknown} isn't an action (add, update_display, update_display_all, correction).");
             if (actions == 0 && (isNew || oldActions != 0)) plan.Problems.Add(isNew
                 ? "actions: a new component needs at least one action (add, update_display, update_display_all, correction)."
                 : "actions: a component needs at least one action. Put one back.");
@@ -352,28 +362,42 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>
         /// The manager stores each row it writes (new, or Status set) at its position (1-based Pgt index); rows it doesn't write keep
-        /// their stored SUBITEMNUM (live, 8.63). Given the stored rows in SUBITEMNUM order, the rows' order after the save
-        /// (<paramref name="final"/>) and the rows written anyway, returns the untouched rows that must be written too because
-        /// their stored number would equal a written row's position. Repeats until nothing collides.
+        /// their stored SUBITEMNUM (live, 8.63), and pages show in SUBITEMNUM order. Given the stored rows, the rows' order after the
+        /// save (<paramref name="final"/>, the file's order) and the rows written anyway, returns the fewest untouched rows that must be
+        /// written too so SUBITEMNUM strictly increases in the file's order (no repeats, no inversions), in file order.
         /// </summary>
         public static List<string> Renumbered(IReadOnlyList<(string Key, int Num)> stored, IReadOnlyList<string> final, ISet<string> written)
         {
-            var writing = new HashSet<string>(written);
+            var num = new Dictionary<string, int>();
+            foreach (var (key, n) in stored) num.TryAdd(key, n);
+            int count = final.Count;
+            if (count == 0) return new List<string>();
+            // Choice 0 keeps the stored number (untouched rows only), 1 writes the row at its position. best = most rows kept.
+            const int None = int.MinValue;
+            var best = new int[count, 2];
+            var back = new int[count, 2];
+            int Value(int i, int c) => c == 0 ? num[final[i]] : i + 1;
+            bool Allowed(int i, int c) => c == 1 || !written.Contains(final[i]) && num.ContainsKey(final[i]);
+            for (int i = 0; i < count; i++)
+                for (int c = 0; c < 2; c++)
+                {
+                    best[i, c] = None;
+                    if (!Allowed(i, c)) continue;
+                    int gain = c == 0 ? 1 : 0;
+                    if (i == 0) { best[i, c] = gain; continue; }
+                    foreach (int p in new[] { 0, 1 })
+                        if (best[i - 1, p] != None && Value(i - 1, p) < Value(i, c) && best[i - 1, p] + gain > best[i, c])
+                        {
+                            best[i, c] = best[i - 1, p] + gain;
+                            back[i, c] = p;
+                        }
+                }
+            int choice = best[count - 1, 0] >= best[count - 1, 1] && best[count - 1, 0] != None ? 0 : 1;
             var result = new List<string>();
-            bool more = true;
-            while (more)
+            for (int i = count - 1; i >= 0; i--)
             {
-                more = false;
-                var positions = new HashSet<int>();
-                for (int i = 0; i < final.Count; i++)
-                    if (writing.Contains(final[i])) positions.Add(i + 1);
-                foreach (var (key, num) in stored)
-                    if (final.Contains(key) && !writing.Contains(key) && positions.Contains(num))
-                    {
-                        writing.Add(key);
-                        result.Add(key);
-                        more = true;
-                    }
+                if (choice == 1 && !written.Contains(final[i]) && num.ContainsKey(final[i])) result.Insert(0, final[i]);
+                choice = back[i, choice];
             }
             return result;
         }
@@ -432,8 +456,8 @@ namespace AppRefiner.CodeAssist.Managed
         /// <summary>
         /// Before a delete: the manager deletes the component's menu items and their page access itself, so each menu item,
         /// page access row and content reference that opens it must be in the agent's changes with a version that no longer
-        /// does (then the delete waits for that file: references first); any other refuses. Component PeopleCode and component
-        /// interfaces refuse it too.
+        /// does (then the delete waits for that file: references first); any other refuses. Component interfaces built on it
+        /// refuse it too (component PeopleCode doesn't: the delete program deletes it).
         /// </summary>
         private static void CheckUnused(ManagedPlan plan, ManagedContext context, string name, string market)
         {
@@ -483,16 +507,34 @@ namespace AppRefiner.CodeAssist.Managed
                 plan.Problems.Add($"Content reference(s) {string.Join(", ", blockingCrefs.Take(10))}{(blockingCrefs.Count > 10 ? ", ..." : "")} open {what}. " +
                                   "Delete them or point them elsewhere (their portal_registry files) in the same changes, or keep the component.");
 
-            // Component PeopleCode (not deleted from a file) and component interfaces built on it.
-            int programs = ManagedSql.Rows(dm, "PSPCMPROG", new[] { "OBJECTID1", "OBJECTVALUE1", "OBJECTID2", "OBJECTVALUE2" },
-                new[] { ((int)Database.PSCLASSID.COMPONENT).ToString(), name, ((int)Database.PSCLASSID.MARKET).ToString(), market }, 50).Count;
-            if (programs > 0)
-                plan.Problems.Add($"Component {what} has component PeopleCode ({programs} program{(programs == 1 ? "" : "s")}), which isn't deleted from a file. " +
-                                  "Ask the developer to delete the component in App Designer.");
+            // Component interfaces built on it.
             var interfaces = ManagedSql.Rows(dm, "PSBCDEFN", new[] { "BCPGNAME", "MARKET" }, new[] { name, market }, 50)
                 .Select(r => ManagedSql.Text(r, "BCNAME")).Where(n => n.Length > 0).Distinct().ToList();
             if (interfaces.Count > 0)
                 plan.Problems.Add($"Component interface(s) {string.Join(", ", interfaces.Take(10))} are built on {what}. Keep the component, or ask the developer to delete them first.");
+        }
+
+        /// <summary>
+        /// The component's PeopleCode programs (PSPCMPROG keyed 10 = component, 39 = market, then record / field / event), one per
+        /// program. ComponentDefn DeleteDefn leaves them behind (live, 8.63), so the delete program deletes them first.
+        /// </summary>
+        public static List<ProgramKeys> ComponentPrograms(Database.IDataManager dm, string name, string market)
+        {
+            var programs = new List<ProgramKeys>();
+            var seen = new HashSet<string>();
+            foreach (var row in ManagedSql.Rows(dm, "PSPCMPROG", new[] { "OBJECTID1", "OBJECTVALUE1", "OBJECTID2", "OBJECTVALUE2" },
+                         new[] { ((int)Database.PSCLASSID.COMPONENT).ToString(), name, ((int)Database.PSCLASSID.MARKET).ToString(), market }, 5000))
+            {
+                var pairs = new List<(Database.PSCLASSID Id, string Value)>();
+                for (int i = 1; i <= 7; i++)
+                {
+                    if (!int.TryParse(ManagedSql.Text(row, $"OBJECTID{i}"), out int id) || id == 0) break;
+                    pairs.Add(((Database.PSCLASSID)id, ManagedSql.Text(row, $"OBJECTVALUE{i}")));
+                }
+                if (pairs.Count < 3) continue;
+                if (seen.Add(string.Join("|", pairs.Select(p => $"{(int)p.Id}={p.Value}")))) programs.Add(new ProgramKeys(pairs));
+            }
+            return programs;
         }
 
         private static void ReadOnly<T>(ManagedPlan plan, string key, T before, T after, bool derived)
@@ -551,6 +593,11 @@ namespace AppRefiner.CodeAssist.Managed
             "   SQLExec(\"SELECT COUNT(*) FROM PSPNLGROUP WHERE PNLGRPNAME = :1 AND MARKET = :2 AND PNLNAME = :3\", &comp, &mkt, &page, &n);\n" +
             "   Return &n;\n" +
             "End-Function;\n\n" +
+            "Function ArItemNum(&comp As string, &mkt As string, &item As string) Returns integer\n" +
+            "   Local integer &n;\n" +
+            "   SQLExec(\"SELECT SUBITEMNUM FROM PSPNLGROUP WHERE PNLGRPNAME = :1 AND MARKET = :2 AND ITEMNAME = :3\", &comp, &mkt, &item, &n);\n" +
+            "   Return &n;\n" +
+            "End-Function;\n\n" +
             // The Pgt index of an item (upper case), or -1.
             "Function ArPgtIndex(&d As object, &item As string) Returns integer\n" +
             "   Local integer &j;\n" +
@@ -570,7 +617,7 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append("Function ArSaveComponent() Returns string\n");
             f.Append("   Local %metadata:ComponentDefn:ComponentDefn_Manager &m = create %metadata:ComponentDefn:ComponentDefn_Manager();\n");
             f.Append("   Local %metadata:ComponentDefn:ComponentDefn &d, &d2;\n");
-            f.Append("   Local object &row;\n   Local integer &i, &at;\n   Local integer &found = 0;\n   Local string &key;\n   Local boolean &ok;\n");
+            f.Append("   Local object &row;\n   Local integer &i, &at, &dupBefore, &num, &prev;\n   Local integer &found = 0;\n   Local string &key;\n   Local boolean &ok;\n");
             f.Append("   try\n      &secErr = \"\";\n");
 
             // Checks before the save.
@@ -677,6 +724,9 @@ namespace AppRefiner.CodeAssist.Managed
                 }
             }
             f.Append("      If All(&secErr) Then\n         Return \"ERR: \" | &secErr;\n      End-If;\n");
+            bool pagesWritten = isNew || add.Count + change.Count + renumber.Count > 0;
+            string dupWhere = "PNLGRPNAME = :1 AND MARKET = :2 AND SUBITEMNUM IN (SELECT SUBITEMNUM FROM PSPNLGROUP WHERE PNLGRPNAME = :1 AND MARKET = :2 GROUP BY SUBITEMNUM HAVING COUNT(*) > 1)";
+            if (pagesWritten) f.Append($"      &dupBefore = SecCount2(\"PSPNLGROUP\", \"{dupWhere}\", {C}, {M});\n");
             // The save's return value isn't the test (a create once returned False with the rows written): the read-back is.
             f.Append(isNew ? "      &ok = &d.SaveNewDefn();\n" : "      &ok = &d.UpdateDefn();\n");
             string saveName = isNew ? "SaveNewDefn" : "UpdateDefn";
@@ -698,7 +748,7 @@ namespace AppRefiner.CodeAssist.Managed
                 // DESCRLONG is a long (CLOB) column: compare through a freshly loaded definition instead of SQL.
                 f.Append($"      &d2 = &m.GetDefnToUpdate({Key(name, market)});\n");
                 f.Append($"      If None(&d2) Then\n         Return \"ERR: reloading component {display} returned nothing\";\n      End-If;\n");
-                f.Append($"      If Substitute(SecGet(&d2, \"DescrLong\"), Char(13), \"\") <> RTrim({ld.Value}) Then\n         Return \"ERR: DescrLong isn't what was saved\";\n      End-If;\n");
+                f.Append($"      If RTrim(Substitute(SecGet(&d2, \"DescrLong\"), Char(13), \"\")) <> RTrim({ld.Value}) Then\n         Return \"ERR: DescrLong isn't what was saved\";\n      End-If;\n");
             }
             void ItemIs(PageRow row, string column, string value)
             {
@@ -726,13 +776,23 @@ namespace AppRefiner.CodeAssist.Managed
                 if (was.Hidden != row.Hidden) HiddenIs(row);
             }
             foreach (var row in remove)
-                f.Append($"      If ArItemCount({C}, {M}, {S(row.Item)}, \"\", \"\") > 0 Then\n         Return \"ERR: PSPNLGROUP still has page item {row.Item}\";\n      End-If;\n");
+                f.Append($"      If ArItemCount({C}, {M}, {S(row.Item)}, \"\", \"\") > 0 Then\n         Return \"ERR: PSPNLGROUP still has page item \" | {S(row.Item)};\n      End-If;\n");
             if (isNew)
                 f.Append($"      If SecCount2(\"PSPNLGROUP\", \"PNLGRPNAME = :1 AND MARKET = :2\", {C}, {M}) <> {rows.Count} Then\n" +
                          $"         Return \"ERR: PSPNLGROUP doesn't have the {rows.Count} pages written\";\n      End-If;\n");
-            if (isNew || add.Count + change.Count > 0)
-                f.Append($"      If SecCount2(\"PSPNLGROUP\", \"PNLGRPNAME = :1 AND MARKET = :2 AND SUBITEMNUM IN (SELECT SUBITEMNUM FROM PSPNLGROUP WHERE PNLGRPNAME = :1 AND MARKET = :2 GROUP BY SUBITEMNUM HAVING COUNT(*) > 1)\", {C}, {M}) > 0 Then\n" +
-                         "         Return \"ERR: two pages of the component share a SUBITEMNUM after the save\";\n      End-If;\n");
+            if (pagesWritten)
+            {
+                f.Append($"      If SecCount2(\"PSPNLGROUP\", \"{dupWhere}\", {C}, {M}) > &dupBefore Then\n" +
+                         "         Return \"ERR: more pages of the component share a SUBITEMNUM after the save than before\";\n      End-If;\n");
+                // The pages show in SUBITEMNUM order: it must increase in the file's order.
+                f.Append("      &prev = - 1;\n");
+                foreach (var row in rows)
+                {
+                    f.Append($"      &num = ArItemNum({C}, {M}, {S(row.Item)});\n");
+                    f.Append($"      If &num <= &prev Then\n         Return \"ERR: SUBITEMNUM doesn't increase in the file's order at page item {row.Item} (\" | &num | \" after \" | &prev | \")\";\n      End-If;\n");
+                    f.Append("      &prev = &num;\n");
+                }
+            }
             f.Append($"      If &ok Then\n         Return \"OK: saved component {display}\";\n      End-If;\n");
             f.Append($"      Return \"OK: saved component {display} ({saveName} returned False; the read-back matches)\";\n");
             f.Append("   catch Exception &e\n      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n");
@@ -741,26 +801,44 @@ namespace AppRefiner.CodeAssist.Managed
             return MetadataTemplates.BuildProgram(new[] { "ComponentDefn" }, new[] { MetadataTemplates.SecurityHelpers }, f + script.Build());
         }
 
-        private static string DeleteProgram(string name, string market)
+        private static string DeleteProgram(string name, string market, List<ProgramKeys> programs)
         {
             string C = S(name), M = S(market), display = $"{name}.{market}";
+            // GBL is also stored as a blank market (planning treats both as GBL).
+            string marketIs = market == DefaultMarket ? "(MARKET = :2 OR MARKET = ' ')" : "MARKET = :2";
+            string segIs = market == DefaultMarket ? "(PORTAL_URI_SEG3 = :2 OR PORTAL_URI_SEG3 = ' ')" : "PORTAL_URI_SEG3 = :2";
+            const string pcWhere = "OBJECTID1 = 10 AND OBJECTVALUE1 = :1 AND OBJECTID2 = 39 AND OBJECTVALUE2 = :2";
             var f = new StringBuilder();
+            var script = new MetadataTemplates.ScriptBuilder();
+            // Component PeopleCode first: ComponentDefn DeleteDefn leaves it behind (live, 8.63). Not committed until every step is OK.
+            for (int k = 0; k < programs.Count; k++)
+            {
+                string label = string.Join(".", programs[k].Pairs.Select(p => p.Value));
+                f.Append(ProgramDeletion.DeleteFunction($"ArDeletePc{k + 1}", programs[k], label, missingIsOk: true)).Append('\n');
+                script.Step($"delete component PeopleCode {label}", $"ArDeletePc{k + 1}()");
+            }
             f.Append("Function ArDeleteComponent() Returns string\n");
             f.Append("   Local %metadata:ComponentDefn:ComponentDefn_Manager &m = create %metadata:ComponentDefn:ComponentDefn_Manager();\n");
+            f.Append("   Local boolean &ok;\n");
             f.Append("   try\n");
             // The manager deletes the component's menu items and their page access too: none may be left by now.
-            f.Append($"      If SecCount2(\"PSMENUITEM\", \"PNLGRPNAME = :1 AND MARKET = :2\", {C}, {M}) > 0 Then\n" +
+            f.Append($"      If SecCount2(\"PSMENUITEM\", \"PNLGRPNAME = :1 AND {marketIs}\", {C}, {M}) > 0 Then\n" +
                      $"         Return \"ERR: menu items still open {display}; the delete would remove them (nothing was deleted)\";\n      End-If;\n");
-            f.Append($"      If SecCount2(\"PSPRSMDEFN\", \"PORTAL_REFTYPE = 'C' AND PORTAL_URI_SEG2 = :1 AND PORTAL_URI_SEG3 = :2\", {C}, {M}) > 0 Then\n" +
+            f.Append($"      If SecCount2(\"PSPRSMDEFN\", \"PORTAL_REFTYPE = 'C' AND PORTAL_URI_SEG2 = :1 AND {segIs}\", {C}, {M}) > 0 Then\n" +
                      $"         Return \"ERR: content references still open {display} (nothing was deleted)\";\n      End-If;\n");
-            f.Append($"      If Not &m.DeleteDefn({Key(name, market)}) Then\n         Return \"ERR: DeleteDefn (component {display}) returned False\";\n      End-If;\n");
-            f.Append($"      If SecCount2(\"PSPNLGRPDEFN\", \"PNLGRPNAME = :1 AND MARKET = :2\", {C}, {M}) > 0 Then\n         Return \"ERR: component {display} is still in PSPNLGRPDEFN\";\n      End-If;\n");
-            f.Append($"      If SecCount2(\"PSPNLGROUP\", \"PNLGRPNAME = :1 AND MARKET = :2\", {C}, {M}) > 0 Then\n         Return \"ERR: PSPNLGROUP still has pages of {display}\";\n      End-If;\n");
-            f.Append($"      Return \"OK: deleted component {display}\";\n");
+            f.Append($"      If SecCount2(\"PSPCMPROG\", \"{pcWhere}\", {C}, {M}) > 0 Then\n" +
+                     $"         Return \"ERR: {display} still has component PeopleCode (nothing was deleted; re-sync it)\";\n      End-If;\n");
+            // The return value isn't the test: the read-back is (as for the save).
+            f.Append($"      &ok = &m.DeleteDefn({Key(name, market)});\n");
+            f.Append($"      If SecCount2(\"PSPNLGRPDEFN\", \"PNLGRPNAME = :1 AND MARKET = :2\", {C}, {M}) > 0 Then\n         Return \"ERR: component {display} is still in PSPNLGRPDEFN (DeleteDefn returned \" | &ok | \")\";\n      End-If;\n");
+            f.Append($"      If SecCount2(\"PSPNLGROUP\", \"PNLGRPNAME = :1 AND MARKET = :2\", {C}, {M}) > 0 Then\n         Return \"ERR: PSPNLGROUP still has pages of {display} (DeleteDefn returned \" | &ok | \")\";\n      End-If;\n");
+            f.Append($"      If SecCount2(\"PSPCMPROG\", \"{pcWhere}\", {C}, {M}) > 0 Then\n         Return \"ERR: PSPCMPROG still has component PeopleCode of {display}\";\n      End-If;\n");
+            f.Append($"      If &ok Then\n         Return \"OK: deleted component {display}\";\n      End-If;\n");
+            f.Append($"      Return \"OK: deleted component {display} (DeleteDefn returned False; the read-back matches)\";\n");
             f.Append("   catch Exception &e\n      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n");
-            var script = new MetadataTemplates.ScriptBuilder();
             script.Step($"delete component {display}", "ArDeleteComponent()");
-            return MetadataTemplates.BuildProgram(new[] { "ComponentDefn" }, new[] { MetadataTemplates.SecurityHelpers }, f + script.Build());
+            var packages = programs.Count > 0 ? new[] { "ComponentDefn", "PeopleCodeProgram" } : new[] { "ComponentDefn" };
+            return MetadataTemplates.BuildProgram(packages, new[] { MetadataTemplates.SecurityHelpers }, f + script.Build());
         }
     }
 }
