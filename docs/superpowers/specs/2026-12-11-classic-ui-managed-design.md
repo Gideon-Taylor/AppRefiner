@@ -317,6 +317,51 @@ editor (`EditorTargets`), and market / platform variants are manual; nothing cre
   themselves; PeopleCode using `SQL.X` has PSPCMNAME rows RECNAME `SQL`, REFNAME `X`. App Engine / SQL text
   `%SQL(X)` uses have no reference table: a delete warns instead of checking them.
 
+### HTML objects (`html/<NAME>.html`) (user request, 2026-12-11)
+
+Same model as SQL objects: HTML definitions were applied through App Designer's HTML editor (`EditorTargets`,
+`TextKind.Html`), and nothing created or deleted one.
+
+- New managed kind `HtmlObjectChanges` (Kind "HTML definition") through `ContentDefn`. It owns every `html/*.html`
+  file (one level); `EditorTargets` no longer routes HTML (`TextKind.Html` removed; style sheets keep their editor).
+  `ItemFor` = project type 51 with keys HTML (90) = name and CONTTYPE (95) = `4`, as PSPROJECTITEM has HTML items;
+  `OpenTarget` = `HTML.NAME`.
+- Adding `html/NAME.html` creates it (CreateDefn: ContName, ContType 4, AltContNum 1, ContStrData; SaveNewDefn);
+  editing sets ContStrData (GetDefnToUpdate / UpdateDefn); deleting the file deletes it (DeleteDefn). A line-ending
+  only edit is nothing to do. The text is saved with CRLF line endings (App Designer's own; sync writes the file with
+  CRLF too). Names: `^[A-Z0-9_]+$`, at most 30 characters (create). A name that already exists as any content
+  (HTML, image, style sheet: CONTNAME is shared) refuses a create; an existing image / style sheet of that name is
+  never updated or deleted from an html file.
+- Delete is refused while stored PeopleCode uses `HTML.NAME` (PSPCMNAME RECNAME `HTML`) outside the agent's changes
+  (waits on the agent's program file when its version drops the reference); the program re-counts before
+  DeleteDefn. Pages' HTML areas, iScripts and other uses that aren't stored references get a warning.
+- The text goes into PeopleCode through `HtmlObjectChanges.TextFunction`: a function that builds it over statements
+  of at most 40 pieces, literals of at most 200 characters with quotes doubled, CRLF as `Char(13) | Char(10)`, other
+  control characters as `Char(n)`. A file whose program would pass 250,000 characters is refused (the hook reads at
+  most 256K characters of program; about 200 KB of HTML).
+- Read-back in every save: PSCONTDEFN and PSCONTENT rows (CONTTYPE 4) are there and a fresh `GetDefn` returns the
+  saved text (line endings aside); the delete checks both tables are empty. Review settles from the sync export as
+  for other kinds.
+- Probe results (EP92U058, 8.63; `scratchpad/ht/ht-p1..p3`, live `ht/live/ht-l*`):
+  - PSCONTDEFN CONTTYPE 1 = image (5873), 4 = HTML (2986), 9 = style sheet (467). Every HTML row has ALTCONTNUM 1,
+    CONTFMT blank, COMPALG / CONTSTYLE / AUXFLAGMASK 0; PSCONTDEFNLANG / PSCONTENTLANG are empty.
+  - Key: `Key:Class_Html` + `Key:Class_ContentType` "4" (with or without `Key:Class_AltContNum`; the value given for
+    AltContNum makes no difference). `Key:Class_Html` alone returns nothing. `Key:Class_ContentName` +
+    ContentType + AltContNum works too.
+  - The text is `ContStrData` (ContData is empty); LanguageCd reads back ENG though it isn't set.
+  - PSCONTENT holds UTF-16LE with a terminating null in 32000-byte SEQNUM chunks; the manager chunks on save and
+    removes the extra chunks when the text shrinks. Delivered HTML uses CRLF (2264 objects with CRLF, none with bare
+    LF). Live: create (4656 characters with é, €, CJK, an emoji pair, `%Bind`, quotes, a tab), update to 50032
+    characters (4 chunks), update back to 23 characters (1 chunk), delete: every stored byte as expected (length,
+    first 1000 bytes, each chunk's head and tail), rows gone after the delete. A negative control (read-back
+    against a different text, rolled back) returned the "isn't what was saved" ERR.
+  - The save doesn't commit by itself (a create under `--hostrollback` left no rows), so CommitOnOk applies.
+  - The created PSCONTDEFN row has the shape of one App Designer saved (PTRC_PAGELET, saved by VP1): same CONTTYPE,
+    ALTCONTNUM, CONTFMT, COMPALG, CONTSTYLE, DESCR, URL, AUXFLAGMASK; OBJECTOWNERID blank (the App Designer row kept
+    its delivered owner). Opening it in App Designer wasn't tried.
+  - PeopleCode `GetHTMLText(HTML.X)` has PSPCMNAME RECNAME `HTML`, REFNAME `X` (3444 rows reference HTML).
+- Style sheets (CONTTYPE 9) are out of scope: their manager is `StylesheetDefn` (style classes), not ContentDefn.
+
 ### Self-committing saves
 
 Pages and content references commit as soon as they save. Each review item is already its own program, so this

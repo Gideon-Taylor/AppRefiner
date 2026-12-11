@@ -46,7 +46,7 @@ namespace AppRefiner.CodeAssist
 
         public ProgramKeys? Program { get; init; }
 
-        /// <summary>A view or App Engine SQL, HTML or style sheet change, applied into its editor like a program (SQL objects are managed).</summary>
+        /// <summary>A view or App Engine SQL or style sheet change, applied into its editor like a program (SQL objects and HTML are managed).</summary>
         public TextDefinition? TextDefinition { get; init; }
 
         /// <summary>A definition file AppRefiner applies itself (record.yaml...): what Apply would do.</summary>
@@ -382,7 +382,7 @@ namespace AppRefiner.CodeAssist
             else item.Readiness = plan.Warnings.Count > 0 ? Readiness.ReadyWithWarnings : Readiness.Ready;
         }
 
-        /// <summary>A view or App Engine SQL, HTML or style sheet: applied into its own editor, once it exists.</summary>
+        /// <summary>A view or App Engine SQL or style sheet: applied into its own editor, once it exists.</summary>
         private static ReviewItem PlanText(IDataManager? dataManager, ChangedFile change, TextDefinition text, string? manual)
         {
             var item = new ReviewItem(change, ReviewCategory.Code) { TextDefinition = text };
