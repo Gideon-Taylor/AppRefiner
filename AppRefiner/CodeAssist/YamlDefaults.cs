@@ -21,7 +21,7 @@ namespace AppRefiner.CodeAssist
         /// read-back adds that the baseline already had at that path isn't a default: the agent removed it and it came back
         /// (or the developer kept it), so that's a difference (null).
         /// </summary>
-        public static List<string>? FilledIn(string agent, string readBack, string? baseline = null)
+        public static List<string>? FilledIn(string agent, string readBack, string? baseline = null, string? path = null)
         {
             YamlNode? mine, theirs, before = null;
             try
@@ -37,7 +37,10 @@ namespace AppRefiner.CodeAssist
             }
             if (mine == null || theirs == null) return null;
             var added = new List<List<object>>();
-            if (!Covers(mine, theirs, new List<object>(), added)) return null;
+            var omits = path == null ? Array.Empty<SyncOmit>() : SyncOmits.Where(o => o.File.IsMatch(path.Replace('\\', '/'))).ToArray();
+            Func<string, YamlNode, bool> leftOutAtDefault = (key, value) =>
+                value is YamlScalarNode scalar && omits.Any(o => o.Key == key && string.Equals(o.Value, scalar.Value ?? "", StringComparison.Ordinal));
+            if (!Covers(mine, theirs, new List<object>(), added, leftOutAtDefault)) return null;
             if (before != null && added.Any(path => At(before, path) != null)) return null;
             return added.Select(Display).Distinct(StringComparer.Ordinal).ToList();
         }
@@ -54,7 +57,38 @@ namespace AppRefiner.CodeAssist
             node is YamlScalarNode { Style: ScalarStyle.Plain or ScalarStyle.Any } scalar &&
             (string.IsNullOrEmpty(scalar.Value) || scalar.Value == "~" || scalar.Value == "null");
 
-        private static bool Covers(YamlNode mine, YamlNode theirs, List<object> path, List<List<object>> added)
+        /// <summary>A key sync leaves out of files matching <see cref="File"/> when it has <see cref="Value"/> (its default).</summary>
+        private sealed record SyncOmit(System.Text.RegularExpressions.Regex File, string Key, string Value);
+
+        private static SyncOmit[] Omit(string filePattern, string value, params string[] keys)
+        {
+            var file = new System.Text.RegularExpressions.Regex(filePattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return keys.Select(k => new SyncOmit(file, k, value)).ToArray();
+        }
+
+        /// <summary>
+        /// The keys the sync handlers of the kinds applied from files leave out at their default value (PageSyncHandler,
+        /// RecordSyncHandler, FieldSyncHandler, ComponentSyncHandler: <c>SyncYaml.Flag</c> / <c>? true : null</c> booleans,
+        /// <c>NullIfZero</c> numbers, <c>NullIfEmpty</c> texts, and a push button's <c>style: button</c>). An agent key with that
+        /// value that the read-back doesn't have is the default written out, not a difference. Per file kind: other handlers
+        /// omit other values (a tree's <c>valid</c> is left out when true).
+        /// </summary>
+        private static readonly SyncOmit[] SyncOmits = new[]
+        {
+            Omit(@"^pages/[^/]+/page\.yaml$", "button", "style"),
+            Omit(@"^pages/[^/]+/page\.yaml$", "false", "display_only", "invisible", "display_control", "deferred_processing", "dynamic_url"),
+            Omit(@"^records/[^/]+/record\.yaml$", "false", "unique", "clustered", "subrecord", "key", "duplicate_order_key", "descending_key",
+                "search_key", "alternate_search_key", "list_box_item", "required", "system_maintained", "auto_update", "translate_table_edit",
+                "yes_no_table_edit", "prompt_table_edit", "reasonable_date", "audit_add", "audit_change", "audit_delete"),
+            Omit(@"^records/[^/]+/record\.yaml$", "0", "use_edit"),
+            Omit(@"^records/[^/]+/record\.yaml$", "", "description", "long_description", "sql_table_name", "parent_record", "related_language_record",
+                "query_security_record", "audit_record", "set_control_field", "owner_id", "prompt_table", "label_id"),
+            Omit(@"^fields/[^/]+\.yaml$", "0", "format_length", "use_edit", "use_edit2"),
+            Omit(@"^fields/[^/]+\.yaml$", "", "display_format", "description", "owner_id"),
+            Omit(@"^components/[^/]+/component\.yaml$", "0", "default_search_type_code"),
+        }.SelectMany(x => x).ToArray();
+
+        private static bool Covers(YamlNode mine, YamlNode theirs, List<object> path, List<List<object>> added, Func<string, YamlNode, bool> leftOutAtDefault)
         {
             switch (mine)
             {
@@ -64,7 +98,7 @@ namespace AppRefiner.CodeAssist
                 {
                     if (theirs is not YamlSequenceNode sb || sa.Children.Count != sb.Children.Count) return false;
                     for (int i = 0; i < sa.Children.Count; i++)
-                        if (!Covers(sa.Children[i], sb.Children[i], new List<object>(path) { i }, added)) return false;
+                        if (!Covers(sa.Children[i], sb.Children[i], new List<object>(path) { i }, added, leftOutAtDefault)) return false;
                     return true;
                 }
                 case YamlMappingNode ma:
@@ -85,10 +119,10 @@ namespace AppRefiner.CodeAssist
                         var keyPath = new List<object>(path) { name };
                         if (!mineKeys.TryGetValue(name, out var agentValue)) added.Add(keyPath);
                         else if (Omitted(agentValue)) { if (!Omitted(value)) added.Add(keyPath); }
-                        else if (!Covers(agentValue, value, keyPath, added)) return false;
+                        else if (!Covers(agentValue, value, keyPath, added, leftOutAtDefault)) return false;
                     }
-                    // An agent key the read-back doesn't have: a difference, unless it was left empty.
-                    return mineKeys.All(m => seen.Contains(m.Key) || Omitted(m.Value));
+                    // An agent key the read-back doesn't have: a difference, unless it was left empty or is a default sync leaves out.
+                    return mineKeys.All(m => seen.Contains(m.Key) || Omitted(m.Value) || leftOutAtDefault(m.Key, m.Value));
                 }
                 default:
                     return false;
