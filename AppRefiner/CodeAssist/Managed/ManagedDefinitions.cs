@@ -51,7 +51,18 @@ namespace AppRefiner.CodeAssist.Managed
             Proposed = proposed;
             DataManager = dataManager;
             ReadFile = readFile;
+            Tablespaces = () => RecordTablespaces.Clean(dataManager.GetTablespaces());
+            DefaultTablespace = () => RecordTablespaces.Choose(Tablespaces(), null);
         }
+
+        /// <summary>The tablespaces a record may be built in (PSTBLSPCCAT, cleaned): asked for only when a record plan needs them. Throws on query failures.</summary>
+        public Func<IReadOnlyList<(string Name, string DbName)>> Tablespaces { get; init; }
+
+        /// <summary>
+        /// The tablespace a new table record goes in when its record.yaml leaves <c>tablespace</c> out: the one chosen in the
+        /// review window (remembered per database), else PTAPP, else the first; null when there's none to choose from.
+        /// </summary>
+        public Func<(string Name, string DbName)?> DefaultTablespace { get; init; }
 
         /// <summary>The agent's version of another project file (e.g. a view's view.sql), or null if there's none.</summary>
         public Func<string, string?> ReadFile { get; }
@@ -117,6 +128,9 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>Worth knowing, doesn't stop it.</summary>
         public List<string> Warnings { get; } = new();
+
+        /// <summary>A new table record that goes in the default tablespace (its file has no <c>tablespace</c>): review shows its tablespace dropdown.</summary>
+        public bool UsesDefaultTablespace { get; set; }
 
         /// <summary>What the developer still does in App Designer afterwards (Build the record...).</summary>
         public string? AfterApply { get; set; }
@@ -240,7 +254,12 @@ namespace AppRefiner.CodeAssist.Managed
                     .Where(f => !AgentFiles.IsTempFile(f)).ToList();
             }
             return type.Plan(new ManagedContext(change.Path,
-                baseline == null ? null : ReviewPlanner.Decode(baseline), proposed, dataManager, ReadFile, changed.Contains, ListFiles));
+                baseline == null ? null : ReviewPlanner.Decode(baseline), proposed, dataManager, ReadFile, changed.Contains, ListFiles)
+            {
+                // Read once per session; the default is the review window's choice (remembered per database).
+                Tablespaces = () => session.Tablespaces(dataManager),
+                DefaultTablespace = () => session.DefaultTablespace(dataManager),
+            });
         }
     }
 }

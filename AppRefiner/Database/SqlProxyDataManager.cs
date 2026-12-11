@@ -279,6 +279,14 @@ namespace AppRefiner.Database
                 .ToList();
         }
 
+        public List<(string Name, string DbName)> GetTablespaces()
+        {
+            DataTable result = Query(SqlProxyQueryCatalog.GetTablespaces, null, MultiChunkMaxRows);
+            return result.Rows.Cast<DataRow>()
+                .Select(r => (r["DDLSPACENAME"]?.ToString()?.Trim() ?? string.Empty, r["DBNAME"]?.ToString()?.Trim() ?? string.Empty))
+                .ToList();
+        }
+
         public DataTable QueryRecordRows(string recName, string sqlTableName, IReadOnlyList<string> keyColumns, IReadOnlyList<string> keyValues, int maxRows)
         {
             // Built from SqlProxyQueryCatalog.QueryRecordRowsTemplate: %Table resolves the table name.

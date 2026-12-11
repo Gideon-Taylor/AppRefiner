@@ -56,6 +56,39 @@ namespace AppRefiner.CodeAssist
         /// <summary>The session window, once shown (UI thread).</summary>
         public Dialogs.CodeAssistSessionWindow? Window { get; set; }
 
+        private readonly object tablespaceLock = new();
+        private IReadOnlyList<(string Name, string DbName)>? tablespaces;
+
+        /// <summary>
+        /// The tablespaces a record can be built in (PSTBLSPCCAT, cleaned: <see cref="Managed.RecordTablespaces.Clean"/>), read once
+        /// per session; an empty or failed read is tried again next time. Any thread. Throws on query failures.
+        /// </summary>
+        public IReadOnlyList<(string Name, string DbName)> Tablespaces(Database.IDataManager dataManager)
+        {
+            lock (tablespaceLock)
+                if (tablespaces != null) return tablespaces;
+            var loaded = Managed.RecordTablespaces.Clean(dataManager.GetTablespaces());
+            if (loaded.Count > 0)
+                lock (tablespaceLock) tablespaces = loaded;
+            return loaded;
+        }
+
+        /// <summary>
+        /// The tablespace a new table record goes in when its record.yaml leaves it out: the review window's choice for this
+        /// database (user settings), else PTAPP, else the first; null when there's none. Throws on query failures.
+        /// </summary>
+        public (string Name, string DbName)? DefaultTablespace(Database.IDataManager dataManager) =>
+            Managed.RecordTablespaces.Choose(Tablespaces(dataManager),
+                Managed.RecordTablespaces.Remembered(Properties.Settings.Default.CodeAssistTablespaces, AppDesigner.DBName ?? string.Empty));
+
+        /// <summary>Remembers <paramref name="space"/> as this database's tablespace for new tables (user settings).</summary>
+        public void ChooseTablespace(string space)
+        {
+            Properties.Settings.Default.CodeAssistTablespaces =
+                Managed.RecordTablespaces.Remember(Properties.Settings.Default.CodeAssistTablespaces, AppDesigner.DBName ?? string.Empty, space);
+            Properties.Settings.Default.Save();
+        }
+
         /// <summary>One save read-back at a time (two quick saves of one window must not interleave commits).</summary>
         internal SemaphoreSlim ResyncLock { get; } = new(1, 1);
 

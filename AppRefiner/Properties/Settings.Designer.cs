@@ -704,5 +704,17 @@ namespace AppRefiner.Properties {
                 this["CodeAssistMcp"] = value;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string CodeAssistTablespaces {
+            get {
+                return ((string)(this["CodeAssistTablespaces"]));
+            }
+            set {
+                this["CodeAssistTablespaces"] = value;
+            }
+        }
     }
 }

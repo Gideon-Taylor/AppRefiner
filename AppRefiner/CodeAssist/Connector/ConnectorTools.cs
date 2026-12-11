@@ -463,7 +463,8 @@ namespace AppRefiner.CodeAssist.Connector
         /// _ literal) and/or description (contains), through the open-definition search. Each match is a
         /// 'kind:name' get_definition takes. The portal_folder kind (only when asked for) lists a portal's folders
         /// (<paramref name="portal"/>, EMPLOYEE by default) by object name and/or label, with the directory a content
-        /// reference in each goes in (<see cref="PortalFolderSearch"/>). Changes nothing.
+        /// reference in each goes in (<see cref="PortalFolderSearch"/>). The tablespace kind (only when asked for) lists the
+        /// tablespaces a record.yaml's <c>tablespace</c> can name, by name (<see cref="TablespaceSearch"/>). Changes nothing.
         /// </summary>
         public Task<JsonObject> FindDefinitionsAsync(CodeAssistSession session, IReadOnlyList<string>? kinds, string? name, string? description,
             string? portal, int? limit, CancellationToken cancellation)
@@ -479,7 +480,7 @@ namespace AppRefiner.CodeAssist.Connector
                 throw new ConnectorRefusal($"'limit' is 1 to {ConnectorProtocol.MaxFindPerKind} per kind.", ConnectorProtocol.ErrorInvalid);
 
             var selected = new List<(string Kind, OpenTargetType[] Types)>();
-            bool folders = false;
+            bool folders = false, spaces = false;
             foreach (string kind in kinds ?? FindKinds.Select(k => k.Kind).ToList())
             {
                 if (string.Equals(kind.Trim(), PortalFolderSearch.Kind, StringComparison.OrdinalIgnoreCase))
@@ -487,10 +488,15 @@ namespace AppRefiner.CodeAssist.Connector
                     folders = true;
                     continue;
                 }
+                if (string.Equals(kind.Trim(), TablespaceSearch.Kind, StringComparison.OrdinalIgnoreCase))
+                {
+                    spaces = true;
+                    continue;
+                }
                 var match = FindKinds.FirstOrDefault(k => string.Equals(k.Kind, kind.Trim(), StringComparison.OrdinalIgnoreCase));
                 if (match.Kind == null)
                     throw new ConnectorRefusal($"find_definitions can't search '{kind}'. Kinds: {string.Join(", ", FindKinds.Select(k => k.Kind))}, " +
-                        $"{PortalFolderSearch.Kind}.", ConnectorProtocol.ErrorInvalid);
+                        $"{PortalFolderSearch.Kind}, {TablespaceSearch.Kind}.", ConnectorProtocol.ErrorInvalid);
                 if (!selected.Contains(match)) selected.Add(match);
             }
             string portalName = string.IsNullOrWhiteSpace(portal) ? PortalFolderSearch.DefaultPortal : portal.Trim().ToUpperInvariant();
@@ -556,9 +562,27 @@ namespace AppRefiner.CodeAssist.Connector
                     });
             }
 
+            if (spaces)
+            {
+                // The tablespaces App Designer offers (PSTBLSPCCAT): by name only, they have no description.
+                cancellation.ThrowIfCancellationRequested();
+                var found = TablespaceSearch.Find(session.Tablespaces(dataManager), pattern, perKind, out bool truncated);
+                anyTruncated |= truncated;
+                total += found.Count;
+                if (found.Count > 0)
+                    groups.Add(new JsonObject
+                    {
+                        ["kind"] = TablespaceSearch.Kind,
+                        ["count"] = found.Count,
+                        ["truncated"] = truncated ? true : null,
+                        ["matches"] = Array(found.Select(t => (JsonNode?)new JsonObject { ["tablespace"] = t.Name, ["dbName"] = t.DbName })),
+                    });
+            }
+
             var result = new JsonObject
             {
-                ["searched"] = Array(selected.Select(k => k.Kind).Concat(folders ? new[] { PortalFolderSearch.Kind } : System.Array.Empty<string>())),
+                ["searched"] = Array(selected.Select(k => k.Kind).Concat(folders ? new[] { PortalFolderSearch.Kind } : System.Array.Empty<string>())
+                    .Concat(spaces ? new[] { TablespaceSearch.Kind } : System.Array.Empty<string>())),
                 ["total"] = total,
                 ["results"] = groups,
             };

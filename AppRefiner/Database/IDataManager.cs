@@ -238,6 +238,13 @@ namespace AppRefiner.Database
         List<(string RecName, string SqlTableName)> GetRecordsWithField(string fieldName);
 
         /// <summary>
+        /// The tablespaces App Designer's Change Space dialog offers (its own query, PSTBLSPCCAT):
+        /// <c>SELECT DISTINCT DDLSPACENAME, DBNAME FROM PSTBLSPCCAT WHERE DDLSPACENAME &lt;&gt; ' '</c>, by name.
+        /// May hold a blank row (the SQL proxy returns one for no rows): callers drop those. Uncached.
+        /// </summary>
+        List<(string Name, string DbName)> GetTablespaces();
+
+        /// <summary>
         /// <c>SELECT *</c> from one record's table where each key column equals its value, at most
         /// <paramref name="maxRows"/> rows. Names must be plain identifiers (checked); values are bound.
         /// </summary>

@@ -93,7 +93,7 @@ namespace AppRefiner.CodeAssist.Managed
             switch (context.Action)
             {
                 case ManagedAction.Create: PlanCreate(plan, after!, db, context); break;
-                case ManagedAction.Update: PlanUpdate(plan, before!, after!, db); break;
+                case ManagedAction.Update: PlanUpdate(plan, before!, after!, db, context); break;
                 default: PlanDelete(plan, before, db); break;
             }
             return plan;
@@ -107,7 +107,8 @@ namespace AppRefiner.CodeAssist.Managed
             if (NameLimits.TooLong(PSCLASSID.RECORD, name) is string tooLong) plan.Problems.Add(tooLong);
             if (doc.Record.Length > 0 && !doc.Record.Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
                 plan.Problems.Add($"record: is {doc.Record} but the folder is records/{name}/. Make them the same.");
-            if (!RecTypes.TryGetValue(doc.Type?.Trim() ?? "", out int recType))
+            bool typeKnown = RecTypes.TryGetValue(doc.Type?.Trim() ?? "", out int recType);
+            if (!typeKnown)
                 plan.Problems.Add($"type: '{doc.Type}' can't be created here. Use one of: {string.Join(", ", RecTypes.Keys)}.");
             if (db.RecordExists(name))
                 plan.Problems.Add($"Record {name} already exists. Edit its record.yaml (get it with get_definition) instead of creating it.");
@@ -124,6 +125,7 @@ namespace AppRefiner.CodeAssist.Managed
             if (rows.Count == 0) plan.Problems.Add("fields: a record needs at least one field.");
             foreach (var row in rows) CheckNewRow(plan, row, db);
             var props = RecordProps(plan, doc, db);
+            var space = typeKnown ? NewTablespace(plan, doc, recType, context) : null;
             if (plan.Problems.Count > 0 || plan.Waiting.Count > 0) return;
 
             plan.Operations.Add($"Create {doc.Type!.Trim().ToLowerInvariant()} record {name}" +
@@ -131,6 +133,9 @@ namespace AppRefiner.CodeAssist.Managed
                                 (Keys(rows) is { Length: > 0 } keys ? $"; keys {keys}" : ""));
             foreach (var p in props.Where(p => p.After.Length > 0 && p.Property != "RecDescr"))
                 plan.Operations.Add($"{p.Yaml}: {p.After}");
+            if (space is { } chosen)
+                plan.Operations.Add($"Tablespace: {chosen.Name} ({chosen.DbName})" + (plan.UsesDefaultTablespace
+                    ? " (the review window's choice for new tables; give tablespace: in record.yaml to pick another)" : ""));
             for (int i = 0; i < rows.Count; i++) plan.Operations.Add($"{i + 1}. {RowSummary(rows[i])}");
             if (viewSql != null) plan.Operations.Add($"Save the view SQL from records/{name}/view.sql");
             if (recType == 0 && !rows.Any(r => r.Values is { } v && (v.UseEdit & 1) != 0))
@@ -146,13 +151,15 @@ namespace AppRefiner.CodeAssist.Managed
             w.Line($"&r.RecType = {recType};");
             w.Line("&r.BuildSeqNo = 1;");
             foreach (var p in props.Where(p => p.After.Length > 0)) w.Line($"ArSet(&r, \"{p.Property}\", {Q(p.After)});");
+            if (space is { } s) w.Line($"ArSpace(&r, {Q(s.Name)}, {Q(s.DbName)});");
             for (int i = 0; i < rows.Count; i++)
             {
                 w.Line($"&row = &r.Append_Rft({i});");
                 NewRow(w, rows[i]);
             }
             plan.Program = Program(name, w, "SaveNewDefn", rows.Select(r => r.Name), null,
-                viewSql == null ? null : $"ArViewSql({Q(name)}, {Q(viewSql.Trim())})", expectExists: true);
+                viewSql == null ? null : $"ArViewSql({Q(name)}, {Q(viewSql.Trim())})", expectExists: true,
+                space is { } built ? $"ArSpaceIs({Q(name)}, {Q(built.Name)})" : null);
             plan.AfterApply = recType switch
             {
                 0 => $"Build {name} in App Designer (Build > Current Definition, Create Tables) to create the table.",
@@ -163,7 +170,7 @@ namespace AppRefiner.CodeAssist.Managed
 
         // ---------------------------------------------------------------- update
 
-        private static void PlanUpdate(ManagedPlan plan, RecordDocument before, RecordDocument after, Lookup db)
+        private static void PlanUpdate(ManagedPlan plan, RecordDocument before, RecordDocument after, Lookup db, ManagedContext context)
         {
             string name = plan.Name;
             if (!after.Record.Trim().Equals(before.Record.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -212,6 +219,16 @@ namespace AppRefiner.CodeAssist.Managed
                                       "those programs behind: keep the field, or ask the developer to delete the PeopleCode first.");
             }
             var props = RecordProps(plan, after, db, before);
+            string oldSpace = (before.Tablespace ?? "").Trim().ToUpperInvariant(), newSpace = (after.Tablespace ?? "").Trim().ToUpperInvariant();
+            (string Name, string DbName)? move = null;
+            if (newSpace.Length > 0 && newSpace != oldSpace)
+            {
+                if (!HasTablespace(before.Type))
+                    plan.Problems.Add($"tablespace: a {before.Type?.Trim()} record has no tablespace (only tables and temporary tables do). Remove tablespace.");
+                else move = KnownTablespace(plan, newSpace, context);
+            }
+            else if (newSpace.Length == 0 && oldSpace.Length > 0)
+                plan.Warnings.Add($"tablespace was left out, which changes nothing: {name} stays in {oldSpace}. To move the table, give another tablespace.");
             if (plan.Problems.Count > 0 || plan.Waiting.Count > 0) return;
 
             // Rows that stay put: the longest run already in the new order. The rest are taken out and put back
@@ -285,6 +302,12 @@ namespace AppRefiner.CodeAssist.Managed
                 plan.Operations.Add(p.After.Length == 0 ? $"{p.Yaml}: clear (was {p.Before})"
                     : p.Before.Length == 0 ? $"{p.Yaml}: {p.After}" : $"{p.Yaml}: {p.Before} -> {p.After}");
             }
+            if (move is { } to)
+            {
+                // The generic row (every platform) changes in place, or is added; platform-specific rows are left alone.
+                w.Line($"ArSpace(&r, {Q(to.Name)}, {Q(to.DbName)});");
+                plan.Operations.Add(oldSpace.Length == 0 ? $"tablespace: {to.Name} ({to.DbName})" : $"tablespace: {oldSpace} -> {to.Name} ({to.DbName})");
+            }
             if (plan.Operations.Count == 0) return; // nothing the database holds changed
 
             var prologue = new Writer();
@@ -296,7 +319,8 @@ namespace AppRefiner.CodeAssist.Managed
             prologue.Line($"   Return \"ERR: {name}'s fields aren't the ones synced: \" | ArRowNames(&r);");
             prologue.Line("End-If;");
             prologue.Append(w);
-            plan.Program = Program(name, prologue, "UpdateDefn", newRows.Select(r => r.Name), stashes.Count, null, expectExists: true);
+            plan.Program = Program(name, prologue, "UpdateDefn", newRows.Select(r => r.Name), stashes.Count, null, expectExists: true,
+                move is { } movedTo ? $"ArSpaceIs({Q(name)}, {Q(movedTo.Name)})" : null);
 
             bool table = before.Type?.Trim().Equals("table", StringComparison.OrdinalIgnoreCase) == true;
             bool structure = removed.Count > 0 || newRows.Any(r => !oldByName.ContainsKey(r.Name)) ||
@@ -306,9 +330,12 @@ namespace AppRefiner.CodeAssist.Managed
                 plan.Warnings.Add($"Removing {string.Join(", ", removed.Where(r => !r.IsSubrecord).Select(r => r.Name))}: the column's data is lost when the table is altered.");
             if (removed.Count > 0 && db.PagesUsing(name, removed.Select(r => r.Name)) is { Count: > 0 } pages)
                 plan.Warnings.Add($"Pages still have removed fields of {name}: {string.Join(", ", pages)}. Those page fields stop working.");
+            string? moveNote = move is { } target ? $" The table moves to tablespace {target.Name} only when it's rebuilt." : null;
             plan.AfterApply = before.Type?.Trim().ToLowerInvariant() switch
             {
-                "table" when structure => $"Build {name} in App Designer (Build > Current Definition, Alter Tables) so the table and its indexes match.",
+                "table" when structure => $"Build {name} in App Designer (Build > Current Definition, Alter Tables) so the table and its indexes match." + moveNote,
+                "table" when move != null => $"Build {name} in App Designer (Build > Current Definition, Alter Tables) to rebuild it in its new tablespace." + moveNote,
+                "temporary_table" when move != null => $"Build {name} in App Designer (Build > Current Definition, Create Tables) so its tables are created in the new tablespace." + moveNote,
                 "view" when structure => $"Build {name} in App Designer (Create Views) so the view matches.",
                 "subrecord" when structure => $"Records that include subrecord {name} change too: build those tables.",
                 _ => null,
@@ -582,14 +609,54 @@ namespace AppRefiner.CodeAssist.Managed
             return props;
         }
 
+        // ---------------------------------------------------------------- tablespace
+
+        /// <summary>Record types that have a tablespace (PSRECTBLSPC): table and temporary table.</summary>
+        private static bool HasTablespace(string? type) => type?.Trim().ToLowerInvariant() is "table" or "temporary_table";
+
+        /// <summary>
+        /// A new record's tablespace: a table's own <c>tablespace</c> (it must be one PSTBLSPCCAT has), else the review window's
+        /// default (<see cref="ManagedContext.DefaultTablespace"/>); null for other types, which mustn't give one.
+        /// </summary>
+        private static (string Name, string DbName)? NewTablespace(ManagedPlan plan, RecordDocument doc, int recType, ManagedContext context)
+        {
+            string given = (doc.Tablespace ?? "").Trim();
+            if (recType != 0)
+            {
+                if (given.Length > 0)
+                    plan.Problems.Add($"tablespace: a {doc.Type?.Trim()} record has no tablespace (only tables do). Remove tablespace.");
+                return null;
+            }
+            if (given.Length > 0) return KnownTablespace(plan, given, context);
+            plan.UsesDefaultTablespace = true;
+            var chosen = context.DefaultTablespace();
+            if (chosen == null)
+                plan.Problems.Add("tablespace: AppRefiner has no tablespace to build the new table in: choose a tablespace in the review window " +
+                                  "(or give tablespace: in record.yaml).");
+            return chosen;
+        }
+
+        /// <summary>The PSTBLSPCCAT entry for <paramref name="name"/>, or null with a problem naming close matches.</summary>
+        private static (string Name, string DbName)? KnownTablespace(ManagedPlan plan, string name, ManagedContext context)
+        {
+            var list = context.Tablespaces();
+            if (RecordTablespaces.Find(list, name) is { } found) return found;
+            var close = RecordTablespaces.CloseMatches(list, name);
+            plan.Problems.Add($"tablespace: {name.ToUpperInvariant()} isn't one of the tablespaces App Designer offers (PSTBLSPCCAT)." +
+                              (close.Count > 0 ? $" Close matches: {string.Join(", ", close)}." : "") +
+                              " find_definitions with kinds [\"tablespace\"] lists them.");
+            return null;
+        }
+
         // ---------------------------------------------------------------- program
 
         /// <summary>
         /// The whole program: the helpers, a generated <c>ArApply</c> (the edit in <paramref name="body"/>, then a row
-        /// check and the save), optionally the view SQL, then a check that the record is there (or gone).
+        /// check and the save), optionally the view SQL, then a check that the record is there (or gone), and optionally that
+        /// PSRECTBLSPC has the tablespace (<paramref name="spaceCheck"/>).
         /// </summary>
         private static string Program(string name, Writer body, string? save, IEnumerable<string> finalRows, int? stashes,
-            string? viewSqlCall, bool expectExists)
+            string? viewSqlCall, bool expectExists, string? spaceCheck = null)
         {
             var w = new Writer();
             w.Line("Function ArApply() Returns string");
@@ -629,6 +696,7 @@ namespace AppRefiner.CodeAssist.Managed
             script.Step($"{name}", "ArApply()");
             if (viewSqlCall != null) script.Step($"{name} view SQL", viewSqlCall);
             script.Step("check", $"ArRecordIs({Q(name)}, {(expectExists ? "True" : "False")})");
+            if (spaceCheck != null) script.Step($"{name} tablespace", spaceCheck);
             return MetadataTemplates.BuildProgram(new[] { "RecordDefn", "SqlRepositoryDefn" },
                 new[] { MetadataTemplates.RecordHelpers }, w.Text + script.Build());
         }

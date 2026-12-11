@@ -230,8 +230,11 @@ namespace AppRefiner.CodeAssist.Managed
             }
         }
 
-        /// <summary>Keys sync started writing after files were first synced (page.yaml <c>style:</c> on a hyperlink, 2026-12-11).</summary>
-        private static readonly string[] SyncFormatAdditions = { "style" };
+        /// <summary>
+        /// Keys sync started writing after files were first synced: page.yaml <c>style:</c> on a hyperlink and record.yaml
+        /// <c>tablespace:</c> on tables (both 2026-12-11).
+        /// </summary>
+        private static readonly string[] SyncFormatAdditions = { "style", "tablespace" };
 
         /// <summary>
         /// Whether <paramref name="current"/> (the definition as sync writes it now) differs from <paramref name="baseline"/> (as
@@ -239,17 +242,29 @@ namespace AppRefiner.CodeAssist.Managed
         /// still there and the same. Such a difference may be the newer sync format rather than a database change: the baseline
         /// bytes don't carry the database state, so it can't be re-exported to tell.
         /// </summary>
-        public static bool OnlySyncFormatAdditions(string baseline, string current) =>
-            YamlDefaults.FilledIn(baseline, current) is { Count: > 0 } added
-            && added.All(path => SyncFormatAdditions.Any(key => path == key || path.EndsWith("." + key, StringComparison.Ordinal)));
+        public static bool OnlySyncFormatAdditions(string baseline, string current) => SyncFormatKeys(baseline, current) != null;
 
-        /// <summary>The stale-baseline message: a sync format difference (see <see cref="OnlySyncFormatAdditions"/>) says so.</summary>
+        /// <summary>The <see cref="SyncFormatAdditions"/> keys that make up the whole difference, or null when it isn't only those.</summary>
+        private static List<string>? SyncFormatKeys(string baseline, string current)
+        {
+            if (YamlDefaults.FilledIn(baseline, current) is not { Count: > 0 } added) return null;
+            var keys = new List<string>();
+            foreach (string path in added)
+            {
+                string? key = SyncFormatAdditions.FirstOrDefault(k => path == k || path.EndsWith("." + k, StringComparison.Ordinal));
+                if (key == null) return null;
+                if (!keys.Contains(key)) keys.Add(key);
+            }
+            return keys;
+        }
+
+        /// <summary>The stale-baseline message: a sync format difference (see <see cref="OnlySyncFormatAdditions"/>) says so, naming its keys.</summary>
         public static string StaleText(string display, string? baseline, string? current)
         {
-            if (baseline != null && current != null && OnlySyncFormatAdditions(baseline, current))
-                return $"{display} as AppRefiner syncs it now has keys its synced copy doesn't (style:): AppRefiner's sync now writes them, " +
-                       "or the definition changed in the database. Either way the agent's version is based on the older copy. Ask the agent " +
-                       "to get it again (get_definition) and redo the change.";
+            if (baseline != null && current != null && SyncFormatKeys(baseline, current) is { } keys)
+                return $"{display} as AppRefiner syncs it now has keys its synced copy doesn't ({string.Join(", ", keys.Select(k => k + ":"))}): " +
+                       "AppRefiner's sync now writes them, or the definition changed in the database. Either way the agent's version is based " +
+                       "on the older copy. Ask the agent to get it again (get_definition) and redo the change.";
             return $"{display} was changed in the database since it was synced, so the agent's " +
                    "version is based on an old one. Ask the agent to get it again (get_definition) and redo the change.";
         }
