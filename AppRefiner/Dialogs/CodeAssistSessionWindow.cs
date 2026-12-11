@@ -251,7 +251,8 @@ namespace AppRefiner.Dialogs
         {
             string relative = Path.GetRelativePath(session.Root, fullPath).Replace('\\', '/');
             if (relative.StartsWith(".git/", StringComparison.OrdinalIgnoreCase) || relative == ".git" ||
-                relative.StartsWith(ProjectSync.SyncPaths.MetaDir + "/", StringComparison.OrdinalIgnoreCase))
+                relative.StartsWith(ProjectSync.SyncPaths.MetaDir + "/", StringComparison.OrdinalIgnoreCase) ||
+                AgentFiles.IsTempFile(relative))   // its rename over the real file is what counts
                 return;
             dirty = true;
         }
@@ -279,7 +280,13 @@ namespace AppRefiner.Dialogs
                         refreshing = false;
                         if (t.Result is not List<ChangedFile> found) return;
                         changes = found;
-                        ShowChanges();
+                        // UI thread: a file the agent is mid-way through writing mustn't take the window down. Try again next tick.
+                        try { ShowChanges(); }
+                        catch (Exception ex)
+                        {
+                            Debug.Log($"CodeAssist: showing the changes failed (retrying): {ex}");
+                            dirty = true;
+                        }
                     });
                 }
                 catch (InvalidOperationException) { }

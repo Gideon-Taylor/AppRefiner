@@ -61,7 +61,22 @@ namespace AppRefiner.CodeAssist
             var missing = IgnoreLines.Where(l => !existing.Contains(l)).ToList();
             if (missing.Count > 0)
                 File.WriteAllLines(ignorePath, existing.Concat(missing));
+
+            // Editor / atomic-write temp files stay out of git (a baseline taken mid-write mustn't commit one). In
+            // info/exclude, not .gitignore: it's AppRefiner's rule, not the project's. Runs every session start, so
+            // older session folders get it too.
+            string excludePath = Path.Combine(repo.Info.Path, "info", "exclude");
+            var excluded = File.Exists(excludePath) ? File.ReadAllLines(excludePath).ToList() : new List<string>();
+            var add = AgentFiles.ExcludePatterns.Where(p => !excluded.Contains(p)).ToList();
+            if (add.Count > 0)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(excludePath)!);
+                if (!excluded.Contains(ExcludeHeader)) add.Insert(0, ExcludeHeader);
+                File.WriteAllLines(excludePath, excluded.Concat(add));
+            }
         }
+
+        private const string ExcludeHeader = "# AppRefiner: editor and atomic-write temp files are never changes";
 
         /// <summary>
         /// Commits everything as the new baseline. Returns false when nothing differs from the last
@@ -151,7 +166,10 @@ namespace AppRefiner.CodeAssist
             return true;
         }
 
-        /// <summary>Files that differ from the baseline (the agent's changes), sorted by path.</summary>
+        /// <summary>
+        /// Files that differ from the baseline (the agent's changes), sorted by path. Editor and atomic-write temp files
+        /// (<see cref="AgentFiles.IsTempFile"/>) never count, so review, submit_changes and the session window agree.
+        /// </summary>
         public List<ChangedFile> Changes()
         {
             if (!Git.Repository.IsValid(Root)) return new List<ChangedFile>();
@@ -167,6 +185,7 @@ namespace AppRefiner.CodeAssist
             foreach (var entry in status)
             {
                 var state = entry.State;
+                if (AgentFiles.IsTempFile(entry.FilePath)) continue;
                 if (state.HasFlag(Git.FileStatus.NewInWorkdir) || state.HasFlag(Git.FileStatus.NewInIndex))
                     result.Add(new ChangedFile(entry.FilePath, FileChange.Added));
                 else if (state.HasFlag(Git.FileStatus.DeletedFromWorkdir) || state.HasFlag(Git.FileStatus.DeletedFromIndex))

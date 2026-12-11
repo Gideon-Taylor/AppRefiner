@@ -92,6 +92,9 @@ namespace AppRefiner.CodeAssist
             return $"{display} is open in App Designer. Close it there (save or discard your edits first), then check again.";
         }
 
+        /// <summary>The agent still had the file open when it was planned: review plans it again on the next refresh.</summary>
+        public bool BeingWritten { get; set; }
+
         /// <summary>Pending, applied into App Designer, or done (see <see cref="ReviewState"/>).</summary>
         public ReviewStatus Status { get; set; }
 
@@ -167,13 +170,26 @@ namespace AppRefiner.CodeAssist
                 try
                 {
                     item = PlanOne(session, paths, dataManager, change, open, changed);
+                    item.Status = state.StatusOf(session.Root, change.Path);
+                }
+                catch (AgentFileBusyException ex)
+                {
+                    // The agent is mid-write (it, or a file this one depends on): not an error, check again next refresh.
+                    Debug.Log($"CodeAssist: planning {change.Path} deferred: {ex.Message}");
+                    item = new ReviewItem(change, ReviewCategory.Other)
+                    {
+                        Readiness = Readiness.Waiting,
+                        BeingWritten = true,
+                        Reason = "The agent is still writing this file. It's checked again when it's done.",
+                    };
                 }
                 catch (Exception ex)
                 {
                     Debug.Log($"CodeAssist: planning {change.Path} failed: {ex}");
                     item = new ReviewItem(change, ReviewCategory.Other) { Reason = $"Couldn't check this change: {ex.Message}" };
+                    try { item.Status = state.StatusOf(session.Root, change.Path); }
+                    catch (IOException) { }
                 }
-                item.Status = state.StatusOf(session.Root, change.Path);
                 items.Add(item);
             }
             // Classes that import each other: Ready together once nothing outside the cycle stops them.
@@ -193,8 +209,7 @@ namespace AppRefiner.CodeAssist
             // The agent's version of another changed file (null when it deleted it).
             string? ReadChanged(string path)
             {
-                string full = SyncPaths.Absolute(session.Root, path);
-                return System.IO.File.Exists(full) ? Decode(System.IO.File.ReadAllBytes(full)) : null;
+                return AgentFiles.ReadBytes(SyncPaths.Absolute(session.Root, path)) is { } bytes ? Decode(bytes) : null;
             }
 
             var program = paths.Find(change.Path, out bool isReference);
@@ -595,11 +610,9 @@ namespace AppRefiner.CodeAssist
                 item.Warnings.Add($"Refers to definitions that don't exist yet: {string.Join(", ", missing)}. It can go in now; create them before you run it.");
         }
 
-        public static string ReadText(CodeAssistSession session, string relativePath)
-        {
-            string full = SyncPaths.Absolute(session.Root, relativePath);
-            return System.IO.File.Exists(full) ? Decode(System.IO.File.ReadAllBytes(full)) : string.Empty;
-        }
+        /// <summary>The agent's version of the file ("" when it isn't there). Throws <see cref="AgentFileBusyException"/> while the agent is still writing it.</summary>
+        public static string ReadText(CodeAssistSession session, string relativePath) =>
+            AgentFiles.ReadText(SyncPaths.Absolute(session.Root, relativePath));
 
         public static string BaselineText(CodeAssistSession session, string relativePath)
         {

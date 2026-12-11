@@ -382,11 +382,21 @@ namespace AppRefiner.Dialogs
         /// </summary>
         public void OnFolderChanged(IReadOnlyList<ChangedFile> changes)
         {
-            if (Blocked) return;
-            var now = changes.Select(c => $"{c.Change}:{c.Path}").ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var shown = items.Select(i => $"{i.File.Change}:{i.Path}").ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (!now.SetEquals(shown)) _ = LoadAsync();
-            else ShowDiff();
+            // Runs on the UI thread from the session window's refresh: nothing here may reach the unhandled-exception handler.
+            try
+            {
+                if (Blocked) return;
+                var now = changes.Select(c => $"{c.Change}:{c.Path}").ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var shown = items.Select(i => $"{i.File.Change}:{i.Path}").ToHashSet(StringComparer.OrdinalIgnoreCase);
+                // A change planned while the agent was still writing it is planned again now.
+                if (!now.SetEquals(shown) || items.Any(i => i.BeingWritten)) _ = LoadAsync();
+                else ShowDiff();
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: refreshing review failed (retrying next refresh): {ex}");
+                session.Window?.RequestRefresh();
+            }
         }
 
         private void Populate(string? selectPath)
@@ -561,7 +571,10 @@ namespace AppRefiner.Dialogs
             Task.Run(() =>
                 {
                     string baseline = ReviewPlanner.BaselineText(session, item.Path);
-                    string current = ReviewPlanner.ReadText(session, item.Path);
+                    // Still being written by the agent: no diff yet (and no exception), the next refresh shows it.
+                    if (AgentFiles.TryRead(ProjectSync.SyncPaths.Absolute(session.Root, item.Path), out var bytes) == AgentFileRead.Busy)
+                        return (DiffRtf?)null;
+                    string current = bytes == null ? string.Empty : ReviewPlanner.Decode(bytes);
                     if (formatSql)
                     {
                         baseline = SqlDisplay.Format(baseline);
@@ -574,10 +587,18 @@ namespace AppRefiner.Dialogs
                     if (IsDisposed || request != diffRequest) return;
                     try
                     {
-                        changeLines = t.IsFaulted ? Array.Empty<int>() : t.Result.Changes;
+                        if (!t.IsFaulted && t.Result == null)
+                        {
+                            changeLines = Array.Empty<int>();
+                            diffBox.Text = "The agent is still writing this file. The diff shows when it's done.";
+                            UpdateChangeNavigation();
+                            session.Window?.RequestRefresh();
+                            return;
+                        }
+                        changeLines = t.IsFaulted ? Array.Empty<int>() : t.Result!.Changes;
                         if (t.IsFaulted) diffBox.Text = $"Couldn't show the diff: {t.Exception?.InnerException?.Message}";
-                        else diffBox.Rtf = t.Result.Rtf;
-                        if (!t.IsFaulted && t.Result.FirstChange > 0) ScrollToLine(t.Result.FirstChange);
+                        else diffBox.Rtf = t.Result!.Rtf;
+                        if (!t.IsFaulted && t.Result!.FirstChange > 0) ScrollToLine(t.Result.FirstChange);
                         UpdateChangeNavigation();
                     }
                     catch (Exception ex)
