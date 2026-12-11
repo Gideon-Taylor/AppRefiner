@@ -109,7 +109,7 @@ namespace AppRefiner.CodeAssist.Managed
                     plan.Warnings.Add($"{display} is now at {dbPath} in the database, not here: nothing is deleted for this file.");
                     return plan;
                 }
-                string? twin = Twins(context, portal, name).FirstOrDefault(f => context.ReadFile(f) != null);
+                string? twin = Twins(context, portal, name).FirstOrDefault(f => context.IsChanged(f) && context.ReadFile(f) != null);
                 if (twin != null)
                 {
                     plan.Warnings.Add($"Content reference {display} moved to {twin}: that file's change moves it. Nothing to do here.");
@@ -254,7 +254,7 @@ namespace AppRefiner.CodeAssist.Managed
             string label = ManagedSql.Normalize(after.Label), description = ManagedSql.Normalize(after.Description);
             ManagedSql.CheckLength(plan, "label", after.Label, MaxLabel);
             ManagedSql.CheckLength(plan, "description", after.Description, MaxDescription);
-            if (isNew && label.Length == 0) plan.Problems.Add("label: a new content reference needs a label.");
+            if (label.Length == 0) plan.Problems.Add(isNew ? "label: a new content reference needs a label." : "label: can't be blank. Give it a label.");
             bool labelChanged = isNew || label != ManagedSql.Normalize(old.Label);
             bool descriptionChanged = isNew || description != ManagedSql.Normalize(old.Description);
             if (isNew && description.Length == 0) description = label;
@@ -287,6 +287,9 @@ namespace AppRefiner.CodeAssist.Managed
             foreach (var (key, (value, attrLabel)) in newAttrs)
                 if (!oldAttrs.TryGetValue(key, out var was) || was.Value != value || was.Label != attrLabel)
                     addAttrs.Add(new Attr(key, value, attrLabel, IsSystem(key)));
+            // Names written into the definition must be plain; an odd name already stored can stay or be removed (escaped in the program).
+            foreach (var a in addAttrs.Where(a => BadName(a.Name)))
+                plan.Problems.Add($"attributes: name {a.Name} may only use A-Z, 0-9 and _.");
             // Only the old rows that are really there can be removed (a synced value of the other kind is re-added as it was found).
             removeAttrs = removeAttrs.Where(a => isMove || sysNames.Contains(a.Name) || userNames.Contains(a.Name)).ToList();
             if (plan.Problems.Count > 0) return plan;
@@ -441,7 +444,7 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>
         /// The URL c/MENU.COMP.MKT must be unused in the portal (the manager's "Duplicate key" popup otherwise). Rows with the same
-        /// URI segments but another URL (e.g. a ?pslnkid= link) don't count. A user the agent deletes or points elsewhere: waits for that file.
+        /// URI segments but another URL (e.g. a ?pslnkid= link) or none don't count (as in the program's ArUrlUser). A user the agent deletes or points elsewhere: waits for that file.
         /// </summary>
         private static void CheckUrl(ManagedPlan plan, ManagedContext context, string portal, string self, Target target)
         {
@@ -449,7 +452,7 @@ namespace AppRefiner.CodeAssist.Managed
             var rows = ManagedSql.Rows(dm, "PSPRSMDEFN", new[] { "PORTAL_NAME", "PORTAL_URI_SEG1", "PORTAL_URI_SEG2", "PORTAL_URI_SEG3" },
                     new[] { portal, target.Menu, target.Component, target.Market }, 200)
                 .Where(r => !Same(ManagedSql.Text(r, "PORTAL_OBJNAME"), self))
-                .Where(r => ManagedSql.Text(r, "PORTAL_URLTEXT") is var url && (url.Length == 0 || Same(url, target.Url)));
+                .Where(r => ManagedSql.Text(r, "PORTAL_URLTEXT") is var url && Same(url, target.Url));
             foreach (var row in rows)
             {
                 string other = ManagedSql.Text(row, "PORTAL_OBJNAME").ToUpperInvariant();
@@ -532,7 +535,7 @@ namespace AppRefiner.CodeAssist.Managed
             foreach (var (rawKey, rawValue) in doc.Attributes ?? new())
             {
                 string key = rawKey.Trim().ToUpperInvariant();
-                if (problems != null && (key.Length == 0 || BadName(key))) { problems.Add($"attributes: name {rawKey} may only use A-Z, 0-9 and _."); continue; }
+                if (problems != null && key.Length == 0) { problems.Add("attributes: an attribute has no name."); continue; }
                 if (problems != null && result.ContainsKey(key)) { problems.Add($"attributes: {key} is listed twice."); continue; }
                 result[key] = (ManagedSql.Normalize(rawValue), labels.GetValueOrDefault(key, ""));
             }
@@ -635,6 +638,15 @@ namespace AppRefiner.CodeAssist.Managed
             "   Return RTrim(&v);\n" +
             "End-Function;\n\n";
 
+        /// <summary>
+        /// The catch of a save or delete function: an exception after the manager call (&amp;saved set) says so, because the
+        /// save committed and the read-back didn't finish.
+        /// </summary>
+        private const string SavedCatch =
+            "   catch Exception &e\n" +
+            "      If &saved Then\n         Return \"ERR: saved (the save commits), but \" | &e.ToString();\n      End-If;\n" +
+            "      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n";
+
         private static string SaveProgram(CrefChange c)
         {
             string P = S(c.Portal), N = S(c.Name), display = $"{c.Portal}/{c.Name}";
@@ -642,7 +654,7 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append("Function ArSaveCref() Returns string\n");
             f.Append("   Local %metadata:PortalRegStructDefn:PortalRegStructDefn_Manager &m = create %metadata:PortalRegStructDefn:PortalRegStructDefn_Manager();\n");
             f.Append("   Local %metadata:PortalRegStructDefn:PortalRegStructDefn &d;\n");
-            f.Append("   Local object &row, &val;\n   Local integer &i;\n   Local integer &found = 0;\n   Local string &key, &user;\n");
+            f.Append("   Local object &row, &val;\n   Local integer &i;\n   Local integer &found = 0;\n   Local string &key, &user;\n   Local boolean &saved = False;\n");
             f.Append("   try\n      &secErr = \"\";\n");
             // Every check and lookup comes before the save: it commits, and the manager's errors are popups.
             f.Append(c.IsNew
@@ -655,6 +667,8 @@ namespace AppRefiner.CodeAssist.Managed
             {
                 f.Append($"      &user = ArUrlUser({P}, {N}, {S(t.Menu)}, {S(t.Component)}, {S(t.Market)});\n");
                 f.Append($"      If All(&user) Then\n         Return \"ERR: {t.Url} is already used by content reference \" | &user | \" (nothing was saved)\";\n      End-If;\n");
+                f.Append($"      If SecCount2(\"PSPNLGRPDEFN\", \"PNLGRPNAME = :1 AND MARKET = :2\", {S(t.Component)}, {S(t.Market)}) = 0 Then\n" +
+                         $"         Return \"ERR: component {t.Component}.{t.Market} doesn't exist (nothing was saved)\";\n      End-If;\n");
                 f.Append($"      If SecCount2(\"PSMENUITEM\", \"MENUNAME = :1 AND PNLGRPNAME = :2 AND MARKET = '{t.Market}'\", {S(t.Menu)}, {S(t.Component)}) = 0 Then\n" +
                          $"         Return \"ERR: no item of menu {t.Menu} opens {t.Component}.{t.Market} (nothing was saved)\";\n      End-If;\n");
             }
@@ -760,6 +774,7 @@ namespace AppRefiner.CodeAssist.Managed
             f.Append(c.IsNew
                 ? $"      If Not &d.SaveNewDefn() Then\n         Return \"ERR: SaveNewDefn (content reference {display}) returned False\";\n      End-If;\n"
                 : $"      If Not &d.UpdateDefn() Then\n         Return \"ERR: UpdateDefn (content reference {display}) returned False\";\n      End-If;\n");
+            f.Append("      &saved = True;\n");
 
             // Read-back (after the save, which already committed: a mismatch says so). Blank text is stored as one space.
             const string Saved = "saved (the save commits), but";
@@ -797,11 +812,11 @@ namespace AppRefiner.CodeAssist.Managed
             foreach (var p in c.RemovePerms)
                 f.Append($"      If ArPermCount({P}, {N}, {S(p.Name)}, {S(p.Type)}) > 0 Then\n         Return \"ERR: {Saved} PSPRSMPERM still has {p.Display.Replace("\"", "")}\";\n      End-If;\n");
             foreach (var a in c.RemoveAttrs.Where(r => !c.AddAttrs.Any(n => n.Name == r.Name)))
-                f.Append($"      If ArAttrCount(\"{a.Table}\", {P}, {N}, {S(a.Name)}) > 0 Then\n         Return \"ERR: {Saved} {a.Table} still has {a.Name}\";\n      End-If;\n");
+                f.Append($"      If ArAttrCount(\"{a.Table}\", {P}, {N}, {S(a.Name)}) > 0 Then\n         Return \"ERR: {Saved} {a.Table} still has \" | {S(a.Name)};\n      End-If;\n");
             foreach (var a in c.AddAttrs)
-                f.Append($"      If ArAttrValue(\"{a.Table}\", {P}, {N}, {S(a.Name)}) <> RTrim({S(a.Value)}) Then\n         Return \"ERR: {Saved} {a.Table}.{a.Name} isn't what was written\";\n      End-If;\n");
+                f.Append($"      If ArAttrValue(\"{a.Table}\", {P}, {N}, {S(a.Name)}) <> RTrim({S(a.Value)}) Then\n         Return \"ERR: {Saved} {a.Table}.\" | {S(a.Name)} | \" isn't what was written\";\n      End-If;\n");
             f.Append($"      Return \"OK: saved content reference {display}\";\n");
-            f.Append("   catch Exception &e\n      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n");
+            f.Append(SavedCatch);
             var script = new MetadataTemplates.ScriptBuilder();
             script.Step($"{(c.IsNew ? "create" : "update")} content reference {display}", "ArSaveCref()");
             return MetadataTemplates.BuildProgram(new[] { "PortalRegStructDefn" }, new[] { MetadataTemplates.SecurityHelpers }, f + script.Build());
@@ -813,13 +828,15 @@ namespace AppRefiner.CodeAssist.Managed
             var f = new StringBuilder(Functions());
             f.Append("Function ArDeleteCref() Returns string\n");
             f.Append("   Local %metadata:PortalRegStructDefn:PortalRegStructDefn_Manager &m = create %metadata:PortalRegStructDefn:PortalRegStructDefn_Manager();\n");
+            f.Append("   Local boolean &saved = False;\n");
             f.Append("   try\n");
             f.Append($"      If Not &m.DeleteDefn({Key(portal, name)}) Then\n         Return \"ERR: DeleteDefn (content reference {display}) returned False\";\n      End-If;\n");
+            f.Append("      &saved = True;\n");
             f.Append($"      If ArCrefCount({P}, {N}, \"\", \"\") > 0 Then\n         Return \"ERR: content reference {display} is still in PSPRSMDEFN\";\n      End-If;\n");
             f.Append($"      If SecCount2(\"PSPRSMPERM\", \"PORTAL_NAME = :1 AND PORTAL_REFTYPE = 'C' AND PORTAL_OBJNAME = :2\", {P}, {N}) > 0 Then\n" +
                      $"         Return \"ERR: PSPRSMPERM still has rows for {display}\";\n      End-If;\n");
             f.Append($"      Return \"OK: deleted content reference {display}\";\n");
-            f.Append("   catch Exception &e\n      Return \"ERR: \" | &e.ToString();\n   end-try;\nEnd-Function;\n\n");
+            f.Append(SavedCatch);
             var script = new MetadataTemplates.ScriptBuilder();
             script.Step($"delete content reference {display}", "ArDeleteCref()");
             return MetadataTemplates.BuildProgram(new[] { "PortalRegStructDefn" }, new[] { MetadataTemplates.SecurityHelpers }, f + script.Build());
