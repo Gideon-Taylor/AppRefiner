@@ -8,9 +8,9 @@ namespace AppRefiner.CodeAssist.Managed
 {
     /// <summary>
     /// Permission lists from <c>permission_lists/&lt;CLASSID&gt;.yaml</c> (PermissionListDefn): create, delete, and changes to
-    /// the description, timeout and service operation access (PSAUTHWS, the <c>Awst</c> rows). The permission list owns
-    /// access to an operation; the operation file's <c>security</c> is only a copy.
-    /// Pages, web libraries and component interfaces aren't applied yet (their rows haven't been checked), and the two
+    /// the description, timeout, page access (PSAUTHITEM, the <c>Ait</c> rows) and service operation access (PSAUTHWS, the
+    /// <c>Awst</c> rows). The permission list owns access to an operation; the operation file's <c>security</c> is only a copy.
+    /// Web libraries and component interfaces aren't applied yet (their rows haven't been checked), and the two
     /// security-sensitive options (start application server, password email) are never changed from a file.
     /// </summary>
     public sealed class PermissionListChanges : IManagedDefinition
@@ -53,8 +53,10 @@ namespace AppRefiner.CodeAssist.Managed
             }
 
             after!.ServiceOperations ??= new();
+            after.Pages ??= new();
             var oldDoc = before ?? new PermissionListDocument();
             oldDoc.ServiceOperations ??= new();
+            oldDoc.Pages ??= new();
             if (context.Action == ManagedAction.Create)
             {
                 if (exists)
@@ -82,7 +84,6 @@ namespace AppRefiner.CodeAssist.Managed
                 plan.Problems.Add("can_start_application_server: isn't changed from a file. Put it back; the developer sets it in PIA if it's needed.");
             if ((after.AllowPasswordEmail ?? false) != (oldDoc.AllowPasswordEmail ?? false))
                 plan.Problems.Add("allow_password_email: isn't changed from a file. Put it back; the developer sets it in PIA if it's needed.");
-            NotYet(plan, "pages", Yaml(oldDoc.Pages) != Yaml(after.Pages));
             NotYet(plan, "web_libraries", Yaml(oldDoc.WebLibraries) != Yaml(after.WebLibraries));
             NotYet(plan, "component_interfaces", Yaml(oldDoc.ComponentInterfaces) != Yaml(after.ComponentInterfaces));
             if (ManagedSql.Normalize(oldDoc.LongDescription) != ManagedSql.Normalize(after.LongDescription))
@@ -100,13 +101,23 @@ namespace AppRefiner.CodeAssist.Managed
                 RequireOperation(plan, context, op);
             if (newOps.Count != after.ServiceOperations.Count)
                 plan.Problems.Add("service_operations: an operation is listed twice.");
+
+            // Page access: rows keyed by menu / bar / component (menu item) / page.
+            var oldPages = PageRows(oldDoc.Pages, new List<string>());
+            var newPages = PageRows(after.Pages, plan.Problems);
+            var addPages = newPages.Values.Where(r => !oldPages.ContainsKey(r.Key)).ToList();
+            var removePages = oldPages.Values.Where(r => !newPages.ContainsKey(r.Key)).ToList();
+            var changePages = newPages.Values.Where(r => oldPages.TryGetValue(r.Key, out var o) && (o.DisplayOnly != r.DisplayOnly || o.Actions != r.Actions)).ToList();
+            foreach (var row in addPages)
+                RequirePage(plan, context, row);
             ManagedSql.CheckLength(plan, "description", after.Description);
             if (plan.Problems.Count > 0) return plan;
 
             string description = ManagedSql.Normalize(after.Description);
             bool descriptionChanged = description != ManagedSql.Normalize(oldDoc.Description);
             bool timeoutChanged = after.TimeoutMinutes != oldDoc.TimeoutMinutes;
-            if (context.Action == ManagedAction.Update && !descriptionChanged && !timeoutChanged && add.Count == 0 && remove.Count == 0 && change.Count == 0)
+            if (context.Action == ManagedAction.Update && !descriptionChanged && !timeoutChanged && add.Count == 0 && remove.Count == 0 && change.Count == 0
+                && addPages.Count == 0 && removePages.Count == 0 && changePages.Count == 0)
                 return plan;
 
             if (context.Action == ManagedAction.Create) plan.Operations.Add($"Create permission list {name}");
@@ -115,11 +126,17 @@ namespace AppRefiner.CodeAssist.Managed
             foreach (var (op, actions) in add) plan.Operations.Add($"Give access to service operation {op}{(actions == FullAccess ? "" : $" (authorized actions {actions})")}");
             foreach (string op in remove) plan.Operations.Add($"Remove access to service operation {op}");
             foreach (var (op, actions) in change) plan.Operations.Add($"Service operation {op}: authorized actions {actions}");
+            foreach (var row in addPages) plan.Operations.Add($"Give access to page {row.Key} ({Describe(row)})");
+            foreach (var row in removePages) plan.Operations.Add($"Remove access to page {row.Key}");
+            foreach (var row in changePages) plan.Operations.Add($"Page {row.Key}: {Describe(row)}");
             if (plan.Waiting.Count > 0) return plan;
             foreach (string op in add.Select(a => a.Key).Concat(remove).Concat(change.Select(c => c.Key)))
                 plan.Related.Add(ServiceOperationChanges.PathFor(op));
+            foreach (string menu in addPages.Concat(removePages).Concat(changePages).Select(r => r.Menu).Distinct())
+                plan.Related.Add(MenuPath(menu));
             plan.Program = SaveProgram(name, context.Action == ManagedAction.Create, descriptionChanged || context.Action == ManagedAction.Create ? description : null,
-                timeoutChanged || context.Action == ManagedAction.Create ? after.TimeoutMinutes : null, add, remove, change, newOps);
+                timeoutChanged || context.Action == ManagedAction.Create ? after.TimeoutMinutes : null, add, remove, change, newOps,
+                addPages, removePages, changePages);
             return plan;
         }
 
@@ -128,6 +145,127 @@ namespace AppRefiner.CodeAssist.Managed
             list.Where(s => !string.IsNullOrWhiteSpace(s.ServiceOperation))
                 .GroupBy(s => s.ServiceOperation.Trim().ToUpperInvariant())
                 .ToDictionary(g => g.Key, g => g.First().FullAccess == true ? FullAccess : g.First().AuthorizedActions ?? FullAccess);
+
+        /// <summary>One page access row: names upper case, <see cref="Actions"/> the PSAUTHITEM.AUTHORIZEDACTIONS bits.</summary>
+        public sealed record PageRow(string Menu, string Bar, string Item, string Page, bool DisplayOnly, int Actions)
+        {
+            public string Key => $"{Menu}.{Bar}.{Item}.{Page}";
+        }
+
+        /// <summary>The <c>actions</c> names, in bit order (1, 2, 4, 8).</summary>
+        private static readonly string[] PageActionNames = { "add", "update_display", "update_display_all", "correction" };
+
+        private static string Describe(PageRow row)
+        {
+            var names = PageActionNames.Where((_, i) => (row.Actions & (1 << i)) != 0).ToList();
+            return $"actions {(names.Count == 0 ? "none" : string.Join(", ", names))} ({row.Actions}){(row.DisplayOnly ? ", display only" : "")}";
+        }
+
+        private static string MenuPath(string menu) => SyncPaths.Relative("menus", menu, "menu.yaml");
+
+        /// <summary>
+        /// The file's page rows by key. <c>actions</c> and <c>authorized_actions</c> must agree when both are given; with only
+        /// one (authorized_actions 0 counts as not given) that one is used. Bad rows and duplicates go to <paramref name="problems"/>.
+        /// </summary>
+        private static Dictionary<string, PageRow> PageRows(List<PageAccessDocument> list, List<string> problems)
+        {
+            var rows = new Dictionary<string, PageRow>();
+            foreach (var p in list)
+            {
+                string U(string? v) => (v ?? "").Trim().ToUpperInvariant();
+                string menu = U(p.Menu), bar = U(p.Bar), item = U(p.Component), page = U(p.Page);
+                string where = $"{menu}.{bar}.{item}.{page}";
+                if (menu.Length == 0 || bar.Length == 0 || item.Length == 0 || page.Length == 0)
+                {
+                    problems.Add($"pages: {where} needs menu, bar, component and page.");
+                    continue;
+                }
+                int decoded = 0;
+                bool known = true;
+                foreach (string action in p.Actions ?? new())
+                {
+                    int bit = Array.IndexOf(PageActionNames, action.Trim().ToLowerInvariant());
+                    if (bit < 0) { problems.Add($"pages: {where} has unknown action {action} (use {string.Join(", ", PageActionNames)})."); known = false; }
+                    else decoded |= 1 << bit;
+                }
+                if (!known) continue;
+                int actions = p.AuthorizedActions;
+                if ((p.Actions?.Count ?? 0) > 0)
+                {
+                    if (actions != 0 && actions != decoded)
+                    {
+                        problems.Add($"pages: {where} has actions [{string.Join(", ", p.Actions!)}] ({decoded}) but authorized_actions {actions}. Change both together.");
+                        continue;
+                    }
+                    actions = decoded;
+                }
+                if (actions < 0 || actions > 15)
+                {
+                    problems.Add($"pages: {where} authorized_actions {actions} isn't a combination of 1, 2, 4 and 8.");
+                    continue;
+                }
+                var row = new PageRow(menu, bar, item, page, p.DisplayOnly ?? false, actions);
+                if (!rows.TryAdd(row.Key, row)) problems.Add($"pages: {where} is listed twice.");
+            }
+            return rows;
+        }
+
+        /// <summary>
+        /// A new row needs its menu item (PSMENUITEM) and the page on that item's component (PSPNLGROUP), each existing or
+        /// created by the agent's menu / component file (then this waits for it).
+        /// </summary>
+        private static void RequirePage(ManagedPlan plan, ManagedContext context, PageRow row)
+        {
+            var dm = context.DataManager;
+            string component, market;
+            var item = ManagedSql.Rows(dm, "PSMENUITEM", new[] { "MENUNAME", "BARNAME", "ITEMNAME" }, new[] { row.Menu, row.Bar, row.Item }, 1).FirstOrDefault();
+            if (item != null)
+            {
+                component = ManagedSql.Text(item, "PNLGRPNAME");
+                market = ManagedSql.Text(item, "MARKET");
+            }
+            else
+            {
+                string menuPath = MenuPath(row.Menu);
+                string? yaml = context.IsChanged(menuPath) ? context.ReadFile(menuPath) : null;
+                var agentItem = yaml != null && ManagedSql.TryParse(yaml, out MenuDocument? menu, out _)
+                    ? (menu!.Bars ?? new()).Where(b => Same(b.Bar, row.Bar)).SelectMany(b => b.Items ?? new()).FirstOrDefault(i => Same(i.Item, row.Item))
+                    : null;
+                if (agentItem == null)
+                {
+                    plan.Problems.Add($"pages: menu item {row.Menu}.{row.Bar}.{row.Item} doesn't exist. Add it to the menu ({menuPath}) in the same changes, or fix the names.");
+                    return;
+                }
+                AddWaiting(plan, new ManagedDependency("menu", row.Menu, $"Menu item {row.Menu}.{row.Bar}.{row.Item} doesn't exist yet: apply {menuPath} first.", menuPath));
+                component = (agentItem.Component ?? "").Trim().ToUpperInvariant();
+                market = string.IsNullOrWhiteSpace(agentItem.Market) ? "GBL" : agentItem.Market.Trim().ToUpperInvariant();
+            }
+            if (component.Length == 0)
+            {
+                plan.Problems.Add($"pages: menu item {row.Menu}.{row.Bar}.{row.Item} doesn't open a component, so it has no pages to give access to.");
+                return;
+            }
+
+            bool onComponent = ManagedSql.Rows(dm, "PSPNLGROUP", new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market })
+                .Any(r => Same(ManagedSql.Text(r, "ITEMNAME"), row.Page) || Same(ManagedSql.Text(r, "PNLNAME"), row.Page));
+            if (onComponent) return;
+            string componentPath = ComponentSyncHandler.PathFor(component, market);
+            string? componentYaml = context.IsChanged(componentPath) ? context.ReadFile(componentPath) : null;
+            bool agentAdds = componentYaml != null && ManagedSql.TryParse(componentYaml, out ComponentDocument? doc, out _) &&
+                (doc!.Pages ?? new()).Any(p => Same(p.ItemName, row.Page) || Same(p.Page, row.Page));
+            if (agentAdds)
+                AddWaiting(plan, new ManagedDependency("component", $"{component}.{market}", $"Page {row.Page} isn't on component {component}.{market} yet: apply {componentPath} first.", componentPath));
+            else
+                plan.Problems.Add($"pages: page {row.Page} isn't on component {component}.{market} (menu item {row.Menu}.{row.Bar}.{row.Item}). " +
+                                  $"Add it to the component ({componentPath}) in the same changes, or fix the page name.");
+        }
+
+        private static bool Same(string? a, string b) => string.Equals((a ?? "").Trim(), b, StringComparison.OrdinalIgnoreCase);
+
+        private static void AddWaiting(ManagedPlan plan, ManagedDependency dependency)
+        {
+            if (!plan.Waiting.Any(w => w.SatisfiedBy == dependency.SatisfiedBy && w.Message == dependency.Message)) plan.Waiting.Add(dependency);
+        }
 
         /// <summary>The operation must exist, or be created by the agent's operation file (then this waits for it).</summary>
         internal static void RequireOperation(ManagedPlan plan, ManagedContext context, string op)
@@ -182,13 +320,25 @@ namespace AppRefiner.CodeAssist.Managed
         private static string S(string value) => MetadataTemplates.Str(value);
 
         private static string SaveProgram(string name, bool isNew, string? description, int? timeout,
-            List<KeyValuePair<string, int>> add, List<string> remove, List<KeyValuePair<string, int>> change, Dictionary<string, int> expected)
+            List<KeyValuePair<string, int>> add, List<string> remove, List<KeyValuePair<string, int>> change, Dictionary<string, int> expected,
+            List<PageRow> addPages, List<PageRow> removePages, List<PageRow> changePages)
         {
             var f = new StringBuilder();
+            if (addPages.Count + removePages.Count + changePages.Count > 0)
+            {
+                // PSAUTHITEM rows for one page key, with an optional extra condition (literal numbers only).
+                f.Append("Function ArPageAccessCount(&cls As string, &menu As string, &bar As string, &item As string, &page As string, &extra As string) Returns integer\n");
+                f.Append("   Local integer &n;\n");
+                f.Append("   SQLExec(\"SELECT COUNT(*) FROM PSAUTHITEM WHERE CLASSID = :1 AND MENUNAME = :2 AND BARNAME = :3 AND BARITEMNAME = :4 AND PNLITEMNAME = :5\" | &extra, &cls, &menu, &bar, &item, &page, &n);\n");
+                f.Append("   Return &n;\n");
+                f.Append("End-Function;\n\n");
+            }
             f.Append("Function ArSavePermissionList() Returns string\n");
             f.Append("   Local %metadata:PermissionListDefn:PermissionListDefn_Manager &m = create %metadata:PermissionListDefn:PermissionListDefn_Manager();\n");
             f.Append("   Local %metadata:PermissionListDefn:PermissionListDefn &d;\n");
             f.Append("   Local object &row;\n   Local integer &i;\n");
+            if (removePages.Count + changePages.Count > 0)
+                f.Append("   Local integer &iMenu, &iBar, &iItem, &iPage;\n   Local integer &found = 0;\n   Local string &key;\n");
             f.Append("   try\n      &secErr = \"\";\n");
             if (isNew)
             {
@@ -212,6 +362,40 @@ namespace AppRefiner.CodeAssist.Managed
                 else f.Append($"            SecSet(&row, \"AuthActions\", {change.First(c => c.Key == op).Value});\n");
                 f.Append("         End-If;\n      End-For;\n");
             }
+            if (removePages.Count + changePages.Count > 0)
+            {
+                // One pass from the last row down (a list can have thousands of rows): delete or edit the matched ones.
+                f.Append("      If &d.Count_Ait > 0 Then\n");
+                f.Append("         &row = &d.Get_Ait(1);\n");
+                f.Append("         &iMenu = &row.GetFieldIndex(\"MenuName\");\n         &iBar = &row.GetFieldIndex(\"BarName\");\n");
+                f.Append("         &iItem = &row.GetFieldIndex(\"BarItemName\");\n         &iPage = &row.GetFieldIndex(\"PnlItemName\");\n");
+                f.Append("         If &iMenu = 0 Or &iBar = 0 Or &iItem = 0 Or &iPage = 0 Then\n            Return \"ERR: page access rows (Ait) have no MenuName/BarName/BarItemName/PnlItemName\";\n         End-If;\n");
+                f.Append("      End-If;\n");
+                f.Append("      For &i = &d.Count_Ait To 1 Step - 1\n");
+                f.Append("         &row = &d.Get_Ait(&i);\n");
+                f.Append("         &key = Upper(RTrim(String(&row.GetFieldValue(&iMenu)))) | \".\" | Upper(RTrim(String(&row.GetFieldValue(&iBar)))) | \".\" | " +
+                         "Upper(RTrim(String(&row.GetFieldValue(&iItem)))) | \".\" | Upper(RTrim(String(&row.GetFieldValue(&iPage))));\n");
+                f.Append("         Evaluate &key\n");
+                foreach (var row in removePages)
+                    f.Append($"         When {S(row.Key)}\n            &d.Delete_Ait(&i);\n            &found = &found + 1;\n            Break;\n");
+                foreach (var row in changePages)
+                    f.Append($"         When {S(row.Key)}\n            SecSet(&row, \"DisplayOnly\", {(row.DisplayOnly ? "True" : "False")});\n" +
+                             $"            SecSet(&row, \"AuthorizedActions\", {row.Actions});\n            &found = &found + 1;\n            Break;\n");
+                f.Append("         End-Evaluate;\n");
+                f.Append("      End-For;\n");
+                f.Append($"      If &found < {removePages.Count + changePages.Count} Then\n" +
+                         $"         Return \"ERR: found \" | &found | \" of the {removePages.Count + changePages.Count} page access rows to remove or change (re-sync the permission list)\";\n      End-If;\n");
+            }
+            foreach (var row in addPages)
+            {
+                f.Append("      &row = &d.Append_Ait(&d.Count_Ait);\n");
+                f.Append($"      SecSet(&row, \"MenuName\", {S(row.Menu)});\n");
+                f.Append($"      SecSet(&row, \"BarName\", {S(row.Bar)});\n");
+                f.Append($"      SecSet(&row, \"BarItemName\", {S(row.Item)});\n");
+                f.Append($"      SecSet(&row, \"PnlItemName\", {S(row.Page)});\n");
+                f.Append($"      SecSet(&row, \"DisplayOnly\", {(row.DisplayOnly ? "True" : "False")});\n");
+                f.Append($"      SecSet(&row, \"AuthorizedActions\", {row.Actions});\n");
+            }
             foreach (var (op, actions) in add)
             {
                 f.Append("      &row = &d.Append_Awst(&d.Count_Awst);\n");
@@ -223,6 +407,12 @@ namespace AppRefiner.CodeAssist.Managed
                 ? $"      If Not &d.SaveNewDefn() Then\n         Return \"ERR: SaveNewDefn (permission list {name}) returned False\";\n      End-If;\n"
                 : $"      If Not &d.UpdateDefn() Then\n         Return \"ERR: UpdateDefn (permission list {name}) returned False\";\n      End-If;\n");
             f.Append($"      If SecCount1(\"PSCLASSDEFN\", \"CLASSID = :1\", {S(name)}) = 0 Then\n         Return \"ERR: permission list {name} isn't in PSCLASSDEFN after the save\";\n      End-If;\n");
+            foreach (var row in addPages.Concat(changePages))
+                f.Append($"      If ArPageAccessCount({S(name)}, {S(row.Menu)}, {S(row.Bar)}, {S(row.Item)}, {S(row.Page)}, \" AND AUTHORIZEDACTIONS = {row.Actions} AND DISPLAYONLY = {(row.DisplayOnly ? 1 : 0)}\") = 0 Then\n" +
+                         $"         Return \"ERR: PSAUTHITEM has no row for page {row.Key} with actions {row.Actions}{(row.DisplayOnly ? ", display only" : "")}\";\n      End-If;\n");
+            foreach (var row in removePages)
+                f.Append($"      If ArPageAccessCount({S(name)}, {S(row.Menu)}, {S(row.Bar)}, {S(row.Item)}, {S(row.Page)}, \"\") > 0 Then\n" +
+                         $"         Return \"ERR: PSAUTHITEM still has page {row.Key}\";\n      End-If;\n");
             foreach (var (op, actions) in expected.Where(e => add.Any(a => a.Key == e.Key) || change.Any(c => c.Key == e.Key)))
                 f.Append($"      If SecCount2(\"PSAUTHWS\", \"CLASSID = :1 AND IB_OPERATIONNAME = :2 AND AUTHORIZEDACTIONS = {actions}\", {S(name)}, {S(op)}) = 0 Then\n" +
                          $"         Return \"ERR: PSAUTHWS has no row for {op} with actions {actions}\";\n      End-If;\n");
