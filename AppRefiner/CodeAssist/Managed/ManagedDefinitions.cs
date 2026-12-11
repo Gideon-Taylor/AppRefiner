@@ -117,6 +117,18 @@ namespace AppRefiner.CodeAssist.Managed
         /// <summary>Run the program in patch mode (<see cref="Database.SqlProxy.PeopleCodeRunFlags.PatchMode"/>): application package saves.</summary>
         public bool PatchMode { get; set; }
 
+        /// <summary>Run after <see cref="Program"/> is committed (its own run); null = one run. A new class's package and class come first, then its code.</summary>
+        public string? SecondProgram { get; set; }
+
+        /// <summary>The PeopleCode program this plan saves (its text compiles on save), or null.</summary>
+        public ProgramKeys? SavesProgram { get; set; }
+
+        /// <summary>The text <see cref="SavesProgram"/> is saved with (LF line endings): compile error offsets refer to it.</summary>
+        public string? SubmittedText { get; set; }
+
+        /// <summary>Files whose changes refer to each other in a cycle with this one (filled in when review settles readiness).</summary>
+        public List<string> CycleWith { get; } = new();
+
         /// <summary>The %Metadata program; null when there's nothing to do or it can't be applied.</summary>
         public string? Program { get; set; }
 
@@ -171,17 +183,18 @@ namespace AppRefiner.CodeAssist.Managed
         public static IManagedDefinition? For(string path) => All.FirstOrDefault(t => t.Owns(path));
 
         /// <summary>
-        /// The type that applies this change: a path-owned type, or <see cref="ProgramDeletion"/> for a deleted
-        /// program file it supports. Null if AppRefiner can't apply it through %Metadata.
+        /// The type that applies this change: a path-owned type, <see cref="PeopleCodeChanges"/> for an added or edited program file, or
+        /// <see cref="ProgramDeletion"/> / <see cref="AppClassChanges"/> for a deleted one. Null if AppRefiner can't apply it through %Metadata.
         /// </summary>
         public static IManagedDefinition? For(CodeAssistSession session, ChangedFile change)
         {
             if (For(change.Path) is { } type) return type;
-            if (change.Change == FileChange.Modified || !change.Path.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase)) return null;
+            if (!change.Path.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase)) return null;
             var program = new ProgramPaths(session.Root).Find(change.Path, out bool isReference);
             if (program == null || isReference) return null;
+            if (change.Change != FileChange.Deleted) return PeopleCodeChanges.Supports(program) ? new PeopleCodeChanges(program) : null;
             if (AppClassChanges.Supports(program)) return new AppClassChanges(program);
-            return change.Change == FileChange.Deleted && ProgramDeletion.Supports(program) ? new ProgramDeletion(program) : null;
+            return ProgramDeletion.Supports(program) ? new ProgramDeletion(program) : null;
         }
 
         /// <summary>Plans a changed file of a managed type, or returns null if no type applies it. Throws on query failures.</summary>
