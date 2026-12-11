@@ -12,10 +12,11 @@ namespace AppRefiner.CodeAssist.Managed
     /// running into other controls and controls placed outside the group box they're listed in (preview_page, and
     /// warnings at submit), <see cref="RenderPng"/> draws the page 1:1 (preview_page). Pure functions over a
     /// <see cref="PageDocument"/>: text widths and field lengths come in as functions.
-    /// <para><b>Label convention</b> (an assumption, not read from App Designer): an edit box's, drop-down's or long
-    /// edit's label sits to the left of its <c>at</c>, ending <see cref="LabelGap"/> px before the box; a check box's or
-    /// radio button's label is to the right of its 13 px box. A control without <c>label</c> shows the field's own
-    /// label, which isn't known here: the field name stands in for it.</para>
+    /// <para><b>Labels</b> (<see cref="PageControlDefaults.LabelSideOf"/>, probed live 2026-12-11): an edit box's,
+    /// drop-down's or long edit's label sits left of its <c>at</c>, right-aligned up to the box (PIA draws a new control's
+    /// label that way), here ending <see cref="LabelGap"/> px before it; a check box's or radio button's label is right of
+    /// its 13 px box. A control without <c>label</c> shows its field's label: callers fill it with <see cref="WithLabels"/>;
+    /// otherwise the field name stands in for it.</para>
     /// <para><b>Font.</b> Text is measured and drawn in MS Sans Serif 8 pt (11 px em, the classic default style
     /// sheet's page font) whatever the page's style sheet: reading a style sheet's font from the database isn't done.</para>
     /// </summary>
@@ -106,7 +107,44 @@ namespace AppRefiner.CodeAssist.Managed
             { "edit_box", "drop_down", "long_edit", "check_box", "radio_button", "push_button" };
 
         /// <summary>Types whose label is to the left of the box.</summary>
-        private static bool LabelLeft(string type) => type is "edit_box" or "drop_down" or "long_edit";
+        private static bool LabelLeft(string type) => PageControlDefaults.LabelSideOf(type) == PageControlDefaults.LabelSide.Left;
+
+        private static bool LabelRight(string type) => PageControlDefaults.LabelSideOf(type) == PageControlDefaults.LabelSide.Right;
+
+        /// <summary>
+        /// The leftmost <c>at</c> that leaves room for a left label <paramref name="labelWidth"/> px wide inside a container
+        /// whose left edge is <paramref name="containerLeft"/> (0 for the page): its padding, the label, the gap, on the grid.
+        /// </summary>
+        public static int LeftForLabel(int containerLeft, int labelWidth) =>
+            labelWidth <= 0 ? containerLeft + Margin : Snap(containerLeft + Margin + labelWidth + LabelGap);
+
+        /// <summary>Text widths cached for one call (MeasureText takes a lock and a GDI call).</summary>
+        private static Func<string, int> Memo(Func<string, int> textWidth)
+        {
+            var cache = new Dictionary<string, int>(StringComparer.Ordinal);
+            return t =>
+            {
+                if (!cache.TryGetValue(t, out int w)) cache[t] = w = textWidth(t);
+                return w;
+            };
+        }
+
+        /// <summary>
+        /// A copy of <paramref name="doc"/> where each bound control without <c>label</c> has the label its field shows
+        /// (<paramref name="defaultLabel"/> of record and field, e.g. the record field's label or the field's default label),
+        /// so measuring and drawing use the real text. For layout and pictures only: never written to the agent's file.
+        /// </summary>
+        public static PageDocument WithLabels(PageDocument doc, Func<string, string, string?> defaultLabel)
+        {
+            var result = Clone(doc);
+            var (_, all) = Build(result);
+            foreach (var n in all.Where(n => n.Doc.Label == null && n.Field != null))
+            {
+                string rec = n.Value[..n.Value.IndexOf('.')].Trim().ToUpperInvariant();
+                if (defaultLabel(rec, n.Field!) is { Length: > 0 } label) n.Doc.Label = label;
+            }
+            return result;
+        }
 
         /// <summary>Types lined up in the field column (after the widest label).</summary>
         private static bool InColumn(string type) => BoundTypes.Contains(type);
@@ -156,20 +194,21 @@ namespace AppRefiner.CodeAssist.Managed
             n.Field is { } f && fieldLength(f) is int l && l > 0 ? l : 0;
 
         /// <summary>Width and height the control takes: its size, else Apply's default; types that store none from their text.</summary>
-        private static (int W, int H) SizeOf(Node n, Func<string, int> textWidth, Func<string, int?> fieldLength)
+        private static (int W, int H) SizeOf(Node n, Func<string, int> textWidth, Func<string, int?> fieldLength,
+            Func<string, (int, int)?>? pageSize = null)
         {
             switch (n.Type)
             {
                 case "static_text":
                     return (Math.Max(GridStep, textWidth(n.Value)), TextHeight);
-                case "check_box":
-                case "radio_button":
+                case var t when LabelRight(t):
                 {
                     string label = LabelText(n);
                     return (CheckSize + (label.Length > 0 ? LabelGap + textWidth(label) : 0), CheckSize);
                 }
             }
             if (n.Doc.Size is [int w, int h] && w > 0 && h > 0) return (w, h);
+            if (n.Type == "subpage" && pageSize?.Invoke(n.Value.ToUpperInvariant()) is { } sub) return sub;
             var d = PageControlDefaults.DefaultSize(n.Type, FieldLength(n, fieldLength));
             return d.Width > 0 && d.Height > 0 ? d : (TextHeight, TextHeight); // subpage, unknown types: a placeholder
         }
@@ -208,8 +247,10 @@ namespace AppRefiner.CodeAssist.Managed
         /// length); a group box, frame or scroll area without a size that holds controls is sized to hold them; grid
         /// columns get <c>[width, 15]</c>. Static text, check boxes and radio buttons store no size and get none.
         /// </summary>
-        public static PageDocument Layout(PageDocument doc, Func<string, int> textWidthPx, Func<string, int?> fieldLength)
+        public static PageDocument Layout(PageDocument doc, Func<string, int> textWidthPx, Func<string, int?> fieldLength,
+            Func<string, (int, int)?>? pageSize = null)
         {
+            textWidthPx = Memo(textWidthPx);
             var result = Clone(doc);
             var (top, all) = Build(result);
             Box Extent(Node n) => ExtentOf(n, textWidthPx, fieldLength);
@@ -222,7 +263,7 @@ namespace AppRefiner.CodeAssist.Managed
             {
                 int widestLabel = list.Where(n => !n.IsColumn && !n.Positioned && LabelLeft(n.Type))
                                       .Select(n => LabelText(n).Trim().Length > 0 ? textWidthPx(LabelText(n)) : 0).DefaultIfEmpty(0).Max();
-                int column = widestLabel > 0 ? Snap(originX + widestLabel + LabelGap) : originX;
+                int column = widestLabel > 0 ? LeftForLabel(originX - Margin, widestLabel) : originX;
                 int cursor = originY;
                 foreach (var n in list)
                 {
@@ -231,7 +272,8 @@ namespace AppRefiner.CodeAssist.Managed
                     bool fit = IsBox(n.Type) && n.Doc.Size == null && n.Children.Any(c => !c.IsColumn);
                     if (n.Doc.Size == null && StoresSize(n.Type) && !fit)
                     {
-                        var (w, h) = PageControlDefaults.DefaultSize(n.Type, FieldLength(n, fieldLength));
+                        var (w, h) = n.Type == "subpage" && pageSize?.Invoke(n.Value.ToUpperInvariant()) is { } sub
+                            ? sub : PageControlDefaults.DefaultSize(n.Type, FieldLength(n, fieldLength));
                         if (w > 0 && h > 0) n.Doc.Size = new[] { w, h };
                     }
                     if (!hadAt)
@@ -271,12 +313,15 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>
         /// A copy of <paramref name="doc"/> placed the way Apply places a new page's controls (PageChanges.Place): a missing
-        /// size from the type, a missing at below the control before it in the same list (same left, 8 px below its bottom,
-        /// or below its top + 12 when it has no size), the first one at 8, 8 or inside its container (+8, +20 in a group
-        /// box, +8, +8 otherwise); grid columns <c>[width, 15]</c>. What preview_page draws, and what submit checks.
+        /// size from the type (a subpage's from <paramref name="pageSize"/>), a missing at below the control before it in the
+        /// same list (same left, 8 px below its bottom, or below its top + 12 when it has no size), the first one at 8, 8 or
+        /// inside its container (+8, +20 in a group box, +8, +8 otherwise), moved right when a left label wouldn't fit
+        /// (<see cref="LeftForLabel"/>); grid columns <c>[width, 15]</c>. What preview_page draws, and what submit checks.
         /// </summary>
-        public static PageDocument PlaceLikeApply(PageDocument doc, Func<string, int?> fieldLength)
+        public static PageDocument PlaceLikeApply(PageDocument doc, Func<string, int?> fieldLength, Func<string, int>? textWidthPx = null,
+            Func<string, (int, int)?>? pageSize = null)
         {
+            var textWidth = Memo(textWidthPx ?? (t => MeasureText(t, doc.StyleSheet)));
             var result = Clone(doc);
             var (top, _) = Build(result);
 
@@ -298,7 +343,8 @@ namespace AppRefiner.CodeAssist.Managed
                     if (!StoresSize(n.Type)) n.Doc.Size = null;
                     else if (n.Doc.Size is not [_, _])
                     {
-                        var (w, h) = PageControlDefaults.DefaultSize(n.Type, FieldLength(n, fieldLength));
+                        var (w, h) = n.Type == "subpage" && pageSize?.Invoke(n.Value.ToUpperInvariant()) is { } sub
+                            ? sub : PageControlDefaults.DefaultSize(n.Type, FieldLength(n, fieldLength));
                         n.Doc.Size = w > 0 || h > 0 ? new[] { w, h } : null;
                     }
                     if (!n.Positioned)
@@ -308,6 +354,8 @@ namespace AppRefiner.CodeAssist.Managed
                         else if (container != null && container.Positioned)
                             n.Doc.At = new[] { container.X + 8, container.Y + (container.Type == "group_box" ? 20 : 8) };
                         else n.Doc.At = new[] { 8, 8 };
+                        if (LabelLeft(n.Type) && LabelText(n).Trim() is { Length: > 0 } label)
+                            n.Doc.At[0] = Math.Max(n.X, LeftForLabel(container != null && container.Positioned ? container.X : 0, textWidth(label)));
                     }
                     PlaceList(n.Children, n);
                     prev = n;
@@ -327,18 +375,23 @@ namespace AppRefiner.CodeAssist.Managed
         /// frame or scroll area but placed outside it or running past its edge. Each names the controls by type and value
         /// as the page plan does.
         /// </summary>
-        public static IReadOnlyList<string> Check(PageDocument doc, Func<string, int> textWidthPx)
+        public static IReadOnlyList<string> Check(PageDocument doc, Func<string, int> textWidthPx) => Check(doc, textWidthPx, null);
+
+        /// <summary><see cref="Check(PageDocument, Func{string, int})"/>, a missing size taken as Apply's (edit box width from <paramref name="fieldLength"/>).</summary>
+        public static IReadOnlyList<string> Check(PageDocument doc, Func<string, int> textWidthPx, Func<string, int?>? fieldLength)
         {
+            textWidthPx = Memo(textWidthPx);
             var problems = new List<string>();
             void Add(string message)
             {
                 if (!problems.Contains(message)) problems.Add(message);
             }
-            Func<string, int?> noLength = _ => null;
+            Func<string, int?> noLength = fieldLength ?? (_ => null);
             var (_, all) = Build(doc);
             var placed = all.Where(n => !n.IsColumn && n.Positioned && n.Type.Length > 0).ToList();
             var shown = placed.Where(n => n.Doc.Invisible != true && n.Type != "secondary_page").ToList();
-            Box BoxOfN(Node n) => BoxOf(n, textWidthPx, noLength);
+            var boxes = placed.ToDictionary(n => n, n => BoxOf(n, textWidthPx, noLength));
+            Box BoxOfN(Node n) => boxes.TryGetValue(n, out var b) ? b : BoxOf(n, textWidthPx, noLength);
 
             // Outside the page.
             int? pageWidth = doc.Size?.Width is int pw && pw > 0 ? pw : null, pageHeight = doc.Size?.Height is int ph && ph > 0 ? ph : null;
@@ -442,7 +495,7 @@ namespace AppRefiner.CodeAssist.Managed
         /// </summary>
         public static byte[] RenderPng(PageDocument doc, IReadOnlyList<string> problems)
         {
-            Func<string, int> textWidth = t => MeasureText(t, doc.StyleSheet);
+            Func<string, int> textWidth = Memo(t => MeasureText(t, doc.StyleSheet));
             Func<string, int?> noLength = _ => null;
             var (_, all) = Build(doc);
             var placed = all.Where(n => !n.IsColumn && n.Positioned && n.Type.Length > 0).ToList();
@@ -630,7 +683,7 @@ namespace AppRefiner.CodeAssist.Managed
             if (rowTop + ColumnHeight > r.Bottom) return;
             g.FillRectangle(heading, r.X + 1, headTop, r.Width - 2, 17);
             g.DrawLine(line, r.X, rowTop - 1, r.Right - 1, rowTop - 1);
-            var oldClip = g.Clip;
+            var state = g.Save();
             g.SetClip(new Rectangle(r.X + 1, r.Y + 1, r.Width - 2, r.Height - 2));
             int x = r.X + 2;
             foreach (var col in grid.Children.Where(c => c.IsColumn && c.Doc.Invisible != true && c.Type != "secondary_page"))
@@ -655,7 +708,7 @@ namespace AppRefiner.CodeAssist.Managed
                 }
                 x += w + 4;
             }
-            g.Clip = oldClip;
+            g.Restore(state);
         }
 
         // ------------------------------------------------------------------ writing the agent's file
@@ -694,15 +747,13 @@ namespace AppRefiner.CodeAssist.Managed
                     if (Child(map, "size") == null && c.Size is [int w, int h]) add.Add($"size: [{w}, {h}]");
                     if (add.Count > 0 && map.Style != YamlDotNet.Core.Events.MappingStyle.Flow && map.Children.Count > 0)
                     {
+                        // Right after the first pair (the type key): a comment above the next key stays with that key.
                         var keys = map.Children.Keys.ToList();
                         int indent = (int)keys[0].Start.Column - 1;
                         int before;
-                        if (keys.Count > 1) before = (int)keys[1].Start.Line - 1;
-                        else
-                        {
-                            var end = map.Children[keys[0]].End;
-                            before = end.Column <= 1 ? (int)end.Line - 1 : (int)end.Line;
-                        }
+                        if (map.Children[keys[0]] is YamlScalarNode first)
+                            before = first.End.Column <= 1 ? (int)first.End.Line - 1 : (int)first.End.Line;
+                        else before = keys.Count > 1 ? (int)keys[1].Start.Line - 1 : (int)map.End.Line - 1;
                         inserts.Add((before, add.Select(a => new string(' ', indent) + a + (crlf ? "\r" : "")).ToList()));
                         filled++;
                     }

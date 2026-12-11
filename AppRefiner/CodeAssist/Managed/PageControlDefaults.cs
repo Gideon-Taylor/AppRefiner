@@ -146,6 +146,24 @@ namespace AppRefiner.CodeAssist.Managed
             _ => (0, 0), // static_text, check_box, radio_button, subpage, unknown
         };
 
+        /// <summary>Which side of a control its label is drawn on.</summary>
+        public enum LabelSide { None, Left, Right }
+
+        /// <summary>
+        /// The side a control's label sits on, by page.yaml type: the one rule the layout helper, the sketches and placement use.
+        /// Probed live (EP92U058, 2026-12-11): edit box, drop-down and long edit labels are left of the field at its top,
+        /// with either <c>LblLoc</c> (PSPNLFIELD.EDITLBLLEFT..BOTTOM hold the label's own rectangle; LBLLOC 0 and 1 both
+        /// put it left, so LBLLOC isn't the side); a new control's label rectangle is stored degenerate (4,0,4,0) and PIA
+        /// right-aligns the label up to the field. Image fields are labelled the same way. Check boxes and radio buttons
+        /// have their label to the right of the box; other controls carry their text inside (buttons, boxes' titles).
+        /// </summary>
+        public static LabelSide LabelSideOf(string type) => type switch
+        {
+            "edit_box" or "drop_down" or "long_edit" or "image" => LabelSide.Left,
+            "check_box" or "radio_button" => LabelSide.Right,
+            _ => LabelSide.None,
+        };
+
         private static int CharWidth(int fieldLength)
         {
             int w = Math.Max(0, fieldLength) * 4 + 12;

@@ -417,6 +417,24 @@ No type is "create refused". Level-1 scrolls (grid, scroll area) over a **derive
 - `PageControlDefaults.DefaultSize` gives sizes for a control without `size`: edit box / drop-down width from the
   field length (4 px per character + 12, 24–300; drop-down at least 132), every other type the delivered median.
 
+### Label geometry (Task 10b, 2026-12-11)
+
+Probed on EP92U058 (`SELECT` over PSPNLFIELD, one page `ZZ_LB_PG` created with the create program and deleted again,
+the existing `ZZ_D2_PG` opened in PIA):
+
+- PSPNLFIELD stores a label's own rectangle in `EDITLBLLEFT/TOP/RIGHT/BOTTOM`, absolute page pixels.
+- Edit box, drop-down and long edit labels sit **left of the field**, at its top. This holds with both `LBLLOC`
+  values (type 4, label shown, real rectangle: about 76,000 rows left of the field, far fewer above or right).
+  `LBLLOC` isn't the side: the median gap from label to field is 4 px with `LBLLOC` 0 and 68 px with `LBLLOC` 1,
+  so it looks like an alignment. The new-control default (`LblLoc` 1) is what most delivered rows use.
+- A control from the create program stores a degenerate label rectangle (4,0,4,0, or 0,0,0,0 for a drop-down or
+  long edit). In PIA `ZZ_D2_PG` puts its edit box (`FIELDLEFT` 148) in a table column starting at 185 px (PIA scales
+  x by about 1.25), and the "Description" label in the cell left of it, right-aligned up to the field.
+- Check box and radio button labels are to the right of the box (their rectangle is always 0,0,0,0).
+- So: a left label needs room left of `at`. `PageControlDefaults.LabelSideOf` holds the rule. Apply's placement
+  (`PageChanges.Place`), `PageLayoutHelper` and both sketches use it. Apply moves a control without `at` right
+  until its label fits (`PageLayoutHelper.LeftForLabel`: container left + 8 + label width + 4, on the 4 px grid).
+
 ### Status on edited child rows
 
 | Edit | No `Status` | `Status` 1 | `Status` 2 |

@@ -541,9 +541,11 @@ namespace AppRefiner.CodeAssist.Connector
         public Task<JsonObject> LayoutPageAsync(CodeAssistSession session, string file, CancellationToken cancellation)
         {
             var page = ReadPageFile(session, file);
-            var fieldLength = FieldLengths(session);
+            var lookups = new PageLookups(session);
             Func<string, int> width = t => PageLayoutHelper.MeasureText(t, page.Doc.StyleSheet);
-            var laidOut = PageLayoutHelper.Layout(page.Doc, width, fieldLength);
+            // Measured with the labels the fields show; WriteLayout adds only at / size to the file.
+            var labelled = PageLayoutHelper.WithLabels(page.Doc, lookups.DefaultLabel);
+            var laidOut = PageLayoutHelper.Layout(labelled, width, lookups.FieldLength, lookups.PageSize);
             string text;
             int filled;
             try
@@ -562,49 +564,62 @@ namespace AppRefiner.CodeAssist.Connector
                 Debug.Log($"Connector: layout_page placed {filled} controls in {page.Path}");
             }
             int notWritten = CountMissing(ParseWritten(text) ?? laidOut) - CountMissing(laidOut);
-            var problems = PageLayoutHelper.Check(laidOut, width);
+            string flowNote = $"{notWritten} control(s) without at are written as flow mappings ({{edit_box: ...}}) and were left as they are: " +
+                              "write them as block mappings and call layout_page again.";
+            var problems = PageLayoutHelper.Check(laidOut, width, lookups.FieldLength);
             return Task.FromResult(new JsonObject
             {
                 ["path"] = page.Path,
                 ["result"] = changed
-                    ? $"{filled} control(s) given at and/or size; {page.Path} was rewritten in place (only those keys added). Read it again before editing it further."
+                    ? $"{filled} control(s) given at and/or size; {page.Path} was rewritten in place (only those keys added). Read it again before editing it further." +
+                      (notWritten > 0 ? " " + flowNote : "")
+                    : notWritten > 0 ? "Nothing written. " + flowNote
                     : "Every control already has at and size: nothing changed.",
-                ["notWritten"] = notWritten > 0
-                    ? $"{notWritten} control(s) written as a flow mapping ({{edit_box: ...}}) were left as they are: write them as block mappings to have them placed."
-                    : null,
                 ["problems"] = Array(problems),
-                ["sketch"] = PageSyncHandler.Sketch(laidOut, fieldLength),
+                ["sketch"] = PageSyncHandler.Sketch(laidOut, lookups.FieldLength),
                 ["note"] = "Controls that already had at keep it; to move one, change its at, or delete its at / size and call layout_page again. " +
-                           "Text is measured in MS Sans Serif 8 pt; a control without label: is measured by its field name. preview_page shows a picture.",
+                           "Text is measured in MS Sans Serif 8 pt (the style sheet's font isn't read); a control without label: is measured with its field's label. " +
+                           "preview_page shows a picture.",
             });
         }
 
         /// <summary>
         /// A picture of a page file as Apply would place it (<see cref="PageLayoutHelper.PlaceLikeApply"/>), PNG as base64 in
         /// <c>png</c> (the MCP server turns it into image content), with <see cref="PageLayoutHelper.Check"/>'s problems and
-        /// the sketch. Changes nothing.
+        /// the sketch. Changes nothing. When drawing fails, the answer has no picture and says why; the rest still comes.
         /// </summary>
         public Task<JsonObject> PreviewPageAsync(CodeAssistSession session, string file, CancellationToken cancellation)
         {
             var page = ReadPageFile(session, file);
-            var fieldLength = FieldLengths(session);
+            var lookups = new PageLookups(session);
             Func<string, int> width = t => PageLayoutHelper.MeasureText(t, page.Doc.StyleSheet);
-            var placed = PageLayoutHelper.PlaceLikeApply(page.Doc, fieldLength);
-            var problems = PageLayoutHelper.Check(placed, width);
-            byte[] png = PageLayoutHelper.RenderPng(placed, problems);
+            var labelled = PageLayoutHelper.WithLabels(page.Doc, lookups.DefaultLabel);
+            var placed = PageLayoutHelper.PlaceLikeApply(labelled, lookups.FieldLength, width, lookups.PageSize);
+            var problems = PageLayoutHelper.Check(placed, width, lookups.FieldLength);
+            string? png = null, pictureNote = null;
+            try
+            {
+                png = Convert.ToBase64String(PageLayoutHelper.RenderPng(placed, problems));
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, $"Connector: preview_page couldn't draw {page.Path}");
+                pictureNote = $"AppRefiner couldn't draw the picture ({ex.Message}); the problems and the sketch below still hold.";
+            }
             int missing = CountMissing(page.Doc);
             return Task.FromResult(new JsonObject
             {
                 ["path"] = page.Path,
-                ["png"] = Convert.ToBase64String(png),
+                ["png"] = png,
+                ["pictureNote"] = pictureNote,
                 ["problems"] = Array(problems),
-                ["sketch"] = PageSyncHandler.Sketch(placed, fieldLength),
+                ["sketch"] = PageSyncHandler.Sketch(placed, lookups.FieldLength),
                 ["note"] = (missing > 0
-                               ? $"{missing} control(s) have no at: drawn where Apply would put them (8 px below the control before, same left). " +
-                                 "layout_page gives them proper positions. "
+                               ? $"{missing} control(s) have no at: drawn where Apply would put them (8 px below the control before, same left, " +
+                                 "right of its label). layout_page gives them proper positions. "
                                : "") +
-                           "1:1 App Designer pixels; labels of edit boxes sit left of the box; problem controls are outlined in red. " +
-                           "Text is drawn in MS Sans Serif 8 pt; a control without label: shows its field name in place of the field's label.",
+                           "1:1 App Designer pixels (image x / y = page x / y); edit box, drop-down and long edit labels sit left of the box; " +
+                           "problem controls are outlined in red. Text is drawn in MS Sans Serif 8 pt; a control without label: shows its field's label.",
             });
         }
 
@@ -639,36 +654,65 @@ namespace AppRefiner.CodeAssist.Connector
         }
 
         /// <summary>
-        /// A field's length for an edit box's width: the session's fields/FIELD.yaml (the agent's version, or the synced one),
-        /// else PSDBFIELD.LENGTH when AppRefiner has a database connection, else unknown.
+        /// What page layout needs from the session, cached for one call: a field's length (the session's fields/FIELD.yaml,
+        /// the agent's version or the synced one, else PSDBFIELD.LENGTH), the label a bound control shows without label:
+        /// (the record field's label, else the field's default label, PSDBFLDLABL), and a subpage's size (the session's
+        /// pages/SUB/page.yaml, else PSPNLDEFN). Each is null when it doesn't read; no database connection is fine.
         /// </summary>
-        private static Func<string, int?> FieldLengths(CodeAssistSession session)
+        private sealed class PageLookups
         {
-            var dataManager = session.AppDesigner.DataManager;
-            var cache = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
-            return field =>
+            private readonly CodeAssistSession session;
+            private readonly Database.IDataManager? dataManager;
+            private readonly Dictionary<string, object?> cache = new(StringComparer.OrdinalIgnoreCase);
+
+            public PageLookups(CodeAssistSession session)
+            {
+                this.session = session;
+                var dm = session.AppDesigner.DataManager;
+                dataManager = dm?.IsConnected == true ? dm : null;
+            }
+
+            private T? Cached<T>(string key, Func<T?> read)
+            {
+                if (cache.TryGetValue(key, out var known)) return (T?)known;
+                T? value = default;
+                try { value = read(); }
+                catch (Exception ex) { Debug.Log($"Connector: page layout lookup {key} failed: {ex.Message}"); }
+                cache[key] = value;
+                return value;
+            }
+
+            private T? SessionFile<T>(string path) where T : class, new()
+            {
+                string full = SyncPaths.Absolute(session.Root, path);
+                return File.Exists(full) && ManagedSql.TryParse(ReviewPlanner.Decode(File.ReadAllBytes(full)), out T? doc, out _) ? doc : null;
+            }
+
+            private System.Data.DataRow? Row(string table, string[] columns, string[] values) =>
+                dataManager == null ? null : ManagedSql.Rows(dataManager, table, columns, values, 1).FirstOrDefault();
+
+            public int? FieldLength(string field)
             {
                 field = field.Trim().ToUpperInvariant();
-                if (cache.TryGetValue(field, out var known)) return known;
-                int? length = null;
-                try
-                {
-                    string full = SyncPaths.Absolute(session.Root, FieldSyncHandler.PathFor(field));
-                    if (File.Exists(full) && ManagedSql.TryParse(ReviewPlanner.Decode(File.ReadAllBytes(full)), out FieldDocument? doc, out _)
-                        && doc!.Length is int l && l > 0)
-                        length = l;
-                    else if (dataManager?.IsConnected == true
-                             && ManagedSql.Rows(dataManager, "PSDBFIELD", new[] { "FIELDNAME" }, new[] { field }, 1).FirstOrDefault() is { } row
-                             && int.TryParse(ManagedSql.Text(row, "LENGTH"), out int dbLength) && dbLength > 0)
-                        length = dbLength;
-                }
-                catch (Exception ex)
-                {
-                    Debug.Log($"Connector: field length of {field} for a page layout failed: {ex.Message}");
-                }
-                cache[field] = length;
-                return length;
-            };
+                return Cached<int?>($"fl|{field}", () =>
+                    SessionFile<FieldDocument>(FieldSyncHandler.PathFor(field))?.Length is int l && l > 0 ? l
+                    : Row("PSDBFIELD", new[] { "FIELDNAME" }, new[] { field }) is { } row && int.TryParse(ManagedSql.Text(row, "LENGTH"), out int db) && db > 0 ? db
+                    : null);
+            }
+
+            public string? DefaultLabel(string rec, string field) => Cached($"dl|{rec}|{field}", () =>
+            {
+                string labelId = Row("PSRECFIELD", new[] { "RECNAME", "FIELDNAME" }, new[] { rec, field }) is { } rf ? ManagedSql.Text(rf, "LABEL_ID") : "";
+                var row = (labelId.Length > 0 ? Row("PSDBFLDLABL", new[] { "FIELDNAME", "LABEL_ID" }, new[] { field, labelId }) : null)
+                          ?? Row("PSDBFLDLABL", new[] { "FIELDNAME", "DEFAULT_LABEL" }, new[] { field, "1" });
+                return row != null && ManagedSql.Text(row, "LONGNAME") is { Length: > 0 } name ? name : null;
+            });
+
+            public (int, int)? PageSize(string page) => Cached<(int, int)?>($"ps|{page}", () =>
+                SessionFile<PageDocument>(PageSyncHandler.PathFor(page))?.Size is { Width: int w, Height: int h } && w > 0 && h > 0 ? (w, h)
+                : Row("PSPNLDEFN", new[] { "PNLNAME" }, new[] { page }) is { } row && int.TryParse(ManagedSql.Text(row, "PANELRIGHT"), out int pw)
+                  && int.TryParse(ManagedSql.Text(row, "PANELBOTTOM"), out int ph) && pw > 0 && ph > 0 ? (pw, ph)
+                : null);
         }
 
         /// <summary>
