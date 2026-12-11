@@ -311,9 +311,20 @@ namespace AppRefiner.CodeAssist
             CheckCode(dataManager, session, change, text, item);
             if (item.Readiness == Readiness.Ready && item.Warnings.Count > 0) item.Readiness = Readiness.ReadyWithWarnings;
 
-            // Last: an open editor holds the program, so it can't be saved until the developer closes it. Known even when it
-            // waits on something else: a class waiting on its cycle partner becomes Ready later (ApplyOrder.MarkCycles), which checks this.
-            var holder = open.Value is { } defs ? OpenEditors.Holder(program, defs) : null;
+            CheckOpenEditor(item, open.Value);
+            return item;
+        }
+
+        /// <summary>
+        /// Last step of planning a program change: an open editor (the program's own, or its record, page, component or menu)
+        /// holds it, so it can't be saved until the developer closes it. Known even when it waits on something else: a class
+        /// waiting on its cycle partner becomes Ready later (ApplyOrder.MarkCycles), which checks this. <paramref name="open"/>
+        /// null: the open editors couldn't be read (nothing changes).
+        /// </summary>
+        public static void CheckOpenEditor(ReviewItem item, IReadOnlyList<AppRefiner.LiveProject.OpenDefinition>? open)
+        {
+            if (item.Program is not { } program) return;
+            var holder = open != null ? OpenEditors.Holder(program, open) : null;
             item.OpenInEditor = holder != null;
             if ((item.Readiness == Readiness.Ready || item.Readiness == Readiness.ReadyWithWarnings) && item.OpenInEditor)
             {
@@ -321,7 +332,6 @@ namespace AppRefiner.CodeAssist
                 item.WaitingOnEditor = true;
                 item.Reason = ReviewItem.OpenEditorReason(program.Display, holder);
             }
-            return item;
         }
 
         /// <summary>A definition file AppRefiner applies through %Metadata (<see cref="Managed.ManagedDefinitions"/>).</summary>
