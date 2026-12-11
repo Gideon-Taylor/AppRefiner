@@ -36,15 +36,20 @@ namespace AppRefiner.CodeAssist.Managed
         /// <summary>The space remembered for <paramref name="database"/> in the setting ("DB=SPACE;DB2=SPACE2"), or null.</summary>
         public static string? Remembered(string? setting, string database)
         {
+            if (database.Trim().Length == 0) return null;
             foreach (var (db, space) in Entries(setting))
                 if (string.Equals(db, database.Trim(), StringComparison.OrdinalIgnoreCase)) return space;
             return null;
         }
 
-        /// <summary>The setting with <paramref name="space"/> remembered for <paramref name="database"/> (replacing its earlier choice).</summary>
+        /// <summary>
+        /// The setting with <paramref name="space"/> remembered for <paramref name="database"/> (replacing its earlier choice);
+        /// unchanged for a blank database name (it couldn't be read back).
+        /// </summary>
         public static string Remember(string? setting, string database, string space)
         {
             string db = database.Trim().ToUpperInvariant();
+            if (db.Length == 0) return setting ?? string.Empty;
             var entries = Entries(setting).Where(e => !string.Equals(e.Database, db, StringComparison.OrdinalIgnoreCase)).ToList();
             entries.Add((db, space.Trim().ToUpperInvariant()));
             return string.Join(";", entries.Select(e => $"{e.Database}={e.Space}"));

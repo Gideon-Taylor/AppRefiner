@@ -20,6 +20,7 @@ namespace AppRefiner.CodeAssist
         /// <paramref name="baseline"/>: the file as synced before the agent's change (null for a new definition). A key the
         /// read-back adds that the baseline already had at that path isn't a default: the agent removed it and it came back
         /// (or the developer kept it), so that's a difference (null).
+        /// Except a key that keeps its stored value when left out (record.yaml <c>tablespace</c>), read back as the baseline had it.
         /// </summary>
         public static List<string>? FilledIn(string agent, string readBack, string? baseline = null, string? path = null)
         {
@@ -41,9 +42,24 @@ namespace AppRefiner.CodeAssist
             Func<string, YamlNode, bool> leftOutAtDefault = (key, value) =>
                 value is YamlScalarNode scalar && omits.Any(o => o.Key == key && string.Equals(o.Value, scalar.Value ?? "", StringComparison.Ordinal));
             if (!Covers(mine, theirs, new List<object>(), added, leftOutAtDefault)) return null;
-            if (before != null && added.Any(path => At(before, path) != null)) return null;
+            if (before != null && added.Any(key => At(before, key) is { } was && !KeptWhenLeftOut(path, key, was, theirs))) return null;
             return added.Select(Display).Distinct(StringComparer.Ordinal).ToList();
         }
+
+        /// <summary>
+        /// Top-level keys that keep their stored value when the agent leaves them out (record.yaml <c>tablespace</c>: a record
+        /// keeps its tablespace). Read back with the baseline's value, such a key is filled in, not a difference.
+        /// </summary>
+        private static readonly (System.Text.RegularExpressions.Regex File, string Key)[] KeptKeys =
+        {
+            (new System.Text.RegularExpressions.Regex(@"^records/[^/]+/record\.yaml$", System.Text.RegularExpressions.RegexOptions.IgnoreCase), "tablespace"),
+        };
+
+        private static bool KeptWhenLeftOut(string? file, List<object> added, YamlNode baselineValue, YamlNode readBack) =>
+            file != null && added.Count == 1 && added[0] is string key &&
+            KeptKeys.Any(k => k.Key == key && k.File.IsMatch(file.Replace('\\', '/'))) &&
+            baselineValue is YamlScalarNode was && At(readBack, added) is YamlScalarNode now &&
+            string.Equals(was.Value ?? "", now.Value ?? "", StringComparison.Ordinal);
 
         private static YamlNode? Root(string text)
         {

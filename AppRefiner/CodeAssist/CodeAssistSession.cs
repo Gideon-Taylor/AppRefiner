@@ -81,12 +81,25 @@ namespace AppRefiner.CodeAssist
             Managed.RecordTablespaces.Choose(Tablespaces(dataManager),
                 Managed.RecordTablespaces.Remembered(Properties.Settings.Default.CodeAssistTablespaces, AppDesigner.DBName ?? string.Empty));
 
-        /// <summary>Remembers <paramref name="space"/> as this database's tablespace for new tables (user settings).</summary>
+        /// <summary>Drops the cached tablespace list: the next use reads PSTBLSPCCAT again (review's Check Again).</summary>
+        public void ForgetTablespaces()
+        {
+            lock (tablespaceLock) tablespaces = null;
+        }
+
+        /// <summary>Remembers <paramref name="space"/> as this database's tablespace for new tables (user settings); not without a database name.</summary>
         public void ChooseTablespace(string space)
         {
+            string database = AppDesigner.DBName ?? string.Empty;
+            if (database.Trim().Length == 0)
+            {
+                Debug.Log($"CodeAssist: tablespace {space} not remembered: App Designer's database name isn't known");
+                return;
+            }
             Properties.Settings.Default.CodeAssistTablespaces =
-                Managed.RecordTablespaces.Remember(Properties.Settings.Default.CodeAssistTablespaces, AppDesigner.DBName ?? string.Empty, space);
+                Managed.RecordTablespaces.Remember(Properties.Settings.Default.CodeAssistTablespaces, database, space);
             Properties.Settings.Default.Save();
+            Debug.Log($"CodeAssist: new tables go in tablespace {space} ({database})");
         }
 
         /// <summary>One save read-back at a time (two quick saves of one window must not interleave commits).</summary>

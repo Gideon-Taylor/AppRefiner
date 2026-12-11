@@ -24,8 +24,8 @@
     "set_control_field": { "type": "string" },
     "tablespace": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9_#@$]+$",
-      "description": "Tables and temporary tables only: the tablespace the table is built in (PSRECTBLSPC; one of PSTBLSPCCAT's spaces, find_definitions kind tablespace). Left out of a new table, the review window's choice is used (PTAPP by default). Changing it on an existing table needs a rebuild (Alter); leaving it out keeps the current one. Never on views, derived records or subrecords."
+      "pattern": "^[A-Z0-9_#@$]+$",
+      "description": "Tables and temporary tables only: the tablespace the table is built in (PSRECTBLSPC; upper case, one of PSTBLSPCCAT's spaces, find_definitions kind tablespace). Left out of a new table, the review window's choice is used (PTAPP by default). Changing it on an existing table needs a rebuild (Alter); leaving it out keeps the current one. Never on views, derived records or subrecords."
     },
     "owner_id": { "type": "string", "description": "OBJECTOWNERID." },
     "view_sql": {
