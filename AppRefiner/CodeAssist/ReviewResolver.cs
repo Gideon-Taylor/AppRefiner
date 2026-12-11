@@ -272,7 +272,7 @@ namespace AppRefiner.CodeAssist
                 !ReviewState.Load(session.Root).AppliedAndSavedSince(session.Root, item.Path, dataManager))
                 return NotSaved(program.Display, item.File.Change == FileChange.Deleted ? "it's still in the database" : "the database has no change for it");
 
-            var kind = SaveResync.Classify(session.Root, item.Path, baseline, database);
+            var classified = SaveResync.ClassifyFile(session.Root, item.Path, baseline, database);
             if (liveItem != null)
                 ProjectSyncEngine.RecordDefinition(session.Root, liveItem, files);
             else
@@ -281,7 +281,7 @@ namespace AppRefiner.CodeAssist
                 Directory.CreateDirectory(Path.GetDirectoryName(full)!);
                 File.WriteAllBytes(full, database);
             }
-            return Settle(session, new[] { new ResyncedFile(item.Path, kind) }, Described(program.Display, kind));
+            return Settle(session, new[] { classified }, Described(program.Display, classified));
         }
 
         private static ResolveResult ReadBackDefinition(CodeAssistSession session, ReviewItem item, Database.IDataManager dataManager,
@@ -311,7 +311,7 @@ namespace AppRefiner.CodeAssist
                     keepLocal.Add(file.RelativePath); // not changed in the database: a pending edit there stays
                     continue;
                 }
-                changed.Add(new ResyncedFile(file.RelativePath, SaveResync.Classify(session.Root, file.RelativePath, baseline, database)));
+                changed.Add(SaveResync.ClassifyFile(session.Root, file.RelativePath, baseline, database));
             }
             var mine = changed.FirstOrDefault(c => string.Equals(c.Path, item.Path, StringComparison.OrdinalIgnoreCase));
             if (mine == null && DeletedFileGone(item.File.Change, files.Select(f => f.RelativePath), item.Path))
@@ -333,7 +333,7 @@ namespace AppRefiner.CodeAssist
                 return NotSaved(display, "the database has no change in this file");
             }
             ProjectSyncEngine.RecordDefinition(session.Root, liveItem, files, keepLocal);
-            return Settle(session, changed, Described(display, mine.Kind) +
+            return Settle(session, changed, Described(display, mine) +
                 (changed.Count > 1 ? $" ({changed.Count - 1} other file(s) of it read back too)" : ""));
         }
 
@@ -366,8 +366,9 @@ namespace AppRefiner.CodeAssist
         private static ResolveResult NotSaved(string display, string why) =>
             new(false, $"Not done: {why} ({display}). Save it in App Designer, then mark it done again.");
 
-        private static string Described(string display, ResyncKind kind) => kind switch
+        private static string Described(string display, ResyncedFile file) => file.Kind switch
         {
+            ResyncKind.AgentVersionSaved when SaveResync.FilledInNote(file) is { } filledIn => $"Done: {display} read back, saved as the agent wrote it ({filledIn}).",
             ResyncKind.AgentVersionSaved => $"Done: {display} read back, saved as the agent wrote it.",
             ResyncKind.SavedDifferently => $"Done: {display} read back, saved with differences from the agent's version (the saved one is kept).",
             _ => $"Done: {display} read back from the database.",

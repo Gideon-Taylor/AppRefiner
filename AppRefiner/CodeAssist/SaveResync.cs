@@ -14,7 +14,11 @@ namespace AppRefiner.CodeAssist
         ChangedInAppDesigner,
     }
 
-    public sealed record ResyncedFile(string Path, ResyncKind Kind);
+    /// <summary>
+    /// A re-read file. <paramref name="FilledIn"/>: for <see cref="ResyncKind.AgentVersionSaved"/> YAML whose read-back only
+    /// added keys the agent left out (defaults), those keys (<see cref="YamlDefaults.FilledIn"/>); otherwise null.
+    /// </summary>
+    public sealed record ResyncedFile(string Path, ResyncKind Kind, IReadOnlyList<string>? FilledIn = null);
 
     /// <summary>
     /// The non-PeopleCode definition a SQL, HTML or style sheet editor's caption names:
@@ -331,7 +335,7 @@ namespace AppRefiner.CodeAssist
                             keepLocal.Add(file.RelativePath); // this save didn't change it: a pending local edit stays
                             continue;
                         }
-                        changed.Add(new ResyncedFile(file.RelativePath, Classify(session.Root, file.RelativePath, baseline, database)));
+                        changed.Add(ClassifyFile(session.Root, file.RelativePath, baseline, database));
                     }
                     if (changed.Count == 0) continue;
 
@@ -377,15 +381,33 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>How the database's new content relates to the baseline and to what's on disk.</summary>
-        internal static ResyncKind Classify(string root, string path, byte[]? baseline, byte[] database)
+        public static ResyncKind Classify(string root, string path, byte[]? baseline, byte[] database) =>
+            ClassifyFile(root, path, baseline, database).Kind;
+
+        /// <summary>
+        /// <see cref="Classify"/>, as the file to record: a YAML definition file whose read-back has every key the agent wrote,
+        /// with the same value, and only adds keys (defaults the agent left out) is the agent's version saved, with those keys
+        /// in <see cref="ResyncedFile.FilledIn"/>. Any changed or removed value is still <see cref="ResyncKind.SavedDifferently"/>.
+        /// </summary>
+        public static ResyncedFile ClassifyFile(string root, string path, byte[]? baseline, byte[] database)
         {
             string full = SyncPaths.Absolute(root, path);
             byte[]? disk = File.Exists(full) ? File.ReadAllBytes(full) : null;
             bool agentChanged = disk != null && (baseline == null || !disk.AsSpan().SequenceEqual(baseline));
-            return !agentChanged ? ResyncKind.ChangedInAppDesigner
-                : SameSavedText(path, ReviewPlanner.Decode(disk!), ReviewPlanner.Decode(database)) ? ResyncKind.AgentVersionSaved
-                : ResyncKind.SavedDifferently;
+            if (!agentChanged) return new ResyncedFile(path, ResyncKind.ChangedInAppDesigner);
+            string mine = ReviewPlanner.Decode(disk!), saved = ReviewPlanner.Decode(database);
+            if (SameSavedText(path, mine, saved)) return new ResyncedFile(path, ResyncKind.AgentVersionSaved);
+            if ((path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".yml", StringComparison.OrdinalIgnoreCase)) &&
+                YamlDefaults.FilledIn(mine, saved) is { } filled)
+                return new ResyncedFile(path, ResyncKind.AgentVersionSaved, filled);
+            return new ResyncedFile(path, ResyncKind.SavedDifferently);
         }
+
+        /// <summary>"AppRefiner/App Designer filled in: use_edit, toolbar" for a file saved with defaults added, else null.</summary>
+        public static string? FilledInNote(ResyncedFile file) =>
+            file.Kind == ResyncKind.AgentVersionSaved && file.FilledIn is { Count: > 0 } filled
+                ? $"AppRefiner/App Designer filled in: {string.Join(", ", filled.Take(12))}{(filled.Count > 12 ? $" and {filled.Count - 12} more" : "")}"
+                : null;
 
         internal static void Commit(CodeAssistSession session, List<string> commit, ResyncResult result)
         {
@@ -398,6 +420,8 @@ namespace AppRefiner.CodeAssist
             if (state.Marks.Count != marks) state.Save(session.Root);
             session.Notice(result.Files.Select(f => new FileNotice(f.Path, f.Kind switch
             {
+                ResyncKind.AgentVersionSaved when FilledInNote(f) is { } filledIn =>
+                    $"saved in App Designer with your version (re-read from the database; {filledIn}, the defaults you left out)",
                 ResyncKind.AgentVersionSaved => "saved in App Designer with your version (re-read from the database; may be reformatted)",
                 ResyncKind.SavedDifferently => "saved in App Designer differently from your version: the file now holds what was saved, read it again",
                 _ => "edited and saved in App Designer: the file now holds what was saved, read it again",
@@ -406,7 +430,8 @@ namespace AppRefiner.CodeAssist
             foreach (var file in result.Files)
             {
                 if (file.Kind == ResyncKind.AgentVersionSaved)
-                    session.Tickets.Settle(file.Path, TicketOutcome.Accepted, "saved in App Designer as you wrote it");
+                    session.Tickets.Settle(file.Path, TicketOutcome.Accepted,
+                        FilledInNote(file) is { } filledIn ? $"saved in App Designer as you wrote it ({filledIn})" : "saved in App Designer as you wrote it");
                 else
                     session.Tickets.Settle(file.Path, TicketOutcome.AcceptedWithChanges,
                         "saved in App Designer differently from your version (edited, or your change undone): the file now holds what was saved, read it again");
@@ -469,7 +494,7 @@ namespace AppRefiner.CodeAssist
                     }
 
                     string full = SyncPaths.Absolute(session.Root, path);
-                    var kind = Classify(session.Root, path, baseline, database);
+                    var classified = ClassifyFile(session.Root, path, baseline, database);
 
                     if (item != null)
                     {
@@ -481,7 +506,7 @@ namespace AppRefiner.CodeAssist
                         File.WriteAllBytes(full, database);
                     }
                     commit.Add(path);
-                    result.Files.Add(new ResyncedFile(path, kind));
+                    result.Files.Add(classified);
                 }
                 catch (Exception ex)
                 {
