@@ -84,6 +84,15 @@ namespace AppRefiner.CodeAssist.Managed
             return sb.ToString();
         }
 
+        /// <summary>The whole %Metadata program that saves <paramref name="text"/> as <paramref name="program"/> (one step, "ArSave1()").</summary>
+        public static string BuildSaveProgram(ProgramKeys program, string label, string text)
+        {
+            var script = new MetadataTemplates.ScriptBuilder();
+            script.Step(label, "ArSave1()");
+            return MetadataTemplates.BuildProgram(new[] { "PeopleCodeProgram" }, Array.Empty<string>(),
+                SaveFunction("ArSave1", program, label, text) + "\n" + script.Build());
+        }
+
         private static readonly Regex CompileErrorPattern =
             new(@"ERR: compile: (?<msg>.*) \[(?<s>-?\d+),(?<e>-?\d+)\][ \t]*\r?$", RegexOptions.Multiline | RegexOptions.Compiled);
 

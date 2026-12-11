@@ -70,10 +70,7 @@ namespace AppRefiner.CodeAssist.Managed
             plan.Operations.Add($"Save the PeopleCode {name} (compiled; if it doesn't compile it goes into the editor instead)");
             CheckReferences(context, plan);
 
-            var script = new MetadataTemplates.ScriptBuilder();
-            script.Step(name, "ArSave1()");
-            string save = MetadataTemplates.BuildProgram(new[] { "PeopleCodeProgram" }, Array.Empty<string>(),
-                PeopleCodeSave.SaveFunction("ArSave1", program, name, context.Proposed) + "\n" + script.Build());
+            string save = PeopleCodeSave.BuildSaveProgram(program, name, context.Proposed);
             if (createProgram != null)
             {
                 plan.Program = createProgram;

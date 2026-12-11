@@ -16,6 +16,15 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>Something was committed even though the change isn't applied (a new class created, its code not saved).</summary>
         public bool ChangedDatabase { get; init; }
+
+        /// <summary>
+        /// <see cref="Compile"/>'s offsets don't refer to the text that goes into the editor (a cycle member's stub didn't
+        /// compile): show the message, select nothing.
+        /// </summary>
+        public bool NoSelection { get; init; }
+
+        /// <summary>A cycle (<see cref="CycleApplier"/>): each member's own result, in path order.</summary>
+        public IReadOnlyList<(string Path, ManagedApplyResult Result)>? Members { get; init; }
     }
 
     /// <summary>
@@ -49,19 +58,11 @@ namespace AppRefiner.CodeAssist.Managed
                 if (plan.Program == null)
                     return new ManagedApplyResult(false, $"Nothing in {plan.Display} changes in the database (only keys that aren't applied). Mark it done or reject it.");
 
-                if (plan.Action != ManagedAction.Create)
-                {
-                    var (known, database) = ReviewResolver.DatabaseFile(session, item, dataManager);
-                    byte[]? baseline = session.Repository.BaselineContent(item.Path);
-                    if (known && (database == null || baseline == null || !database.AsSpan().SequenceEqual(baseline)))
-                        return new ManagedApplyResult(false, $"{plan.Display} was changed in the database since it was synced, so the agent's " +
-                            "version is based on an old one. Ask the agent to get it again (get_definition) and redo the change.");
-                }
+                if (plan.Action != ManagedAction.Create && StaleMessage(session, item, dataManager, plan.Display, out _) is { } stale)
+                    return new ManagedApplyResult(false, stale);
 
-                // Saving under an open editor would be overwritten or refused: the item was Ready when planned, but the
-                // developer may have opened it since. If the open list can't be read, go on (planning checked it).
-                if (plan.SavesProgram is { } saves && OpenEditors.Read(session.AppDesigner) is { } open && OpenEditors.IsOpenIn(saves, open))
-                    return new ManagedApplyResult(false, $"{plan.Display} is open in App Designer: close it there first, then apply again.");
+                if (OpenEditorMessage(plan, OpenEditors.Read(session.AppDesigner)) is { } openNow)
+                    return new ManagedApplyResult(false, openNow);
 
                 first = Run(proxy, plan, plan.Program, item.Path, "");
                 // A new class: the package and class are committed first, then its code is saved in its own run.
@@ -125,6 +126,32 @@ namespace AppRefiner.CodeAssist.Managed
         }
 
         /// <summary>
+        /// The stale-baseline check: a message if the definition changed in the database since it was synced (the agent's
+        /// version is based on an old one), else null. <paramref name="database"/> is what the database has now (its file
+        /// as sync writes it), or null when there's none or AppRefiner can't tell. Throws on query failures.
+        /// </summary>
+        internal static string? StaleMessage(CodeAssistSession session, ReviewItem item, Database.IDataManager dataManager, string display, out byte[]? database)
+        {
+            var (known, current) = ReviewResolver.DatabaseFile(session, item, dataManager);
+            database = known ? current : null;
+            byte[]? baseline = session.Repository.BaselineContent(item.Path);
+            if (known && (current == null || baseline == null || !current.AsSpan().SequenceEqual(baseline)))
+                return $"{display} was changed in the database since it was synced, so the agent's " +
+                       "version is based on an old one. Ask the agent to get it again (get_definition) and redo the change.";
+            return null;
+        }
+
+        /// <summary>
+        /// Saving under an open editor would be overwritten or refused: the item was Ready when planned, but the developer
+        /// may have opened it since. A message if the plan's program is open now; null if not, or if the open list
+        /// couldn't be read (<paramref name="open"/> null: planning checked it).
+        /// </summary>
+        internal static string? OpenEditorMessage(ManagedPlan plan, IReadOnlyList<OpenDefinition>? open) =>
+            plan.SavesProgram is { } saves && open != null && OpenEditors.IsOpenIn(saves, open)
+                ? $"{plan.Display} is open in App Designer: close it there first, then apply again."
+                : null;
+
+        /// <summary>
         /// The project item of a PeopleCode program (its type and keys), or null for a kind this can't map with
         /// confidence. A project item's keys are the program's key pairs (at most four); an app class's drop the
         /// implicit OnExecute. Record field, page and component (record) programs map; the rest are inserted by hand.
@@ -166,7 +193,7 @@ namespace AppRefiner.CodeAssist.Managed
         /// insert is re-checked against a fresh snapshot (the package watcher may have added it); the chain stops at a
         /// package that is still missing.
         /// </summary>
-        private static async Task<List<string>> AddProgramToProjectAsync(CodeAssistSession session, string path, string display, ProgramKeys program)
+        internal static async Task<List<string>> AddProgramToProjectAsync(CodeAssistSession session, string path, string display, ProgramKeys program)
         {
             var notes = new List<string>();
             bool isClass = AppClassChanges.Supports(program);
@@ -250,12 +277,19 @@ namespace AppRefiner.CodeAssist.Managed
         /// <summary>One run of a %Metadata program: committed (every step returned OK), why not, and its log.</summary>
         public sealed record RunOutcome(bool Ok, string Why, string Log);
 
-        private static RunOutcome Run(SqlProxy proxy, ManagedPlan plan, string program, string path, string what)
+        private static RunOutcome Run(SqlProxy proxy, ManagedPlan plan, string program, string path, string what) =>
+            RunProgram(proxy, program, plan.PatchMode, path, what, $"{plan.Action} {plan.Display}");
+
+        /// <summary>
+        /// One <c>ExecPeopleCode</c> of a %Metadata program, committed only if every step returned OK (plus patch mode for
+        /// application package saves), logged as "apply {path}{what} ({action})". The caller holds <c>session.ResyncLock</c>.
+        /// </summary>
+        internal static RunOutcome RunProgram(SqlProxy proxy, string program, bool patchMode, string path, string what, string action)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var result = proxy.ExecPeopleCode(program,
-                PeopleCodeRunFlags.CommitOnOk | (plan.PatchMode ? PeopleCodeRunFlags.PatchMode : PeopleCodeRunFlags.None));
-            Debug.Log($"CodeAssist: apply {path}{what} ({plan.Action} {plan.Display}): status={result.Status} stage={result.Stage} " +
+                PeopleCodeRunFlags.CommitOnOk | (patchMode ? PeopleCodeRunFlags.PatchMode : PeopleCodeRunFlags.None));
+            Debug.Log($"CodeAssist: apply {path}{what} ({action}): status={result.Status} stage={result.Stage} " +
                       $"evalRc={result.EvalRc} committed={result.Committed} in {sw.ElapsedMilliseconds} ms");
             if (result.Stage == PeopleCodeRunStage.Compile) Debug.Log($"CodeAssist: {path}{what} program:\n{program}");
             string log = result.ResultText.Replace("\r\n", "\n").Trim();
