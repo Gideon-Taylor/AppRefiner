@@ -138,12 +138,13 @@ namespace AppRefiner.CodeAssist
             var state = ReviewState.Load(session.Root);
             var items = new List<ReviewItem>();
             var open = new Lazy<IReadOnlyList<AppRefiner.LiveProject.OpenDefinition>?>(() => OpenEditors.Read(session.AppDesigner));
+            var changed = new HashSet<string>(changes.Select(c => c.Path), StringComparer.OrdinalIgnoreCase);
             foreach (var change in changes)
             {
                 ReviewItem item;
                 try
                 {
-                    item = PlanOne(session, paths, dataManager, change, open);
+                    item = PlanOne(session, paths, dataManager, change, open, changed);
                 }
                 catch (Exception ex)
                 {
@@ -165,8 +166,15 @@ namespace AppRefiner.CodeAssist
         }
 
         private static ReviewItem PlanOne(CodeAssistSession session, ProgramPaths paths, IDataManager? dataManager, ChangedFile change,
-            Lazy<IReadOnlyList<AppRefiner.LiveProject.OpenDefinition>?> open)
+            Lazy<IReadOnlyList<AppRefiner.LiveProject.OpenDefinition>?> open, ISet<string> changed)
         {
+            // The agent's version of another changed file (null when it deleted it).
+            string? ReadChanged(string path)
+            {
+                string full = SyncPaths.Absolute(session.Root, path);
+                return System.IO.File.Exists(full) ? Decode(System.IO.File.ReadAllBytes(full)) : null;
+            }
+
             var program = paths.Find(change.Path, out bool isReference);
             if (program == null && TextDefinition.FromPath(change.Path, out string? manual) is { } textDefinition)
                 return PlanText(dataManager, change, textDefinition, manual);
@@ -256,8 +264,18 @@ namespace AppRefiner.CodeAssist
             string? missing = planned && program.Root == Database.PSCLASSID.APPLICATION_PACKAGE ? null : MissingContainer(dataManager, program);
             if (missing != null)
             {
+                // A container the agent's own pending file creates: the save plan waits on that file, so it's applied after it
+                // in the same Apply. Anything else waits for the developer, as before.
+                var containers = planned ? Containers(dataManager, program, changed.Contains, ReadChanged) : default;
+                if (planned && containers.Missing == null && containers.Supplied.Count > 0 &&
+                    CodeAssist.Managed.ManagedDefinitions.Plan(session, change, dataManager) is { } waitingPlan)
+                {
+                    WaitOnContainers(item, waitingPlan, containers.Supplied);
+                    CheckCode(dataManager, session, change, ReadText(session, change.Path), item);
+                    return item;
+                }
                 item.Readiness = Readiness.Waiting;
-                item.Reason = missing;
+                item.Reason = containers.Missing ?? missing;
                 return item;
             }
 
@@ -364,6 +382,102 @@ namespace AppRefiner.CodeAssist
             };
         }
 
+        /// <summary>
+        /// The record (and field), page, component (and its record) or menu a record, page, component or menu program goes into,
+        /// when it doesn't exist yet. <c>Supplied</c>: each missing container a changed file of the agent's creates (its
+        /// record.yaml listing the field, its page.yaml, component.yaml or menu.yaml), as a dependency on that file: the program
+        /// waits for it and is applied after it in the same Apply. <c>Missing</c>: what nothing of the agent's creates (the
+        /// program waits for the developer), or null. Other roots: (none, null). Throws on query failures.
+        /// </summary>
+        public static (List<CodeAssist.Managed.ManagedDependency> Supplied, string? Missing) Containers(IDataManager dm, ProgramKeys program,
+            Func<string, bool> isChanged, Func<string, string?> readFile)
+        {
+            bool Row(string table, string[] columns, params string[] key) => DefinitionVersions.RowExists(dm, table, columns, key);
+            string V(Database.PSCLASSID id) => program.Value(id);
+            var supplied = new List<CodeAssist.Managed.ManagedDependency>();
+            string? Pending(string path) => isChanged(path) ? readFile(path) : null;
+            ProjectSync.Handlers.RecordDocument? AgentRecord(string rec) =>
+                Pending(ProjectSync.Handlers.RecordSyncHandler.PathFor(rec)) is { } yaml &&
+                CodeAssist.Managed.ManagedSql.TryParse(yaml, out ProjectSync.Handlers.RecordDocument? doc, out _) ? doc : null;
+            bool Lists(ProjectSync.Handlers.RecordDocument doc, string fld) =>
+                (doc.Fields ?? new()).Any(f => f.Subrecord != true && string.Equals((f.Name ?? "").Trim(), fld, StringComparison.OrdinalIgnoreCase));
+            void Supply(string kind, string name, string message, string path) =>
+                supplied.Add(new CodeAssist.Managed.ManagedDependency(kind, name, message, path));
+
+            switch (program.Root)
+            {
+                case Database.PSCLASSID.RECORD:
+                {
+                    string rec = V(Database.PSCLASSID.RECORD), fld = V(Database.PSCLASSID.FIELD);
+                    string path = ProjectSync.Handlers.RecordSyncHandler.PathFor(rec);
+                    bool recordExists = Row("PSRECDEFN", new[] { "RECNAME" }, rec);
+                    if (recordExists && Row("PSRECFIELD", new[] { "RECNAME", "FIELDNAME" }, rec, fld)) return (supplied, null);
+                    if (AgentRecord(rec) is { } doc && Lists(doc, fld))
+                    {
+                        Supply("record", rec, recordExists
+                            ? $"{rec}.{fld} isn't on record {rec} yet: apply {path} first."
+                            : $"Record {rec} doesn't exist yet: apply {path} first.", path);
+                        return (supplied, null);
+                    }
+                    return (supplied, recordExists
+                        ? $"Record {rec} has no field {fld}. Add it to the record (and save), then check again."
+                        : $"Record {rec} doesn't exist yet. Create it in App Designer, then check again.");
+                }
+                case Database.PSCLASSID.PAGE:
+                {
+                    string page = V(Database.PSCLASSID.PAGE);
+                    if (Row("PSPNLDEFN", new[] { "PNLNAME" }, page)) return (supplied, null);
+                    string path = ProjectSync.Handlers.PageSyncHandler.PathFor(page);
+                    if (Pending(path) == null) return (supplied, $"Page {page} doesn't exist yet. Create it, then check again.");
+                    Supply("page", page, $"Page {page} doesn't exist yet: apply {path} first.", path);
+                    return (supplied, null);
+                }
+                case Database.PSCLASSID.COMPONENT:
+                {
+                    string comp = V(Database.PSCLASSID.COMPONENT), market = V(Database.PSCLASSID.MARKET);
+                    if (!Row("PSPNLGRPDEFN", new[] { "PNLGRPNAME", "MARKET" }, comp, market))
+                    {
+                        string path = ProjectSync.Handlers.ComponentSyncHandler.PathFor(comp, market);
+                        if (Pending(path) == null) return (supplied, $"Component {comp}.{market} doesn't exist yet. Create it, then check again.");
+                        Supply("component", $"{comp}.{market}", $"Component {comp}.{market} doesn't exist yet: apply {path} first.", path);
+                    }
+                    string record = V(Database.PSCLASSID.RECORD);
+                    if (record.Length > 0 && !Row("PSRECDEFN", new[] { "RECNAME" }, record))
+                    {
+                        string path = ProjectSync.Handlers.RecordSyncHandler.PathFor(record);
+                        if (AgentRecord(record) == null) return (supplied, $"Record {record} doesn't exist yet. Create it and add it to the component, then check again.");
+                        Supply("record", record, $"Record {record} doesn't exist yet: apply {path} first.", path);
+                    }
+                    return (supplied, null);
+                }
+                case Database.PSCLASSID.MENU:
+                {
+                    string menu = V(Database.PSCLASSID.MENU);
+                    if (Row("PSMENUDEFN", new[] { "MENUNAME" }, menu)) return (supplied, null);
+                    string path = CodeAssist.Managed.MenuChanges.PathFor(menu);
+                    if (Pending(path) == null) return (supplied, $"Menu {menu} doesn't exist yet. Create it, then check again.");
+                    Supply("menu", menu, $"Menu {menu} doesn't exist yet: apply {path} first.", path);
+                    return (supplied, null);
+                }
+                default:
+                    return (supplied, null);
+            }
+        }
+
+        /// <summary>
+        /// Gives a program change whose container is <paramref name="supplied"/> by the agent's own files its save plan, waiting on
+        /// those files (<see cref="CodeAssist.Managed.ManagedDependency.SatisfiedBy"/>): Apply All Ready and the rounds
+        /// (<see cref="ApplyOrder"/>) then apply it after them in the same Apply, where it's planned again and saved (or put into
+        /// the editor if it doesn't compile). With nothing supplied it's the plan's own readiness.
+        /// </summary>
+        public static void WaitOnContainers(ReviewItem item, CodeAssist.Managed.ManagedPlan plan, IReadOnlyList<CodeAssist.Managed.ManagedDependency> supplied)
+        {
+            foreach (var dependency in supplied)
+                if (!plan.Waiting.Any(w => w.SatisfiedBy == dependency.SatisfiedBy && w.Message == dependency.Message)) plan.Waiting.Add(dependency);
+            item.Managed = plan;
+            SetManagedReadiness(item, plan);
+        }
+
         /// <summary>What the program needs that doesn't exist yet, or null. Opening a missing container shows a blocking App Designer error.</summary>
         private static string? MissingContainer(IDataManager dm, ProgramKeys program)
         {
@@ -389,27 +503,10 @@ namespace AppRefiner.CodeAssist
                     return $"Application class {program.Display} doesn't exist yet. Create class {classKey[^1]} in package {package} in App Designer, then check again.";
                 }
                 case Database.PSCLASSID.RECORD:
-                    if (!Row("PSRECDEFN", new[] { "RECNAME" }, V(Database.PSCLASSID.RECORD)))
-                        return $"Record {V(Database.PSCLASSID.RECORD)} doesn't exist yet. Create it in App Designer, then check again.";
-                    if (!Row("PSRECFIELD", new[] { "RECNAME", "FIELDNAME" }, V(Database.PSCLASSID.RECORD), V(Database.PSCLASSID.FIELD)))
-                        return $"Record {V(Database.PSCLASSID.RECORD)} has no field {V(Database.PSCLASSID.FIELD)}. Add it to the record (and save), then check again.";
-                    return null;
-
                 case Database.PSCLASSID.PAGE:
-                    return Row("PSPNLDEFN", new[] { "PNLNAME" }, V(Database.PSCLASSID.PAGE))
-                        ? null : $"Page {V(Database.PSCLASSID.PAGE)} doesn't exist yet. Create it, then check again.";
-
                 case Database.PSCLASSID.COMPONENT:
-                    if (!Row("PSPNLGRPDEFN", new[] { "PNLGRPNAME", "MARKET" }, V(Database.PSCLASSID.COMPONENT), V(Database.PSCLASSID.MARKET)))
-                        return $"Component {V(Database.PSCLASSID.COMPONENT)}.{V(Database.PSCLASSID.MARKET)} doesn't exist yet. Create it, then check again.";
-                    string record = V(Database.PSCLASSID.RECORD);
-                    if (record.Length > 0 && !Row("PSRECDEFN", new[] { "RECNAME" }, record))
-                        return $"Record {record} doesn't exist yet. Create it and add it to the component, then check again.";
-                    return null;
-
                 case Database.PSCLASSID.MENU:
-                    return Row("PSMENUDEFN", new[] { "MENUNAME" }, V(Database.PSCLASSID.MENU))
-                        ? null : $"Menu {V(Database.PSCLASSID.MENU)} doesn't exist yet. Create it, then check again.";
+                    return Containers(dm, program, _ => false, _ => null).Missing;
 
                 case Database.PSCLASSID.COMPONENTINTERFACE:
                     return Row("PSBCDEFN", new[] { "BCNAME" }, V(Database.PSCLASSID.COMPONENTINTERFACE))

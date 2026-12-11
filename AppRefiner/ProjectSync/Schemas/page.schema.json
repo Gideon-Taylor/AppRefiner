@@ -148,7 +148,7 @@
         },
         "group_box": {
           "type": "string",
-          "description": "REC.FIELD its label comes from, or its label."
+          "description": "REC.FIELD its label comes from, or its label. A new one: its label."
         },
         "static_image": {
           "type": "string",

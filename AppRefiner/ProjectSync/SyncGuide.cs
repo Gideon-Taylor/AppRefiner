@@ -258,7 +258,8 @@ whose dependency is in your other files waits for it. Review applies them in thi
    `group_box` and `frame` hold `controls:` at the same level. Also `subpage`, `secondary_page` and
    `horizontal_rule`. `label:` replaces the field's label. Leave `level` out: nesting sets it.
 3. `records/<REC>/<FIELD>.FieldChange.pcode`: a push button's code (its `action` is `peoplecode` when
-   left out). It waits in review until the record has the field. Run `check_files` on it.
+   left out). It waits for your record file and is applied after it in the same Apply (page, component
+   and menu PeopleCode wait for their file the same way). Run `check_files` on it.
 4. `components/<COMP>.<MARKET>/component.yaml`: `component`, `market`, `description`, `search_record`
    (`INSTALLATION` when the component has no keys), `actions` (at least one) and `pages` (each `page`
    and `label`). Leave `structure`, `subpages` and `secondary_pages` out: they come from the pages.
