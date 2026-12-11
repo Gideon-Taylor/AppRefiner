@@ -54,15 +54,14 @@ namespace AppRefiner.CodeAssist
         ViewSql,
         /// <summary>An App Engine action's SQL (SQLTYPE 1): <c>app_engines/AE/SECTION.STEP.Action.sql</c>.</summary>
         AppEngineSql,
-        /// <summary><c>html/NAME.html</c>.</summary>
-        Html,
         /// <summary>Free-form style sheet: <c>style_sheets/NAME.css</c>.</summary>
         StyleSheet,
     }
 
     /// <summary>
-    /// One text in its own App Designer editor: SQL (view text or App Engine statement), HTML,
-    /// or a free-form style sheet. The open targets follow what Find In writes in the Results list,
+    /// One text in its own App Designer editor: SQL (view text or App Engine statement) or a free-form
+    /// style sheet (HTML definitions are managed: <see cref="Managed.HtmlObjectChanges"/>). The open targets
+    /// follow what Find In writes in the Results list,
     /// e.g. "SQL.PTIAMDJOB   MAIN    Step01  S.SQLTYPE.1.MARKET.GBL.DBTYPE. .EFFDT.1900-01-01".
     /// A view opens by name and type alone ("SQL.NAME.SQLTYPE.2"), which gives the window the same caption
     /// ("NAME.2") as opening it in App Designer; an App Engine statement needs the full key.
@@ -99,7 +98,6 @@ namespace AppRefiner.CodeAssist
         {
             TextKind.ViewSql => $"SQL.{Name}.SQLTYPE.{SqlType}",
             TextKind.AppEngineSql => $"SQL.{Name}.SQLTYPE.1.{VariantKey}",
-            TextKind.Html => $"HTML.{Name}",
             _ => $"STYLESHEET.{Name}",
         };
 
@@ -107,7 +105,6 @@ namespace AppRefiner.CodeAssist
         {
             TextKind.ViewSql => $"view SQL of record {Name}",
             TextKind.AppEngineSql => $"App Engine SQL {AeDisplay}",
-            TextKind.Html => $"HTML {Name}",
             _ => $"style sheet {Name}",
         };
 
@@ -116,7 +113,6 @@ namespace AppRefiner.CodeAssist
         {
             TextKind.ViewSql => ProjectObjectType.Record,
             TextKind.AppEngineSql => ProjectObjectType.AppEngineSection,
-            TextKind.Html => ProjectObjectType.Html,
             _ => ProjectObjectType.StyleSheet,
         };
 
@@ -140,7 +136,6 @@ namespace AppRefiner.CodeAssist
         {
             var keyClass = Kind switch
             {
-                TextKind.Html => PSCLASSID.HTML,
                 TextKind.StyleSheet => PSCLASSID.STYLESHEET,
                 _ => PSCLASSID.SQL,
             };
@@ -155,7 +150,6 @@ namespace AppRefiner.CodeAssist
             {
                 TextKind.ViewSql => new List<LiveProjectKey> { new((int)PSCLASSID.RECORD, Name) },
                 TextKind.AppEngineSql => new List<LiveProjectKey> { new((int)PSCLASSID.AEAPPLICATIONID, AeId), new((int)PSCLASSID.AESECTION, Section) },
-                TextKind.Html => new List<LiveProjectKey> { new((int)PSCLASSID.HTML, Name) },
                 _ => new List<LiveProjectKey> { new((int)PSCLASSID.STYLESHEET, Name) },
             },
         };
@@ -191,9 +185,10 @@ namespace AppRefiner.CodeAssist
             string.Equals(Regex.Replace(a.Trim(), @"\s+", " "), Regex.Replace(b.Trim(), @"\s+", " "), StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// A view SQL, HTML or style sheet file in the session folder, from its path alone; null if it isn't one
-        /// (App Engine SQL needs the database: <see cref="FromAppEnginePath"/>). SQL objects (<c>sql/*.sql</c>) aren't
-        /// applied through their editor: <see cref="Managed.SqlObjectChanges"/> applies every change to them through %Metadata.
+        /// A view SQL or style sheet file in the session folder, from its path alone; null if it isn't one
+        /// (App Engine SQL needs the database: <see cref="FromAppEnginePath"/>). SQL objects (<c>sql/*.sql</c>) and HTML
+        /// (<c>html/*.html</c>) aren't applied through their editors: <see cref="Managed.SqlObjectChanges"/> and
+        /// <see cref="Managed.HtmlObjectChanges"/> apply every change to them through %Metadata.
         /// <paramref name="manual"/> says why one can't be applied (a platform or market variant).
         /// </summary>
         public static TextDefinition? FromPath(string relativePath, out string? manual)
@@ -218,8 +213,6 @@ namespace AppRefiner.CodeAssist
 
             switch (parts[0].ToLowerInvariant())
             {
-                case "html" when file.EndsWith(".html", StringComparison.OrdinalIgnoreCase):
-                    return Stem(".html") is { Length: > 0 } html ? new TextDefinition(TextKind.Html, html) : null;
                 case "style_sheets" when file.EndsWith(".css", StringComparison.OrdinalIgnoreCase):
                     return Stem(".css") is { Length: > 0 } css ? new TextDefinition(TextKind.StyleSheet, css) : null;
                 default:

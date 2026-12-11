@@ -114,7 +114,7 @@ namespace AppRefiner.CodeAssist
 
             if (item.Program != null) return ReadBackProgram(session, item, dataManager);
 
-            // A view or App Engine SQL, HTML or style sheet, or a definition file (SQL objects included): read the definition back.
+            // A view or App Engine SQL or style sheet, or a definition file (SQL objects and HTML included): read the definition back.
             if (DefinitionOf(session, item) is not { } definition)
                 return new ResolveResult(false, $"AppRefiner can't tell which definition {item.Path} belongs to.");
             return ReadBackDefinition(session, item, dataManager, definition.Item, definition.Display);
