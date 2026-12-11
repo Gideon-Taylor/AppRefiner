@@ -184,6 +184,27 @@ controls:
 control below the previous one at the same left edge, 8 px further down. The agent can lay out a page precisely or
 not at all.
 
+#### Layout help from AppRefiner (user direction, 2026-12-11)
+
+The user's direction: where AppRefiner can compute something better than the model, offer it as an MCP tool rather
+than rely on the model. Pixel layout is such a case: the model can't measure label text, so it can't line up edit
+boxes or know whether two controls overlap. Two tools (my call on their shape; a single-control
+"next open spot" is covered by the first):
+
+- **`layout_page`** — takes a page file path (the agent's current version, new or existing). Every control with no
+  `at` is placed; controls that have `at` stay where they are and are treated as obstacles. Placement is a form
+  layout: labels measured with the page font (MS Sans Serif 8 pt fallback), bound controls lined up in a column
+  after the widest label in their group, one control per row, 4 px grid, group boxes grown to fit what they hold,
+  push buttons on their own row unless placed. Missing `size` is filled the same way Apply would. It writes the
+  result back to the agent's file (a normal pending change) and returns a short summary plus the sketch below.
+- **`preview_page`** — takes a page file path and returns the `layout.txt`-style sketch of the agent's version
+  (the existing `PageLayoutSketch`, run on the file rather than the database) plus a list of problems:
+  overlapping controls, controls outside the page size, a label running into the next control, a control listed in
+  a group box but placed outside it.
+
+The same overlap / bounds checks run at submit as warnings, so an agent that doesn't call the tools still hears about
+them.
+
 #### What a control carries
 
 Each control type has a fixed default property set taken from delivered pages (the values the spike used are the
