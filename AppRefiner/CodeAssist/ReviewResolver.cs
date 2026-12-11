@@ -339,11 +339,13 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>
         /// An agent-deleted file of a definition that still exists (exports some files) but no longer exports this one: the
-        /// delete is done in the database too. False for an edit, or when the definition exports nothing (handled as gone).
+        /// delete is done in the database too. Only for SQL objects (a removed variant): another kind's export can leave a file
+        /// out for other reasons, and its unapplied delete mustn't settle. False for an edit, or when the definition exports
+        /// nothing (handled as gone).
         /// </summary>
         public static bool DeletedFileGone(FileChange change, IEnumerable<string> exportedPaths, string path)
         {
-            if (change != FileChange.Deleted) return false;
+            if (change != FileChange.Deleted || Managed.ManagedDefinitions.For(path) is not Managed.SqlObjectChanges) return false;
             var paths = exportedPaths.ToList();
             return paths.Count > 0 && !paths.Any(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
         }
