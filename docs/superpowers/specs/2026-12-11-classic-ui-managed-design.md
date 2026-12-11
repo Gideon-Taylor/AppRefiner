@@ -1,0 +1,316 @@
+# Pages, components, menus and content references from code assist (design)
+
+Status: design, 2026-12-11. The whole chain was built by hand-written %Metadata programs on EP92U058 (8.63.04) and
+worked in PIA (see "Live spike"). Nothing in AppRefiner is built yet.
+
+## Intent
+
+The next demo shows the agent doing a complete piece of classic PeopleSoft development in one go: a page with a
+button that does something when clicked, the component and menu that hold it, a content reference that puts it in
+navigation, and the page access that lets a user open it. Everything is applied from the review window, with no
+manual step in App Designer or PIA.
+
+The demo is the reason now, but each piece has to be useful by itself: adding a field to an existing page, adding a
+page to a component, moving a content reference, deleting a menu.
+
+### Goals
+
+- Add, edit and delete these definitions from the files project sync already writes (user decision: all three
+  operations, all four kinds):
+  - classic (non-fluid) pages: `pages/<PAGE>/page.yaml`;
+  - components: `components/<COMP>.<MARKET>/component.yaml`;
+  - menus: `menus/<MENU>/menu.yaml`;
+  - content references: `portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml`.
+- The agent gives control positions and sizes (user decision). The page file becomes something the agent can lay
+  out a page with, not only read.
+- Permission list page access (`pages` in `permission_lists/<CLASS>.yaml`), which is refused today, becomes
+  writable, because a component nobody can open isn't a finished piece of work.
+- Together with what already works (fields, records, record-field PeopleCode, permission lists), the agent can go
+  from nothing to a page in PIA whose button runs its PeopleCode.
+
+### Non-goals
+
+- Fluid pages and fluid components (`fluid: true`), tiles, homepages. Their files stay read-only and an edit is
+  refused.
+- Portal folders (`_folder.yaml`). New content references go under an existing folder. (A later addition: the
+  manager is the same, `PortalRegStructDefn` with RefType F.)
+- Component interfaces, page PeopleCode beyond what the PeopleCode apply already does, menu item PeopleCode,
+  component PeopleCode beyond the PeopleCode apply. (Record-field and component PeopleCode `.pcode` files already
+  apply; this design doesn't change that path.)
+- Renames, and Save As.
+- Fonts, colours, style classes, and the long tail of page field properties (see "What a control carries").
+
+### Anti-goals (failures even if it works)
+
+- **Any direct SQL write.** Every change goes through %Metadata in App Designer, as for every other managed kind.
+- **An edit that loses what the file doesn't show.** A delivered page has many properties per control that the
+  file leaves out. Editing one control, or adding one, must leave everything else on the page exactly as it was.
+- A second format the agent writes but never reads. The agent writes the same file sync gives it.
+- A "demo component" tool or bundle that only fits the demo.
+- An Apply that leaves a modal error box in front of the developer. Every condition known to raise one is checked
+  while planning, and the item is refused with a message instead.
+
+## Constraints
+
+- Saves run in App Designer through the existing ExecPeopleCode path (`ManagedApplier`), one program per review
+  item. That is already one definition per run, which the self-committing managers need (below).
+- No SQL writes; lookups only, filtered on key columns (the SQL proxy returns one phantom empty row for no match).
+- Tools version: verified on 8.63.04 only. The result message doesn't claim more.
+- PeopleCode in generated programs: functions before main-line statements; variable names are case-insensitive
+  (a local `&f` collides with a global `&F`).
+
+## Live spike (2026-12-11, EP92U058, committed)
+
+A hand-written chain (`861/docs/metadata/templates/ui-chain-create.pcode`) created, entirely through %Metadata:
+derived record `ZZ_D2_WRK` (DESCR100, SAVE_PB), page `ZZ_D2_PG` (an edit box and a push button), the button's
+FieldChange, component `ZZ_D2_CMP.GBL`, menu `ZZ_D2_MENU`, content reference `EMPLOYEE/ZZ_D2_CMP_GBL` under
+`PTACM_UTILITIES` with ALLPAGES security, and an ALLPAGES page-access row. In PIA the page rendered and the
+button's FieldChange filled the edit box. Full findings: `861/docs/Metadata-Research.md` §11.
+
+What it showed, and what each fact means for the design:
+
+| Fact (verified live) | Design consequence |
+|---|---|
+| `PageDefn` SaveNewDefn / UpdateDefn always return False, even when the rows were written (also for an unchanged update of a delivered page) | A page Apply never trusts the return value. It reads the page back and compares it with the file; that comparison is the success test. |
+| Page and content reference saves commit the whole open transaction | No rollback for these two kinds. Planning must catch every failure it can before running; a failure after the save reports "changed the database" (`ChangedDatabase`). |
+| Editing an existing component page row or menu item needs the row's `Status` set (1 or 2); without it the edit is silently dropped. Adding and removing rows works without it. | The generated programs set Status on every edited child row. |
+| `ComponentDefn` DeleteDefn first crashed PcRun. Cause: the delete looks up `PSADSDEFN` through `psads.dll`, which PcRun hadn't preloaded (its bare late `LoadLibraryA` calls fail with 126). With it preloaded, DeleteDefn returns True and removes PSPNLGRPDEFN / PSPNLGROUP / lang / ext / scripts rows, writes PSPNLGRPDEL, and **also deletes the component's PSMENUITEM rows and their PSAUTHITEM rows itself** | Component delete works through %Metadata (App Designer has `psads.dll` loaded). Because the manager removes menu items and page access pointing at the component, planning must refuse a delete while a menu item or page access *outside the agent's changes* names it, or the delete silently changes those menus and permission lists. |
+| A content reference save fails silently (False, no SQL) without `LanguageCd` and the other fields below; its URL must be unique in the portal | Create fills a fixed set of defaults; planning checks the URL. |
+| Manager errors are modal message boxes (e.g. "page is required by component ... and cannot be deleted") | Planning checks the condition first and refuses. |
+| `Get_Pft(i)` edits in place and persist; `Append_Pft` / `Delete_Pft` add and remove; DeleteDefn on a page works | Page edits are applied as a diff on the existing definition. |
+
+## Approaches considered
+
+### Where positions live
+
+1. **Positions in `page.yaml`, one file (chosen).** Each control gets `at: [left, top]` and `size: [width, height]`
+   next to its type and binding. One file, one review diff, and a moved control is a one-line change.
+2. A companion `layout.yaml` keyed by control. Rejected: two files that must agree, and matching a control across
+   them needs a stable id the page doesn't have.
+3. The ASCII `layout.txt` as input. Rejected: character cells can't express pixel sizes, labels or bindings
+   precisely. It stays a generated, read-only preview.
+
+### How an edit is applied
+
+1. **Diff the agent's file against the synced file and change only the controls that differ (chosen).** Unchanged
+   controls aren't touched, so every property the file doesn't carry survives.
+2. Rebuild the page's control list from the file. Rejected: loses every property the file doesn't carry on every
+   delivered page it touches (anti-goal).
+
+### Component, menu and content reference files
+
+There is one sensible way: the existing files become writable for the keys they already show, and the computed
+parts stay read-only. A new format would break "the agent writes what it reads".
+
+## Design
+
+### The pattern (same as records, fields and REST kinds)
+
+The agent adds, edits or deletes a synced file and submits it. Planning compares it with the baseline and the
+database, lists the operations, and refuses or makes it Waiting on a dependency. **Apply** runs one generated
+%Metadata program, then re-syncs the definition and opens it in App Designer (`OpenTarget`). Each kind is one class
+in `CodeAssist/Managed/` registered in `ManagedDefinitions.All`: `PageChanges`, `ComponentChanges`, `MenuChanges`,
+`ContentReferenceChanges`; `PermissionListChanges` gains `pages`.
+
+### Order of dependencies
+
+```
+field ─> record ─> page ─> component ─> menu ─┬─> content reference
+                     │                         └─> permission list pages
+                     └─ record-field PeopleCode (existing PeopleCode apply)
+```
+
+- A page needs the records and fields its controls bind to, and any subpage / secondary page it places.
+- A component needs its pages and its search / add-search records.
+- A menu item needs its component.
+- A content reference with a component target needs the menu, the menu item and the component. Its security needs
+  the permission lists or roles it names.
+- Permission list page access needs the menu item and the page on that component.
+
+A dependency the agent's own changes create makes the item Waiting ("apply X first"). One that nothing creates
+refuses the submission. Deletes run in reverse, and a delete is refused while something outside the agent's
+changes still uses the definition. This is checked by lookup, which is also what keeps the modal "cannot be
+deleted" boxes from appearing.
+
+### Pages (`pages/<PAGE>/page.yaml`)
+
+#### The file
+
+The format stays the one sync writes today, with layout added. Additions (sync writes them for every page, so the
+agent sees real examples):
+
+```yaml
+page: ZZ_DEMO_PG
+type: standard
+description: Demo page
+size: {width: 600, height: 300}
+controls:
+- group_box: Details
+  at: [8, 8]
+  size: [580, 120]
+  controls:
+  - edit_box: ZZ_DEMO_WRK.DESCR100
+    at: [20, 36]
+    size: [400, 20]
+    label: Message
+  - push_button: ZZ_DEMO_WRK.SAVE_PB
+    at: [20, 72]
+    size: [120, 24]
+    label: Click me
+- static_text: Press the button to fill the message.
+  at: [8, 140]
+```
+
+- `at` and `size` are App Designer pixels, absolute on the page (what App Designer stores), not relative to a
+  container. App Designer's grid is 4 px; values are kept as given.
+- The tree stays as sync draws it: grids, scroll areas and scroll bars hold the controls at the level below; frames
+  and group boxes hold the controls inside their rectangle. Because sync nests boxes by geometry and moves controls
+  that sit outside a grid's rectangle out beside it, the file's order is **not** the stored field order, and writing
+  never imposes it (my call, from the builder check). Field order and scroll level of existing controls are never
+  changed by an edit:
+  - a new control goes into field order directly after the stored control that comes before it in the file
+    (depth-first), and takes that control's level; a new control listed inside a grid or scroll area goes after
+    that container's last member, at its level + 1; a new first control goes first, at level 0;
+  - changing the tab order of existing controls is refused ("delete the control and add it where it should go");
+  - a control listed inside a group box but placed outside it gets a warning, not a refusal.
+- `layout.txt` stays a generated preview; an edit to it is refused with "edit page.yaml".
+- Grid columns have no `at`; their order is the column order and `size` gives the column width.
+- `used_by`, `embedded_in`, `owner_id` and `field_use_code` are read-only.
+
+#### Placement when the agent leaves it out
+
+`at` and `size` are optional on a new control. A missing `size` comes from the control type and the field's length
+(edit box: the field length in characters at the page font, like App Designer's default). A missing `at` puts the
+control below the previous one at the same left edge, 8 px further down. The agent can lay out a page precisely or
+not at all.
+
+#### What a control carries
+
+Each control type has a fixed default property set taken from delivered pages (the values the spike used are the
+starting point, e.g. edit box `DsplFormat` 524296, `LblType` 3, `FieldSizeType` 2; push button `FieldType` 12,
+`DsplFormat` 540672). The file sets the type, binding, label, position, size and the flags it already shows
+(`display_only`, `invisible`, `display_control`, `related_to`, button `action` and its targets, check box values,
+radio button value). Everything else on a new control is the default; on an existing control it is whatever is
+already stored.
+
+Control types that can be created (my call, sized to what's common and what the spike proved):
+`static_text`, `frame`, `group_box`, `edit_box`, `drop_down`, `long_edit`, `check_box`, `radio_button`,
+`push_button` (PeopleCode action; also scroll and toolbar actions), `horizontal_rule`, `grid` with its columns,
+`scroll_area`, `subpage`, `secondary_page`. Only `edit_box`, `push_button` and the page header are proven live; the
+rest are probed before they're offered (see Verification), and any type that can't be made to save and render is
+refused on create with "add it in App Designer". Existing controls of any type can be moved, resized, relabelled,
+and deleted.
+
+#### Applying a page edit
+
+- Controls in the file are matched to stored page fields by type, binding (or name) and occurrence: the second
+  `edit_box: X.Y` matches the second stored one. Unbound controls (static text, frames, group boxes, rules), whose
+  value is their text, are matched by type and occurrence among unbound controls of that type, so changing a static
+  text's text is a relabel, not a delete plus an add (my call).
+- A matched control whose keys are unchanged is not touched. A changed one is edited in place through `Get_Pft(i)`,
+  setting only the properties behind the changed keys. An unmatched file control is appended; an unmatched stored
+  control is deleted. A changed binding is a delete plus an add.
+- Page header keys: `description`, `long_description`, `size`, `style_sheet`; `type` on create only.
+- Success is the read-back: after the save, the program reads the page and compares control count, order, bindings
+  and positions with what it meant to write. That comparison, not the save's return value, decides OK.
+- Delete: refused while a component outside the agent's changes uses the page, or a page outside them places it as
+  a subpage or secondary page.
+
+### Components (`components/<COMP>.<MARKET>/component.yaml`)
+
+- Writable: `description`, `long_description`, `search_record`, `add_search_record`, `search_page`, `actions`,
+  the action codes, the boolean flags, `toolbar`, `search_messages`, and `pages` (add, remove, reorder, relabel,
+  hide).
+- Read-only: `structure`, `subpages`, `secondary_pages` (derived from the pages), `owner_id`, `fluid`.
+- A new component gets the defaults that rendered in PIA: `LanguageCd` ENG, deferred processing, include
+  navigation, allow action-mode selection, `ShowTbar` 1, `Use` 1, with the file's values on top. Planning refuses a
+  new component with no pages, no search record, or no actions, with what to add.
+- Edited page rows get `Status` set. Removed pages leave gaps in SUBITEMNUM (what the manager does); that is
+  harmless and not corrected.
+- Delete **must work** (user decision, 2026-12-11): a refusal is not an acceptable end state, and the end-to-end
+  test deletes the whole chain including the component. DeleteDefn works (see "Live spike": the PcRun crash was a
+  DLL PcRun hadn't loaded). It removes the component's menu items and their page access itself, so delete is
+  refused while a menu item, page-access row or content reference outside the agent's changes points at the
+  component. When the agent deletes the menu item too, the menu's own item applies first (reverse order) and the
+  component delete then finds nothing to remove.
+
+### Menus (`menus/<MENU>/menu.yaml`)
+
+- Writable: `label`, `description`, `long_description`, `group`, `group_order`, `menu_order`, separators,
+  `installed`, and `bars` with their items (add, remove, relabel, change component / market / search record).
+- New menu defaults: `LanguageCd` ENG, installed, orders 9999, type standard. A new item gets the next item number
+  in its bar (the manager does this).
+- Edited items get `Status` set (the spike saw the component rule; the builder confirms it applies to menu items
+  too).
+- Delete, and removing an item: refused while a content reference or permission list outside the agent's changes
+  names that menu item.
+
+### Content references (`portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml`)
+
+- Writable: `label`, `description`, `sequence`, `hidden`, `public`, `security` (permission lists and roles),
+  `target` for component targets (menu, component, market), `attributes`. A move to another folder is the file
+  moving: delete in one place and add in the other in the same submission is applied as one update of `parent`.
+- New content references: component targets only (my call; URL and iScript targets are a small later addition).
+  Create fills the set that made the spike's content reference save and work: `LanguageCd` ENG, content provider
+  `LOCAL_NODE`, usage `TARG`, template type `HTML`, storage `RMTE`, URL type `UPGE`, `DEFAULT_TEMPLATE`,
+  effective and creation date today, product from the parent folder, URI segments and `c/MENU.COMP.MKT` URL.
+- Planning refuses: a parent folder that doesn't exist; a URL already used by another content reference in the
+  portal; no security at all (nobody could see it).
+- Read-only: `tile`, `fluid_mode_code`, `link_to`, `owner_id`, `effective_date`, and the raw `*_code` fields.
+- Delete works through DeleteDefn (verified).
+
+### Permission list page access (`permission_lists/<CLASS>.yaml` `pages`)
+
+- Rows can be added, removed and changed (`display_only`, `actions` / `authorized_actions`; the two must agree, as
+  the schema already says).
+- Applied through `PermissionListDefn` `Ait` rows (verified on ALLPAGES with 15,912 rows).
+- A row needs the menu item and the page to exist or be created by the agent's changes.
+
+### Self-committing saves
+
+Pages and content references commit as soon as they save. Each review item is already its own program, so this
+only matters inside one item: the program does all its checks and lookups first and saves last, and for a page the
+read-back runs after. If anything after the save fails, the result says the database was changed and what to look
+at, and the item stays open for a fix-up edit.
+
+The fix-up must not diff against a page that no longer exists (it would append the same controls again). After a
+result that changed the database, the item's baseline is re-read from the database while the agent's version is
+kept, so the next plan compares the agent's file with the page as it now is (my call; this is a change to the
+shared review and apply flow, not only to `PageChanges`).
+
+### What the agent is told
+
+- The schemas' descriptions drop "layout isn't included: describe layout changes in words" and describe `at` /
+  `size`, the defaults, which keys are writable, and the dependency order.
+- A short `SyncGuide` section, "Building a classic component", lists the files for the full chain: a derived
+  work record with the button field, the page, the button's `FieldChange` `.pcode` on the record field, the
+  component, the menu item, the content reference, and the permission list page access. It doesn't say what to
+  build.
+
+## Verification
+
+1. **Probes first, in App Designer** (through AppRefiner's ExecPeopleCode, not PcRun): component delete (works in
+   PcRun once `psads.dll` is loaded; confirm in App Designer), menu item relabel without and with Status, and one page per control type in the create list, each checked in PIA. Results
+   go into this doc before the type that depends on them is built.
+2. **Offline harness** per kind: plans, refusals, dependency waits, the control matching (moved, relabelled,
+   reordered, duplicate bindings), and the default property sets. Every generated program compiles.
+3. **End to end** (the acceptance test): in an AI assist session, have the agent build a new component with a page
+   and a button whose FieldChange does something visible, apply every item from review, then open the content
+   reference in PIA and click the button (checked by curl as in the spike). Then have it edit the page (move the
+   button, add a field), re-check in PIA, and delete the whole chain.
+
+EP92U058 is a disposable snapshot; the user has allowed live %Metadata tests there.
+
+## Left to the builder
+
+- The default property set per control type, from delivered pages, and the default size rules.
+- How the page read-back compares (which properties count).
+- The order to build the kinds in. Suggested: permission list pages, menus, content references, components, pages:
+  small and proven first, the page format last, so the chain can be tested end to end as soon as pages land.
+- The exact refusal wording.
+
+## Existing state on EP92U058
+
+Left from the spike: the working `ZZ_D2_*` chain and an ALLPAGES grant for `ZZ_D2_MENU`. The orphans
+`ZZ_DEMO_CMP.GBL` and `ZZ_DEMO_PG` were deleted through %Metadata on 2026-12-11. The end-to-end test uses fresh
+names.
