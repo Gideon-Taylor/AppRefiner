@@ -192,7 +192,7 @@ namespace AppRefiner.CodeAssist
                 }
                 items.Add(item);
             }
-            // Classes that import each other: Ready together once nothing outside the cycle stops them.
+            // Classes that import each other, programs that declare each other's functions: Ready together once nothing outside the cycle stops them.
             ApplyOrder.MarkCycles(items);
             int marks = state.Marks.Count;
             state.Prune(changes.Select(c => c.Path));
@@ -635,8 +635,11 @@ namespace AppRefiner.CodeAssist
             }
             if (impossible.Count > 0)
                 item.Warnings.Add($"Refers to names too long to ever exist: {string.Join("; ", impossible)}. App Designer may save it, but it can't work until the names are shortened.");
-            // App class references are handled by the PeopleCodeChanges plan (missing or pending classes).
-            foreach (var reference in scan.References.Where(r => !before.Contains(r) && r.Kind != ReferenceKind.AppClass && NameLimits.TooLong(r) == null).Take(MaxReferenceChecks))
+            // App class references and declared functions are handled by the PeopleCodeChanges plan (missing or pending
+            // classes and programs; DeclaredFunctions), which waits rather than letting the save fail.
+            bool planned = item.Managed?.Type is CodeAssist.Managed.PeopleCodeChanges;
+            foreach (var reference in scan.References.Where(r => !before.Contains(r) && r.Kind != ReferenceKind.AppClass &&
+                         !(planned && r.Kind == ReferenceKind.FunctionLibrary) && NameLimits.TooLong(r) == null).Take(MaxReferenceChecks))
             {
                 if (DefinitionVersions.Exists(dm, reference) == false) missing.Add(reference.Label);
             }

@@ -7,10 +7,13 @@ using System.Text.RegularExpressions;
 namespace AppRefiner.CodeAssist.Managed
 {
     /// <summary>
-    /// Applies application classes that import each other (a cycle, <see cref="ApplyOrder.MarkCycles"/>) as one unit, the
-    /// way a developer does it by hand: every new class is created empty first, every member but one is saved as a stub
-    /// (<see cref="ClassStub"/>: its declarations with empty bodies), the one with the fewest uses of the others is saved
-    /// in full, then the rest in full. Each step is its own committed run. If a step fails, no class is left as a stub:
+    /// Applies application classes that import each other, and programs that declare each other's functions (a cycle,
+    /// <see cref="ApplyOrder.MarkCycles"/>), as one unit, the way a developer does it by hand: every new class is created
+    /// empty first, every member but one is saved as a stub (<see cref="StubFor"/>: a class's declarations with empty bodies,
+    /// a function program's function headers), the one with the fewest uses of the others is saved in full, then the rest in
+    /// full. PeopleTools compiles each save and refuses a Declare Function whose program or function doesn't exist yet, so
+    /// a function cycle can't be saved any other way (live on EP92U058: stub B, A in full, B in full). Each step is its own
+    /// committed run. If a step fails, no class is left as a stub:
     /// a stubbed existing class gets its pre-Apply database text back (one whose text couldn't be read is left, and said so:
     /// never deleted), a stubbed new class loses its program (the empty class stays). Members saved in full before the
     /// failure stay saved and settle as usual. A run that throws (pipe or protocol error) is a failed step like any other.
@@ -25,7 +28,14 @@ namespace AppRefiner.CodeAssist.Managed
         /// <paramref name="NoProgramBefore"/>: an existing class known to have had no program (an added file whose class was
         /// created empty earlier), so restoring it deletes the stub's program.
         /// </summary>
-        public sealed record Member(string Path, string QualifiedClass, string Text, bool IsNew, string? DatabaseText, bool NoProgramBefore = false);
+        public sealed record Member(string Path, string QualifiedClass, string Text, bool IsNew, string? DatabaseText, bool NoProgramBefore = false)
+        {
+            /// <summary>
+            /// The names the others use it by, for a program that isn't a class: the functions it defines. Null for a class
+            /// (its qualified and bare class name; <see cref="QualifiedClass"/> is then PKG:SUB:Class).
+            /// </summary>
+            public IReadOnlyList<string>? Names { get; init; }
+        }
 
         public enum StepKind
         {
@@ -50,8 +60,9 @@ namespace AppRefiner.CodeAssist.Managed
         }
 
         /// <summary>
-        /// How often <paramref name="member"/>'s text uses the other members' classes: the qualified name, or the bare class
-        /// name as a whole word (not part of a longer name, a variable or a qualified name). Case-insensitive.
+        /// How often <paramref name="member"/>'s text uses the other members: a class's qualified name, or its bare class
+        /// name, or a function program's function names (<see cref="Member.Names"/>), as a whole word (not part of a longer
+        /// name, a variable or a qualified name). Case-insensitive.
         /// </summary>
         public static int Uses(Member member, IEnumerable<Member> others)
         {
@@ -59,12 +70,80 @@ namespace AppRefiner.CodeAssist.Managed
             foreach (var other in others)
             {
                 if (Paths.Equals(other.Path, member.Path)) continue;
-                string bare = other.QualifiedClass.Split(':')[^1];
-                var pattern = new Regex(@"(?<![\w:&%#])(?:" + Regex.Escape(other.QualifiedClass) + "|" + Regex.Escape(bare) + @")(?![\w:])",
+                var names = other.Names?.Where(n => n.Length > 0).ToList() ?? new List<string> { other.QualifiedClass, other.QualifiedClass.Split(':')[^1] };
+                if (names.Count == 0) continue;
+                var pattern = new Regex(@"(?<![\w:&%#])(?:" + string.Join("|", names.Select(Regex.Escape)) + @")(?![\w:])",
                     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
                 uses += pattern.Matches(member.Text).Count;
             }
             return uses;
+        }
+
+        /// <summary>
+        /// The stub a cycle member is saved as first: an application class's <see cref="ClassStub"/> without its Declare
+        /// Function lines (its bodies are empty, so it needs no declared function, and a declared program may be a member not
+        /// saved yet); any other program's <see cref="FunctionStub"/>. Null when it can't be made.
+        /// </summary>
+        public static string? StubFor(ProgramKeys program, string text)
+        {
+            if (program.Root != PSCLASSID.APPLICATION_PACKAGE) return FunctionStub.Build(text);
+            return ClassStub.Build(text) is { } stub ? WithoutDeclares(stub) : null;
+        }
+
+        /// <summary>The text with each PeopleCode Declare Function statement cut out (and its semicolon), or null if it can't be parsed.</summary>
+        private static string? WithoutDeclares(string text)
+        {
+            PeopleCodeParser.SelfHosted.PeopleCodeParser parser;
+            PeopleCodeParser.SelfHosted.Nodes.ProgramNode program;
+            try
+            {
+                parser = new PeopleCodeParser.SelfHosted.PeopleCodeParser(new PeopleCodeParser.SelfHosted.Lexing.PeopleCodeLexer(text).TokenizeAll());
+                program = parser.ParseProgram();
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CycleApplier: parsing a stub failed: {ex.Message}");
+                return null;
+            }
+            if (parser.Errors.Count > 0) return null;
+            var cuts = new List<(int Start, int End)>();
+            foreach (var f in program.Functions.Where(f => f.FunctionType == PeopleCodeParser.SelfHosted.Nodes.FunctionType.PeopleCode))
+            {
+                if (f.FirstToken == null || f.LastToken == null) return null;
+                int start = f.FirstToken.SourceSpan.Start.Index, end = f.LastToken.SourceSpan.End.Index;
+                if (start < 0 || end > text.Length || end <= start) return null;
+                int i = end;
+                while (i < text.Length && (text[i] == ' ' || text[i] == '\t')) i++;
+                if (i < text.Length && text[i] == ';') end = i + 1;
+                // The line break after it too, so no blank line is left.
+                if (end < text.Length && text[end] == '\r') end++;
+                if (end < text.Length && text[end] == '\n') end++;
+                cuts.Add((start, end));
+            }
+            if (cuts.Count == 0) return text;
+            cuts.Sort((x, y) => x.Start.CompareTo(y.Start));
+            var sb = new StringBuilder(text.Length);
+            int at = 0;
+            foreach (var (start, end) in cuts)
+            {
+                if (start < at) return null;
+                sb.Append(text, at, start - at);
+                at = end;
+            }
+            sb.Append(text, at, text.Length - at);
+            return sb.ToString();
+        }
+
+        /// <summary>Why the members are a cycle, for messages: they import each other, declare each other's functions, or both.</summary>
+        public static string Why(IEnumerable<ProgramKeys?> members)
+        {
+            var list = members.ToList();
+            // Unknown (no program keys) counts as a class: cycles were classes only before declared functions.
+            bool classes = list.All(m => m == null || m.Root == PSCLASSID.APPLICATION_PACKAGE);
+            bool functions = list.All(m => m != null && m.Root != PSCLASSID.APPLICATION_PACKAGE);
+            return classes ? "they import each other"
+                : functions ? "they declare each other's functions"
+                : "they depend on each other: imported classes and declared functions";
         }
 
         /// <summary>The member saved in full first (fewest uses of the others; ties in path order) and the stubbed rest, in path order.</summary>
@@ -161,8 +240,9 @@ namespace AppRefiner.CodeAssist.Managed
                     if (plan.Problems.Count > 0 || outside.Count > 0)
                         return new ManagedApplyResult(false, $"{plan.Display} can't be applied: " +
                             string.Join(" ", plan.Problems.Concat(outside.Select(w => w.Message))) + $" None of {names} was applied.");
-                    if (plan.Program == null || plan.SavesProgram is not { } keys || plan.SubmittedText == null || !AppClassChanges.Supports(keys))
-                        return new ManagedApplyResult(false, $"{plan.Display} isn't an application class AppRefiner can save, so none of {names} was applied.");
+                    if (plan.Program == null || plan.SavesProgram is not { } keys || plan.SubmittedText == null || !PeopleCodeChanges.Supports(keys))
+                        return new ManagedApplyResult(false, $"{plan.Display} isn't a program AppRefiner can save, so none of {names} was applied.");
+                    bool isClass = AppClassChanges.Supports(keys);
 
                     bool isNew = plan.SecondProgram != null;
                     byte[]? database = null;
@@ -175,10 +255,12 @@ namespace AppRefiner.CodeAssist.Managed
                         }
                         else database = ReviewResolver.DatabaseFile(session, item, dataManager).Content;
                     }
-                    string qualified = string.Join(":", AppClassChanges.Packages(keys).Append(keys.Value(PSCLASSID.APPLICATION_CLASS)));
-                    // An added file of an existing class: planning refused it if the class had a program, so it has none.
+                    string qualified = isClass ? string.Join(":", AppClassChanges.Packages(keys).Append(keys.Value(PSCLASSID.APPLICATION_CLASS)))
+                        : CodeChecker.QualifiedName(keys);
+                    // An added file of an existing class (or a new record program...): planning refused it if it had a program, so it has none.
                     var member = new Member(item.Path, qualified, plan.SubmittedText, isNew, database == null ? null : ReviewPlanner.Decode(database),
-                        NoProgramBefore: !isNew && plan.Action == ManagedAction.Create);
+                        NoProgramBefore: !isNew && plan.Action == ManagedAction.Create)
+                    { Names = isClass ? null : DeclaredFunctions.Defines(plan.SubmittedText).ToList() };
                     prepared.Add(new Prepared(item, plan, member, keys));
                 }
 
@@ -213,11 +295,11 @@ namespace AppRefiner.CodeAssist.Managed
                         string text = p.Member.Text;
                         if (step.Kind == StepKind.Stub)
                         {
-                            string? stub = ClassStub.Build(text);
+                            string? stub = StubFor(p.Keys, text);
                             if (stub == null)
                             {
                                 (failedPath, failedResult) = (step.Path, new ManagedApplyResult(false,
-                                    $"{display} not applied: AppRefiner couldn't make its stub (its parser reports errors in the class)."));
+                                    $"{display} not applied: AppRefiner couldn't make its stub (its parser reports errors in it, or it defines no function)."));
                                 break;
                             }
                             text = stub;
@@ -238,8 +320,8 @@ namespace AppRefiner.CodeAssist.Managed
                         if (PeopleCodeSave.ParseCompileError(saved.Log) is { } compile)
                         {
                             failedResult = step.Kind == StepKind.Stub
-                                ? new ManagedApplyResult(false, $"{display}'s stub (its declarations, with empty bodies) doesn't compile: {compile.Message}. " +
-                                      "The class is in the editor to fix (the compiler's position refers to the stub, so nothing is selected).", saved.Log)
+                                ? new ManagedApplyResult(false, $"{display}'s stub (its declarations or function headers, with empty bodies) doesn't compile: {compile.Message}. " +
+                                      "The program is in the editor to fix (the compiler's position refers to the stub, so nothing is selected).", saved.Log)
                                       { Compile = compile, NoSelection = true, SubmittedText = p.Plan.SubmittedText }
                                 : new ManagedApplyResult(false, $"{display} doesn't compile: {compile.Message}. It's in the editor to fix.", saved.Log)
                                       { Compile = compile, SubmittedText = p.Plan.SubmittedText };
@@ -310,6 +392,7 @@ namespace AppRefiner.CodeAssist.Managed
                 results[p.Member.Path] = new ManagedApplyResult(false, $"{p.Plan.Display} not applied: it can only be saved together with the others in its cycle.") { ChangedDatabase = changed };
 
             string log = string.Join("\n\n", logs);
+            string why = Why(prepared.Count > 0 ? prepared.Select(p => (ProgramKeys?)p.Keys) : cycle.Select(i => i.Program));
             var plannedStubs = prepared.Count > 0 ? Order(prepared.Select(p => p.Member).ToList()).Stubs : new List<string>();
             string stubWho = string.Join(", ", prepared.Where(p => plannedStubs.Contains(p.Member.Path, Paths)).Select(p => p.Plan.Name));
             var ordered = prepared.Select(p => (p.Member.Path, results[p.Member.Path])).ToList();
@@ -318,11 +401,11 @@ namespace AppRefiner.CodeAssist.Managed
             {
                 string memberNotes = string.Join(" ", ordered.Select(o => o.Item2.Message));
                 return new ManagedApplyResult(true,
-                    $"Applied {names} as a cycle (they import each other): {stubWho} saved as a stub first, then each in full. {memberNotes}".Trim(), log)
+                    $"Applied {names} as a cycle ({why}): {stubWho} saved as a stub first, then each in full. {memberNotes}".Trim(), log)
                     { Members = ordered };
             }
 
-            var message = new StringBuilder($"{names} import each other, so they were applied as a cycle ({stubWho} to be saved as a stub first). ");
+            var message = new StringBuilder($"{names}: {why}, so they were applied as a cycle ({stubWho} to be saved as a stub first). ");
             // A compile failure's own message comes with the editor; anything else is said here.
             message.Append(failedResult!.Compile == null ? failedResult.Message : $"{Find(prepared, failedPath).Plan.Name} didn't compile.").Append(' ');
             if (restored.Count > 0) message.Append($"Put back as before (no stub left): {string.Join(", ", restored.Select(r => Find(prepared, r).Plan.Name))}. ");
