@@ -436,8 +436,9 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>
         /// Whether an agent-deleted <paramref name="candidate"/> goes with the applied delete of <paramref name="path"/>: a file in
-        /// the same folder, except for SQL objects (all in <c>sql/</c>), where only the deleted object's own variant files do, and
-        /// a removed variant takes no other file.
+        /// the same folder that isn't another definition of the kind, except for SQL objects (all in <c>sql/</c>), where only the
+        /// deleted object's own variant files do, and a removed variant takes no other file; and content references, which take
+        /// only their own files (not the other crefs, subfolders or _folder.yaml of their folder).
         /// </summary>
         public static bool SettlesWithDelete(ManagedPlan plan, string path, string candidate)
         {
@@ -449,8 +450,21 @@ namespace AppRefiner.CodeAssist.Managed
                 return deleted is { IsBase: true } && other != null && other.Name == deleted.Name && plan.Type.Owns(candidate);
             }
             string folder = path[..(path.LastIndexOf('/') + 1)];
-            return candidate.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
+            if (!candidate.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) return false;
+            if (plan.Type is ContentReferenceChanges)
+            {
+                // Content references share their folder with other crefs, subfolders and _folder.yaml: only the cref's own files.
+                string rest = candidate[folder.Length..];
+                string stem = path[folder.Length..^".yaml".Length];
+                return !rest.Contains('/') && rest.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase) && !plan.Type.Owns(candidate);
+            }
+            // Flat folders (permission_lists/, fields/, ...) hold other definitions of the kind: those aren't this one's.
+            return !(plan.Type.ItemFor(candidate) is { } candidateItem && plan.Type.ItemFor(path) is { } mine && !SameItem(candidateItem, mine));
         }
+
+        private static bool SameItem(LiveProjectItem a, LiveProjectItem b) =>
+            a.ObjectType == b.ObjectType && a.Keys.Count == b.Keys.Count &&
+            a.Keys.Zip(b.Keys).All(k => k.First.ClassId == k.Second.ClassId && string.Equals(k.First.Value?.Trim(), k.Second.Value?.Trim(), StringComparison.OrdinalIgnoreCase));
 
         /// <summary>
         /// After a delete: the definition's other files the agent deleted too (a view's view.sql) are gone from the database
