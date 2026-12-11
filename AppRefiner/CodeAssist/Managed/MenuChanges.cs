@@ -210,6 +210,16 @@ namespace AppRefiner.CodeAssist.Managed
                                     $"{(row.SearchRecord.Length > 0 ? $", search record {row.SearchRecord}" : "")})");
             foreach (var row in remove) plan.Operations.Add($"Remove item {row.Key}");
             foreach (var (was, row) in change) plan.Operations.Add($"Item {row.Key}: {DescribeChange(was, row)}");
+            var renumber = new List<string>();
+            if (!isNew && add.Count + change.Count > 0)
+            {
+                var stored = ManagedSql.Rows(dm, "PSMENUITEM", new[] { "MENUNAME" }, new[] { name }, 5000)
+                    .Select(r => ($"{ManagedSql.Text(r, "BARNAME").ToUpperInvariant()}.{ManagedSql.Text(r, "ITEMNAME").ToUpperInvariant()}",
+                                  int.TryParse(ManagedSql.Text(r, "ITEMNUM"), out int n) ? n : 0))
+                    .OrderBy(r => r.Item2).ToList();
+                renumber = Renumbered(stored, remove.Select(r => r.Key).ToHashSet(), change.Select(c => c.New.Key).ToHashSet(), add.Count);
+                foreach (string key in renumber) plan.Operations.Add($"Renumber item {key} (its item number would repeat a written item's)");
+            }
             var keys = newItems.Keys.ToList(); // file order
             if (add.Any(a => keys.Skip(keys.IndexOf(a.Key) + 1).Any(k => oldItems.TryGetValue(k, out var o) && o.Bar == a.Bar)))
                 plan.Warnings.Add("New items go at the end of their bar (existing items keep their order).");
@@ -219,7 +229,7 @@ namespace AppRefiner.CodeAssist.Managed
                 labelChanged ? label : null, descriptionChanged ? description : null, longChanged ? longDescription : null, groupChanged ? group : null,
                 groupOrderChanged ? groupOrder : null, menuOrderChanged ? menuOrder : null, groupSepChanged ? groupSep : null,
                 menuSepChanged ? menuSep : null, installedChanged ? installed : null);
-            plan.Program = SaveProgram(name, values, add, remove, change);
+            plan.Program = SaveProgram(name, values, add, remove, change, renumber);
             return plan;
         }
 
@@ -453,7 +463,38 @@ namespace AppRefiner.CodeAssist.Managed
 
         private static string B(bool value) => value ? "True" : "False";
 
-        private static string SaveProgram(string name, MenuValues v, List<ItemRow> add, List<ItemRow> remove, List<(ItemRow Old, ItemRow New)> change)
+        /// <summary>
+        /// The manager ignores ItemNum and stores each row it writes (new, or Status set) at its position in the menu (1-based Mit
+        /// index; live, 8.63); rows it doesn't write keep their stored number. Given the stored items in ITEMNUM order (the order
+        /// GetDefnToUpdate loads them), returns the untouched items that must be written too because their stored number would
+        /// equal a written row's position: only those, so a menu with gaps keeps its other numbers. Repeats until nothing collides
+        /// (a row written to fix one collision takes its own position).
+        /// </summary>
+        public static List<string> Renumbered(IReadOnlyList<(string Key, int Num)> stored, ISet<string> removed, ISet<string> changed, int added)
+        {
+            var rows = stored.Where(r => !removed.Contains(r.Key)).ToList();
+            var written = new HashSet<string>(changed);
+            var result = new List<string>();
+            bool more = true;
+            while (more)
+            {
+                more = false;
+                var positions = new HashSet<int>(Enumerable.Range(rows.Count + 1, added));
+                for (int i = 0; i < rows.Count; i++)
+                    if (written.Contains(rows[i].Key)) positions.Add(i + 1);
+                foreach (var row in rows)
+                    if (!written.Contains(row.Key) && positions.Contains(row.Num))
+                    {
+                        written.Add(row.Key);
+                        result.Add(row.Key);
+                        more = true;
+                    }
+            }
+            return result;
+        }
+
+        private static string SaveProgram(string name, MenuValues v, List<ItemRow> add, List<ItemRow> remove, List<(ItemRow Old, ItemRow New)> change,
+            List<string> renumber)
         {
             var f = new StringBuilder();
             // PSMENUITEM rows for one item plus an extra condition: with &val, &extra uses :4 for it; without, &extra is literal (read-back only).
@@ -494,7 +535,8 @@ namespace AppRefiner.CodeAssist.Managed
             if (v.MenuSeparator != null) f.Append($"      SecSet(&d, \"MenuSep\", {B(v.MenuSeparator.Value)});\n");
             if (v.Installed != null) f.Append($"      SecSet(&d, \"Installed\", {B(v.Installed.Value)});\n");
 
-            if (remove.Count + change.Count > 0)
+            int matched = remove.Count + change.Count + renumber.Count;
+            if (matched > 0)
             {
                 // One pass from the last row down: delete or edit the matched items. An edited row needs Status or the edit is dropped.
                 f.Append("      For &i = &d.Count_Mit To 1 Step - 1\n");
@@ -517,23 +559,13 @@ namespace AppRefiner.CodeAssist.Managed
                     f.Append($"            SecSet(&row, \"Status\", {ChangedStatus});\n");
                     f.Append("            &found = &found + 1;\n            Break;\n");
                 }
+                // Untouched rows whose stored number a written row's position would repeat: written too (at their position).
+                foreach (string key in renumber)
+                    f.Append($"         When {S(key)}\n            SecSet(&row, \"Status\", {ChangedStatus});\n            &found = &found + 1;\n            Break;\n");
                 f.Append("         End-Evaluate;\n");
                 f.Append("      End-For;\n");
-                f.Append($"      If &found < {remove.Count + change.Count} Then\n" +
-                         $"         Return \"ERR: found \" | &found | \" of the {remove.Count + change.Count} items to remove or change (re-sync the menu)\";\n      End-If;\n");
-            }
-            bool renumber = !v.IsNew && add.Count + remove.Count > 0;
-            if (renumber)
-            {
-                // The manager ignores ItemNum and stores a written row's position (live, 8.63): rows it doesn't write keep their old
-                // number, so after a remove or add two items could share one. Write every stored row that's out of position (Status 2)
-                // so the menu is numbered 1..n in its order. New rows are appended after this, at the end.
-                f.Append("      For &i = 1 To &d.Count_Mit\n");
-                f.Append("         &row = &d.Get_Mit(&i);\n");
-                f.Append("         If Value(SecGet(&row, \"ItemNum\")) <> &i Then\n");
-                f.Append($"            SecSet(&row, \"Status\", {ChangedStatus});\n");
-                f.Append("         End-If;\n");
-                f.Append("      End-For;\n");
+                f.Append($"      If &found < {matched} Then\n" +
+                         $"         Return \"ERR: found \" | &found | \" of the {matched} items to remove, change or renumber (re-sync the menu)\";\n      End-If;\n");
             }
             foreach (var row in add)
             {
@@ -620,7 +652,7 @@ namespace AppRefiner.CodeAssist.Managed
             foreach (var row in remove)
                 f.Append($"      If ArMenuItemCount({S(name)}, {S(row.Bar)}, {S(row.Item)}, \"\", \"\") > 0 Then\n" +
                          $"         Return \"ERR: PSMENUITEM still has item {row.Key}\";\n      End-If;\n");
-            if (renumber || v.IsNew)
+            if (add.Count + remove.Count + change.Count > 0 || v.IsNew)
                 f.Append($"      If SecCount1(\"PSMENUITEM\", \"MENUNAME = :1 AND ITEMNUM IN (SELECT ITEMNUM FROM PSMENUITEM WHERE MENUNAME = :1 GROUP BY ITEMNUM HAVING COUNT(*) > 1)\", {S(name)}) > 0 Then\n" +
                          "         Return \"ERR: two items of the menu share an ITEMNUM after the save\";\n      End-If;\n");
             f.Append($"      Return \"OK: saved menu {name}\";\n");
