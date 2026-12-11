@@ -672,7 +672,9 @@ namespace AppRefiner.CodeAssist.Managed
                 f.Append($"      If All(&user) Then\n         Return \"ERR: {t.Url} is already used by content reference \" | &user | \" (nothing was saved)\";\n      End-If;\n");
                 f.Append($"      If SecCount2(\"PSPNLGRPDEFN\", \"PNLGRPNAME = :1 AND MARKET = :2\", {S(t.Component)}, {S(t.Market)}) = 0 Then\n" +
                          $"         Return \"ERR: component {t.Component}.{t.Market} doesn't exist (nothing was saved)\";\n      End-If;\n");
-                f.Append($"      If SecCount2(\"PSMENUITEM\", \"MENUNAME = :1 AND PNLGRPNAME = :2 AND MARKET = '{t.Market}'\", {S(t.Menu)}, {S(t.Component)}) = 0 Then\n" +
+                // GBL is also stored as a blank market (planning treats both as GBL).
+                string marketIs = t.Market == DefaultMarket ? $"(MARKET = '{DefaultMarket}' OR MARKET = ' ')" : $"MARKET = '{t.Market}'";
+                f.Append($"      If SecCount2(\"PSMENUITEM\", \"MENUNAME = :1 AND PNLGRPNAME = :2 AND {marketIs}\", {S(t.Menu)}, {S(t.Component)}) = 0 Then\n" +
                          $"         Return \"ERR: no item of menu {t.Menu} opens {t.Component}.{t.Market} (nothing was saved)\";\n      End-If;\n");
             }
             foreach (var p in c.AddPerms)
