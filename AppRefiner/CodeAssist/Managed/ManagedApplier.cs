@@ -3,7 +3,17 @@ using AppRefiner.Metadata;
 
 namespace AppRefiner.CodeAssist.Managed
 {
-    public sealed record ManagedApplyResult(bool Applied, string Message, string? Log = null);
+    public sealed record ManagedApplyResult(bool Applied, string Message, string? Log = null)
+    {
+        /// <summary>A PeopleCode save that didn't compile: nothing was saved; the code goes into the editor with this range selected.</summary>
+        public CompileError? Compile { get; init; }
+
+        /// <summary>The text the PeopleCode save submitted (what <see cref="Compile"/>'s offsets refer to), from the plan made at Apply.</summary>
+        public string? SubmittedText { get; init; }
+
+        /// <summary>Something was committed even though the change isn't applied (a new class created, its code not saved).</summary>
+        public bool ChangedDatabase { get; init; }
+    }
 
     /// <summary>
     /// Apply in review for a managed definition file (<see cref="IManagedDefinition"/>), the same for every type:
@@ -23,7 +33,8 @@ namespace AppRefiner.CodeAssist.Managed
             if (proxy == null) return new ManagedApplyResult(false, failure);
 
             ManagedPlan? plan;
-            PeopleCodeRunResult result;
+            RunOutcome first;
+            RunOutcome? second = null;
             await session.ResyncLock.WaitAsync().ConfigureAwait(false);
             try
             {
@@ -44,26 +55,23 @@ namespace AppRefiner.CodeAssist.Managed
                             "version is based on an old one. Ask the agent to get it again (get_definition) and redo the change.");
                 }
 
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-                result = proxy.ExecPeopleCode(plan.Program,
-                    PeopleCodeRunFlags.CommitOnOk | (plan.PatchMode ? PeopleCodeRunFlags.PatchMode : PeopleCodeRunFlags.None));
-                Debug.Log($"CodeAssist: apply {item.Path} ({plan.Action} {plan.Display}): status={result.Status} stage={result.Stage} " +
-                          $"evalRc={result.EvalRc} committed={result.Committed} in {sw.ElapsedMilliseconds} ms");
-                if (result.Stage == PeopleCodeRunStage.Compile) Debug.Log($"CodeAssist: {item.Path} program:\n{plan.Program}");
+                // Saving under an open editor would be overwritten or refused: the item was Ready when planned, but the
+                // developer may have opened it since. If the open list can't be read, go on (planning checked it).
+                if (plan.SavesProgram is { } saves && OpenEditors.Read(session.AppDesigner) is { } open && OpenEditors.IsOpenIn(saves, open))
+                    return new ManagedApplyResult(false, $"{plan.Display} is open in App Designer: close it there first, then apply again.");
+
+                first = Run(proxy, plan, plan.Program, item.Path, "");
+                // A new class: the package and class are committed first, then its code is saved in its own run.
+                if (first.Ok && plan.SecondProgram != null) second = Run(proxy, plan, plan.SecondProgram, item.Path, " (save)");
             }
             finally
             {
                 session.ResyncLock.Release();
             }
 
-            string log = result.ResultText.Replace("\r\n", "\n").Trim();
-            if (result.Message.Length > 0) log += (log.Length > 0 ? "\n" : "") + result.Message;
-            Debug.Log($"CodeAssist: apply {item.Path} log:\n{log}");
-            if (!(result.ResultIsOk && result.WasCommitted))
-            {
-                string why = !result.Succeeded ? $"the run failed at {result.Stage} ({result.Status})" : "a step didn't return OK, so nothing was saved (rolled back)";
-                return new ManagedApplyResult(false, $"{plan.Display} not applied: {why}.", log);
-            }
+            string log = CombinedLog(first, second);
+            if (Outcome(plan.Display, first, second, plan.SecondProgram != null) is { } failed)
+                return failed with { SubmittedText = plan.SubmittedText };
 
             if (!plan.SettlesFile)
             {
@@ -109,6 +117,48 @@ namespace AppRefiner.CodeAssist.Managed
             if (plan.Related.Count > 0) notes.AddRange(await ReadBackRelatedAsync(session, plan, dataManager).ConfigureAwait(false));
             if (plan.AfterApply != null) notes.Add(plan.AfterApply);
             return new ManagedApplyResult(true, $"Applied: {plan.Display}. {string.Join(" ", notes)}".Trim(), log);
+        }
+
+        /// <summary>One run of a %Metadata program: committed (every step returned OK), why not, and its log.</summary>
+        public sealed record RunOutcome(bool Ok, string Why, string Log);
+
+        private static RunOutcome Run(SqlProxy proxy, ManagedPlan plan, string program, string path, string what)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var result = proxy.ExecPeopleCode(program,
+                PeopleCodeRunFlags.CommitOnOk | (plan.PatchMode ? PeopleCodeRunFlags.PatchMode : PeopleCodeRunFlags.None));
+            Debug.Log($"CodeAssist: apply {path}{what} ({plan.Action} {plan.Display}): status={result.Status} stage={result.Stage} " +
+                      $"evalRc={result.EvalRc} committed={result.Committed} in {sw.ElapsedMilliseconds} ms");
+            if (result.Stage == PeopleCodeRunStage.Compile) Debug.Log($"CodeAssist: {path}{what} program:\n{program}");
+            string log = result.ResultText.Replace("\r\n", "\n").Trim();
+            if (result.Message.Length > 0) log += (log.Length > 0 ? "\n" : "") + result.Message;
+            Debug.Log($"CodeAssist: apply {path}{what} log:\n{log}");
+            bool ok = result.ResultIsOk && result.WasCommitted;
+            string why = ok ? "" : !result.Succeeded ? $"the run failed at {result.Stage} ({result.Status})" : "a step didn't return OK, so nothing was saved (rolled back)";
+            return new RunOutcome(ok, why, log);
+        }
+
+        /// <summary>Both runs' logs (one run: just its log).</summary>
+        public static string CombinedLog(RunOutcome first, RunOutcome? second) =>
+            second == null ? first.Log : $"Run 1 (create the class):\n{first.Log}\n\nRun 2 (save the code):\n{second.Log}";
+
+        /// <summary>
+        /// What the runs add up to: null when everything committed, else the not-applied result. A compile error is read
+        /// from the save run's log (the second run when there are two, else the only one); with two runs, a failed save
+        /// after the class was created says so (the item comes back as an edit of an existing class).
+        /// </summary>
+        public static ManagedApplyResult? Outcome(string display, RunOutcome first, RunOutcome? second, bool twoRuns)
+        {
+            string log = CombinedLog(first, second);
+            var save = twoRuns ? second : first;
+            if (save != null && PeopleCodeSave.ParseCompileError(save.Log) is { } compile)
+                return new ManagedApplyResult(false, $"{display} doesn't compile: {compile.Message}. It's in the editor to fix.", log)
+                    { Compile = compile, ChangedDatabase = twoRuns };
+            if (!first.Ok) return new ManagedApplyResult(false, $"{display} not applied: {first.Why}.", log);
+            if (twoRuns && second is { Ok: false })
+                return new ManagedApplyResult(false, $"{display} not applied: {second.Why}. The class was created, but its code wasn't saved: " +
+                    "apply it again (it's now a change to an existing class).", log) { ChangedDatabase = true };
+            return null;
         }
 
         /// <summary>Re-reads the other files the Apply changed (read-only keys), keeping the agent's own changes.</summary>

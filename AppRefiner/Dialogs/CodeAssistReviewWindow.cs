@@ -658,16 +658,7 @@ namespace AppRefiner.Dialogs
                     if (result.Applied)
                     {
                         applied.Add(item.Path);
-                        state.Mark(session.Root, item.Path, ReviewStatus.Applied);
-                        // The definition's version now: a later save point counts as a save only if it moved.
-                        var dataManager = session.AppDesigner.DataManager;
-                        if (dataManager?.IsConnected == true && item.Target is { } target)
-                            state.Marks[item.Path].Stamp = await Task.Run(() => DefinitionStamp.Take(target, dataManager));
-                        // On disk before anything after the apply can save (the read-back reads it).
-                        state.Save(session.Root);
-                        if (item.Target is { } appliedTarget &&
-                            await AppliedChangeHandler.AfterAppliedAsync(new AppliedChange(session, item.Path, appliedTarget, result.Editor)) is { } note)
-                            notes.Add(note);
+                        if (await RecordEditorApplyAsync(item, result, state) is { } note) notes.Add(note);
                     }
                     else failures.Add($"{item.Target?.Display ?? item.Path}: {result.Message}");
                 }
@@ -703,6 +694,51 @@ namespace AppRefiner.Dialogs
         }
 
         /// <summary>
+        /// Records a change put into App Designer's editor as Applied (unsaved): marks it, stamps the definition's version
+        /// (a later save point counts as a save only if it moved), saves the state, and runs what follows an apply.
+        /// Returns a note from <see cref="AppliedChangeHandler"/>, if any.
+        /// </summary>
+        private async Task<string?> RecordEditorApplyAsync(ReviewItem item, ApplyResult result, ReviewState state)
+        {
+            state.Mark(session.Root, item.Path, ReviewStatus.Applied);
+            var dataManager = session.AppDesigner.DataManager;
+            if (dataManager?.IsConnected == true && item.Target is { } target)
+                state.Marks[item.Path].Stamp = await Task.Run(() => DefinitionStamp.Take(target, dataManager));
+            // On disk before anything after the apply can save (the read-back reads it).
+            state.Save(session.Root);
+            if (item.Target is { } appliedTarget &&
+                await AppliedChangeHandler.AfterAppliedAsync(new AppliedChange(session, item.Path, appliedTarget, result.Editor)) is { } note)
+                return note;
+            return null;
+        }
+
+        /// <summary>
+        /// A PeopleCode save that didn't compile: puts the code into App Designer's editor (as an unsaved change), selects
+        /// the compiler's range and records it as Applied. Returns the message to show.
+        /// </summary>
+        private async Task<string> ApplyToEditorAfterCompileErrorAsync(ReviewItem item, ManagedApplyResult result, CompileError compile)
+        {
+            string display = item.Managed!.Display;
+            SetBusy(true, $"{display} doesn't compile: putting it into App Designer's editor...");
+            try
+            {
+                var editorResult = await EditorApplier.ApplyAsync(session, item, Confirm);
+                Debug.Log($"CodeAssist: {item.Path} didn't compile; editor apply: {editorResult}");
+                if (!editorResult.Applied)
+                    return $"{display} doesn't compile: {compile.Message}. Putting it into the editor failed: {editorResult.Message}";
+                string? submitted = result.SubmittedText ?? item.Managed.SubmittedText;
+                if (editorResult.Editor is { } editor && submitted != null) EditorApplier.SelectCompileError(editor, submitted, compile);
+                string? note = await RecordEditorApplyAsync(item, editorResult, ReviewState.Load(session.Root));
+                return $"{result.Message} Save it there once it's fixed; AppRefiner reads it back.{(note != null ? " " + note : "")}";
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, $"CodeAssist: putting {item.Path} into the editor after a compile error failed");
+                return $"{display} doesn't compile: {compile.Message}. Putting it into the editor failed: {ex.Message}";
+            }
+        }
+
+        /// <summary>
         /// Definition files AppRefiner applies itself (<see cref="ManagedApplier"/>): asks once, then makes each change in
         /// the database and reads it back. These are saved changes, not editor changes: there's no undo in App Designer.
         /// </summary>
@@ -710,19 +746,21 @@ namespace AppRefiner.Dialogs
         {
             var question = new StringBuilder(toApply.Count == 1
                 ? $"Apply {toApply[0].Managed!.Display} to the database now?"
-                : $"Apply these {toApply.Count} definition changes to the database now?");
+                : $"Apply these {toApply.Count} changes to the database now?");
             foreach (var item in toApply)
             {
                 question.Append($"\n\n{item.Managed!.Display}:");
                 foreach (string op in item.Managed.Operations.Take(12)) question.Append($"\n  - {op}");
                 if (item.Managed.Operations.Count > 12) question.Append($"\n  ... {item.Managed.Operations.Count - 12} more");
             }
-            question.Append("\n\nThis saves the definitions (it isn't an unsaved editor change). Open App Designer windows on them show the old version: close them first.");
+            question.Append($"\n\nThis saves {(toApply.Count == 1 ? "it" : "them")} (it isn't an unsaved editor change).");
+            if (toApply.Any(i => i.Managed!.SavesProgram != null)) question.Append(" PeopleCode that doesn't compile goes into the editor instead.");
+            question.Append(" Open App Designer windows on them show the old version: close them first.");
             if (!Confirm(question.ToString())) return;
 
             var messages = new List<string>();
             var logs = new List<string>();
-            bool anyApplied = false;
+            bool reload = false;
             var waitingBefore = items.Where(i => i.Managed != null && i.Readiness == Readiness.Waiting).Select(i => i.Path).ToHashSet();
             try
             {
@@ -740,9 +778,15 @@ namespace AppRefiner.Dialogs
                         Debug.LogException(ex, $"CodeAssist: applying {item.Path} failed");
                         result = new ManagedApplyResult(false, $"{item.Managed.Display}: {ex.Message}");
                     }
-                    anyApplied |= result.Applied;
-                    messages.Add(result.Message);
+                    reload |= result.Applied || result.ChangedDatabase || result.Compile != null;
                     if (!result.Applied && result.Log is { Length: > 0 } log) logs.Add($"{item.Managed.Display}:\r\n{log.Replace("\n", "\r\n")}");
+                    if (result.Compile is { } compile)
+                    {
+                        // Nothing was saved: the code goes into the editor with the error selected. The rest still goes ahead.
+                        messages.Add(await ApplyToEditorAfterCompileErrorAsync(item, result, compile));
+                        continue;
+                    }
+                    messages.Add(result.Message);
                     if (!result.Applied) break; // later ones may depend on this one
                 }
             }
@@ -751,7 +795,7 @@ namespace AppRefiner.Dialogs
                 SetBusy(false, null);
             }
             if (IsDisposed) return;
-            if (anyApplied) await LoadAsync(toApply[0].Path);
+            if (reload) await LoadAsync(toApply[0].Path);
             // A record waiting for a field this applied is ready now.
             int nowReady = items.Count(i => waitingBefore.Contains(i.Path) && i.CanApply && i.Status == ReviewStatus.Pending);
             if (nowReady > 0) messages.Add($"{nowReady} change{(nowReady == 1 ? " that was" : "s that were")} waiting for this {(nowReady == 1 ? "is" : "are")} ready now: apply {(nowReady == 1 ? "it" : "them")} next.");

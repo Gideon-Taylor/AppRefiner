@@ -194,6 +194,66 @@ namespace AppRefiner.CodeAssist
             }
         }
 
+        /// <summary>
+        /// The 0-based line and column (in characters) of a 1-based character offset into LF text. Offsets outside the
+        /// text clamp to its first or last character.
+        /// </summary>
+        public static (int Line, int Column) LineColumn(string normalisedText, int oneBasedOffset)
+        {
+            if (string.IsNullOrEmpty(normalisedText)) return (0, 0);
+            int index = Math.Clamp(oneBasedOffset - 1, 0, normalisedText.Length - 1);
+            int line = 0, lineStart = 0;
+            for (int i = 0; i < index; i++)
+            {
+                if (normalisedText[i] == '\n') { line++; lineStart = i + 1; }
+            }
+            return (line, index - lineStart);
+        }
+
+        /// <summary>
+        /// Where a compile error's range is in the editor: 0-based lines and byte columns (Scintilla positions are UTF-8
+        /// bytes, as <see cref="ScintillaManager.GetScintillaText"/> reads them). The compiler's End is inclusive, so the
+        /// end column is just past that character. An End before Start selects the Start character.
+        /// </summary>
+        public static (int StartLine, int StartByte, int EndLine, int EndByte) CompileErrorRange(string normalisedText, Managed.CompileError error)
+        {
+            string text = normalisedText ?? string.Empty;
+            var lines = text.Split('\n');
+            var (startLine, startColumn) = LineColumn(text, error.Start);
+            var (endLine, endColumn) = LineColumn(text, Math.Max(error.Start, error.End));
+            int Bytes(int line, int column)
+            {
+                string l = line < lines.Length ? lines[line] : string.Empty;
+                return Encoding.UTF8.GetByteCount(l.AsSpan(0, Math.Min(column, l.Length)));
+            }
+            return (startLine, Bytes(startLine, startColumn), endLine, Bytes(endLine, endColumn + 1));
+        }
+
+        /// <summary>
+        /// Selects a compile error's range in the editor, which holds <paramref name="normalisedText"/> (any line endings:
+        /// lines are mapped through Scintilla), and scrolls to it.
+        /// </summary>
+        public static void SelectCompileError(ScintillaEditor editor, string normalisedText, Managed.CompileError error)
+        {
+            try
+            {
+                var (startLine, startByte, endLine, endByte) = CompileErrorRange(normalisedText, error);
+                int start = ScintillaManager.GetLineStartIndex(editor, startLine) + startByte;
+                int end = ScintillaManager.GetLineStartIndex(editor, endLine) + endByte;
+                editor.SendMessage(SCI_GOTOLINE, startLine, 0);
+                int onScreen = (int)editor.SendMessage(SCI_LINESONSCREEN, 0, 0);
+                int visible = (int)editor.SendMessage(SCI_VISIBLEFROMDOCLINE, startLine, 0);
+                ScintillaManager.SetFirstVisibleLine(editor, Math.Max(0, visible - Math.Max(1, onScreen / 3)));
+                // Anchor at the end, caret at the start: the start of the error is what's kept in view.
+                ScintillaManager.SetSelection(editor, end, start);
+                Debug.Log($"CodeAssist: selected compile error [{error.Start},{error.End}] at {start}-{end} (line {startLine + 1})");
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: selecting the compile error failed: {ex.Message}");
+            }
+        }
+
         /// <summary>The editor's text once two reads in a row agree (App Designer has finished loading the event).</summary>
         private static async Task<string> SettledTextAsync(ScintillaEditor editor)
         {
