@@ -48,6 +48,14 @@ namespace AppRefiner.Dialogs
         private readonly ToolTip toolTip = new();
         private List<ReviewItem> items = new();
         private bool busy;
+        /// <summary>
+        /// An Apply is under way, from its first question to its last round (including while its confirmation is up, when
+        /// <see cref="busy"/> is false): nothing else plans or applies until it ends; its rounds plan through <see cref="LoadCoreAsync"/>.
+        /// </summary>
+        private bool applying;
+        /// <summary>When the last plan finished: activation doesn't plan again straight after one (closing a dialog reactivates the window).</summary>
+        private DateTime lastPlanned = DateTime.MinValue;
+        private bool Blocked => busy || applying;
         private int diffRequest;
         private int showRequest;
         private bool populating;
@@ -113,7 +121,7 @@ namespace AppRefiner.Dialogs
             // Clicking the already-selected applied change brings App Designer back to it (no selection change fires).
             list.MouseUp += (s, e) =>
             {
-                if (e.Button == MouseButtons.Left && !busy && Selected is { Status: ReviewStatus.Applied, Target: not null } item &&
+                if (e.Button == MouseButtons.Left && !Blocked && Selected is { Status: ReviewStatus.Applied, Target: not null } item &&
                     list.HitTest(e.Location).Item?.Tag == item)
                     _ = ShowInAppDesignerAsync(item);
             };
@@ -128,9 +136,9 @@ namespace AppRefiner.Dialogs
             {
                 var at = list.PointToClient(Cursor.Position);
                 menuGroup = list.HitTest(at).Item?.Group;
-                selectGroup.Enabled = !busy && menuGroup != null;
+                selectGroup.Enabled = !Blocked && menuGroup != null;
                 selectGroup.Text = menuGroup == null ? "Select All in This Group" : $"Select All: {menuGroup.Header}";
-                selectAll.Enabled = !busy && list.Items.Count > 0;
+                selectAll.Enabled = !Blocked && list.Items.Count > 0;
             };
             list.ContextMenuStrip = menu;
             list.DoubleClick += async (s, e) => { if (Selected is { CanApply: true } item) await ApplyAsync(new[] { item }); };
@@ -286,7 +294,7 @@ namespace AppRefiner.Dialogs
 
         private void SelectRows(IEnumerable<ListViewItem> rows)
         {
-            if (busy) return;
+            if (Blocked) return;
             list.BeginUpdate();
             populating = true; // not a user click on one change: don't open anything in App Designer
             try
@@ -316,13 +324,14 @@ namespace AppRefiner.Dialogs
         protected override void OnActivated(EventArgs e)
         {
             base.OnActivated(e);
-            if (!busy && items.Any(i => i.Status == ReviewStatus.Pending && i.WaitingOnEditor)) _ = LoadAsync();
+            if (!Blocked && (DateTime.UtcNow - lastPlanned).TotalSeconds >= 1 && items.Any(i => i.Status != ReviewStatus.Done && i.WaitingOnEditor))
+                _ = LoadAsync();
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Escape && !busy) Close();
+            if (e.KeyCode == Keys.Escape && !Blocked) Close();
             else if (e.KeyCode == Keys.A && e.Control && list.Focused)
             {
                 SelectRows(list.Items.Cast<ListViewItem>());
@@ -337,6 +346,13 @@ namespace AppRefiner.Dialogs
 
         /// <summary>Reads the changes and checks readiness (database), selecting <paramref name="select"/>, else keeping the selection.</summary>
         public async Task LoadAsync(string? select = null)
+        {
+            if (Blocked) return;
+            await LoadCoreAsync(select);
+        }
+
+        /// <summary><see cref="LoadAsync"/> without the Apply guard: an Apply's own rounds plan again through this.</summary>
+        private async Task LoadCoreAsync(string? select = null)
         {
             if (busy) return;
             SetBusy(true, "Checking the agent's changes...");
@@ -353,6 +369,7 @@ namespace AppRefiner.Dialogs
             }
             finally
             {
+                lastPlanned = DateTime.UtcNow;
                 SetBusy(false, null);
             }
             if (IsDisposed) return;
@@ -365,7 +382,7 @@ namespace AppRefiner.Dialogs
         /// </summary>
         public void OnFolderChanged(IReadOnlyList<ChangedFile> changes)
         {
-            if (busy) return;
+            if (Blocked) return;
             var now = changes.Select(c => $"{c.Change}:{c.Path}").ToHashSet(StringComparer.OrdinalIgnoreCase);
             var shown = items.Select(i => $"{i.File.Change}:{i.Path}").ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (!now.SetEquals(shown)) _ = LoadAsync();
@@ -441,27 +458,27 @@ namespace AppRefiner.Dialogs
             if (many != null)
             {
                 int canApply = many.Count(i => i.CanApply);
-                applyButton.Enabled = !busy && canApply > 0;
+                applyButton.Enabled = !Blocked && canApply > 0;
                 applyButton.Text = $"Apply ({canApply})";
                 rejectButton.Enabled = false;
                 int open = many.Count(i => i.Status != ReviewStatus.Done);
-                doneButton.Enabled = !busy && open > 0;
+                doneButton.Enabled = !Blocked && open > 0;
                 doneButton.Text = $"Mark Done ({open})";
             }
             else
             {
-                applyButton.Enabled = !busy && item?.CanApply == true;
+                applyButton.Enabled = !Blocked && item?.CanApply == true;
                 applyButton.Text = item?.Status == ReviewStatus.Applied ? "Apply Again" : "Apply";
-                rejectButton.Enabled = !busy && item != null;
-                doneButton.Enabled = !busy && item != null;
+                rejectButton.Enabled = !Blocked && item != null;
+                doneButton.Enabled = !Blocked && item != null;
                 doneButton.Text = item?.Status == ReviewStatus.Done ? "Mark Pending" : "Mark Done";
             }
-            applyAllButton.Enabled = !busy && items.Any(i => i.CanApply && i.Status == ReviewStatus.Pending);
-            refreshButton.Enabled = !busy;
+            applyAllButton.Enabled = !Blocked && items.Any(i => i.CanApply && i.Status == ReviewStatus.Pending);
+            refreshButton.Enabled = !Blocked;
             int openRequests = session.Tickets.OpenRequests().Count;
             requestsButton.Text = openRequests == 0 ? "Requests" : $"Requests ({openRequests})";
             requestsButton.BackColor = openRequests == 0 ? Color.FromArgb(100, 100, 100) : Color.FromArgb(200, 120, 0);
-            list.Enabled = !busy;
+            list.Enabled = !Blocked;
         }
 
         private void SetBusy(bool value, string? text)
@@ -500,7 +517,7 @@ namespace AppRefiner.Dialogs
             string details = string.Join("\n", new[] { submitted, status, item.Details(), formatted }.Where(t => t.Length > 0));
             detailsBox.Text = (details.Length > 0 ? details : item.Path).Replace("\r\n", "\n").Replace("\n", "\r\n");
             ShowDiff();
-            if (item.Status == ReviewStatus.Applied && item.Target != null && !busy && !populating) _ = ShowInAppDesignerAsync(item);
+            if (item.Status == ReviewStatus.Applied && item.Target != null && !Blocked && !populating) _ = ShowInAppDesignerAsync(item);
         }
 
         /// <summary>
@@ -515,7 +532,7 @@ namespace AppRefiner.Dialogs
             await showLock.WaitAsync();
             try
             {
-                if (request != showRequest || IsDisposed || busy || Selected != item) return;
+                if (request != showRequest || IsDisposed || Blocked || Selected != item) return;
                 var result = await EditorApplier.ShowAsync(session, item);
                 if (IsDisposed) return;
                 resultLabel.Text = result.Message;
@@ -629,7 +646,22 @@ namespace AppRefiner.Dialogs
         /// </summary>
         private async Task ApplyAsync(IReadOnlyList<ReviewItem> toApply, bool all = false)
         {
-            if (busy || toApply.Count == 0) return;
+            if (Blocked || toApply.Count == 0) return;
+            applying = true;
+            UpdateButtons();
+            try
+            {
+                await ApplyCoreAsync(toApply, all);
+            }
+            finally
+            {
+                applying = false;
+                if (!IsDisposed) UpdateButtons();
+            }
+        }
+
+        private async Task ApplyCoreAsync(IReadOnlyList<ReviewItem> toApply, bool all)
+        {
             if (toApply.Any(i => i.Managed != null))
             {
                 await ApplyManagedAsync(toApply.Where(i => i.Managed != null).ToList(), all);
@@ -755,13 +787,11 @@ namespace AppRefiner.Dialogs
         /// </summary>
         private async Task ApplyManagedAsync(List<ReviewItem> selected, bool all)
         {
-            var scope = new HashSet<string>(selected.Select(i => i.Path), StringComparer.OrdinalIgnoreCase);
-            // A member of a Ready cycle can't go without the others: take the whole cycle, so the confirmation lists every member.
-            foreach (var item in selected.Where(i => i.Managed is { CycleWith.Count: > 0 } && i.CanApply))
-                scope.UnionWith(item.Managed!.CycleWith);
+            // A cycle member can't go without the others: take the whole cycle (an applied member too, say one that went into
+            // the editor after it didn't compile), so the confirmation lists every member.
+            var scope = ApplyOrder.WithCycles(items, selected.Select(i => i.Path));
             IReadOnlyList<ReviewItem> follow = all
-                ? ApplyOrder.WillFollow(items, items.Where(i => i.Managed != null && i.Status == ReviewStatus.Pending)
-                    .Select(i => i.Path).ToHashSet(StringComparer.OrdinalIgnoreCase))
+                ? ApplyOrder.WillFollow(items, ApplyOrder.WithCycles(items, items.Where(i => i.Managed != null && i.Status == ReviewStatus.Pending).Select(i => i.Path)))
                 : ApplyOrder.WillFollow(items, scope);
             scope.UnionWith(follow.Select(i => i.Path));
             var readyNow = ApplyOrder.NextRound(items, scope, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
@@ -884,7 +914,7 @@ namespace AppRefiner.Dialogs
                 }
                 if (IsDisposed) return;
                 if (!reload) break; // nothing changed, so a new plan makes nothing else Ready
-                await LoadAsync(selectPath);
+                await LoadCoreAsync(selectPath);
             }
             if (IsDisposed) return;
             // A record waiting for a field this applied is ready now (outside what was applied).
@@ -911,7 +941,7 @@ namespace AppRefiner.Dialogs
         private void Reject()
         {
             var item = Selected;
-            if (item == null || busy) return;
+            if (item == null || Blocked) return;
             string what = item.File.Change == FileChange.Added
                 ? $"Delete {item.Path}? The agent created it."
                 : $"Put {item.Path} back as it was synced? The agent's version is lost.";
@@ -961,7 +991,7 @@ namespace AppRefiner.Dialogs
                 return;
             }
             var item = Selected;
-            if (item == null || busy) return;
+            if (item == null || Blocked) return;
             if (item.Status == ReviewStatus.Done)
             {
                 try
@@ -1016,7 +1046,7 @@ namespace AppRefiner.Dialogs
         /// <summary>Mark Done on a selection: one question for all of them, then settles each (<see cref="ReviewResolver.MarkDoneManyAsync"/>).</summary>
         private async Task MarkManyDoneAsync(List<ReviewItem> selected)
         {
-            if (busy || selected.Count == 0) return;
+            if (Blocked || selected.Count == 0) return;
             var readBack = selected.Where(i => ReviewResolver.ModeOf(session, i) == ResolveMode.ReadBack).ToList();
             int kept = selected.Count - readBack.Count;
             int notApplied = readBack.Count(i => i.Category == ReviewCategory.Code && i.CanApply && i.Status == ReviewStatus.Pending);
@@ -1166,7 +1196,7 @@ namespace AppRefiner.Dialogs
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             // Mid-apply App Designer is being driven; let it finish.
-            if (busy && e.CloseReason == CloseReason.UserClosing && !sessionEnding)
+            if (Blocked && e.CloseReason == CloseReason.UserClosing && !sessionEnding)
             {
                 e.Cancel = true;
                 base.OnFormClosing(e);
