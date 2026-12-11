@@ -19,10 +19,12 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>
         /// A PeopleCode function <paramref name="functionName"/>() that saves <paramref name="text"/> as the program
-        /// <paramref name="program"/>. Returns "OK: saved label", "ERR: compile: msg [start,end]", or "ERR: ...".
+        /// <paramref name="program"/>. Returns "OK: saved label", "ERR: compile: msg [start,end]" (the message on one line),
+        /// or "ERR: ...". <paramref name="expectNew"/>: the program is being added, so if it already exists (someone created
+        /// it since review planned) it returns "ERR: label already exists" instead of replacing its code.
         /// The program must import %metadata and %metadata:PeopleCodeProgram.
         /// </summary>
-        public static string SaveFunction(string functionName, ProgramKeys program, string label, string text)
+        public static string SaveFunction(string functionName, ProgramKeys program, string label, string text, bool expectNew = false)
         {
             var where = new StringBuilder();
             var keyArgs = new List<string>();
@@ -49,6 +51,12 @@ namespace AppRefiner.CodeAssist.Managed
             sb.Append("   Local boolean &ok, &isNew;\n");
             sb.Append("   try\n");
             sb.Append($"      {count}\n");
+            if (expectNew)
+            {
+                sb.Append("      If &n > 0 Then\n");
+                sb.Append($"         Return \"ERR: \" | {labelExpr} | \" already exists\";\n");
+                sb.Append("      End-If;\n");
+            }
             sb.Append("      &isNew = (&n = 0);\n");
             sb.Append("      If &isNew Then\n");
             sb.Append("         &d = &pm.CreateDefn();\n");
@@ -66,6 +74,8 @@ namespace AppRefiner.CodeAssist.Managed
             sb.Append("      &st = -1;\n");
             sb.Append("      &en = -1;\n");
             sb.Append($"      If Not &d.UpdateProgram({MetadataTemplates.StrExact(NormalisedText(text))}, &msg, &st, &en) Then\n");
+            // One line, so ParseCompileError's single-line pattern always matches.
+            sb.Append("         &msg = Substitute(Substitute(&msg, Char(13), \" \"), Char(10), \" \");\n");
             sb.Append("         Return \"ERR: compile: \" | &msg | \" [\" | &st | \",\" | &en | \"]\";\n");
             sb.Append("      End-If;\n");
             sb.Append("      If &isNew Then\n");
@@ -84,17 +94,25 @@ namespace AppRefiner.CodeAssist.Managed
             return sb.ToString();
         }
 
-        /// <summary>The whole %Metadata program that saves <paramref name="text"/> as <paramref name="program"/> (one step, "ArSave1()").</summary>
-        public static string BuildSaveProgram(ProgramKeys program, string label, string text)
+        /// <summary>
+        /// The whole %Metadata program that saves <paramref name="text"/> as <paramref name="program"/> (one step, "ArSave1()").
+        /// <paramref name="expectNew"/>: see <see cref="SaveFunction"/>.
+        /// </summary>
+        public static string BuildSaveProgram(ProgramKeys program, string label, string text, bool expectNew = false)
         {
             var script = new MetadataTemplates.ScriptBuilder();
             script.Step(label, "ArSave1()");
             return MetadataTemplates.BuildProgram(new[] { "PeopleCodeProgram" }, Array.Empty<string>(),
-                SaveFunction("ArSave1", program, label, text) + "\n" + script.Build());
+                SaveFunction("ArSave1", program, label, text, expectNew) + "\n" + script.Build());
         }
 
         private static readonly Regex CompileErrorPattern =
             new(@"ERR: compile: (?<msg>.*) \[(?<s>-?\d+),(?<e>-?\d+)\][ \t]*\r?$", RegexOptions.Multiline | RegexOptions.Compiled);
+
+        private static readonly Regex AlreadyExistsPattern = new(@"ERR: .* already exists[ \t]*\r?$", RegexOptions.Multiline | RegexOptions.Compiled);
+
+        /// <summary>The run log has a save refused because the program it was adding already exists (<c>expectNew</c>).</summary>
+        public static bool IsAlreadyExists(string? runLog) => AlreadyExistsPattern.IsMatch(runLog ?? string.Empty);
 
         /// <summary>The first "ERR: compile: msg [start,end]" in a run log, or null.</summary>
         public static CompileError? ParseCompileError(string runLog)
