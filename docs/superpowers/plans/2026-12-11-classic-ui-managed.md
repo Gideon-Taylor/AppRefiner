@@ -292,12 +292,11 @@ modify `PageChanges.cs` (warnings) and `PageLayoutSketch.cs` (render from a `Pag
 
 ### Task 10c: SQL objects create / variant / delete
 
-**Files:** Create `AppRefiner/CodeAssist/Managed/SqlObjectChanges.cs`; register in `ManagedDefinitions.All`
-(after the editor route for base-file edits of existing objects keeps working: `EditorTargets` stays the owner of
-that case); test `scratchpad/rec2/SqlObjectTests.cs`.
+**Files:** Create `AppRefiner/CodeAssist/Managed/SqlObjectChanges.cs`; register in `ManagedDefinitions.All`;
+modify `AppRefiner/CodeAssist/EditorTargets.cs` (stop routing `sql/*.sql` to the SQL editor — user decision: all SQL
+object edits go through %Metadata); test `scratchpad/rec2/SqlObjectTests.cs`.
 
-**Interfaces — Produces:** `SqlObjectChanges : IManagedDefinition` (Kind "SQL object", owns `sql/*.sql` except
-an edit of an existing object's base file; `OpenTarget` as the SQL editor target uses).
+**Interfaces — Produces:** `SqlObjectChanges : IManagedDefinition` (Kind "SQL object", owns every `sql/*.sql`; `OpenTarget` as the SQL editor target uses).
 
 - Per spec "SQL objects". Manager `SqlRepositoryDefn`, SQLTYPE "0"; statement rows `StmtT` (Market, DbType, EffDt,
   SqlText). Find the DbType code for each platform suffix the sync writes (`SqlSyncHandler.VariantFileName`) — generic
@@ -309,7 +308,7 @@ an edit of an existing object's base file; `OpenTarget` as the SQL editor target
 
 - [ ] Failing tests: new `sql/ZZ_X.sql` → op "Create SQL object ZZ_X"; new `sql/ZZ_X.ORACLE.sql` for an existing
       object → op "Add ORACLE variant"; base file deleted with a variant file left → problem; base edit of an existing
-      object → not owned by this kind (editor route); delete while PSPCMNAME references it → problem.
+      object → op "Update SQL object ZZ_X" (GetDefnToUpdate, StmtT row SqlText) and EditorTargets no longer claims it; delete while PSPCMNAME references it → problem.
 - [ ] Implement; offline compile; live create / variant / delete on EP92U058 (authorized; ZZ_ names; clean up);
       ALL PASS; commit.
 
