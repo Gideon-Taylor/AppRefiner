@@ -314,3 +314,70 @@ EP92U058 is a disposable snapshot; the user has allowed live %Metadata tests the
 Left from the spike: the working `ZZ_D2_*` chain and an ALLPAGES grant for `ZZ_D2_MENU`. The orphans
 `ZZ_DEMO_CMP.GBL` and `ZZ_DEMO_PG` were deleted through %Metadata on 2026-12-11. The end-to-end test uses fresh
 names.
+
+## Probe results (2026-12-11)
+
+Task 1, run through PcRun on EP92U058 (8.63) with `ZZ_P1_*` names, all deleted afterwards through %Metadata.
+Default property sets per type: `AppRefiner/CodeAssist/Managed/PageControlDefaults.cs` (most common values on
+delivered classic pages, `SELECT ... GROUP BY` over PSPNLFIELD, then one delivered row per type dumped through
+`PageDefn`). Full report: `.superpowers/sdd/2026-12-11-classic-ui-managed/task-1-report.md`.
+
+### Control types
+
+One page (`ZZ_P1_PG3`) held one of every type, with a component, menu and ALLPAGES page access, and opened in PIA
+at `/psc/ps/EMPLOYEE/ERP/c/<MENU>.<COMP>.GBL`. Each type was also tried alone on its own page and component.
+
+| Type | Saves | Renders | Notes |
+|---|---|---|---|
+| `static_text` | yes | yes | `LblType` 1 + `LblText`. No size stored (right/bottom 0). |
+| `frame` | yes | yes (PSFRAME) | |
+| `group_box` | yes | yes (PSGROUPBOX, label shown) | |
+| `edit_box` | yes | yes | spike values; `FieldSizeType` 2 so the stored width is used (PIA scales it ~1.2x). |
+| `drop_down` | yes | yes, **if** the record field has a translate, Y/N or prompt table edit | Without one PIA stops with "No table edit specified for recfield of Drop Down List" (15,83). Planning should warn. |
+| `long_edit` | yes | yes | |
+| `check_box` | yes | yes | `OnValue` Y / `OffValue` N; no size stored. |
+| `radio_button` | yes | yes | `LblType` 5 (translate long name), value in `OnValue`; no size stored. |
+| `push_button` | yes | yes | |
+| `horizontal_rule` | yes | yes (PSHORIZONTALRULE) | |
+| `grid` + columns | yes | yes | Columns: same level as the grid, `IsGridColumn` not set by the program; left/top 0, right = width, bottom = 15. No PSPNLCNTRLDATA row needed. |
+| `scroll_area` | yes | yes, **only with its `ScrollArea` child** | Without the child (PSPNLCNTRLDATA + PSPNLBTNDATA) the save "works" but the page can't be loaded again: `GetDefn` / `GetDefnToUpdate` return Null and PIA says "Page not found" (15,14), so it can't even be edited to fix it (it was replaced by a `SaveNewDefn` of the same name, then deleted). Copying the `ScrollArea` child and its four button lists field by field from a delivered scroll area (PT_GEN_MSG_DEFN field 13) made it load and render. Recommendation: keep create, with that copy. |
+| `subpage` | yes | yes | The subpage must already exist **in an earlier run**: a subpage saved earlier in the same program isn't found ("Subpage X not found" popup, page not saved). |
+| `secondary_page` | yes | loads; never visible | Delivered ones are nearly all invisible (`Use` 2); the control is opened by `DoModal` or a push button. Same "earlier run" rule as subpages. |
+
+No type is "create refused". Level-1 scrolls (grid, scroll area) over a **derived** record load but PIA stops with
+"No data for scroll" (15,19); over a table they render. Planning should warn on a derived-only level-1 scroll.
+
+### Status on edited child rows
+
+| Edit | No `Status` | `Status` 1 | `Status` 2 |
+|---|---|---|---|
+| Menu item (`Mit`) relabel | dropped (UpdateDefn still returns True) | persists | persists |
+| Component page (`Pgt`) relabel | dropped (True) | persists | persists |
+
+Freshly loaded rows report `Status` 0. Both values work; the generated programs use **2** (changed).
+
+### In-place page edits
+
+On `ZZ_P1_PG3` (18 controls incl. a subpage, grid and scroll area), one `GetDefnToUpdate` + `UpdateDefn` changed a
+static text's text, moved and resized an edit box, relabelled a push button and an edit box, and rebound the scroll
+area's field. A before/after `SELECT *` over PSPNLFIELD showed only those columns changed, plus side effects the
+manager makes itself: radio buttons' `LBLTEXT` filled from their translate values, and a rebound field's
+`LABEL_ID`/`LBLTEXT` re-derived. PSPNLCNTRLDATA / PSPNLBTNDATA kept their rows.
+
+- Relabel needs `LblType` 1 + `UseDefaultLabel` False + `LblText`; `LblText` alone under `LblType` 3 is not stored.
+- `GetDefnToUpdate` returns the page's own rows, `Get_Pft(i)` = FIELDNUM i (the subpage row stays one row).
+  `GetDefn` (read-only) **expands subpages**: their fields appear in place of the subpage row with
+  `ParentPnlName` = the subpage, so indexes don't match FIELDNUM. Edits must use `GetDefnToUpdate`.
+- `UpdateDefn` returned False for standard pages and True for a subpage; the read-back stays the test.
+
+### Other facts the later tasks need
+
+- `SaveNewDefn` on an existing page name **replaces** that page (DELETE + INSERT). Planning must check existence
+  before a create.
+- A manager error popup rolls back the program's uncommitted work: component and page deletes that had returned
+  True earlier in the same run were gone. Page `DeleteDefn` doesn't commit by itself. A page placed as a subpage
+  by a page deleted earlier in the same run still reports "subpage definition is being used": delete the placing
+  pages in one run and the subpages in the next.
+- `DeleteDefn` on a page the manager can't load returns True and deletes nothing.
+- `RecordDefn` DeleteDefn removes a derived record even while pages still name it.
+- New page header: `PnlType` 0 standard / 1 subpage / 2 secondary page are accepted as is.
