@@ -108,6 +108,7 @@ namespace AppRefiner.CodeAssist.Managed
                 if (plan.Waiting.Count > 0) return plan;
                 plan.AfterApply = $"If {display} is in the App Designer project, remove it from the project there.";
                 plan.RemovesFolder = true;
+                AddRelatedPages(plan, Rows(before ?? new ComponentDocument(), null).Select(r => r.Page), before);
                 plan.Program = DeleteProgram(name, market, programs);
                 return plan;
             }
@@ -208,8 +209,25 @@ namespace AppRefiner.CodeAssist.Managed
             }
             if (plan.Waiting.Count > 0) return plan;
 
+            // The pages' used_by (and their subpages') is worked out from this component: re-read them after the Apply.
+            var touched = isNew ? newRows.Select(r => r.Page)
+                : add.Select(r => r.Page).Concat(remove.Select(r => r.Page))
+                    .Concat(change.Where(c => c.Old.Page != c.New.Page).SelectMany(c => new[] { c.Old.Page, c.New.Page })).ToList();
+            AddRelatedPages(plan, touched, isNew || !touched.Any() ? null : old);
             plan.Program = SaveProgram(name, market, isNew, settings, newRows, add, remove, change, renumber);
             return plan;
+        }
+
+        /// <summary>
+        /// The page.yaml of each page in <paramref name="pages"/> (and of the subpages and secondary pages <paramref name="synced"/>
+        /// lists, when given) as <see cref="ManagedPlan.Related"/>: their used_by is derived from this component, so the
+        /// Apply changes them, and a baseline taken before it would refuse the agent's next edit as stale.
+        /// </summary>
+        private static void AddRelatedPages(ManagedPlan plan, IEnumerable<string> pages, ComponentDocument? synced)
+        {
+            var all = pages.Concat(synced?.Subpages ?? new()).Concat(synced?.SecondaryPages ?? new());
+            foreach (string page in all.Select(p => (p ?? "").Trim().ToUpperInvariant()).Where(p => p.Length > 0 && !BadName(p)).Distinct())
+                plan.Related.Add(PageSyncHandler.PathFor(page));
         }
 
         // ------------------------------------------------------------------ header
