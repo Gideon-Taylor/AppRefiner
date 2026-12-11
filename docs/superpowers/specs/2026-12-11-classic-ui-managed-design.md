@@ -496,3 +496,28 @@ manager makes itself: radio buttons' `LBLTEXT` filled from their translate value
 - `DeleteDefn` on a page the manager can't load returns True and deletes nothing.
 - `RecordDefn` DeleteDefn removes a derived record even while pages still name it.
 - New page header: `PnlType` 0 standard / 1 subpage / 2 secondary page are accepted as is.
+
+## Record tablespace (2026-12-11, user decision: full key, synced)
+
+App Designer refuses to save a table or temp-table record without a PSRECTBLSPC row (Change Space dialog), and its
+build has nothing to put in `TABLESPACE`. %Metadata `SaveNewDefn` skips that check, so records AppRefiner created
+had no row and couldn't be built. Research: `861/docs/Metadata-Research.md` §12.
+
+- **The key.** `record.yaml` gets `tablespace: <DDLSPACENAME>` for table (and temporary table) records. Sync writes
+  it from the generic PSRECTBLSPC row (DBTYPE ' '); a record with only platform rows writes the current platform's
+  row (Oracle '2', else the first). Views, derived records, subrecords and dynamic views never carry it (a problem if
+  the agent gives one).
+- **Create.** RecordDefn `Append_Spct(0)`, `DDLSpaceName` = the tablespace, `DBName` = its PSTBLSPCCAT.DBNAME,
+  `DBType` left unset (stores the generic ' ' row; one row covers every platform). Read-back: PSRECTBLSPC has that row.
+- **Default.** When a new table record leaves `tablespace` out, Apply uses the tablespace chosen in a dropdown in the
+  review window. The dropdown lists `SELECT DISTINCT DDLSPACENAME, DBNAME FROM PSTBLSPCCAT WHERE DDLSPACENAME <> ' '`
+  (a new DataManager query, all managers incl. the SQL proxy), is remembered per database (user settings), and
+  starts at PTAPP when present, else the first entry. The plan shows which tablespace a create will use.
+- **Edit.** A changed `tablespace` on an existing table record edits the generic row in place (`Get_Spct(i)` +
+  set, UpdateDefn), or appends one if the record has none; platform-specific rows are left alone. Removing the key
+  on an existing record is a no-op (the stored row stays). Unknown tablespace (not in PSTBLSPCCAT) → problem naming a
+  few close matches. The plan says the table must be rebuilt (Alter) for the move to take effect.
+- **Agent discovery.** `find_definitions` gains a `tablespace` kind (name search over the same list).
+- **Churn (accepted).** Sync now writes `tablespace:` in every table record.yaml, so a pending record edit made
+  against an older synced file is refused once by the stale check; the stale message names a sync format change
+  (as for page `style:`).
