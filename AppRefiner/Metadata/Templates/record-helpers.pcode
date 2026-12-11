@@ -4,7 +4,10 @@
    - rows: Append_Rft(n) inserts after row n (0 = first) and returns it; Delete_Rft(n); Get_Rft(n)
    - a subrecord row is FieldType = 7 (UseEdit 0, DefGUICtl 0); GetDefnToUpdate shows it unexpanded
    - view SQL: SqlRepositoryDefn, DbType 32 = generic (stored ' '), EffDt 1900-01-01, market GBL
-   - RecordDefn DeleteDefn does NOT delete a view's SQL: ArDeleteViewSql does */
+   - RecordDefn DeleteDefn does NOT delete a view's SQL: ArDeleteViewSql does
+   - tablespace (2026-12-11): SaveNewDefn writes no PSRECTBLSPC row unless the defn has a Spct child. Append_Spct(0) with
+     DDLSpaceName + DBName and DBType left unset stores the generic ' ' row (every platform); Get_Spct(i) edits in place
+     (no Status), UpdateDefn keeps it. DBType takes only a platform digit. See Metadata-Research.md section 12. */
 import %metadata:*;
 import %metadata:RecordDefn:*;
 import %metadata:SqlRepositoryDefn:*;
@@ -66,6 +69,40 @@ Function ArRowNames(&r As %metadata:RecordDefn:RecordDefn) Returns string
       &names = &names | String(&row.GetFieldValue(&row.GetFieldIndex("FieldName")));
    End-For;
    Return &names;
+End-Function;
+
+/* The record's generic tablespace row (DBType blank: every platform) gets &space / &db: changed in place, or added when
+   there's none. Platform-specific rows (DBType 1, 2, 4...) are left as they are. */
+Function ArSpace(&r As %metadata:RecordDefn:RecordDefn, &space As string, &db As string)
+   Local integer &i;
+   Local object &s;
+   If All(&arErr) Then
+      Return;
+   End-If;
+   For &i = 1 To &r.Count_Spct
+      &s = &r.Get_Spct(&i);
+      If LTrim(String(&s.GetFieldValue(&s.GetFieldIndex("DBType")))) = "" Then
+         ArSet(&s, "DDLSpaceName", &space);
+         ArSet(&s, "DBName", &db);
+         Return;
+      End-If;
+   End-For;
+   &s = &r.Append_Spct(0);
+   ArSet(&s, "DDLSpaceName", &space);
+   ArSet(&s, "DBName", &db);
+End-Function;
+
+/* "OK" if PSRECTBLSPC's generic row for the record names &space (read back after the save). */
+Function ArSpaceIs(&name As string, &space As string) Returns string
+   Local string &got;
+   SQLExec("SELECT DDLSPACENAME FROM PSRECTBLSPC WHERE RECNAME = :1 AND DBTYPE = ' '", &name, &got);
+   If RTrim(&got) = &space Then
+      Return "OK: " | &name | " is in tablespace " | &space;
+   End-If;
+   If None(&got) Then
+      Return "ERR: PSRECTBLSPC has no generic row for " | &name;
+   End-If;
+   Return "ERR: " | &name | "'s tablespace is " | RTrim(&got) | ", not " | &space;
 End-Function;
 
 /* "OK" if the record exists (&want True) or doesn't (&want False), read with SQL (GetDefn caches misses). */

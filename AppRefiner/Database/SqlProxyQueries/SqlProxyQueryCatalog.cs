@@ -402,6 +402,14 @@ SELECT OBJECTID1, OBJECTVALUE1, OBJECTID2, OBJECTVALUE2, OBJECTID3, OBJECTVALUE3
  ORDER BY OBJECTVALUE2, OBJECTVALUE3, OBJECTVALUE4, OBJECTVALUE5, OBJECTVALUE6
 ";
 
+        /// <summary>The tablespaces App Designer's Change Space dialog lists (its own query).</summary>
+        public const string GetTablespaces = @"
+SELECT DISTINCT DDLSPACENAME, DBNAME
+  FROM %Table(PSTBLSPCCAT)
+ WHERE DDLSPACENAME <> ' '
+ ORDER BY DDLSPACENAME
+";
+
         public const string GetRecordsWithField = @"
 SELECT D.RECNAME, D.SQLTABLENAME
   FROM %Table(PSRECFIELDDB) R, %Table(PSRECDEFN) D

@@ -31,6 +31,10 @@ namespace AppRefiner.Dialogs
         private readonly Button prevChangeButton = new();
         private readonly Button nextChangeButton = new();
         private readonly Label changePositionLabel = new();
+        private readonly Label tablespaceLabel = new();
+        private readonly ComboBox tablespaceBox = new();
+        /// <summary>The tablespace list is being filled in code: its selection change isn't the developer's choice.</summary>
+        private bool fillingTablespaces;
         private IReadOnlyList<int> changeLines = Array.Empty<int>();
         private readonly RichTextBox diffBox = new();
         private readonly Label resultLabel = new();
@@ -182,7 +186,24 @@ namespace AppRefiner.Dialogs
             changePositionLabel.AutoSize = true;
             changePositionLabel.Margin = new Padding(4, 5, 0, 0);
             changePositionLabel.ForeColor = SystemColors.GrayText;
-            diffOptions.Controls.AddRange(new Control[] { fullFileCheck, contextLabel, contextLines, prevChangeButton, nextChangeButton, changePositionLabel });
+            // The tablespace a new table record goes in when its record.yaml has none: shown only while such a change is pending.
+            tablespaceLabel.Text = "New tables in:";
+            tablespaceLabel.AutoSize = true;
+            tablespaceLabel.Margin = new Padding(16, 5, 4, 0);
+            tablespaceBox.DropDownStyle = ComboBoxStyle.DropDownList;
+            tablespaceBox.Width = 130;
+            tablespaceBox.Margin = new Padding(0, 1, 0, 0);
+            tablespaceLabel.Visible = tablespaceBox.Visible = false;
+            tablespaceBox.SelectedIndexChanged += (s, e) =>
+            {
+                if (fillingTablespaces || tablespaceBox.SelectedItem is not string space) return;
+                session.ChooseTablespace(space);
+                Debug.Log($"CodeAssist: new tables go in tablespace {space} ({session.AppDesigner.DBName})");
+                _ = LoadAsync(); // the plans show which tablespace a create uses
+            };
+            toolTip.SetToolTip(tablespaceBox, "Tablespace for new table records whose record.yaml gives none (remembered for this database)");
+            diffOptions.Controls.AddRange(new Control[] { fullFileCheck, contextLabel, contextLines, prevChangeButton, nextChangeButton, changePositionLabel,
+                tablespaceLabel, tablespaceBox });
             fullFileCheck.CheckedChanged += (s, e) =>
             {
                 Settings.Default.CodeAssistDiffFullFile = fullFileCheck.Checked;
@@ -357,9 +378,14 @@ namespace AppRefiner.Dialogs
             if (busy) return;
             SetBusy(true, "Checking the agent's changes...");
             string? selectedPath = select ?? Selected?.Path;
+            TablespaceChoices? spaces = null;
             try
             {
-                items = await Task.Run(() => ReviewPlanner.Plan(session, session.Repository.Changes()));
+                (items, spaces) = await Task.Run(() =>
+                {
+                    var planned = ReviewPlanner.Plan(session, session.Repository.Changes());
+                    return (planned, ReadTablespaceChoices(planned));
+                });
                 resultLabel.Text = "";
             }
             catch (Exception ex)
@@ -373,7 +399,52 @@ namespace AppRefiner.Dialogs
                 SetBusy(false, null);
             }
             if (IsDisposed) return;
+            ShowTablespaces(spaces);
             Populate(selectedPath);
+        }
+
+        private sealed record TablespaceChoices(IReadOnlyList<(string Name, string DbName)> List, string? Current);
+
+        /// <summary>The tablespace list and current default, when a pending new table record uses the default; else null. Any thread.</summary>
+        private TablespaceChoices? ReadTablespaceChoices(List<ReviewItem> planned)
+        {
+            if (!planned.Any(i => i.Status != ReviewStatus.Done && i.Managed?.UsesDefaultTablespace == true)) return null;
+            var dataManager = session.AppDesigner.DataManager;
+            if (dataManager?.IsConnected != true) return null;
+            try
+            {
+                return new TablespaceChoices(session.Tablespaces(dataManager), session.DefaultTablespace(dataManager)?.Name);
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: couldn't read the tablespaces (PSTBLSPCCAT): {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>Shows the "New tables in" dropdown with <paramref name="choices"/>, or hides it (null or an empty list).</summary>
+        private void ShowTablespaces(TablespaceChoices? choices)
+        {
+            bool show = choices is { List.Count: > 0 };
+            tablespaceLabel.Visible = tablespaceBox.Visible = show;
+            if (!show) return;
+            fillingTablespaces = true;
+            try
+            {
+                var names = choices!.List.Select(t => t.Name).ToArray();
+                if (!tablespaceBox.Items.Cast<string>().SequenceEqual(names))
+                {
+                    tablespaceBox.BeginUpdate();
+                    tablespaceBox.Items.Clear();
+                    tablespaceBox.Items.AddRange(names);
+                    tablespaceBox.EndUpdate();
+                }
+                tablespaceBox.SelectedItem = choices.Current != null && names.Contains(choices.Current) ? choices.Current : null;
+            }
+            finally
+            {
+                fillingTablespaces = false;
+            }
         }
 
         /// <summary>

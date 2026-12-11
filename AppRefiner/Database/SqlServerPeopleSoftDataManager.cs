@@ -400,6 +400,20 @@ namespace AppRefiner.Database
                 .ToList();
         }
 
+        public List<(string Name, string DbName)> GetTablespaces()
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            DataTable result = _connection.ExecuteQuery(
+                "SELECT DISTINCT DDLSPACENAME, DBNAME FROM PSTBLSPCCAT WHERE DDLSPACENAME <> ' ' ORDER BY DDLSPACENAME");
+            return result.Rows.Cast<DataRow>()
+                .Select(r => (r["DDLSPACENAME"]?.ToString()?.Trim() ?? string.Empty, r["DBNAME"]?.ToString()?.Trim() ?? string.Empty))
+                .ToList();
+        }
+
         public DataTable QueryRecordRows(string recName, string sqlTableName, IReadOnlyList<string> keyColumns, IReadOnlyList<string> keyValues, int maxRows)
         {
             if (!IsConnected)

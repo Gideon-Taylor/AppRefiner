@@ -83,11 +83,12 @@ namespace AppRefiner.Mcp
                      "html, image, menu, message, app_engine, app_class (app_class names are PKG:SUB:Class and match anywhere), and " +
                      "portal_folder (only when asked for): a portal's folders by object name ('name') and/or label ('description'), " +
                      "each with its label, parent and contentReferenceDirectory, the directory a new content reference file in that " +
-                     "folder goes in (portal_registry/PORTAL/...). Changes nothing." + ChangedNote)]
+                     "folder goes in (portal_registry/PORTAL/...), and tablespace (only when asked for, by 'name' only): the tablespaces " +
+                     "a table record's 'tablespace' in record.yaml can name, each with its dbName. Changes nothing." + ChangedNote)]
         public Task<string> FindDefinitions(
             [Description("Name prefix, with % or * as wildcards, e.g. \"ZZ_\" or \"%_STATUS\".")] string? name = null,
             [Description("Text the description contains.")] string? description = null,
-            [Description("Kinds to search (default: all of them but portal_folder), e.g. [\"field\"] or [\"portal_folder\"].")] string[]? kinds = null,
+            [Description("Kinds to search (default: all of them but portal_folder and tablespace), e.g. [\"field\"], [\"portal_folder\"] or [\"tablespace\"].")] string[]? kinds = null,
             [Description("For portal_folder: the portal (default EMPLOYEE).")] string? portal = null,
             [Description("Most matches per kind (default 100, at most 500). The answer says when a kind had more.")] int? limit = null,
             CancellationToken cancellation = default)
