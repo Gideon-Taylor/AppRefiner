@@ -119,6 +119,11 @@ namespace AppRefiner.CodeAssist.Managed
                 bool isNew = !oldClasses.Contains(cls);
                 bool changed = context.IsChanged(path);
                 if (!isNew && !changed) continue;
+                if (changed && context.ReadFile(path) == null)
+                {
+                    plan.Problems.Add($"Refers to {cls}, which is being deleted. PeopleCode doesn't compile with a missing class.");
+                    continue;
+                }
                 bool exists = AppClassChanges.ClassExists(dm: context.DataManager, root: packages[0],
                     classQp: AppClassChanges.ClassQualifyPath(packages, packages.Length - 1), cls: parts[^1]);
                 if (!exists)
@@ -137,12 +142,17 @@ namespace AppRefiner.CodeAssist.Managed
                 string package = wildcard.Trim();
                 if (oldPackages.Contains(package) || !seen.Add(package + ":*")) continue;
                 var packages = package.Split(':');
+                // The program's own package (or an ancestor) is made by its own create, in the run before the save.
+                var ownPackages = AppClassChanges.Supports(program) ? AppClassChanges.Packages(program) : new List<string>();
+                if (packages.Length <= ownPackages.Count && packages.Zip(ownPackages).All(z => z.First.Equals(z.Second, StringComparison.OrdinalIgnoreCase)))
+                    continue;
                 bool exists = AppClassChanges.PackageExists(context.DataManager, packages[0], packages[^1],
                     AppClassChanges.PackageQualifyPath(packages, packages.Length - 1));
                 if (exists) continue;
                 string folder = "app_packages/" + string.Join("/", packages);
                 string? pending = context.ListFiles(folder)
-                    .FirstOrDefault(f => f.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase) && context.IsChanged(f));
+                    .FirstOrDefault(f => f.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase) && !f.Equals(ClassPath(own), StringComparison.OrdinalIgnoreCase) &&
+                                         context.IsChanged(f) && context.ReadFile(f) != null);
                 if (pending != null)
                     plan.Waiting.Add(new ManagedDependency("application package", package, $"Apply the classes in {package} first.", pending));
                 else
