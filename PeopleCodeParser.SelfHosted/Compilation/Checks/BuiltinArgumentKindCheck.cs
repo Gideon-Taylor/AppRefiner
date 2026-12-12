@@ -113,12 +113,13 @@ public sealed class BuiltinArgumentKindCheck : CompileCheckBase
             ? $"Fetch into a local variable instead (Local {type} &tmp;)."
             : $"Fetch into a local variable (Local {type} &tmp;), then assign {text} = &tmp;.";
         // Probed: SQLExec into an instance boolean fails with another message (a local boolean works); Fetch as the rest
-        string runtime = fn == "SQLExec" && type.Equals("boolean", StringComparison.OrdinalIgnoreCase)
-            ? "SQLExec: 0 select list items in parameter list, but SQL has N select columns."
-            : $"{runtimeName}: parameter {parameter} is neither a record object nor a name.";
+        string runtime = fn == "SQLExec" && member.Variable.Kind == VariableKind.Instance
+                         && type.Equals("boolean", StringComparison.OrdinalIgnoreCase)
+            ? "for an instance boolean App Designer reports \"SQLExec: 0 select list items in parameter list\""
+            : $"\"{runtimeName}: parameter {parameter} is neither a record object nor a name.\"";
         Report(sink, DiagnosticCode.InvalidOutputArgument, arg,
             $"{fn} can't return a value into the {KindName(member.Variable.Kind)} {text}: it compiles, but every run fails " +
-            $"(\"{runtime}\"). {fix}");
+            $"({runtime}). {fix}");
     }
 
     /// <summary>The instance variable, property or constant <paramref name="arg"/> names, or null for anything else.</summary>

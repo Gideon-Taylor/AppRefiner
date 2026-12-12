@@ -41,6 +41,9 @@ public readonly record struct CompileCheckContextInput(
 /// </summary>
 public static class CompileChecker
 {
+    /// <summary>The part of the parser's "comparison in a value slot" errors that marks them (see PeopleCodeParser).</summary>
+    internal const string ParserWrapMessage = "must be wrapped as a whole";
+
     // Grows across phases. Order here is not significant; results are sorted at the end.
     // Constructed per Check() call: several checks are stateful (they accumulate per-run
     // data, resetting on the ProgramNode), and shared static instances raced when
@@ -139,6 +142,15 @@ public static class CompileChecker
                 foreach (var (check, exception) in driver.Failures)
                     failures.Add((check.GetType().Name, exception));
         }
+
+        // A line the parser already told to wrap a comparison (a top-level '=' in a value slot) needs no second,
+        // partial complaint from BooleanValueParenthesesCheck about what the parser made of the rest.
+        var wrapLines = sink.Diagnostics
+            .Where(d => d.Code == DiagnosticCode.SyntaxError && d.Message.Contains(ParserWrapMessage, StringComparison.Ordinal))
+            .Select(d => d.Span.Start.Line)
+            .ToHashSet();
+        if (wrapLines.Count > 0)
+            sink.Diagnostics.RemoveAll(d => d.Code == DiagnosticCode.UnparenthesizedBooleanValue && wrapLines.Contains(d.Span.Start.Line));
 
         // 4. Sort by start offset, then stable by code; dedupe exact repeats.
         return sink.Diagnostics

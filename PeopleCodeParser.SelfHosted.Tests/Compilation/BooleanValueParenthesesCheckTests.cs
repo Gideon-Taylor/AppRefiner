@@ -1,4 +1,5 @@
 using PeopleCodeParser.SelfHosted.Compilation;
+using PeopleCodeParser.SelfHosted.Lexing;
 using Xunit;
 
 namespace PeopleCodeParser.SelfHosted.Tests.Compilation;
@@ -16,6 +17,10 @@ public class BooleanValueParenthesesCheckTests
    Return &p;
 End-Function;
 
+Function F2(&n As number) Returns number
+   Return &n;
+End-Function;
+
 Local string &a = ""Y"";
 Local number &x = 1;
 Local number &y = 2;
@@ -24,6 +29,7 @@ Local array of boolean &ab = CreateArrayRept(True, 0);
 Local array of any &aa;
 Local Record &rec = CreateRecord(Record.PSOPRDEFN);
 ";
+
 
     private static IReadOnlyList<CompileDiagnostic> CheckAll(string source)
     {
@@ -251,5 +257,93 @@ Local boolean &available = (Not (&tracked And (&qty <= 0)));
         var diags = CheckAll("Function G(&a As string) Returns boolean\n   Return (&a = \"Y\" And True);\nEnd-Function;\n");
         Assert.DoesNotContain(diags, IsComplaint);
         Assert.DoesNotContain(diags, d => d.Code == DiagnosticCode.SyntaxError);
+    }
+
+    // ---- review round (2026-12-11) ----
+
+    [Theory]
+    [InlineData("&b = F(&x = 1 And &y > 2);")]
+    [InlineData("&b = &x = 1 And &y > 2;")]
+    [InlineData("Local boolean &b2 = &x = 1 And &y > 2;")]
+    public void Broken_and_chain_gives_one_complaint_with_the_whole_expression(string statement)
+    {
+        Complaints(statement, out var diags);
+        var d = Assert.Single(diags, IsComplaint);
+        Assert.Contains("(&x = 1 And &y > 2)", d.Message);
+    }
+
+    [Fact]
+    public void Broken_and_chain_returned_gives_one_complaint()
+    {
+        var diags = CheckAll("Function G(&x As number, &y As number) Returns boolean\n   Return &x = 1 And &y > 2;\nEnd-Function;\n");
+        var d = Assert.Single(diags, IsComplaint);
+        Assert.Contains("(&x = 1 And &y > 2)", d.Message);
+    }
+
+    [Fact]
+    public void Fix_text_comes_from_the_source()
+    {
+        Complaints("&b = &rec.Name <> Record.PSOPRDEFN;\n&b = F(-&x < F2(&y - 1));", out var diags);
+        var flags = diags.Where(d => d.Code == DiagnosticCode.UnparenthesizedBooleanValue).ToList();
+        Assert.Equal(2, flags.Count);
+        Assert.Contains(flags, d => d.Message.Contains("write (&rec.Name <> Record.PSOPRDEFN)"));
+        Assert.Contains(flags, d => d.Message.Contains("write (-&x < F2(&y - 1))"));
+        Assert.All(flags, d => Assert.DoesNotContain("...", d.Message));
+    }
+
+    [Fact]
+    public void Two_line_expression_with_a_comment_gives_one_sensible_message()
+    {
+        Complaints("&b = &x > 1 /* big */\n   And &y < 2;", out var diags);
+        var d = Assert.Single(diags, IsComplaint);
+        Assert.Contains("write (&x > 1 And &y < 2)", d.Message);
+    }
+
+    [Theory]
+    [InlineData("&a Not = &b", "&a Not = &b")]
+    [InlineData("F ( - 1 , &x )", "F(-1, &x)")]
+    [InlineData("&x - 1", "&x - 1")]
+    [InlineData("create PKG : Sub : Cls ( ) . Run ( &a [ 1 ] )", "create PKG:Sub:Cls().Run(&a[1])")]
+    [InlineData("Not ( &b And /* c */ &c )", "Not (&b And &c)")]
+    public void Token_text_spacing(string source, string expected)
+    {
+        var tokens = new PeopleCodeLexer(source).TokenizeAll()
+            .Where(t => !t.Type.IsTrivia() && t.Type != TokenType.EndOfFile).ToList();
+        Assert.Equal(expected, TokenText.Join(tokens, tokens[0], tokens[^1]));
+    }
+
+    [Fact]
+    public void Evaluate_when_with_Or_is_an_error_and_an_operator_form_or_a_wrapped_one_is_not()
+    {
+        Assert.Equal(new[] { 1 }, Complaints("Evaluate True\nWhen &b Or &b\n   &x = 3;\nEnd-Evaluate;", out _));
+        Assert.Equal(new[] { 1 }, Complaints("Evaluate &x\nWhen &y = 2\n   &x = 3;\nEnd-Evaluate;", out _));
+        AssertClean("Evaluate &a\nWhen = \"A\"\n   &x = 3;\nEnd-Evaluate;\nEvaluate True\nWhen (&b Or &b)\n   &x = 3;\nEnd-Evaluate;");
+    }
+
+    [Fact]
+    public void More_conditions_and_plain_values_are_not_flagged()
+    {
+        AssertClean(@"Local SQL &sql = CreateSQL(""SELECT OPRID FROM PSOPRDEFN"");
+If (&x = 1) And (&y = 2) Then
+   &x = 3;
+End-If;
+If (&x = 1 And &y = 2) Then
+   &x = 3;
+End-If;
+If Not &b Then
+   &x = 3;
+End-If;
+If &b And Not F(&b) Then
+   &x = 3;
+End-If;
+While Not &sql.Fetch(&a)
+   &x = 3;
+End-While;
+&b = All(&a);
+&b = &rec.IsChanged;
+&b = F(&b);
+&x = Len(""x"" | &a);
+&b = (&a Not = ""Y"");
+");
     }
 }
