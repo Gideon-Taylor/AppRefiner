@@ -365,6 +365,7 @@ namespace AppRefiner.CodeAssist.Managed
                 plan.Problems.Add($"Deleting {name} would leave those pointing at nothing: remove the uses first, or keep the record.");
                 return;
             }
+            WebLibraries.WarnUses(plan, db.DataManager, name);
             bool table = before?.Type?.Trim().Equals("table", StringComparison.OrdinalIgnoreCase) == true;
             // A record delete leaves the view's SQL behind (verified live): delete it too.
             bool viewText = before?.Type?.Trim().ToLowerInvariant() is "view" or "dynamic_view";
@@ -376,7 +377,13 @@ namespace AppRefiner.CodeAssist.Managed
             List<ProgramKeys> programs;
             try
             {
-                programs = db.RecordProgramKeys(name);
+                programs = db.RecordProgramKeys(name, out bool capped);
+                if (capped)
+                {
+                    plan.Problems.Add($"{name} has {Lookup.MaxProgramRows} or more PSPCMPROG rows of record PeopleCode, more than AppRefiner reads " +
+                                      $"(at most {Lookup.MaxProgramRows}) to plan the delete: delete its PeopleCode in App Designer first, or delete the record there.");
+                    return;
+                }
             }
             catch (Exception ex)
             {
@@ -810,6 +817,7 @@ namespace AppRefiner.CodeAssist.Managed
             private readonly IDataManager dm;
 
             public Lookup(IDataManager dataManager) => dm = dataManager;
+            public IDataManager DataManager => dm;
 
             public bool RecordExists(string name) => RecordType(name) != null;
 
@@ -874,12 +882,20 @@ namespace AppRefiner.CodeAssist.Managed
                 return found;
             }
 
-            /// <summary>The record's PeopleCode programs (PSPCMPROG keyed 1 = record), one per program (not per PROGSEQ row).</summary>
-            public List<ProgramKeys> RecordProgramKeys(string name)
+            /// <summary>The most PSPCMPROG rows <see cref="RecordProgramKeys"/> reads (one per PROGSEQ of each program).</summary>
+            public const int MaxProgramRows = 5000;
+
+            /// <summary>
+            /// The record's PeopleCode programs (PSPCMPROG keyed 1 = record), one per program (not per PROGSEQ row);
+            /// <paramref name="capped"/> when the read hit <see cref="MaxProgramRows"/> (the list may be short).
+            /// </summary>
+            public List<ProgramKeys> RecordProgramKeys(string name, out bool capped)
             {
                 var programs = new List<ProgramKeys>();
                 var seen = new HashSet<string>();
-                foreach (var row in Query("PSPCMPROG", new[] { "OBJECTID1", "OBJECTVALUE1" }, new[] { "1", name }, 500))
+                var rows = Query("PSPCMPROG", new[] { "OBJECTID1", "OBJECTVALUE1" }, new[] { "1", name }, MaxProgramRows);
+                capped = rows.Count >= MaxProgramRows;
+                foreach (var row in rows)
                 {
                     var pairs = new List<(PSCLASSID Id, string Value)>();
                     for (int i = 1; i <= 7; i++)

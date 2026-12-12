@@ -143,17 +143,24 @@ namespace AppRefiner.CodeAssist.Managed
         }
 
         /// <summary>A program's text in the database (cached in a review pass), or null when it's missing or couldn't be read.</summary>
-        public static string? ProgramText(IDataManager dm, ProgramKeys keys) => DatabaseText(dm, keys);
+        public static string? ProgramText(IDataManager dm, ProgramKeys keys) => ReadProgram(dm, keys).Text;
 
-        /// <summary>The database text of a program that exists (cached in a pass), or null when it's missing or couldn't be read.</summary>
-        private static string? DatabaseText(IDataManager dm, ProgramKeys keys)
+        /// <summary>
+        /// A program's text in the database (cached in a review pass): Known when the read went through (Text null: no program),
+        /// not Known when it failed, so a caller can tell a missing program from one it couldn't read.
+        /// </summary>
+        public static (bool Known, string? Text) ReadProgram(IDataManager dm, ProgramKeys keys)
         {
             string key = "text|" + keys.Display;
-            if (pass != null && pass.TryGetValue(key, out var hit)) return hit.Text;
-            string? text = ReadDatabaseProgram(dm, keys);
-            if (pass != null) pass[key] = (text != null, text);
-            return text;
+            if (pass != null && pass.TryGetValue(key, out var hit)) return (true, hit.Text);
+            var read = ReadDatabaseProgram(dm, keys);
+            // A failed read isn't cached: the next look in the pass tries again.
+            if (read.Known && pass != null) pass[key] = (read.Text != null, read.Text);
+            return read;
         }
+
+        /// <summary>The database text of a program that exists (cached in a pass), or null when it's missing or couldn't be read.</summary>
+        private static string? DatabaseText(IDataManager dm, ProgramKeys keys) => ReadProgram(dm, keys).Text;
 
         private static bool Same(ProgramKeys a, ProgramKeys b) =>
             a.Pairs.Count == b.Pairs.Count && a.Pairs.Zip(b.Pairs).All(z => z.First.Id == z.Second.Id &&
@@ -288,17 +295,17 @@ namespace AppRefiner.CodeAssist.Managed
             (functions.Count == 1 ? "Function " : "Functions ") + string.Join(", ", functions);
 
         /// <summary>A program's text from the database, or null (not there, or it couldn't be read).</summary>
-        private static string? ReadDatabaseProgram(IDataManager dm, ProgramKeys keys)
+        private static (bool Known, string? Text) ReadDatabaseProgram(IDataManager dm, ProgramKeys keys)
         {
             try
             {
                 // The read goes by the object ids and values; the type is only a label here.
-                return dm.GetPeopleCodeProgram(new OpenTarget(OpenTargetType.RecordFieldPeopleCode, keys.Display, "", keys.Pairs.Select(p => (p.Id, p.Value))));
+                return (true, dm.GetPeopleCodeProgram(new OpenTarget(OpenTargetType.RecordFieldPeopleCode, keys.Display, "", keys.Pairs.Select(p => (p.Id, p.Value)))));
             }
             catch (Exception ex)
             {
                 Debug.Log($"DeclaredFunctions: couldn't read {keys.Display}: {ex.Message}");
-                return null;
+                return (false, null);
             }
         }
     }

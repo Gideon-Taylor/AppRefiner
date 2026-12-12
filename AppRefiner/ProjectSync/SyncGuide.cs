@@ -185,6 +185,12 @@ Records:
 - New record: create `records/<REC>/record.yaml` (`record`, `type`, `description`, `fields`). Types:
   `table`, `view`, `derived`, `subrecord`. A view also needs `records/<REC>/view.sql` (its SELECT),
   submitted with it.
+- Tables (and temporary tables) have `tablespace:`, the tablespace the table is built in. Leave it out
+  of a new table to use the one chosen in the review window's "New tables in" list (PTAPP unless the
+  developer picked another), or give one that `find_definitions` (`kinds: ["tablespace"]`) lists.
+  Changing it on an existing table needs a rebuild, and only the generic row changes (a table with
+  platform-specific rows gets a warning); leaving it out keeps the current one. Views, derived records
+  and subrecords have none.
 - Change a record: the `fields` list order is the record's field order. You can add, remove and
   reorder fields and subrecords (`subrecord: true`), and change a field's flags, `prompt_table`,
   `default_value` / `default_from`, `set_control_field` and `label_id`, and the record's `description`,
@@ -362,6 +368,7 @@ is only applied when the developer clicks Apply.
   `get_definition`. Use it to find what exists before naming something new or guessing a name. Kind
   `portal_folder` (only when asked for) lists a portal's folders with the directory a content
   reference in each goes in.
+  Kind `tablespace` (only when asked for, by `name`) lists the tablespaces a table record can use.
 - `get_signature`: a signature (parameter names and types, optional and repeated parameters, return type)
   instead of guessing one: a builtin function (`kind: function`), a builtin object's method or property
   (`builtin_type`, e.g. `Rowset` + `Fill`), an app class's method or property (`app_class`, `PKG:SUB:Class`,

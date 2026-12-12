@@ -178,13 +178,16 @@ namespace AppRefiner.CodeAssist
                     if (stubs.FirstOrDefault(s => string.Equals(s.Path, change.Path, StringComparison.OrdinalIgnoreCase)) is { } stub &&
                         item.Program is { } stubbedProgram && dataManager?.IsConnected == true)
                     {
-                        // Only while the database still has that stub: an entry someone saved over (or deleted) is stale.
-                        if (CodeAssist.Managed.StubJournal.IsStillStub(stub, CodeAssist.Managed.DeclaredFunctions.ProgramText(dataManager, stubbedProgram)))
+                        // Only while the database still has that stub: an entry someone saved over (or deleted) is stale. A read that
+                        // failed says nothing: the entry stays for the next refresh.
+                        var stubState = CodeAssist.Managed.StubJournal.Check(stub, CodeAssist.Managed.DeclaredFunctions.ReadProgram(dataManager, stubbedProgram));
+                        if (stubState == CodeAssist.Managed.StubJournal.StubState.Stub)
                         {
                             item.Warnings.Add(CodeAssist.Managed.StubJournal.Warning(stub));
                             if (item.Readiness == Readiness.Ready) item.Readiness = Readiness.ReadyWithWarnings;
                         }
-                        else CodeAssist.Managed.StubJournal.Remove(session.Root, change.Path);
+                        else if (stubState == CodeAssist.Managed.StubJournal.StubState.Stale) CodeAssist.Managed.StubJournal.Remove(session.Root, change.Path);
+                        else Debug.Log($"CodeAssist: couldn't read {stub.Program} to check its stub journal entry; kept");
                     }
                 }
                 catch (AgentFileBusyException ex)

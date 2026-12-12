@@ -105,6 +105,24 @@ namespace AppRefiner.CodeAssist.Managed
             return LooksLikeStub(databaseText) || Norm(databaseText) == Norm(entry.StubText);
         }
 
+        /// <summary>What a journal entry says about the program now (<see cref="Check"/>).</summary>
+        public enum StubState
+        {
+            /// <summary>The database still has the stub: warn.</summary>
+            Stub,
+            /// <summary>Someone saved over it or deleted it: the entry is stale and can go.</summary>
+            Stale,
+            /// <summary>The program couldn't be read: keep the entry and look again next time.</summary>
+            Unknown,
+        }
+
+        /// <summary>
+        /// <paramref name="entry"/> against the program's database text as <see cref="DeclaredFunctions.ReadProgram"/> read it: a read
+        /// that failed says nothing (Unknown), so a transient failure doesn't drop a valid entry.
+        /// </summary>
+        public static StubState Check(Entry entry, (bool Known, string? Text) database) =>
+            !database.Known ? StubState.Unknown : IsStillStub(entry, database.Text) ? StubState.Stub : StubState.Stale;
+
         /// <summary>The review warning for a program an interrupted Apply left as a stub.</summary>
         public static string Warning(Entry entry) =>
             $"{entry.Program} was left as a stub in the database by an interrupted Apply (its declarations or function headers only, " +

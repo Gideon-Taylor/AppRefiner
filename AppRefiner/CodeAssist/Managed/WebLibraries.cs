@@ -103,8 +103,65 @@ namespace AppRefiner.CodeAssist.Managed
                 var dependency = new ManagedDependency("PeopleCode program", script.Program, $"Web library program {script.Program} doesn't exist yet: apply {path} first.", path);
                 if (!plan.Waiting.Any(w => w.SatisfiedBy == dependency.SatisfiedBy && w.Message == dependency.Message)) plan.Waiting.Add(dependency);
             }
+            else if (context.InterruptedStub(path) != null)
+            {
+                // An interrupted cycle Apply left the program as a stub (function headers, no bodies): the iScript isn't there yet.
+                if (context.IsChanged(path) && text != null)
+                {
+                    var dependency = new ManagedDependency("PeopleCode program", script.Program,
+                        $"Web library program {script.Program} is only a stub left by an interrupted Apply: apply {path} first.", path);
+                    if (!plan.Waiting.Any(w => w.SatisfiedBy == dependency.SatisfiedBy && w.Message == dependency.Message)) plan.Waiting.Add(dependency);
+                }
+                else plan.Warnings.Add($"{where}: web library program {script.Program} may still be a stub left by an interrupted Apply; s/{script.Key} won't run until it's applied in full.");
+            }
             if (text != null && !Declares(text, script.Function))
                 plan.Warnings.Add($"{where}: {path} doesn't declare Function {script.Function}; the URL s/{script.Key} won't run until it does.");
+        }
+
+        /// <summary>
+        /// Deleting a web library (<paramref name="record"/>, a <c>WEBLIB_</c> record) or one of its programs (<paramref name="field"/> and
+        /// <paramref name="evt"/> given) leaves behind what points at its iScripts: permission lists granting them (PSAUTHITEM MENUNAME =
+        /// record, BARNAME = field, BARITEMNAME = event) and content references opening them (PSPRSMDEFN USCR, URI segments 1-3).
+        /// Each is a warning naming them (bound SELECTs; a lookup that fails is a warning too). Nothing for another record.
+        /// </summary>
+        public static void WarnUses(ManagedPlan plan, Database.IDataManager? dm, string record, string? field = null, string? evt = null)
+        {
+            string rec = (record ?? "").Trim().ToUpperInvariant();
+            if (dm == null || !rec.StartsWith(Prefix, StringComparison.Ordinal)) return;
+            bool program = !string.IsNullOrWhiteSpace(field) && !string.IsNullOrWhiteSpace(evt);
+            string what = program ? $"{rec}.{field!.Trim()}.{evt!.Trim()}" : rec;
+            static string List(IEnumerable<string> names)
+            {
+                var all = names.Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+                return string.Join(", ", all.Take(10)) + (all.Count > 10 ? $", ... ({all.Count} in all)" : "");
+            }
+            try
+            {
+                var grantCols = program ? new[] { "MENUNAME", "BARNAME", "BARITEMNAME" } : new[] { "MENUNAME" };
+                var grantVals = program ? new[] { rec, field!.Trim(), evt!.Trim() } : new[] { rec };
+                var lists = ManagedSql.Rows(dm, "PSAUTHITEM", grantCols, grantVals, 2000).Select(r => ManagedSql.Text(r, "CLASSID")).ToList();
+                if (lists.Any(l => l.Length > 0))
+                    plan.Warnings.Add($"Permission lists still grant {what}'s iScripts (web library access, PSAUTHITEM): {List(lists)}. Deleting it " +
+                                      "leaves those grants pointing at nothing: remove them from the permission lists' web_libraries too.");
+            }
+            catch (Exception ex)
+            {
+                plan.Warnings.Add($"AppRefiner couldn't check which permission lists grant {what}'s iScripts ({ex.Message}).");
+            }
+            try
+            {
+                var crefCols = program ? new[] { "PORTAL_CREF_URLT", "PORTAL_URI_SEG1", "PORTAL_URI_SEG2", "PORTAL_URI_SEG3" } : new[] { "PORTAL_CREF_URLT", "PORTAL_URI_SEG1" };
+                var crefVals = program ? new[] { "USCR", rec, field!.Trim(), evt!.Trim() } : new[] { "USCR", rec };
+                var crefs = ManagedSql.Rows(dm, "PSPRSMDEFN", crefCols, crefVals, 500)
+                    .Select(r => $"{ManagedSql.Text(r, "PORTAL_NAME")}/{ManagedSql.Text(r, "PORTAL_OBJNAME")}").ToList();
+                if (crefs.Count > 0)
+                    plan.Warnings.Add($"Content references still open {what}'s iScripts: {List(crefs)}. Deleting it leaves them opening nothing: " +
+                                      "delete or retarget them too.");
+            }
+            catch (Exception ex)
+            {
+                plan.Warnings.Add($"AppRefiner couldn't check which content references open {what}'s iScripts ({ex.Message}).");
+            }
         }
 
         /// <summary>

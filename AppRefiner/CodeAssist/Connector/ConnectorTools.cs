@@ -855,7 +855,8 @@ namespace AppRefiner.CodeAssist.Connector
         private static JsonObject Rebase(CodeAssistSession session, string path, byte[]? database)
         {
             string full = SyncPaths.Absolute(session.Root, path);
-            byte[]? agent = File.Exists(full) ? File.ReadAllBytes(full) : null;
+            // The agent may still be writing it: wait a moment (busy-friendly), and give up before anything moves.
+            byte[]? agent = AgentFiles.ReadBytesWaiting(full, AgentFiles.SaveReadWait);
             if (database == null) { if (File.Exists(full)) File.Delete(full); }
             else
             {

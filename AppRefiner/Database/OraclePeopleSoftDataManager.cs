@@ -574,12 +574,13 @@ namespace AppRefiner.Database
                 throw new InvalidOperationException("Database connection is not open");
             }
 
-            // PeopleSoft stores HTML definitions in PSCONTENT table
+            // PeopleSoft stores HTML definitions in PSCONTENT table. CONTNAME is shared with images and style sheets: CONTTYPE 4
+            // on both sides, so a name that is also an image doesn't bring the image's content rows along.
             string sql = @"
                 SELECT C.CONTDATA
                 FROM PSCONTENT C, PSCONTDEFN D
                 WHERE C.CONTNAME = :objectName
-                AND D.CONTNAME = C.CONTNAME AND D.ALTCONTNUM = C.ALTCONTNUM AND D.CONTTYPE = 4
+                AND D.CONTNAME = C.CONTNAME AND D.ALTCONTNUM = C.ALTCONTNUM AND D.CONTTYPE = 4 AND C.CONTTYPE = D.CONTTYPE
                 ORDER BY C.SEQNUM";
 
             Dictionary<string, object> parameters = new()
