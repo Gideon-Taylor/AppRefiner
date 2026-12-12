@@ -70,6 +70,7 @@ public static class CompileChecker
         new Checks.AssignmentToConstantCheck(),
         new Checks.ThisOutsideClassCheck(),
         new Checks.BuiltinArgumentKindCheck(),
+        new Checks.BooleanValueParenthesesCheck(),
         // NOTE: unimplemented abstract members are intentionally NOT a compile check.
         // They are an advisory code smell (they do not stop compilation) and are surfaced
         // separately by AppRefiner's UnimplementedAbstractMembers styler, so they never trip

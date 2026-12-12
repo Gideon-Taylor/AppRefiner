@@ -4523,10 +4523,31 @@ public class PeopleCodeParser
         if (expr is AssignmentNode)
         {
             _position = startPosition;
-            ReportError($"Expected {slotDescription} but found an assignment; wrap it in parentheses to compare values");
+            ReportError($"Expected {slotDescription} but found an assignment; wrap it in parentheses to compare values: " +
+                $"a comparison used as a value must be wrapped as a whole, ({NodeText(expr)}) (App Designer refuses it bare; " +
+                "only If, While and Until conditions take a bare comparison)");
             return null;
         }
         return expr;
+    }
+
+    /// <summary>The source tokens of <paramref name="node"/> joined back into text, for messages that quote the fix.</summary>
+    private string NodeText(AstNode node)
+    {
+        int first = node.FirstToken == null ? -1 : _tokens.IndexOf(node.FirstToken);
+        int last = node.LastToken == null ? -1 : _tokens.IndexOf(node.LastToken);
+        if (first < 0 || last < first)
+            return "...";
+        var text = new System.Text.StringBuilder();
+        for (int i = first; i <= last; i++)
+        {
+            var token = _tokens[i];
+            if (token.Type.IsTrivia()) continue;
+            bool tight = token.Text is ")" or "," or "." or "]" || text.Length == 0 || text[^1] is '(' or '.' or '[';
+            if (!tight) text.Append(' ');
+            text.Append(token.Text);
+        }
+        return text.ToString();
     }
 
     /// <summary>
@@ -4603,7 +4624,9 @@ public class PeopleCodeParser
             // right-hand side must be parenthesized to resolve the '=' ambiguity
             if (right is AssignmentNode)
             {
-                ReportError("Assignment cannot appear on the right-hand side of an assignment; wrap it in parentheses to compare values",
+                ReportError("Assignment cannot appear on the right-hand side of an assignment; wrap it in parentheses to compare values: " +
+                    $"a comparison used as a value must be wrapped as a whole, ({NodeText(right)}) (App Designer refuses it bare; " +
+                    "only If, While and Until conditions take a bare comparison)",
                     right.FirstToken ?? opToken, right.LastToken ?? opToken);
             }
 

@@ -1,0 +1,255 @@
+using PeopleCodeParser.SelfHosted.Compilation;
+using Xunit;
+
+namespace PeopleCodeParser.SelfHosted.Tests.Compilation;
+
+/// <summary>
+/// A comparison, And, Or or Not used as a value (assigned, declared, passed, returned, an Evaluate When) needs
+/// parentheses around the whole expression; If / While / Until conditions take it bare. Probed on 8.63 with
+/// PeopleCodeProgram.UpdateProgram (no save); see .superpowers/sdd/2026-12-11-classic-ui-managed/compile-args-report.md.
+/// A top-level <c>=</c> in an assignment, initializer or Return parses as an assignment: the parser reports those
+/// (its message now quotes the parenthesized fix); the compile check reports the rest.
+/// </summary>
+public class BooleanValueParenthesesCheckTests
+{
+    private const string Header = @"Function F(&p As boolean) Returns boolean
+   Return &p;
+End-Function;
+
+Local string &a = ""Y"";
+Local number &x = 1;
+Local number &y = 2;
+Local boolean &b;
+Local array of boolean &ab = CreateArrayRept(True, 0);
+Local array of any &aa;
+Local Record &rec = CreateRecord(Record.PSOPRDEFN);
+";
+
+    private static IReadOnlyList<CompileDiagnostic> CheckAll(string source)
+    {
+        var (program, errors) = ParseTestHelper.Parse(source);
+        return CompileChecker.Check(program, errors, resolver: null, new CompileCheckContextInput(null));
+    }
+
+    private static bool IsComplaint(CompileDiagnostic d) =>
+        d.Code == DiagnosticCode.UnparenthesizedBooleanValue
+        || (d.Code == DiagnosticCode.SyntaxError && d.Message.Contains("must be wrapped as a whole"));
+
+    /// <summary>Lines (0-based) with a parentheses complaint, from the check or the parser.</summary>
+    private static List<int> ComplaintLines(IReadOnlyList<CompileDiagnostic> diags) =>
+        diags.Where(IsComplaint).Select(d => d.Span.Start.Line).Distinct().OrderBy(l => l).ToList();
+
+    private static int HeaderLines => Header.Split('\n').Length - 1;
+
+    /// <summary>Statements after the header; returns the statement lines (0-based within <paramref name="statements"/>) complained about.</summary>
+    private static List<int> Complaints(string statements, out IReadOnlyList<CompileDiagnostic> diags)
+    {
+        diags = CheckAll(Header + statements + "\n");
+        return ComplaintLines(diags).Select(l => l - HeaderLines).ToList();
+    }
+
+    private static void AssertClean(string statements)
+    {
+        var (program, errors) = ParseTestHelper.Parse(Header + statements + "\n");
+        Assert.Empty(errors);
+        var diags = CompileChecker.Check(program, errors, resolver: null, new CompileCheckContextInput(null));
+        Assert.DoesNotContain(diags, IsComplaint);
+    }
+
+    [Theory]
+    [InlineData("<>")]
+    [InlineData("<")]
+    [InlineData(">")]
+    [InlineData("<=")]
+    [InlineData(">=")]
+    public void Comparison_as_a_value_is_an_error_in_every_value_position(string op)
+    {
+        var lines = Complaints($@"Local boolean &b2 = &a {op} ""Y"";
+&b = &a {op} ""Y"";
+&b = F(&a {op} ""Y"");
+&ab.Push(&a {op} ""Y"");
+&rec.OPRID.Visible = &a {op} ""Y"";
+&aa = CreateArray(&a {op} ""Y"");
+If F(&a {op} ""Y"") Then
+   &x = 3;
+End-If;
+", out var diags);
+        Assert.Equal(new[] { 0, 1, 2, 3, 4, 5, 6 }, lines);
+        var flags = diags.Where(d => d.Code == DiagnosticCode.UnparenthesizedBooleanValue).ToList();
+        Assert.Equal(7, flags.Count);
+        Assert.All(flags, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
+        Assert.All(flags, d => Assert.Contains($"write (&a {op} \"Y\")", d.Message));
+    }
+
+    [Fact]
+    public void Equals_as_a_value_is_reported_by_the_parser_or_the_check_with_the_fix()
+    {
+        var lines = Complaints(@"Local boolean &b2 = &a = ""Y"";
+&b = &a = ""Y"";
+&b = F(&a = ""Y"");
+&ab.Push(&a = ""Y"");
+&rec.OPRID.Visible = &a = ""Y"";
+&aa = CreateArray(&a = ""Y"");
+", out var diags);
+        Assert.Equal(new[] { 0, 1, 2, 3, 4, 5 }, lines);
+        Assert.All(diags.Where(IsComplaint), d => Assert.Contains("(&a = \"Y\")", d.Message));
+    }
+
+    [Theory]
+    [InlineData("=")]
+    [InlineData(">=")]
+    public void Comparison_returned_is_an_error(string op)
+    {
+        var diags = CheckAll($"Function G(&a As string) Returns boolean\n   Return &a {op} \"Y\";\nEnd-Function;\n");
+        var d = Assert.Single(diags, IsComplaint);
+        Assert.Contains($"(&a {op} \"Y\")", d.Message);
+    }
+
+    [Fact]
+    public void And_Or_Not_as_values_need_parentheses_too()
+    {
+        var lines = Complaints(@"&b = &x = 1 And &y = 2;
+&b = &x = 1 Or &y = 2;
+&b = (&x = 1) And (&y = 2);
+&b = True And &b;
+&b = Not &b;
+&b = Not (&x = 1);
+&b = F(Not &b);
+&b = F((&x = 1) And (&y = 2));
+", out _);
+        Assert.Equal(new[] { 0, 1, 2, 3, 4, 5, 6, 7 }, lines);
+    }
+
+    [Fact]
+    public void Boolean_operators_on_plain_variables_need_parentheses_as_values()
+    {
+        var lines = Complaints(@"Local boolean &tracked = True;
+Local number &qty = 1;
+Local boolean &available;
+&available = Not (&tracked And (&qty <= 0));
+&b = &b And &tracked;
+&b = &b Or &tracked;
+Local boolean &b3 = Not &b;
+Local boolean &b4 = &b And True;
+&b = F(&b And &b);
+&ab.Push(Not &b);
+&rec.OPRID.Visible = Not &b;
+&rec.OPRID.Visible = &b And &b;
+", out var diags);
+        Assert.Equal(new[] { 3, 4, 5, 6, 7, 8, 9, 10, 11 }, lines);
+        Assert.Contains(diags, d => d.Message.Contains("write (Not (&tracked And (&qty <= 0)))"));
+    }
+
+    [Fact]
+    public void Returned_boolean_operators_need_parentheses()
+    {
+        var diags = CheckAll("Function G(&q As boolean) Returns boolean\n   Return Not &q;\nEnd-Function;\n" +
+                             "Function H(&q As boolean) Returns boolean\n   Return &q And &q;\nEnd-Function;\n");
+        Assert.Equal(2, diags.Count(IsComplaint));
+    }
+
+    [Fact]
+    public void Evaluate_when_with_a_bare_comparison_or_boolean_operator_is_an_error()
+    {
+        var lines = Complaints(@"Evaluate True
+When &a <> ""Y""
+   &x = 3;
+When Not &b
+   &x = 4;
+When &b And &b
+   &x = 5;
+End-Evaluate;
+", out _);
+        Assert.Equal(new[] { 1, 3, 5 }, lines);
+    }
+
+    [Fact]
+    public void Method_argument_and_property_assignment_in_a_class()
+    {
+        var diags = CheckAll(@"class ZZTest
+   method Run();
+   method M(&p As boolean);
+   property boolean Flag;
+end-class;
+
+method Run
+   Local string &a = ""Y"";
+   Local boolean &b;
+   %This.M(&a <> ""Y"");
+   %This.M(Not &b);
+   %This.Flag = &a = ""Y"";
+   &Flag = &b And &b;
+   %This.M((&a = ""Y""));
+   %This.Flag = (Not &b);
+end-method;
+
+method M
+   /+ &p as Boolean +/
+end-method;
+");
+        Assert.Equal(4, ComplaintLines(diags).Count);
+    }
+
+    [Fact]
+    public void Parenthesized_values_and_conditions_are_not_flagged()
+    {
+        AssertClean(@"Local boolean &b2 = (&a = ""Y"");
+&b = (&a <> ""Y"");
+&b = F((&a = ""Y""));
+&ab.Push((&a = ""Y""));
+&b = ((&x = 1) And (&y = 2));
+&b = (&x = 1 And &y = 2);
+&b = (Not (&x = 1));
+&b = (Not &b);
+&b = F((&x = 1 And &y = 2));
+&b = ((&a = ""Y""));
+Local string &s = ""x"" | &a;
+&x = &x + 1 * 2;
+&x = -&y;
+If &a = ""Y"" Then
+   &x = 3;
+End-If;
+If &x = 1 And &y = 2 Then
+   &x = 3;
+End-If;
+If Not &x = 1 Then
+   &x = 3;
+End-If;
+If F((&a <> ""Y"")) Then
+   &x = 3;
+End-If;
+While &a = ""Y""
+   &a = ""N"";
+End-While;
+While Not &b
+   &b = True;
+End-While;
+Repeat
+   &a = ""N"";
+Until &a = ""Y"" Or &b;
+Evaluate True
+When (&a = ""Y"")
+   &x = 3;
+End-Evaluate;
+Evaluate &x
+When = 1
+When > 2
+   &x = 3;
+End-Evaluate;
+For &x = 1 To &y
+   &a = ""N"";
+End-For;
+Local boolean &tracked = True;
+Local number &qty = 1;
+Local boolean &available = (Not (&tracked And (&qty <= 0)));
+");
+    }
+
+    [Fact]
+    public void Returned_parenthesized_values_are_not_flagged()
+    {
+        var diags = CheckAll("Function G(&a As string) Returns boolean\n   Return (&a = \"Y\" And True);\nEnd-Function;\n");
+        Assert.DoesNotContain(diags, IsComplaint);
+        Assert.DoesNotContain(diags, d => d.Code == DiagnosticCode.SyntaxError);
+    }
+}
