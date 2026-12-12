@@ -101,7 +101,8 @@ public sealed class BuiltinArgumentKindCheck : CompileCheckBase
         if (Member(arg, ctx) is not { } member)
             return;
 
-        // Probed: string and any instance variables / properties fail; an instance Record works as an output
+        // Probed: string, number, integer, float, date, datetime, time, boolean and any instance variables and string
+        // properties fail; an instance Record works as an output
         // (arrays fail for locals too, with another message). Other object types weren't probed: left alone.
         if (member.Variable.Kind != VariableKind.Constant && !ValueTypes.Contains(TypeOf(member.Variable)))
             return;
@@ -111,9 +112,13 @@ public sealed class BuiltinArgumentKindCheck : CompileCheckBase
         string fix = member.Variable.Kind == VariableKind.Constant
             ? $"Fetch into a local variable instead (Local {type} &tmp;)."
             : $"Fetch into a local variable (Local {type} &tmp;), then assign {text} = &tmp;.";
+        // Probed: SQLExec into an instance boolean fails with another message (a local boolean works); Fetch as the rest
+        string runtime = fn == "SQLExec" && type.Equals("boolean", StringComparison.OrdinalIgnoreCase)
+            ? "SQLExec: 0 select list items in parameter list, but SQL has N select columns."
+            : $"{runtimeName}: parameter {parameter} is neither a record object nor a name.";
         Report(sink, DiagnosticCode.InvalidOutputArgument, arg,
             $"{fn} can't return a value into the {KindName(member.Variable.Kind)} {text}: it compiles, but every run fails " +
-            $"(\"{runtimeName}: parameter {parameter} is neither a record object nor a name.\"). {fix}");
+            $"(\"{runtime}\"). {fix}");
     }
 
     /// <summary>The instance variable, property or constant <paramref name="arg"/> names, or null for anything else.</summary>
