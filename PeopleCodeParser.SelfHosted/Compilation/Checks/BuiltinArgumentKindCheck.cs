@@ -13,8 +13,8 @@ namespace PeopleCodeParser.SelfHosted.Compilation.Checks;
 /// constant, a literal, an operator expression, a function or method call, or a system variable.
 /// Record fields, Local / Global / Component variables, parameters, array elements (even of an
 /// instance array) and object properties (&amp;rec.FIELD.Value) all compile.</item>
-/// <item>SQLExec outputs and SQL.Fetch arguments compile with anything, but an instance variable,
-/// a property or a constant fails every run ("parameter N is neither a record object nor a
+/// <item>SQLExec outputs and SQL.Fetch arguments compile with anything, but an instance variable or
+/// property of a value type (string, any, ...; an instance Record works) or a constant fails every run ("parameter N is neither a record object nor a
 /// name."). Binds take anything.</item>
 /// </list>
 /// Pure AST + scope registry: runs without a database.
@@ -24,6 +24,12 @@ public sealed class BuiltinArgumentKindCheck : CompileCheckBase
     private static readonly HashSet<string> NameFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
         "All", "None", "AllOrNone", "OnlyOne", "OnlyOneOrNone"
+    };
+
+    /// <summary>Declared types an output can't be stored into when the variable is an instance variable or property.</summary>
+    private static readonly HashSet<string> ValueTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "string", "number", "integer", "float", "date", "datetime", "time", "boolean", "any"
     };
 
     private const string CompilerMessage = "Field or temporary variable name required.";
@@ -95,6 +101,11 @@ public sealed class BuiltinArgumentKindCheck : CompileCheckBase
         if (Member(arg, ctx) is not { } member)
             return;
 
+        // Probed: string and any instance variables / properties fail; an instance Record works as an output
+        // (arrays fail for locals too, with another message). Other object types weren't probed: left alone.
+        if (member.Variable.Kind != VariableKind.Constant && !ValueTypes.Contains(TypeOf(member.Variable)))
+            return;
+
         string text = member.Display;
         string type = TypeOf(member.Variable);
         string fix = member.Variable.Kind == VariableKind.Constant
@@ -110,7 +121,11 @@ public sealed class BuiltinArgumentKindCheck : CompileCheckBase
     {
         VariableInfo? variable = arg switch
         {
-            IdentifierNode { IdentifierType: IdentifierType.UserVariable } id => Resolve(id.Name, ctx),
+            // &Prop for a property with get/set isn't a variable at all: App Designer says "Variable &Prop was not declared."
+            IdentifierNode { IdentifierType: IdentifierType.UserVariable } id
+                => Resolve(id.Name, ctx) is { Kind: VariableKind.Property, DeclarationNode: PropertyNode { HasGet: true } or PropertyNode { HasSet: true } }
+                    ? null
+                    : Resolve(id.Name, ctx),
             // %This.Prop: only the class's own property (an inherited one isn't in this program's registry)
             MemberAccessNode { Target: IdentifierNode { IdentifierType: IdentifierType.SystemVariable } t } m
                 when t.Name.Equals("%This", StringComparison.OrdinalIgnoreCase)
@@ -147,7 +162,7 @@ public sealed class BuiltinArgumentKindCheck : CompileCheckBase
 
     /// <summary>
     /// Index of SQLExec's first output argument: past the SQL and its binds when the SQL is a literal
-    /// SELECT (binds are the distinct :n placeholders outside quoted strings). Anything else (not a
+    /// SELECT (binds run to the highest :n placeholder outside quoted strings: probed, ":1 ... :3" takes three). Anything else (not a
     /// literal, not a SELECT) has no output this can place, so it returns past the end.
     /// </summary>
     private static int FirstSqlExecOutput(FunctionCallNode call)
@@ -162,7 +177,7 @@ public sealed class BuiltinArgumentKindCheck : CompileCheckBase
             return int.MaxValue;
 
         string unquoted = Regex.Replace(text, "'[^']*'", "''");
-        int binds = Regex.Matches(unquoted, @":(\d+)").Select(m => m.Groups[1].Value).Distinct().Count();
+        int binds = Regex.Matches(unquoted, @":(\d+)").Select(m => int.Parse(m.Groups[1].Value)).DefaultIfEmpty(0).Max();
         return 1 + binds;
     }
 

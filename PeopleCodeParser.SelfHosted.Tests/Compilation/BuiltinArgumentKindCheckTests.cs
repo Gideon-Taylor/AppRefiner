@@ -18,16 +18,19 @@ public class BuiltinArgumentKindCheckTests
     }
 
     /// <summary>A class whose Run method body is <paramref name="body"/>.</summary>
-    private static string Class(string body) => @"
+    private static string Class(string body, string setter = "") => @"
 class ZZTest
    method Run(&p As string);
    method Helper() Returns string;
    property string Amount;
+   property string Name get set;
 private
    instance string &total;
    instance array of string &arr;
    instance Record &irec;
    instance SQL &isql;
+   instance any &iany;
+   instance string &nm;
    Constant &KONST = ""a"";
 end-class;
 
@@ -48,6 +51,17 @@ method Helper
    /+ Returns String +/
    Return ""h"";
 end-method;
+
+get Name
+   /+ Returns String +/
+   Return &nm;
+end-get;
+
+set Name
+   /+ &NewValue as String +/
+" + setter + @"
+   &nm = &NewValue;
+end-set;
 ";
 
     private static IEnumerable<CompileDiagnostic> NameErrors(IReadOnlyList<CompileDiagnostic> diags) =>
@@ -74,6 +88,7 @@ end-method;
     [InlineData("&Amount", "property")]
     [InlineData("%This.Amount", "property")]
     [InlineData("&KONST", "constant")]
+    [InlineData("%This.Name", "property")]
     public void Property_and_constant_are_errors(string arg, string kind)
     {
         var diags = Check(Class($"   If All({arg}) Then &x = 1; End-If;"));
@@ -88,6 +103,10 @@ end-method;
     [InlineData("Upper(&s)")]
     [InlineData("%This.Helper()")]
     [InlineData("%Date")]
+    [InlineData("&rec.GetField(Field.OPRDEFNDESC)")]
+    [InlineData("-&x")]
+    [InlineData("True")]
+    [InlineData("%Session")]
     public void Values_that_are_not_names_are_errors(string arg)
     {
         var diags = Check(Class($"   If None({arg}) Then &x = 1; End-If;"));
@@ -231,5 +250,65 @@ End-Function;
                                 "   While &q.Fetch(&s)\n   End-While;\n" +
                                 "   If &rec.Fetch(&total) Then End-If;"));
         Assert.Empty(OutputErrors(diags));
+    }
+
+    // ---- review follow-up probes (2026-12-11) ----
+
+    [Fact]
+    public void Get_set_property_as_ampersand_name_is_left_to_the_undeclared_variable_error()
+    {
+        // App Designer: "Variable &Name was not declared." -- not the name-argument error
+        var diags = Check(Class("   If All(&Name) Then &x = 1; End-If;"));
+        Assert.Empty(NameErrors(diags));
+    }
+
+    [Fact]
+    public void Setter_body_new_value_is_fine_but_an_instance_variable_is_not()
+    {
+        Assert.Empty(NameErrors(Check(Class("", "   Local number &y;\n   If All(&NewValue) Then &y = 1; End-If;"))));
+        var d = Assert.Single(NameErrors(Check(Class("", "   Local number &y;\n   If All(&nm) Then &y = 1; End-If;"))));
+        Assert.Contains("instance variable &nm", d.Message);
+    }
+
+    [Fact]
+    public void A_local_shadowing_an_instance_variable_resolves_to_the_local()
+    {
+        // App Designer refuses the redeclaration itself ("Duplicate temporary variable declaration.")
+        var (program, _) = ParseTestHelper.Parse(Class("   Local string &total;\n   If All(&total) Then &x = 1; End-If;"));
+        var diags = CompileChecker.Check(program, Array.Empty<ParseError>(), resolver: null, new CompileCheckContextInput(null));
+        Assert.Empty(NameErrors(diags));
+    }
+
+    [Theory]
+    [InlineData("SQLExec(" + Sql + ", &p, %This.Name);", "SQLExec", "%This.Name", "property")]
+    [InlineData("SQLExec(" + Sql + ", &p, &iany);", "SQLExec", "&iany", "instance variable")]
+    [InlineData("If &q.Fetch(%This.Name) Then End-If;", "Fetch", "%This.Name", "property")]
+    [InlineData("If &q.Fetch(%This.Amount) Then End-If;", "Fetch", "%This.Amount", "property")]
+    [InlineData("If &q.Fetch(&KONST) Then End-If;", "Fetch", "&KONST", "constant")]
+    public void Outputs_proven_to_fail_at_run_time(string statement, string fn, string arg, string kind)
+    {
+        var d = Assert.Single(OutputErrors(Check(Class("   " + statement))));
+        Assert.Contains($"{fn} can't return a value into the {kind} {arg}", d.Message);
+    }
+
+    [Theory]
+    [InlineData("SQLExec(\"%SelectByKey(:1)\", &irec, &irec);")]
+    [InlineData("SQLExec(\"%SelectAll(:1) WHERE OPRID = :2\", &irec, &s, &irec);")]
+    [InlineData("&q = CreateSQL(\"%SelectAll(:1)\", &irec);\n   If &q.Fetch(&irec) Then End-If;")]
+    [InlineData("SQLExec(\"SELECT 'a' FROM PSCLOCK\", &arr);")]
+    public void Object_typed_instance_outputs_are_not_flagged(string statement)
+    {
+        // An instance Record works as an output (probed); arrays fail for locals too, with another message
+        Assert.Empty(OutputErrors(Check(Class("   " + statement))));
+    }
+
+    [Fact]
+    public void SQLExec_binds_run_to_the_highest_placeholder_number()
+    {
+        // ":1 ... :3" takes three binds (probed: two binds fail with "0 select list items in parameter list")
+        const string sql = "\"SELECT 'x' FROM PSCLOCK WHERE 'a' = :1 AND 'c' = :3\"";
+        Assert.Empty(OutputErrors(Check(Class($"   SQLExec({sql}, &s, &s, &total, &s);"))));
+        var d = Assert.Single(OutputErrors(Check(Class($"   SQLExec({sql}, &s, &s, &s, &total);"))));
+        Assert.Contains("parameter 5", d.Message);
     }
 }
