@@ -67,7 +67,7 @@ public enum DiagnosticCode
     NameArgumentRequired = 30,
     /// <summary>
     /// SQLExec / SQL.Fetch output into an instance variable, property or constant. It compiles,
-    /// but every run fails: "parameter N is neither a record object nor a name."
+    /// but every run fails: "parameter N is neither a record object nor a name." A warning (it compiles).
     /// </summary>
     InvalidOutputArgument = 31,
     /// <summary>

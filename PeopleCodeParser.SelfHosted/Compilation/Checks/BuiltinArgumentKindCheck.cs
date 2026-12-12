@@ -117,9 +117,11 @@ public sealed class BuiltinArgumentKindCheck : CompileCheckBase
                          && type.Equals("boolean", StringComparison.OrdinalIgnoreCase)
             ? "for an instance boolean App Designer reports \"SQLExec: 0 select list items in parameter list\""
             : $"\"{runtimeName}: parameter {parameter} is neither a record object nor a name.\"";
+        // A warning, not an error: it compiles (only every run fails), and an error would stop submit_changes from
+        // taking a delivered program that already has such a call after an unrelated edit.
         Report(sink, DiagnosticCode.InvalidOutputArgument, arg,
             $"{fn} can't return a value into the {KindName(member.Variable.Kind)} {text}: it compiles, but every run fails " +
-            $"({runtime}). {fix}");
+            $"({runtime}). {fix}", DiagnosticSeverity.Warning);
     }
 
     /// <summary>The instance variable, property or constant <paramref name="arg"/> names, or null for anything else.</summary>
@@ -210,6 +212,7 @@ public sealed class BuiltinArgumentKindCheck : CompileCheckBase
     private static string TypeOf(VariableInfo variable) =>
         string.IsNullOrWhiteSpace(variable.Type) ? "any" : variable.Type.Trim();
 
-    private static void Report(IDiagnosticSink sink, DiagnosticCode code, AstNode node, string message) =>
-        sink.Report(new CompileDiagnostic(code, DiagnosticSeverity.Error, node.SourceSpan, message));
+    private static void Report(IDiagnosticSink sink, DiagnosticCode code, AstNode node, string message,
+                               DiagnosticSeverity severity = DiagnosticSeverity.Error) =>
+        sink.Report(new CompileDiagnostic(code, severity, node.SourceSpan, message));
 }
