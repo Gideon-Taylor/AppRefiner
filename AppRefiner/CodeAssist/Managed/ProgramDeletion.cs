@@ -45,6 +45,9 @@ namespace AppRefiner.CodeAssist.Managed
                 return plan;
             }
             plan.Operations.Add($"Delete the PeopleCode program {name}");
+            // An iScript program (record.field.event of a WEBLIB_ record): grants and content references point at its functions.
+            if (program.Pairs.Count == 3 && program.Pairs[1].Id == PSCLASSID.FIELD)
+                WebLibraries.WarnUses(plan, context.DataManager, program.Pairs[0].Value, program.Pairs[1].Value, program.Pairs[2].Value);
             plan.Program = BuildProgram(name);
             return plan;
         }

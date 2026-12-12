@@ -39,8 +39,11 @@ namespace AppRefiner.CodeAssist.Managed
 
         public string Kind => "HTML definition";
 
-        /// <summary>UpdateDefn commits by itself: the update program saves after every check and marks what fails after it.</summary>
-        public bool SelfCommits => true;
+        /// <summary>
+        /// Not for the kind: only an update self-commits (UpdateDefn commits by itself; the update program saves after every check
+        /// and marks what fails after it), so the update plan says so (<see cref="ManagedPlan.SelfCommits"/>). Create and delete don't.
+        /// </summary>
+        public bool SelfCommits => false;
 
         public bool Owns(string path)
         {
@@ -144,6 +147,7 @@ namespace AppRefiner.CodeAssist.Managed
                 if (TooLarge(plan, context.Path, update)) return plan;
                 plan.Operations.Add($"Update HTML definition {name}");
                 plan.Program = update;
+                plan.SelfCommits = true;
                 return plan;
             }
 

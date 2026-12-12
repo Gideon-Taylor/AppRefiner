@@ -207,8 +207,9 @@ SELECT DISTINCT
    AND OBJECTID3 = 12 AND OBJECTVALUE3 = 'FieldFormula'
 ";
 
-        // CONTTYPE 4 from PSCONTDEFN: CONTNAME is shared with images and style sheets, and PSCONTENT.CONTTYPE doesn't always
-        // agree with PSCONTDEFN (10 rows on EP92U058).
+        // CONTTYPE 4 on both sides: CONTNAME is shared with images and style sheets (PT_HNAV_SORT is both, ALTCONTNUM 1 each),
+        // so without the content side's CONTTYPE such a name brings the image's PSCONTENT rows along. (10 PSCONTENT rows on
+        // EP92U058 carry a CONTTYPE other than their PSCONTDEFN row's: those dual-type names; PSCONTENT's type 4 rows are read.)
         public const string GetHtmlDefinition = @"
 SELECT C.CONTDATA
   FROM %Table(PSCONTENT) C, %Table(PSCONTDEFN) D
@@ -216,6 +217,7 @@ SELECT C.CONTDATA
    AND D.CONTNAME = C.CONTNAME
    AND D.ALTCONTNUM = C.ALTCONTNUM
    AND D.CONTTYPE = 4
+   AND C.CONTTYPE = D.CONTTYPE
  ORDER BY C.SEQNUM
 ";
 
