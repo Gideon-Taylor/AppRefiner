@@ -562,6 +562,24 @@ manager makes itself: radio buttons' `LBLTEXT` filled from their translate value
 - `RecordDefn` DeleteDefn removes a derived record even while pages still name it.
 - New page header: `PnlType` 0 standard / 1 subpage / 2 secondary page are accepted as is.
 
+### Builtin arguments that must be names (compile-args, 2026-12-11)
+
+Compiled with `PeopleCodeProgram.UpdateProgram` (no save) in a PcRun run on EP92U058 8.63; run-time cases saved a
+throwaway `ZZ_CC_PKG:ZZRt` through %Metadata in the same rolled-back run (nothing left: 0 `ZZ_CC%` rows after).
+Full matrix: `.superpowers/sdd/2026-12-11-classic-ui-managed/compile-args-report.md`.
+
+- `All`, `None`, `AllOrNone`, `OnlyOne`, `OnlyOneOrNone` share one rule. They **don't compile** ("Field or
+  temporary variable name required.") with an instance variable, a property (`&Prop` or `%This.Prop`), a constant
+  (class or program), a literal, an operator expression, a function or method call (`Upper(&s)`, `%This.M()`) or a
+  system variable (`%Date`). They compile with `REC.FIELD`, a bare field (record PeopleCode), Local / Global /
+  Component variables, function and method parameters, array elements (`&la[1]`, even an instance array `&arr[1]`),
+  object properties (`&rec.FIELD.Value`, `&irec.FIELD.Value`, `&la.Len`), an object (`&rec`) and `(&s)`.
+- `SQLExec` outputs and `SQL.Fetch` arguments **compile with anything** (even a literal), but an instance variable,
+  property or constant **fails every run**: "SqlExec: parameter N is neither a record object nor a name." /
+  "SQL.Fetch: parameter N ...". Locals, Globals, Components, parameters, `&arr[1]` and `&rec.FIELD.Value` work.
+  Binds (SQLExec and CreateSQL) take anything, instance variables included.
+- AppRefiner: `BuiltinArgumentKindCheck` (compile checker, no database) reports both as errors.
+
 ## Record tablespace (2026-12-11, user decision: full key, synced)
 
 App Designer refuses to save a table or temp-table record without a PSRECTBLSPC row (Change Space dialog), and its

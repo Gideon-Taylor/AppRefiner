@@ -59,4 +59,15 @@ public enum DiagnosticCode
     /// <see cref="CompileCheckContextInput.ReportAutoDeclaredVariables"/> is set.
     /// </summary>
     AutoDeclaredVariable = 29,
+    /// <summary>
+    /// All/None/AllOrNone/OnlyOne/OnlyOneOrNone given something other than a field or variable
+    /// name (an instance variable, property, constant, literal, expression or call result). App
+    /// Designer refuses it: "Field or temporary variable name required."
+    /// </summary>
+    NameArgumentRequired = 30,
+    /// <summary>
+    /// SQLExec / SQL.Fetch output into an instance variable, property or constant. It compiles,
+    /// but every run fails: "parameter N is neither a record object nor a name."
+    /// </summary>
+    InvalidOutputArgument = 31,
 }
