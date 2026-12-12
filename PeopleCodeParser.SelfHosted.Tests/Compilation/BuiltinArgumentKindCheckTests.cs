@@ -173,13 +173,11 @@ End-Function;
     [InlineData("&Amount", "property")]
     [InlineData("%This.Amount", "property")]
     [InlineData("&KONST", "constant")]
-    public void SQLExec_output_into_instance_property_or_constant_is_a_warning(string arg, string kind)
+    public void SQLExec_output_into_instance_property_or_constant_is_an_error(string arg, string kind)
     {
-        // It compiles (only every run fails), so it's a warning: submit_changes refuses errors, and a delivered
-        // program with such a call must still be submittable after an unrelated edit.
         var diags = Check(Class($"   SQLExec({Sql}, &p, {arg});"));
         var d = Assert.Single(OutputErrors(diags));
-        Assert.Equal(DiagnosticSeverity.Warning, d.Severity);
+        Assert.Equal(DiagnosticSeverity.Error, d.Severity);
         Assert.Contains($"SQLExec can't return a value into the {kind} {arg}", d.Message);
         Assert.Contains("parameter 3 is neither a record object nor a name", d.Message);
         Assert.Contains("Local string &", d.Message);
