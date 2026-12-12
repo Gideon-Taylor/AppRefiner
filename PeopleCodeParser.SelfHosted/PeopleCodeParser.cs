@@ -543,7 +543,7 @@ public class PeopleCodeParser
        var program = new ProgramNode();
         _workingProgram = program;
         program.SkippedDirectiveSpans = _skippedDirectiveSpans;
-        program.Tokens = _tokens;
+        program.Tokens = _tokens.ToArray(); // a snapshot: a later directive pass may refill _tokens
         program.FirstToken = Current;
         try
         {
@@ -4526,7 +4526,8 @@ public class PeopleCodeParser
             _position = startPosition;
             ReportError($"Expected {slotDescription} but found an assignment; wrap it in parentheses to compare values: " +
                 $"a comparison used as a value must be wrapped as a whole, ({NodeText(expr)}) (App Designer refuses it bare; " +
-                "only If, While and Until conditions take a bare comparison)");
+                "only If, While and Until conditions take a bare comparison)",
+                expr.FirstToken ?? Current, expr.LastToken ?? Current);
             return null;
         }
         return expr;
@@ -4871,7 +4872,12 @@ public class PeopleCodeParser
             var operand = ParseNotExpression(allowAssignmentEqual); // NOT NOT &x is legal
             if (operand == null)
             {
-                ReportError("Expected expression after 'NOT'");
+                // "&a Not = &b" in a value slot (an argument, an assignment's right-hand side) isn't a comparison
+                // there: App Designer takes it only in a condition or wrapped as a whole
+                ReportError(Check(TokenType.Equal)
+                    ? "Expected expression after 'NOT': a 'Not =' comparison used as a value must be wrapped in parentheses " +
+                      "as a whole, e.g. (&a Not = \"Y\"); only If, While and Until conditions take it bare"
+                    : "Expected expression after 'NOT'");
                 // Error recovery for NOT expressions - sync to appropriate expression boundaries
                 var syncTokens = new HashSet<TokenType> {
                     TokenType.Semicolon, TokenType.Then, TokenType.EndIf,

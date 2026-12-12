@@ -346,4 +346,43 @@ End-While;
 &b = (&a Not = ""Y"");
 ");
     }
+
+    // ---- re-review (2026-12-11) ----
+
+    [Fact]
+    public void Parser_wrap_error_only_swallows_the_complaint_inside_its_own_span()
+    {
+        var lines = Complaints("&b = &x = 1; &b = &a <> \"Y\";", out var diags);
+        Assert.Equal(2, diags.Count(IsComplaint));
+        Assert.Contains(diags, d => d.Code == DiagnosticCode.UnparenthesizedBooleanValue && d.Message.Contains("(&a <> \"Y\")"));
+    }
+
+    [Fact]
+    public void Broken_chain_over_two_lines_gives_one_complaint()
+    {
+        Complaints("&b = &x = 1\n   And &y > 2;", out var diags);
+        var d = Assert.Single(diags, IsComplaint);
+        Assert.Contains("(&x = 1 And &y > 2)", d.Message);
+    }
+
+    [Fact]
+    public void Wrapped_Not_equal_parses_as_a_value_and_an_argument()
+    {
+        AssertClean("&b = (&a Not = \"Y\");\n&b = F((&a Not = \"Y\"));");
+    }
+
+    [Fact]
+    public void Program_tokens_are_a_snapshot()
+    {
+        var (program, _) = ParseTestHelper.Parse("Local number &x = 1;");
+        Assert.NotNull(program.Tokens);
+        Assert.IsNotType<List<Token>>(program.Tokens);
+    }
+
+    [Fact]
+    public void Bare_Not_equal_in_an_argument_is_a_syntax_error_with_the_wrap_hint()
+    {
+        var diags = CheckAll(Header + "&b = F(&a Not = \"Y\");\n");
+        Assert.Contains(diags, d => d.Code == DiagnosticCode.SyntaxError && d.Message.Contains("'Not =' comparison used as a value must be wrapped"));
+    }
 }
