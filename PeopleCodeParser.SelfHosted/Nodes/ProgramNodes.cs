@@ -84,6 +84,12 @@ public class ProgramNode : AstNode
 
     public List<SourceSpan> SkippedDirectiveSpans { get; set; } = new();
 
+    /// <summary>
+    /// The parser's (preprocessed, trivia-free) token stream, for checks that quote source text. Null when the
+    /// program wasn't built by the parser.
+    /// </summary>
+    public IReadOnlyList<Lexing.Token>? Tokens { get; set; }
+
     public Dictionary<int, int> StatementNumberMap { get; } = new();
 
     /// <summary>

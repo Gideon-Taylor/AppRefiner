@@ -1,4 +1,4 @@
-using System.Globalization;
+using PeopleCodeParser.SelfHosted.Lexing;
 using PeopleCodeParser.SelfHosted.Nodes;
 
 namespace PeopleCodeParser.SelfHosted.Compilation.Checks;
@@ -22,28 +22,30 @@ public sealed class BooleanValueParenthesesCheck : CompileCheckBase
     {
         switch (node)
         {
-            case AssignmentNode assignment:
-                CheckValue(assignment.Value, "Assignment left hand side of type Boolean is not compatible with right hand side of type ...", sink);
+            // An assignment that is a call argument or another assignment's value is how a broken comparison parses
+            // (F(&x = 1 And &y > 2) is Assign(&x, 1 And ...)): the argument / parser error already covers it whole
+            case AssignmentNode assignment when assignment.Parent is not (FunctionCallNode or AssignmentNode):
+                CheckValue(ctx, assignment.Value, "Assignment left hand side of type Boolean is not compatible with right hand side of type <left operand's type>.", sink);
                 break;
             case LocalVariableDeclarationWithAssignmentNode declaration:
-                CheckValue(declaration.InitialValue, "Assignment left hand side of type Boolean is not compatible with right hand side of type ...", sink);
+                CheckValue(ctx, declaration.InitialValue, "Assignment left hand side of type Boolean is not compatible with right hand side of type <left operand's type>.", sink);
                 break;
             case ReturnStatementNode { Value: { } value }:
-                CheckValue(value, "Expression type incorrect for function result.", sink);
+                CheckValue(ctx, value, "Expression type incorrect for function result.", sink);
                 break;
             case FunctionCallNode call:
                 foreach (var argument in call.Arguments)
-                    CheckValue(argument, "Invalid function parameter type.", sink, isArgument: true);
+                    CheckValue(ctx, argument, "Invalid function parameter type.", sink, isArgument: true);
                 break;
             case EvaluateStatementNode evaluate:
                 foreach (var when in evaluate.WhenClauses)
                     if (when.Operator == null)
-                        CheckValue(when.Condition, "Operands of comparison must be of same type.", sink);
+                        CheckValue(ctx, when.Condition, "Operands of comparison must be of same type.", sink);
                 break;
         }
     }
 
-    private static void CheckValue(ExpressionNode? value, string compilerMessage, IDiagnosticSink sink, bool isArgument = false)
+    private static void CheckValue(CompileCheckContext ctx, ExpressionNode? value, string compilerMessage, IDiagnosticSink sink, bool isArgument = false)
     {
         if (value == null)
             return;
@@ -59,7 +61,10 @@ public sealed class BooleanValueParenthesesCheck : CompileCheckBase
         if (!flagged)
             return;
 
-        string text = Render(value);
+        string? text = ctx.Program.Tokens is { } tokens && value.FirstToken is { } first && value.LastToken is { } last
+            ? TokenText.Join(tokens, first, last)
+            : null;
+        string fix = text != null ? $"write ({text})" : "wrap the whole expression in parentheses";
         bool logical = value is UnaryOperationNode or BinaryOperationNode { Operator: BinaryOperator.And or BinaryOperator.Or };
         // The probed messages: Not is always "expecting expression"; And/Or stop the value early (a syntax error,
         // or "Wrong number of parameters." in an argument); a comparison keeps only its left operand (compilerMessage)
@@ -73,30 +78,11 @@ public sealed class BooleanValueParenthesesCheck : CompileCheckBase
             DiagnosticSeverity.Error,
             value.SourceSpan,
             $"{(logical ? "A boolean expression (And, Or, Not)" : "A comparison")} used as a value must be wrapped in " +
-            $"parentheses as a whole: write ({text}). App Designer refuses it unwrapped here ({refusal}); only If, While " +
+            $"parentheses as a whole: {fix}. App Designer refuses it unwrapped here ({refusal}); only If, While " +
             "and Until conditions take it bare."));
     }
 
     private static bool IsBooleanOperator(BinaryOperator op) => op is
         BinaryOperator.Equal or BinaryOperator.NotEqual or BinaryOperator.LessThan or BinaryOperator.LessThanOrEqual or
         BinaryOperator.GreaterThan or BinaryOperator.GreaterThanOrEqual or BinaryOperator.And or BinaryOperator.Or;
-
-    /// <summary>PeopleCode text for the message (the check has no source text, only the tree).</summary>
-    internal static string Render(ExpressionNode node) => node switch
-    {
-        BinaryOperationNode b => $"{Render(b.Left)} {(b.Operator is BinaryOperator.And ? "And" : b.Operator is BinaryOperator.Or ? "Or" : b.Operator.GetSymbol())} {Render(b.Right)}",
-        UnaryOperationNode { Operator: UnaryOperator.Not } u => $"Not {Render(u.Operand)}",
-        UnaryOperationNode { Operator: UnaryOperator.Negate } u => $"-{Render(u.Operand)}",
-        AssignmentNode a => $"{Render(a.Target)} = {Render(a.Value)}",
-        ParenthesizedExpressionNode p => $"({Render(p.Expression)})",
-        IdentifierNode id => id.Name,
-        LiteralNode { LiteralType: LiteralType.String, Value: string s } => "\"" + s.Replace("\"", "\"\"") + "\"",
-        LiteralNode { LiteralType: LiteralType.Boolean, Value: bool v } => v ? "True" : "False",
-        LiteralNode { Value: IFormattable f } => f.ToString(null, CultureInfo.InvariantCulture),
-        LiteralNode l => l.ToString(),
-        MemberAccessNode m => $"{Render(m.Target)}.{m.MemberName}",
-        FunctionCallNode c => $"{Render(c.Function)}({string.Join(", ", c.Arguments.Select(Render))})",
-        ArrayAccessNode a => $"{Render(a.Array)}[{string.Join(", ", a.Indices.Select(Render))}]",
-        _ => "..."
-    };
 }

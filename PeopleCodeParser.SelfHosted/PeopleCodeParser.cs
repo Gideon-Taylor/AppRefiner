@@ -543,6 +543,7 @@ public class PeopleCodeParser
        var program = new ProgramNode();
         _workingProgram = program;
         program.SkippedDirectiveSpans = _skippedDirectiveSpans;
+        program.Tokens = _tokens;
         program.FirstToken = Current;
         try
         {
@@ -4532,23 +4533,10 @@ public class PeopleCodeParser
     }
 
     /// <summary>The source tokens of <paramref name="node"/> joined back into text, for messages that quote the fix.</summary>
-    private string NodeText(AstNode node)
-    {
-        int first = node.FirstToken == null ? -1 : _tokens.IndexOf(node.FirstToken);
-        int last = node.LastToken == null ? -1 : _tokens.IndexOf(node.LastToken);
-        if (first < 0 || last < first)
-            return "...";
-        var text = new System.Text.StringBuilder();
-        for (int i = first; i <= last; i++)
-        {
-            var token = _tokens[i];
-            if (token.Type.IsTrivia()) continue;
-            bool tight = token.Text is ")" or "," or "." or "]" || text.Length == 0 || text[^1] is '(' or '.' or '[';
-            if (!tight) text.Append(' ');
-            text.Append(token.Text);
-        }
-        return text.ToString();
-    }
+    private string NodeText(AstNode node) =>
+        node.FirstToken != null && node.LastToken != null
+            ? TokenText.Join(_tokens, node.FirstToken, node.LastToken) ?? "..."
+            : "...";
 
     /// <summary>
     /// Parse expression in condition context (comparisons, not assignments)
