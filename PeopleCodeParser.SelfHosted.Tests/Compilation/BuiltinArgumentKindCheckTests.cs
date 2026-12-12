@@ -311,4 +311,31 @@ End-Function;
         var d = Assert.Single(OutputErrors(Check(Class($"   SQLExec({sql}, &s, &s, &s, &total);"))));
         Assert.Contains("parameter 5", d.Message);
     }
+
+    // ---- value types probed one by one (2026-12-11): every one fails at run time as an instance output ----
+
+    [Theory]
+    [InlineData("number")]
+    [InlineData("integer")]
+    [InlineData("float")]
+    [InlineData("date")]
+    [InlineData("datetime")]
+    [InlineData("time")]
+    [InlineData("boolean")]
+    public void Value_typed_instance_outputs_are_errors(string type)
+    {
+        string source = Class("   SQLExec(\"SELECT 'x' FROM PSCLOCK\", &v);\n   If &q.Fetch(&v) Then End-If;")
+            .Replace("   instance string &nm;", $"   instance string &nm;\n   instance {type} &v;");
+        var errors = OutputErrors(Check(source)).ToList();
+        Assert.Equal(2, errors.Count);
+        Assert.Contains(errors, d => d.Message.Contains("Fetch can't return a value into the instance variable &v")
+                                     && d.Message.Contains("SQL.Fetch: parameter 1 is neither a record object nor a name"));
+        // SQLExec into an instance boolean fails with another message (a local boolean works)
+        string sqlExecMessage = type == "boolean"
+            ? "SQLExec: 0 select list items in parameter list"
+            : "SqlExec: parameter 2 is neither a record object nor a name";
+        Assert.Contains(errors, d => d.Message.Contains("SQLExec can't return a value into the instance variable &v")
+                                     && d.Message.Contains(sqlExecMessage)
+                                     && d.Message.Contains($"Local {(type == "float" ? "number" : type)} &tmp;")); // the parser reads float as number
+    }
 }
