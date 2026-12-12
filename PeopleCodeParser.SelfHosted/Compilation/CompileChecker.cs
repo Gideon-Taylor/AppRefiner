@@ -143,14 +143,16 @@ public static class CompileChecker
                     failures.Add((check.GetType().Name, exception));
         }
 
-        // A line the parser already told to wrap a comparison (a top-level '=' in a value slot) needs no second,
-        // partial complaint from BooleanValueParenthesesCheck about what the parser made of the rest.
-        var wrapLines = sink.Diagnostics
+        // A comparison the parser already told to wrap (a top-level '=' in a value slot) needs no second, partial
+        // complaint from BooleanValueParenthesesCheck about what the parser made of the rest of it: drop a
+        // code-32 diagnostic whose span lies inside such a parser error's span.
+        var wrapSpans = sink.Diagnostics
             .Where(d => d.Code == DiagnosticCode.SyntaxError && d.Message.Contains(ParserWrapMessage, StringComparison.Ordinal))
-            .Select(d => d.Span.Start.Line)
-            .ToHashSet();
-        if (wrapLines.Count > 0)
-            sink.Diagnostics.RemoveAll(d => d.Code == DiagnosticCode.UnparenthesizedBooleanValue && wrapLines.Contains(d.Span.Start.Line));
+            .Select(d => d.Span)
+            .ToList();
+        if (wrapSpans.Count > 0)
+            sink.Diagnostics.RemoveAll(d => d.Code == DiagnosticCode.UnparenthesizedBooleanValue
+                && wrapSpans.Any(w => w.Start.ByteIndex <= d.Span.Start.ByteIndex && d.Span.End.ByteIndex <= w.End.ByteIndex));
 
         // 4. Sort by start offset, then stable by code; dedupe exact repeats.
         return sink.Diagnostics
