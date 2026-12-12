@@ -590,6 +590,22 @@ Full matrix: `.superpowers/sdd/2026-12-11-classic-ui-managed/compile-args-report
   value-typed (string/number/integer/float/date/datetime/time/boolean/any) instance variables and properties, and
   constants.
 
+### Comparisons and boolean operators used as values (compile-args, 2026-12-11)
+
+Same no-save UpdateProgram method (record and class programs). In a **value** position (Local initializer,
+assignment incl. `&rec.F.Visible =` / `%This.Prop =` / `&Prop =`, function / method / builtin-method argument, even
+inside an `If`, `Return`, `When` of an Evaluate) a bare comparison (`=`, `<>`, `<`, `>`, `<=`, `>=`), `And`, `Or` or
+`Not` doesn't compile; wrapped in parentheses as a whole it does. Messages: comparison in an assignment "Assignment
+left hand side of type Boolean is not compatible with right hand side of type String." (only the left operand is
+taken), in an argument "Invalid function parameter type." (`&ab.Push(...)`: "Syntax error: expecting ,."), returned
+"Expression type incorrect for function result.", after When "Operands of comparison must be of same type."; `Not`
+anywhere "Syntax error: expecting expression."; `And`/`Or` "Syntax error: expecting statement." / "Wrong number of
+parameters." / "expecting end-function.". `(&x = 1) And (&y = 2)` still fails (the And is bare);
+`((&x = 1) And (&y = 2))`, `(&x = 1 And &y = 2)`, `(Not &b)` and `(Not (&tracked And (&qty <= 0)))` compile. If /
+While / Until conditions take all of them bare. AppRefiner: the parser already reported a top-level `=` in an
+assignment / initializer / Return (its message now quotes the wrapped fix); `BooleanValueParenthesesCheck` reports the
+rest.
+
 ## Record tablespace (2026-12-11, user decision: full key, synced)
 
 App Designer refuses to save a table or temp-table record without a PSRECTBLSPC row (Change Space dialog), and its

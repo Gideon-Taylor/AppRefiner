@@ -70,4 +70,10 @@ public enum DiagnosticCode
     /// but every run fails: "parameter N is neither a record object nor a name."
     /// </summary>
     InvalidOutputArgument = 31,
+    /// <summary>
+    /// A comparison, And, Or or Not used as a value (assigned, declared, passed as an argument, returned,
+    /// an Evaluate When) without parentheses around the whole expression. App Designer refuses it;
+    /// conditions (If, While, Until) take them bare.
+    /// </summary>
+    UnparenthesizedBooleanValue = 32,
 }

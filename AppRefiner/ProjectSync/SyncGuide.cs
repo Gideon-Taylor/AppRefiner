@@ -133,6 +133,7 @@ Each file belongs to exactly one App Designer definition, and its path identifie
   file of yours creates it, list it in `.docs/changes.md` too.
 - `Declare Function X PeopleCode REC.FIELD EVENT` from one of your own programs is applied in order: that program first (it must define `X`), in the same Apply; programs declaring each other's functions go together.
 - `All()`, `None()`, `AllOrNone()`, `OnlyOne()` and `OnlyOneOrNone()` take only record fields and Local/Global/Component variables or parameters (array elements and `&rec.FIELD.Value` too): an instance variable, property, constant or any other value doesn't compile; and `SQLExec` / `&sql.Fetch` outputs can't be an instance variable, property or constant (it compiles, but every run fails). Copy into a local variable first (`Local number &t = &total;`), or fetch into a local and assign it after.
+- A comparison, `And`, `Or` or `Not` used as a value (assigned, declared, passed to a function or method, returned, after `When`) must be wrapped in parentheses as a whole, or it doesn't compile: `&b = (&a = "Y");`, `F((&x > 1));`, `&available = (Not (&tracked And (&qty <= 0)));`. Only `If`, `While` and `Until` conditions take them bare.
 - Comments belong inside PeopleCode, SQL and HTML, where they survive the round trip. The YAML
   files are regenerated whole from the definition, so comments added to them are lost.
 - File paths inside the files (`file:`, `view_sql`, `schema:`, `peoplecode`...) are relative to the
