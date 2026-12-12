@@ -578,7 +578,17 @@ Full matrix: `.superpowers/sdd/2026-12-11-classic-ui-managed/compile-args-report
   property or constant **fails every run**: "SqlExec: parameter N is neither a record object nor a name." /
   "SQL.Fetch: parameter N ...". Locals, Globals, Components, parameters, `&arr[1]` and `&rec.FIELD.Value` work.
   Binds (SQLExec and CreateSQL) take anything, instance variables included.
-- AppRefiner: `BuiltinArgumentKindCheck` (compile checker, no database) reports both as errors.
+- Review follow-up probes (same method): All also refuses `&rec.GetField(Field.X)`, `-&x`, `True`, `%Session` and
+  `%This.Name` for a get/set property; `&Name` for a get/set property is "Variable &Name was not declared." (not
+  flagged by the new check); `&NewValue` in a setter compiles. A Local or parameter named like an instance variable is
+  refused ("Duplicate temporary variable declaration." / "Duplicate parameter name."). At run time an **instance
+  Record** works as an output (`SQLExec("%SelectByKey(:1)", &irec, &irec)`, `%SelectAll`, `&q.Fetch(&irec)`);
+  `instance any`, get/set `%This.Name`, `Fetch(%This.Amount)` and `Fetch(&KONST)` fail like `instance string`;
+  arrays fail as outputs even when local ("0 select list items in parameter list"). SQLExec binds run to the
+  **highest** `:n`: with `:1` and `:3`, two binds fail and three work.
+- AppRefiner: `BuiltinArgumentKindCheck` (compile checker, no database) reports both as errors; outputs only for
+  value-typed (string/number/integer/float/date/datetime/time/boolean/any) instance variables and properties, and
+  constants.
 
 ## Record tablespace (2026-12-11, user decision: full key, synced)
 
