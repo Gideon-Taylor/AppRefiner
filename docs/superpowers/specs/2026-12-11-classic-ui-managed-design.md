@@ -586,7 +586,8 @@ Full matrix: `.superpowers/sdd/2026-12-11-classic-ui-managed/compile-args-report
   `instance any`, get/set `%This.Name`, `Fetch(%This.Amount)` and `Fetch(&KONST)` fail like `instance string`;
   arrays fail as outputs even when local ("0 select list items in parameter list"). SQLExec binds run to the
   **highest** `:n`: with `:1` and `:3`, two binds fail and three work.
-- AppRefiner: `BuiltinArgumentKindCheck` (compile checker, no database) reports both as errors; outputs only for
+- AppRefiner: `BuiltinArgumentKindCheck` (compile checker, no database) reports the All family as an error (30) and the output
+  as a warning (31: it compiles, and submit_changes refuses only errors); outputs only for
   value-typed (string/number/integer/float/date/datetime/time/boolean/any) instance variables and properties, and
   constants.
 
