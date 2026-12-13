@@ -1,5 +1,6 @@
 using AppRefiner.Database;
 using AppRefiner.ProjectSync;
+using AppRefiner.ProjectSync.Handlers;
 using System.Text;
 
 namespace AppRefiner.CodeAssist
@@ -16,6 +17,8 @@ namespace AppRefiner.CodeAssist
         Records,
         Fields,
         SqlObjects,
+        /// <summary>Everything sync writes under app_engines/ but the programs' PeopleCode (that's in Other PeopleCode).</summary>
+        AppEngines,
         Html,
         Pages,
         Components,
@@ -69,6 +72,7 @@ namespace AppRefiner.CodeAssist
             ReviewGroup.Records => "Records",
             ReviewGroup.Fields => "Fields",
             ReviewGroup.SqlObjects => "SQL Objects",
+            ReviewGroup.AppEngines => "App Engines",
             ReviewGroup.Html => "HTML",
             ReviewGroup.Pages => "Pages",
             ReviewGroup.Components => "Components",
@@ -102,7 +106,7 @@ namespace AppRefiner.CodeAssist
             string name = program != null ? ProgramName(program)
                 : group == ReviewGroup.Notes ? NoteName(relative)
                 // From the path, with or without the item, so a change and its later Applied row read the same. (An App
-                // Engine statement's display name needs the database: it's named by its path both times.)
+                // Engine statement's TextDefinition needs the database: PathName reads its name from the path both times.)
                 : TextDefinition.FromPath(relative, out _) is { Kind: not TextKind.ViewSql } text ? text.Display
                 : item?.Managed is { } plan ? plan.Name
                 : PathName(group, segments);
@@ -126,6 +130,7 @@ namespace AppRefiner.CodeAssist
                 case "fields": return ReviewGroup.Fields;
                 case "sql": return ReviewGroup.SqlObjects;
                 case "html": return ReviewGroup.Html;
+                case "app_engines": return pcode ? ReviewGroup.OtherPeopleCode : ReviewGroup.AppEngines;
                 case "portal_registry": return ReviewGroup.Portal;
                 case "permission_lists":
                 case "roles": return ReviewGroup.Security;
@@ -178,6 +183,9 @@ namespace AppRefiner.CodeAssist
                         : string.Join("/", segments.Skip(2));
                     return $"{segments[1]}  {rest}";
 
+                case ReviewGroup.AppEngines:
+                    return AppEngineName(segments);
+
                 case ReviewGroup.Fields:
                 case ReviewGroup.SqlObjects:
                 case ReviewGroup.Html:
@@ -192,6 +200,33 @@ namespace AppRefiner.CodeAssist
                     // A .pcode file that isn't a program sync knows: its path below the type's folder.
                     return string.Join("/", (IsTypeFolder(segments[0]) ? segments.Skip(1) : segments).SkipLast(1).Append(stem));
             }
+        }
+
+        /// <summary>The SQL action names in sync's file names (<see cref="AppEngineLayout.SqlActionName"/>).</summary>
+        private static readonly string[] AeSqlActions = { "SQL", "DoSelect", "DoWhen", "DoWhile", "DoUntil" };
+
+        /// <summary>
+        /// As <see cref="AppEngineLayout"/> names the files: <c>AE/program.yaml</c> is the program ("AE");
+        /// <c>AE/SECTION[.MKT][.PLATFORM].STEP.Action[.MKT][.PLATFORM].sql</c> an action's SQL ("AE.SECTION.STEP (Action)",
+        /// the way <see cref="TextDefinition"/> names it from the database); anything else its path below app_engines/.
+        /// </summary>
+        private static string AppEngineName(string[] segments)
+        {
+            string below = string.Join("/", segments.Skip(1));
+            if (segments.Length != 3) return below;
+            string ae = segments[1], file = segments[2];
+            if (file.Equals(AppEngineLayout.ProgramFileName, StringComparison.OrdinalIgnoreCase)) return ae;
+            if (file.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+            {
+                var parts = WithoutExtension(file).Split('.');
+                // The action after the section and step: the section's own suffixes are a market and a platform, never an action.
+                for (int i = 2; i < parts.Length; i++)
+                {
+                    string? action = AeSqlActions.FirstOrDefault(a => a.Equals(parts[i], StringComparison.OrdinalIgnoreCase));
+                    if (action != null) return $"{ae}.{parts[0]}.{parts[i - 1]} ({action})";
+                }
+            }
+            return below;
         }
 
         private static bool IsTypeFolder(string folder) => folder.ToLowerInvariant() is "app_packages" or "records" or "components" or "pages"

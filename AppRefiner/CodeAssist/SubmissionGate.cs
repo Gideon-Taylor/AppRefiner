@@ -99,10 +99,24 @@ namespace AppRefiner.CodeAssist
             var submission = Evaluate(session, path);
             if (Allows(submission)) return null;
             Debug.Log($"CodeAssist: {path} not applied: {submission} at Apply");
+            string name = display ?? path;
             // Sent back and untouched since: the agent hasn't changed it, it has yet to.
-            return submission == Submission.Returned
-                ? $"{display ?? path} was sent back to the agent; it can be applied once the agent submits it again"
-                : $"{display ?? path}: the agent changed it after submitting it; it can be applied once the agent submits it again";
+            if (submission == Submission.Returned)
+                return $"{name} was sent back to the agent; it can be applied once the agent submits it again";
+            if (submission == Submission.NotSubmitted)
+            {
+                if (IsBusy(session.Root, path)) return $"{name} can't be applied yet: the agent is still writing it.";
+                // Nothing the agent submitted (or nothing a hash vouches for): not "changed after submitting".
+                if (session.Tickets.LatestFor(path) is not { File.Sha256: not null })
+                    return $"{name} can't be applied yet: the agent hasn't submitted it.";
+            }
+            return $"{name}: the agent changed it after submitting it; it can be applied once the agent submits it again";
+        }
+
+        private static bool IsBusy(string root, string path)
+        {
+            try { ReviewState.HashOf(root, path); return false; }
+            catch (AgentFileBusyException) { return true; }
         }
 
         /// <summary>

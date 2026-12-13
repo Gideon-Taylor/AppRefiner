@@ -87,7 +87,7 @@ static class ReviewHeadlineTests
         var h = For(item);
         Check(h.Text == "Sent back to the agent" && h.Tone == HeadlineTone.Working, $"returned: Sent back to the agent ({Show(h)})");
         Check(h.Lines.SequenceEqual(new[] { "Didn't compile: unknown method Foo", "The agent gets one try to fix it. If it fails again, it comes to you." }), $"returned: the detail, then what happens ({Show(h)})");
-        Check(Links(h) == "fixItMyself,fullPlan" && h.Links[0].Text == "Fix it myself", $"returned: Fix it myself, then Full plan ({Links(h)})");
+        Check(Links(h) == "fixItMyself,fullPlan" && h.Links[0].Text == "Fix It Myself", $"returned: Fix It Myself, then Full plan ({Links(h)})");
     }
 
     static void Working()
@@ -97,7 +97,7 @@ static class ReviewHeadlineTests
         var h = For(item);
         Check(h.Text == "The agent is still working on this" && h.Tone == HeadlineTone.Working, $"not submitted: The agent is still working on this ({Show(h)})");
         Check(h.Lines.SequenceEqual(new[] { "Adding the validation (updated 7 min ago)", "It can be applied once the agent submits it." }), $"not submitted: the progress note and how long ago ({Show(h)})");
-        Check(Links(h) == "treatAsSubmitted,fullPlan" && h.Links[0].Text == "Treat as submitted", $"not submitted, no ticket: Treat as submitted ({Links(h)})");
+        Check(Links(h) == "treatAsSubmitted,fullPlan" && h.Links[0].Text == "Treat as Submitted", $"not submitted, no ticket: Treat as Submitted ({Links(h)})");
 
         item.ProgressNote = ("Just started", Now.AddSeconds(-20));
         Check(For(item).Lines[0] == "Just started (updated just now)", $"a note from the last minute: just now ({For(item).Lines[0]})");
@@ -293,7 +293,7 @@ static class ReviewHeadlineTests
             session.Ledger.Begin(session.Repository.BaselineId!);
             File.WriteAllText(full, "class A\n   method M();\nend-class;\n");
             string? refusal = SubmissionGate.RefuseUnlessSubmitted(session, A, "ZZ_P:A");
-            Check(refusal == "ZZ_P:A: the agent changed it after submitting it; it can be applied once the agent submits it again", $"never submitted: refused as before ({refusal})");
+            Check(refusal == "ZZ_P:A can't be applied yet: the agent hasn't submitted it.", $"never submitted: says so ({refusal})");
             SubmissionGate.TreatAsSubmitted(session.Tickets, root, new[] { A }, TicketOrigin.Agent, "a method");
             Check(SubmissionGate.RefuseUnlessSubmitted(session, A, "ZZ_P:A") == null, "submitted: not refused");
             session.Tickets.Settle(A, TicketOutcome.Returned, "Didn't compile");
