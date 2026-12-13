@@ -1,0 +1,175 @@
+using AppRefiner.CodeAssist;
+using AppRefiner.Dialogs;
+
+// A code assist session lasts until End Session: Start Session (and zip import) asks to continue it or start fresh.
+static class SessionLifecycleTests
+{
+    static int fails;
+    static void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) fails++; }
+
+    public static int Run()
+    {
+        fails = 0;
+        Console.WriteLine("==== SessionLifecycleTests");
+        WithRoot(InactiveIsNew);
+        WithRoot(EndedIsNew);
+        WithRoot(ActiveContinue);
+        WithRoot(ActiveStartFresh);
+        WithRoot(ActiveCancel);
+        WithRoot(EndClearsHistory);
+        Wording();
+        OnSta(DialogLayout);
+        return fails;
+    }
+
+    static void WithRoot(Action<string> test)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "ar-lifecycle-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try { test(root); }
+        catch (Exception ex) { Check(false, $"{test.Method.Name} threw {ex.GetType().Name}: {ex.Message}"); }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    static void OnSta(Action test)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { test(); }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) Check(false, $"{test.Method.Name} threw {failure.GetType().Name}: {failure.Message}\n{failure.StackTrace}");
+    }
+
+    static void InactiveIsNew(string root)
+    {
+        int asked = 0;
+        var choice = SessionLifecycle.Decide(new SessionLedger(root), () => { asked++; return true; });
+        Check(choice == SessionStartChoice.New && asked == 0, $"inactive -> New, without asking ({choice}, asked {asked})");
+    }
+
+    static void EndedIsNew(string root)
+    {
+        var ledger = new SessionLedger(root);
+        ledger.Begin("abc");
+        ledger.End();
+        int asked = 0;
+        var choice = SessionLifecycle.Decide(new SessionLedger(root), () => { asked++; return true; });
+        Check(choice == SessionStartChoice.New && asked == 0, $"ended -> New, without asking ({choice}, asked {asked})");
+    }
+
+    static SessionLedger Active(string root)
+    {
+        var ledger = new SessionLedger(root);
+        ledger.Begin("abc");
+        ledger.RecordSettled("a.pcode", "c1", "c2", TicketOutcome.Accepted, 1);
+        return new SessionLedger(root); // as the command reads it: from disk
+    }
+
+    static void ActiveContinue(string root)
+    {
+        var ledger = Active(root);
+        int asked = 0;
+        var choice = SessionLifecycle.Decide(ledger, () => { asked++; return true; });
+        Check(choice == SessionStartChoice.Continue && asked == 1, $"active + continue -> Continue, asked once ({choice}, asked {asked})");
+        Check(ledger.IsActive && ledger.StartCommit == "abc" && ledger.History().Count == 1, "active + continue: the ledger is kept");
+    }
+
+    static void ActiveStartFresh(string root)
+    {
+        var ledger = Active(root);
+        int asked = 0;
+        var choice = SessionLifecycle.Decide(ledger, () => { asked++; return false; });
+        Check(choice == SessionStartChoice.StartFresh && asked == 1, $"active + start fresh -> StartFresh, asked once ({choice}, asked {asked})");
+        var reloaded = new SessionLedger(root);
+        Check(ledger.IsActive && ledger.History().Count == 1 && reloaded.IsActive && reloaded.History().Count == 1,
+            "active + start fresh: the ledger is unchanged until the caller ends it");
+    }
+
+    static void ActiveCancel(string root)
+    {
+        var ledger = Active(root);
+        var choice = SessionLifecycle.Decide(ledger, () => null);
+        Check(choice == SessionStartChoice.Cancel && ledger.IsActive && ledger.History().Count == 1,
+            $"active + cancel -> Cancel, the ledger kept ({choice})");
+    }
+
+    static void EndClearsHistory(string root)
+    {
+        var ledger = Active(root);
+        ledger.End();
+        var reloaded = new SessionLedger(root);
+        Check(!ledger.IsActive && ledger.History().Count == 0 && !reloaded.IsActive && reloaded.History().Count == 0,
+            "End clears history (and stays cleared after a reload)");
+        ledger.Begin("def");
+        Check(ledger.IsActive && ledger.StartCommit == "def" && ledger.History().Count == 0, "Begin after End starts empty at the new commit");
+    }
+
+    static void Wording()
+    {
+        var started = new DateTime(2026, 12, 13, 9, 30, 0, DateTimeKind.Utc);
+        string withLeftovers = SessionLifecycle.ContinueText("MY_PROJECT", started, waiting: 3, leftovers: true);
+        Check(withLeftovers.Contains("3 change(s)") && withLeftovers.Contains("waiting to review") && withLeftovers.Contains("MY_PROJECT"),
+            $"the question says how many changes wait for review: {withLeftovers}");
+        Check(withLeftovers.Contains("without a sync"), "with leftovers: either way review opens without a sync");
+        string none = SessionLifecycle.ContinueText("MY_PROJECT", started, waiting: 0, leftovers: true);
+        Check(!none.Contains("waiting to review") && none.Contains("syncs"), $"no leftovers: no count, and it syncs: {none}");
+        string import = SessionLifecycle.ContinueText("MY_PROJECT", started, waiting: 0, leftovers: false);
+        Check(!import.Contains("waiting to review") && !import.Contains("sync"), $"import: no leftover or sync wording: {import}");
+        Check(new[] { withLeftovers, none, import }.All(t => t.Contains("clears the list of what was applied")),
+            "every form says Start fresh clears the list of what was applied");
+    }
+
+    static void Build(Form form)
+    {
+        typeof(Control).GetMethod("CreateControl", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, new[] { typeof(bool) })!
+            .Invoke(form, new object[] { true });
+        form.PerformLayout();
+        Application.DoEvents();
+    }
+
+    static IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(x => All(x).Prepend(x));
+
+    static Rectangle InForm(Form form, Control c) => form.RectangleToClient(c.RectangleToScreen(c.ClientRectangle));
+
+    static void DialogLayout()
+    {
+        var started = new DateTime(2026, 12, 13, 9, 30, 0, DateTimeKind.Utc);
+        foreach (var (name, text) in new[]
+                 {
+                     ("short", SessionLifecycle.ContinueText("P", started, 0, leftovers: false)),
+                     ("with leftovers", SessionLifecycle.ContinueText("A_RATHER_LONG_PROJECT_NAME_FOR_WRAPPING", started, 42, leftovers: true)),
+                 })
+        {
+            using var dialog = new SessionContinueDialog("Start Code Assist Session", text);
+            Build(dialog);
+            var client = new Rectangle(Point.Empty, dialog.ClientSize);
+            var buttons = All(dialog).OfType<Button>().ToList();
+            Check(buttons.Select(b => b.Text.Replace("&", "")).OrderBy(t => t).SequenceEqual(new[] { "Cancel", "Continue this session", "Start fresh" }),
+                $"{name}: Continue this session, Start fresh and Cancel ({string.Join(", ", buttons.Select(b => b.Text))})");
+            Check(buttons.All(b => client.Contains(InForm(dialog, b))),
+                $"{name}: every button inside the dialog ({string.Join(", ", buttons.Select(b => $"{b.Text} {InForm(dialog, b)}"))} in {client})");
+            Check(buttons.All(b => TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + 8 <= b.ClientSize.Width),
+                $"{name}: every button's text fits it ({string.Join(", ", buttons.Select(b => $"{b.Text} {TextRenderer.MeasureText(b.Text, b.Font).Width}/{b.ClientSize.Width}"))})");
+            var rects = buttons.Select(b => InForm(dialog, b)).ToList();
+            bool overlap = rects.SelectMany((r, i) => rects.Skip(i + 1).Select(o => r.IntersectsWith(o))).Any(x => x);
+            Check(!overlap, $"{name}: buttons don't overlap");
+            var label = All(dialog).OfType<Label>().First(l => l.Text == text);
+            var labelRect = InForm(dialog, label);
+            int buttonsTop = rects.Min(r => r.Top);
+            Check(client.Contains(labelRect) && labelRect.Bottom <= buttonsTop && label.PreferredHeight <= label.Height + 1,
+                $"{name}: the message is whole and above the buttons ({labelRect}, preferred height {label.PreferredHeight}, buttons at {buttonsTop})");
+            Check(dialog.AcceptButton is Button { Text: var a } && a.Replace("&", "") == "Continue this session"
+                  && dialog.CancelButton is Button { Text: var c } && c.Replace("&", "") == "Cancel",
+                $"{name}: Enter continues, Escape cancels");
+            Check(dialog.FormBorderStyle == FormBorderStyle.None, $"{name}: borderless like the other dialogs");
+        }
+    }
+}

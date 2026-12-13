@@ -75,13 +75,40 @@ namespace AppRefiner.Commands.BuiltIn
             // Changes an earlier session left behind would otherwise become part of the new baseline.
             var repository = new SessionRepository(target.Root);
             string projectName = target.State.Name.Length > 0 ? target.State.Name : "(new project)";
-            if (HasLeftoverChanges(appDesigner, repository, out int leftoverCount))
+
+            // A session lasts until End Session: one still going is continued or started fresh (one question). A throwaway
+            // ledger for the decision; the session reads its own from disk when its window opens.
+            SessionLedger? ledger = null;
+            bool asked = false;
+            if (TracksSession)
+            {
+                var current = new SessionLedger(target.Root);
+                var waiting = LeftoverChanges(repository);
+                var choice = SessionLifecycle.Decide(current, () => AskContinue(appDesigner, Title, projectName, current, waiting.Count, leftovers: true));
+                Debug.Log($"CodeAssist: start session for {projectName}: {choice}");
+                if (choice == SessionStartChoice.Cancel) return;
+                asked = choice != SessionStartChoice.New;
+                if (choice == SessionStartChoice.StartFresh) current.End();
+                // New and fresh begin below (after the baseline, or at HEAD over leftovers); a continued one is kept as it is.
+                ledger = choice == SessionStartChoice.Continue ? null : current;
+                if (asked && waiting.Count > 0)
+                {
+                    // A sync can't run over them, whichever was chosen: review them first. Started fresh, at the current HEAD.
+                    if (ledger != null && repository.BaselineId is { } head) ledger.Begin(head);
+                    if (mainForm != null) ShowLeftovers(appDesigner, mainForm, target.Root, projectName, waiting.Count);
+                    return;
+                }
+            }
+
+            // Asked already, the developer answered the one question; otherwise today's leftover prompt.
+            if (!asked && HasLeftoverChanges(appDesigner, repository, out int leftoverCount))
             {
                 // Syncing now would overwrite the agent's files with the database's; review them first.
                 if (leftoverCount > 0 && mainForm != null)
-                    ShowWindow(appDesigner, mainForm, target.Root, projectName,
-                        $"{leftoverCount} change(s) left from the last session (no sync was run). Review them, " +
-                        "then end this session and start a new one to sync.", openReview: true);
+                {
+                    if (ledger != null && repository.BaselineId is { } head) ledger.Begin(head);
+                    ShowLeftovers(appDesigner, mainForm, target.Root, projectName, leftoverCount);
+                }
                 return;
             }
             SyncReport? syncReport = null;
@@ -103,6 +130,8 @@ namespace AppRefiner.Commands.BuiltIn
                 dialog.Progress.Report(new SyncProgress("Recording the baseline", 0, 0, "git commit in the session folder"));
                 repository.Ensure();
                 repository.CommitBaseline($"Baseline for {projectName} ({DateTime.Now:yyyy-MM-dd HH:mm})");
+                // A new (or freshly started) session starts from this baseline; a continued one keeps its history.
+                if (ledger != null) ledger.Begin(repository.BaselineId ?? throw new InvalidOperationException("The baseline wasn't committed."));
                 extra = AfterBaseline(target, repository, projectName, dialog.Progress);
                 return Task.CompletedTask;
             }, mainHandle);
@@ -199,6 +228,45 @@ namespace AppRefiner.Commands.BuiltIn
         }
 
         /// <summary>
+        /// Whether this command begins and continues sessions (Start Session); false for Export, which only syncs and
+        /// records a baseline, and never asks to continue.
+        /// </summary>
+        protected virtual bool TracksSession => true;
+
+        /// <summary>
+        /// Asks whether to continue the session the ledger holds or start fresh (<see cref="SessionContinueDialog"/>, owned by
+        /// App Designer): true to continue, false to start fresh, null to cancel. <paramref name="leftovers"/>: Start
+        /// Session's wording, with the number of changes waiting to review; false for a zip import.
+        /// </summary>
+        internal static bool? AskContinue(AppDesignerProcess appDesigner, string title, string projectName, SessionLedger ledger,
+            int waiting, bool leftovers)
+        {
+            var mainHandle = System.Diagnostics.Process.GetProcessById((int)appDesigner.ProcessId).MainWindowHandle;
+            return SessionContinueDialog.Ask(title, SessionLifecycle.ContinueText(projectName, ledger.StartedUtc, waiting, leftovers), mainHandle);
+        }
+
+        /// <summary>Opens review on what an earlier session left in the folder, without a sync.</summary>
+        private static void ShowLeftovers(AppDesignerProcess appDesigner, MainForm mainForm, string root, string projectName, int count) =>
+            ShowWindow(appDesigner, mainForm, root, projectName,
+                $"{count} change(s) left from the last session (no sync was run). Review them, " +
+                "then end this session and start a new one to sync.", openReview: true);
+
+        /// <summary>The changes the folder holds against its baseline (none if it has no repository or can't be read).</summary>
+        private static List<ChangedFile> LeftoverChanges(SessionRepository repository)
+        {
+            if (!repository.Exists) return new List<ChangedFile>();
+            try
+            {
+                return repository.Changes();
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: couldn't read leftover changes: {ex.Message}");
+                return new List<ChangedFile>();
+            }
+        }
+
+        /// <summary>
         /// Whether the folder has changes an earlier session left unreviewed. If so it lists them and
         /// asks to review them (a new sync would overwrite them): <paramref name="count"/> is their
         /// number when the user chose to review, 0 when they cancelled. Either way the caller doesn't sync.
@@ -206,17 +274,7 @@ namespace AppRefiner.Commands.BuiltIn
         private bool HasLeftoverChanges(AppDesignerProcess appDesigner, SessionRepository repository, out int count)
         {
             count = 0;
-            if (!repository.Exists) return false;
-            List<ChangedFile> leftover;
-            try
-            {
-                leftover = repository.Changes();
-            }
-            catch (Exception ex)
-            {
-                Debug.Log($"CodeAssist: couldn't read leftover changes: {ex.Message}");
-                return false;
-            }
+            var leftover = LeftoverChanges(repository);
             if (leftover.Count == 0) return false;
 
             var list = new StringBuilder();
