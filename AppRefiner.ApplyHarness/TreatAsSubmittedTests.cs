@@ -18,6 +18,7 @@ static class TreatAsSubmittedTests
         WithRoot(BusyFileSkipped);
         WithRoot(NothingHashedNoTicket);
         WithRoot(ImportTicketsAlreadyThere);
+        WithRoot(AlreadyThereAtCurrentBaselineNotTicketed);
         PlanFailedIsRefused();
         return fails;
     }
@@ -115,11 +116,45 @@ static class TreatAsSubmittedTests
         plan.Files.Add(new ImportedFile(A, FileChange.Modified, null));
         plan.Files.Add(new ImportedFile(E, FileChange.Modified, "changed in the folder since the export (an unreviewed change)"));
         plan.AlreadyThereFiles.AddRange(new[] { B, C, D });
+        plan.AlreadyTherePending.AddRange(new[] { B, C, D });
         var paths = SubmissionGate.ImportPathsToTicket(plan, session.Tickets, root);
         Check(paths.OrderBy(p => p).SequenceEqual(new[] { A, B, D }),
             "import tickets imported files and AlreadyThere files without a matching open ticket, not matched ones or conflicts: "
             + string.Join(", ", paths));
         Check(plan.AlreadyThere == 3, "AlreadyThere counts the AlreadyThere files");
+    }
+
+    // An earlier import of the zip, then one of its files applied and saved identically (the baseline moved to it): the
+    // file still equals the zip (AlreadyThere) but is no longer a change, so a ticket for it would never be settled.
+    static void AlreadyThereAtCurrentBaselineNotTicketed(string root)
+    {
+        var repo = new SessionRepository(root);
+        repo.Ensure();
+        Write(root, A, "v1");
+        Write(root, B, "v1");
+        repo.CommitBaseline("baseline");
+        string exported = repo.BaselineId!;
+        // The zip the agent sent back: both files changed.
+        string zipPath = Path.Combine(root, "..", Path.GetFileName(root) + ".zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            foreach (var (path, text) in new[] { (A, "v2"), (B, "v2") })
+                using (var w = new StreamWriter(zip.CreateEntry(path).Open())) w.Write(text);
+            using (var w = new StreamWriter(zip.CreateEntry(SessionTransfer.MarkerFile).Open()))
+                w.Write(System.Text.Json.JsonSerializer.Serialize(new ExportMarker { Project = "P", Database = "DB", Oprid = "OP", Baseline = exported }));
+        }
+        try
+        {
+            // Imported before: both are v2 here. B was applied and saved since: the baseline has it.
+            Write(root, A, "v2");
+            Write(root, B, "v2");
+            repo.CommitPaths(new[] { B }, "B saved in App Designer");
+            var plan = SessionTransfer.Plan(root, zipPath, "P", "DB", "OP");
+            var paths = SubmissionGate.ImportPathsToTicket(plan, new TicketStore(root), root);
+            Check(plan.AlreadyThere == 2 && paths.SequenceEqual(new[] { A }),
+                "AlreadyThere, equal to the current baseline: not ticketed (still pending: ticketed): " + string.Join(", ", paths));
+        }
+        finally { File.Delete(zipPath); }
     }
 
     // The planner's catch-all turns any other planning failure into an Other item with no program and no plan, which no
