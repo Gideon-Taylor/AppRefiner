@@ -1,0 +1,395 @@
+using AppRefiner.CodeAssist;
+using AppRefiner.ProjectSync;
+using AppRefiner.ProjectSync.Handlers;
+using RN = AppRefiner.CodeAssist.ReviewNaming;
+
+/// <summary>Review's list: which group a changed file goes in, its readable name, the group headers, the summary and Copy list.</summary>
+static class ReviewNamingTests
+{
+    static int fails;
+    static void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) fails++; }
+
+    public static int Run()
+    {
+        fails = 0;
+        Console.WriteLine("==== ReviewNamingTests");
+        string root = Path.Combine(Path.GetTempPath(), "ar-naming-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            Titles();
+            GroupsAndNames(root);
+            NamesFromItems(root);
+            FoldersMatchSync(root);
+            StatusKinds();
+            Headers();
+            Summaries();
+            CopyLists();
+            WindowSmoke();
+        }
+        catch (Exception ex) { Check(false, $"ReviewNamingTests threw {ex.GetType().Name}: {ex.Message}"); }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+        return fails;
+    }
+
+    static void Titles()
+    {
+        var expected = new[]
+        {
+            "App Classes", "Record PeopleCode", "Component PeopleCode", "Page PeopleCode", "Other PeopleCode", "Records", "Fields", "SQL Objects",
+            "HTML", "Pages", "Components", "Menus", "Portal", "Permission Lists and Roles", "Integration Broker", "Other Definitions", "Notes",
+        };
+        var groups = Enum.GetValues<ReviewGroup>();
+        Check(groups.Length == expected.Length && groups.Select(RN.GroupTitle).SequenceEqual(expected),
+            $"group titles, in display order ({string.Join(", ", groups.Select(RN.GroupTitle))})");
+    }
+
+    static void Is(string root, string path, ReviewGroup group, string name)
+    {
+        var d = RN.Describe(root, path, null);
+        Check(d.Group == group && d.Name == name, $"{path} -> {group} \"{name}\" (got {d.Group} \"{d.Name}\")");
+    }
+
+    static void GroupsAndNames(string root)
+    {
+        Is(root, "app_packages/PKG/SUB/Class.pcode", ReviewGroup.AppClasses, "PKG:SUB:Class");
+        Is(root, "records/REC/FIELD.FieldChange.pcode", ReviewGroup.RecordPeopleCode, "REC.FIELD  FieldChange");
+        Is(root, "components/COMP.GBL/PreBuild.pcode", ReviewGroup.ComponentPeopleCode, "COMP.GBL  PreBuild");
+        Is(root, "components/COMP.GBL/REC/FIELD.RowInit.pcode", ReviewGroup.ComponentPeopleCode, "COMP.GBL.REC.FIELD  RowInit");
+        Is(root, "pages/MY_PAGE/Activate.pcode", ReviewGroup.PagePeopleCode, "MY_PAGE  Activate");
+        Is(root, "component_interfaces/MY_CI/OnExecute.pcode", ReviewGroup.OtherPeopleCode, "MY_CI  OnExecute");
+        Is(root, "menus/MY_MENU/BAR.ITEM.ItemSelected.pcode", ReviewGroup.OtherPeopleCode, "MY_MENU.BAR.ITEM  ItemSelected");
+        // App Engine PeopleCode isn't read from the path (its keys aren't all there): the path below its folder.
+        Is(root, "app_engines/MY_AE/MAIN.Step01.pcode", ReviewGroup.OtherPeopleCode, "MY_AE/MAIN.Step01");
+        Is(root, "records/FOO/record.yaml", ReviewGroup.Records, "FOO");
+        Is(root, "records/FOO/view.sql", ReviewGroup.Records, "FOO  view SQL");
+        Is(root, "fields/MY_FIELD.yaml", ReviewGroup.Fields, "MY_FIELD");
+        Is(root, "sql/MY_SQL.sql", ReviewGroup.SqlObjects, "MY_SQL");
+        Is(root, "html/MY_HTML.html", ReviewGroup.Html, "MY_HTML");
+        Is(root, "pages/MY_PAGE/page.yaml", ReviewGroup.Pages, "MY_PAGE");
+        Is(root, "components/COMP.GBL/component.yaml", ReviewGroup.Components, "COMP.GBL");
+        Is(root, "menus/MY_MENU/menu.yaml", ReviewGroup.Menus, "MY_MENU");
+        Is(root, "portal_registry/EMPLOYEE/FOLDER_A/MY_CREF.yaml", ReviewGroup.Portal, "EMPLOYEE/MY_CREF");
+        Is(root, "portal_registry/EMPLOYEE/FOLDER_A/_folder.yaml", ReviewGroup.Portal, "EMPLOYEE/FOLDER_A");
+        Is(root, "permission_lists/MY_PL.yaml", ReviewGroup.Security, "MY_PL");
+        Is(root, "roles/My Role.yaml", ReviewGroup.Security, "My Role");
+        Is(root, "integration_broker/service_operations/MY_OP.yaml", ReviewGroup.IntegrationBroker, "MY_OP");
+        Is(root, "integration_broker/documents/PKG/DOC.v1.yaml", ReviewGroup.IntegrationBroker, "PKG/DOC.v1");
+        Is(root, "style_sheets/MY_CSS.css", ReviewGroup.OtherDefinitions, "style_sheets/MY_CSS");
+        Is(root, "app_engines/MY_AE/program.yaml", ReviewGroup.OtherDefinitions, "app_engines/MY_AE/program");
+        Is(root, ".docs/plan.md", ReviewGroup.Notes, "plan.md");
+        Is(root, ".docs/design/notes.md", ReviewGroup.Notes, "design/notes.md");
+        Is(root, "README.txt", ReviewGroup.Notes, "README.txt");
+        Is(root, "records\\FOO\\record.yaml", ReviewGroup.Records, "FOO");
+        Is(root, ".refs/records/FOO/record.yaml", ReviewGroup.Records, "FOO  (.refs)");
+        // A .pcode where sync puts none: no program, so the path says what it is.
+        Is(root, "records/FOO/stray.pcode", ReviewGroup.RecordPeopleCode, "FOO/stray");
+        Is(root, "scratch/thing.pcode", ReviewGroup.OtherPeopleCode, "scratch/thing");
+    }
+
+    static void NamesFromItems(string root)
+    {
+        ReviewItem Item(string path, ReviewCategory category = ReviewCategory.Code) => new(new ChangedFile(path, FileChange.Modified), category);
+        var paths = new ProgramPaths(root);
+
+        const string recPath = "records/REC/FIELD.SaveEdit.pcode";
+        var rec = new ReviewItem(new ChangedFile(recPath, FileChange.Modified), ReviewCategory.Code) { Program = paths.Find(recPath, out _) };
+        var d = RN.Describe(root, recPath, rec);
+        Check(rec.Program != null && d.Group == ReviewGroup.RecordPeopleCode && d.Name == "REC.FIELD  SaveEdit", $"an item's record program: RECORD.FIELD  Event ({d.Name})");
+
+        const string clsPath = "app_packages/PKG/Class.pcode";
+        var cls = new ReviewItem(new ChangedFile(clsPath, FileChange.Added), ReviewCategory.Code) { Program = paths.Find(clsPath, out _) };
+        d = RN.Describe(root, clsPath, cls);
+        Check(d.Group == ReviewGroup.AppClasses && d.Name == "PKG:Class", $"an item's app class: its Display ({d.Name})");
+
+        const string viewPath = "records/FOO/view.sql";
+        var view = new ReviewItem(new ChangedFile(viewPath, FileChange.Modified), ReviewCategory.Code) { TextDefinition = TextDefinition.FromPath(viewPath, out _) };
+        d = RN.Describe(root, viewPath, view);
+        Check(view.TextDefinition != null && d.Group == ReviewGroup.Records && d.Name == "FOO  view SQL", $"a view's SQL reads the same with and without its item ({d.Name})");
+
+        const string cssPath = "style_sheets/MY_CSS.css";
+        var css = new ReviewItem(new ChangedFile(cssPath, FileChange.Modified), ReviewCategory.Code) { TextDefinition = TextDefinition.FromPath(cssPath, out _) };
+        d = RN.Describe(root, cssPath, css);
+        Check(d.Group == ReviewGroup.OtherDefinitions && d.Name == css.TextDefinition!.Display, $"another text definition: its Display ({d.Name})");
+
+        const string fieldPath = "fields/MY_FIELD.yaml";
+        var field = Item(fieldPath, ReviewCategory.Definition);
+        field.Managed = new AppRefiner.CodeAssist.Managed.ManagedPlan(new AppRefiner.CodeAssist.Managed.FieldDefinitionChanges(), "MY_FIELD_NAME", AppRefiner.CodeAssist.Managed.ManagedAction.Create);
+        d = RN.Describe(root, fieldPath, field);
+        Check(d.Group == ReviewGroup.Fields && d.Name == "MY_FIELD_NAME", $"a managed definition: the plan's Name ({d.Name})");
+
+        d = RN.Describe(root, ".docs/changes.md", Item(".docs/changes.md", ReviewCategory.Other));
+        Check(d.Group == ReviewGroup.Notes && d.Name == "changes.md", $"a note item: relative to .docs/ ({d.Name})");
+    }
+
+    /// <summary>The folders the grouping reads are the ones sync and the managed types write.</summary>
+    static void FoldersMatchSync(string root)
+    {
+        ReviewGroup G(string path) => RN.Describe(root, path, null).Group;
+        Check(G(RecordSyncHandler.PathFor("R")) == ReviewGroup.Records, "RecordSyncHandler.PathFor -> Records");
+        Check(G(FieldSyncHandler.PathFor("F")) == ReviewGroup.Fields, "FieldSyncHandler.PathFor -> Fields");
+        Check(G(PageSyncHandler.PathFor("P")) == ReviewGroup.Pages, "PageSyncHandler.PathFor -> Pages");
+        Check(G(ComponentSyncHandler.PathFor("C", "GBL")) == ReviewGroup.Components, "ComponentSyncHandler.PathFor -> Components");
+        Check(G(AppRefiner.CodeAssist.Managed.MenuChanges.PathFor("M")) == ReviewGroup.Menus, "MenuChanges.PathFor -> Menus");
+        Check(G(AppRefiner.CodeAssist.Managed.SqlObjectChanges.PathFor("S")) == ReviewGroup.SqlObjects, "SqlObjectChanges.PathFor -> SQL Objects");
+        Check(G(AppRefiner.CodeAssist.Managed.HtmlObjectChanges.PathFor("H")) == ReviewGroup.Html, "HtmlObjectChanges.PathFor -> HTML");
+        Check(G(RoleSyncHandler.PathFor("Role")) == ReviewGroup.Security && G(PermissionListSyncHandler.PathFor("PL")) == ReviewGroup.Security,
+            "RoleSyncHandler.PathFor and PermissionListSyncHandler.PathFor -> Permission Lists and Roles");
+        Check(G(AppRefiner.CodeAssist.Managed.ContentReferenceChanges.PathFor("EMPLOYEE", new[] { "A" }, "CREF")) == ReviewGroup.Portal &&
+              G(AppRefiner.CodeAssist.Managed.PortalFolderChanges.PathFor("EMPLOYEE", new[] { "A" }, "FOLDER")) == ReviewGroup.Portal, "content reference and portal folder paths -> Portal");
+        var folder = RN.Describe(root, AppRefiner.CodeAssist.Managed.PortalFolderChanges.PathFor("EMPLOYEE", new[] { "A" }, "FOLDER"), null);
+        Check(folder.Name == "EMPLOYEE/FOLDER", $"a portal folder's file names the folder ({folder.Name})");
+        Check(G(AppRefiner.CodeAssist.Managed.ServiceOperationChanges.PathFor("OP")) == ReviewGroup.IntegrationBroker, "ServiceOperationChanges.PathFor -> Integration Broker");
+        Check(G(SyncPaths.NotesDir + "/x.md") == ReviewGroup.Notes, "SyncPaths.NotesDir -> Notes");
+        Check(G(AppRefiner.CodeAssist.Managed.DeclaredFunctions.PathFor("R", "F", "FieldFormula")) == ReviewGroup.RecordPeopleCode, "a record program's path -> Record PeopleCode");
+    }
+
+    static void StatusKinds()
+    {
+        ReviewItem Make(Submission s, Readiness r = Readiness.Ready, ReviewStatus status = ReviewStatus.Pending, ReviewCategory c = ReviewCategory.Code, string path = "records/R/F.FieldChange.pcode") =>
+            new(new ChangedFile(path, FileChange.Modified), c) { Readiness = r, Status = status, Submission = s };
+        Check(RN.StatusKind(Make(Submission.Submitted)) == RN.Ready && RN.StatusKind(Make(Submission.Submitted, Readiness.ReadyWithWarnings)) == RN.Warning &&
+              RN.StatusKind(Make(Submission.Submitted, Readiness.Waiting)) == RN.Waiting, "kind: ready, warning and waiting when submitted");
+        Check(RN.StatusKind(Make(Submission.NotSubmitted)) == RN.Working && RN.StatusKind(Make(Submission.ChangedSinceSubmit)) == RN.Working &&
+              RN.StatusKind(Make(Submission.Returned)) == RN.Returned, "kind: working for unsubmitted, returned for sent back");
+        var held = Make(Submission.Held);
+        Check(RN.StatusKind(held) == RN.Fixing, "kind: fixing for Held");
+        var stamped = Make(Submission.ChangedSinceSubmit);
+        stamped.Hold = new SessionLedger.Hold("x", null, DateTime.UtcNow, false);
+        Check(RN.StatusKind(stamped) == RN.Working, "kind: a hold stamped on a file that changed since submit is still working (keyed on Submission)");
+        var inEditor = Make(Submission.Submitted, status: ReviewStatus.Applied);
+        Check(RN.StatusKind(inEditor) == RN.InEditor && inEditor.StatusText == "In editor, unsaved", $"kind: in editor, and the status reads \"In editor, unsaved\" ({inEditor.StatusText})");
+        var waits = Make(Submission.Submitted);
+        waits.WaitsOnUnsubmitted = "records/R/view.sql";
+        Check(RN.StatusKind(waits) == RN.Waiting && waits.StatusText == "Waiting", "kind: waiting on an unsubmitted file is Waiting");
+        Check(RN.StatusKind(Make(Submission.Submitted, Readiness.Manual)) == RN.Other, "kind: By hand is none of the counted kinds");
+
+        var note = Make(Submission.NotSubmitted, Readiness.Review, c: ReviewCategory.Other, path: ".docs/plan.md");
+        Check(note.StatusText == "To read" && RN.StatusKind(note) == RN.ToRead, $"a .docs/ note is To read whatever its submission state ({note.StatusText})");
+        var other = Make(Submission.NotSubmitted, Readiness.Review, c: ReviewCategory.Other, path: "notes.txt");
+        Check(other.StatusText == "Agent working…" && RN.StatusKind(other) == RN.Working, $"another file the agent hasn't submitted is still its work ({other.StatusText})");
+        other.Submission = Submission.Submitted;
+        Check(other.StatusText == "To read" && RN.StatusKind(other) == RN.ToRead, $"submitted, it's To read ({other.StatusText})");
+        var definition = Make(Submission.Submitted, Readiness.Review, c: ReviewCategory.Definition, path: "queries/Q.yaml");
+        Check(definition.StatusText == "Review" && RN.StatusKind(definition) == RN.Other, $"a definition to review keeps Review ({definition.StatusText})");
+
+        var code = Make(Submission.NotSubmitted);
+        Check(code.ReadyToApply && !code.CanApply, "ReadyToApply: ready code the agent hasn't submitted (Mark Done still asks)");
+        Check(!Make(Submission.Submitted, Readiness.Waiting).ReadyToApply && !Make(Submission.Submitted, c: ReviewCategory.Other).ReadyToApply, "ReadyToApply: not when waiting, not for notes");
+    }
+
+    static void Headers()
+    {
+        var kinds = Enumerable.Repeat(RN.Ready, 5).Append(RN.Warning).Concat(Enumerable.Repeat(RN.Waiting, 3)).Concat(Enumerable.Repeat(RN.Working, 13))
+            .Append(RN.Returned).Append(RN.Applied);
+        string header = RN.GroupHeader(ReviewGroup.AppClasses, kinds);
+        Check(header == "App Classes · 24 · 6 ready · 3 waiting · 14 working · 1 applied", $"header: warnings count with ready, sent back with working, zeros left out ({header})");
+        header = RN.GroupHeader(ReviewGroup.Notes, new[] { RN.ToRead, RN.ToRead });
+        Check(header == "Notes · 2 · 2 to read", $"header: to read ({header})");
+        header = RN.GroupHeader(ReviewGroup.Records, new[] { RN.ToRead, RN.Applied, RN.InEditor, RN.Fixing, RN.Working, RN.Waiting, RN.Ready, RN.Other });
+        Check(header == "Records · 8 · 1 ready · 1 waiting · 1 working · 1 fixing · 1 in editor · 1 applied · 1 to read",
+            $"header: the order, in editor apart from applied, other kinds only in the total ({header})");
+        Check(RN.GroupHeader(ReviewGroup.Fields, new[] { RN.Other }) == "Fields · 1", "header: nothing but the total when no kind is counted");
+    }
+
+    static void Summaries()
+    {
+        var kinds = Enumerable.Repeat(RN.Ready, 13).Append(RN.Warning).Concat(Enumerable.Repeat(RN.Waiting, 5)).Concat(Enumerable.Repeat(RN.Working, 29))
+            .Concat(Enumerable.Repeat(RN.Applied, 2));
+        string summary = RN.Summary(kinds);
+        Check(summary == "50 changes · 14 ready to apply · 5 waiting · 29 the agent is still working on · 2 applied", $"summary ({summary})");
+        Check(RN.Summary(new[] { RN.Ready }) == "1 change · 1 ready to apply", $"summary: one change ({RN.Summary(new[] { RN.Ready })})");
+        summary = RN.Summary(new[] { RN.Fixing, RN.InEditor, RN.ToRead, RN.Returned, RN.Other });
+        Check(summary == "5 changes · 1 the agent is still working on · 1 yours to fix · 1 in the editor, unsaved · 1 to read", $"summary: the other parts ({summary})");
+        Check(RN.Summary(Array.Empty<string>()) == "No changes to review. The agent's changes show up here as it makes them.", "summary: nothing to review");
+    }
+
+    static void CopyLists()
+    {
+        string text = RN.CopyList(new[]
+        {
+            (ReviewGroup.Records, "FOO", FileChange.Added),
+            (ReviewGroup.AppClasses, "PKG:B", FileChange.Modified),
+            (ReviewGroup.AppClasses, "PKG:A", FileChange.Added),
+            (ReviewGroup.Records, "BAR", FileChange.Deleted),
+        });
+        string expected = "App Classes\r\n  changed  PKG:B\r\n  new  PKG:A\r\n\r\nRecords\r\n  new  FOO\r\n  deleted  BAR\r\n";
+        Check(text == expected, $"copy list: a block per group in display order, rows in the order given ({text.Replace("\r\n", "|")})");
+        Check(RN.CopyList(Array.Empty<(ReviewGroup, string, FileChange)>()) == "", "copy list: nothing gives an empty text");
+    }
+
+    // ---- The review window itself, built and filled without being shown (no database, no App Designer).
+
+    const string OldClass = "app_packages/PKG/Old.pcode", NewClass = "app_packages/PKG/New.pcode", RecordProgram = "records/REC/FIELD.FieldChange.pcode",
+        FieldFile = "fields/ZZ_F.yaml", Note = ".docs/plan.md";
+
+    static void WindowSmoke()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "ar-review-window-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        Exception? failure = null;
+        // Controls want a single-threaded apartment with its own message pump.
+        var thread = new Thread(() =>
+        {
+            try { WindowSmokeCore(root); }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) Check(false, $"review window smoke threw {failure.GetType().Name}: {failure.Message}\n{failure.StackTrace}");
+        try
+        {
+            foreach (var f in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+            Directory.Delete(root, true);
+        }
+        catch { }
+    }
+
+    static void Write(CodeAssistSession session, string path, string text)
+    {
+        string full = SyncPaths.Absolute(session.Root, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, text);
+    }
+
+    static T Field<T>(object owner, string name) where T : class =>
+        (T)owner.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(owner)!;
+
+    static void Pump(Func<bool> until, int milliseconds = 15000)
+    {
+        var limit = DateTime.UtcNow.AddMilliseconds(milliseconds);
+        while (!until() && DateTime.UtcNow < limit)
+        {
+            Application.DoEvents();
+            Thread.Sleep(5);
+        }
+    }
+
+    static void WindowSmokeCore(string root)
+    {
+        var session = new CodeAssistSession(root, "ZZ_W", null!);
+        session.Repository.Ensure();
+        Write(session, OldClass, "class Old\nend-class;\n");
+        Write(session, RecordProgram, "/* one */\n");
+        session.Repository.CommitBaseline("baseline");
+        session.Ledger.Begin(session.Repository.BaselineId!);
+        // Settled this session: the agent's change to Old, saved and read back.
+        Write(session, OldClass, "class Old\n   method Added();\nend-class;\n");
+        SessionHistory.CommitSettled(session, new[] { OldClass }, _ => TicketOutcome.Accepted, "settled");
+        // Still in review: a class the agent is working on, a submitted record program and field, and a note.
+        Write(session, NewClass, "class New\nend-class;\n");
+        Write(session, RecordProgram, "/* two */\n");
+        Write(session, FieldFile, "field: ZZ_F\n");
+        Write(session, Note, "the plan\n");
+        SubmissionGate.TreatAsSubmitted(session.Tickets, root, new[] { RecordProgram, FieldFile }, TicketOrigin.Agent, "record and field");
+
+        using var window = new AppRefiner.Dialogs.CodeAssistReviewWindow(session, IntPtr.Zero);
+        // The setting is the harness's own (user settings are per executable); it's put back all the same.
+        var show = Field<CheckBox>(window, "showAppliedCheck");
+        bool showApplied = show.Checked;
+        show.Checked = true;
+        try
+        {
+            var list = Field<ListView>(window, "list");
+            var summary = Field<Label>(window, "summaryLabel");
+            var details = Field<TextBox>(window, "detailsBox");
+            var diff = Field<RichTextBox>(window, "diffBox");
+            var apply = Field<Button>(window, "applyButton");
+            var reject = Field<Button>(window, "rejectButton");
+            var done = Field<Button>(window, "doneButton");
+            var applyAll = Field<Button>(window, "applyAllButton");
+            var copy = Field<Button>(window, "copyListButton");
+            Check(list.Columns.Count == 2 && list.Columns[0].Text == "Name" && list.Columns[1].Text == "Status" && list.Columns[1].Width == 150,
+                $"window: the list has Name and Status columns ({string.Join(", ", list.Columns.Cast<ColumnHeader>().Select(c => $"{c.Text} {c.Width}"))})");
+            Check(show.Parent != null && show.Parent == summary.Parent && copy.Parent == applyAll.Parent, "window: Show applied sits in the summary row; Copy List with the other buttons");
+
+            // Not shown (it would take the focus on every run): its handles are made all the same, so the list selects.
+            typeof(Control).GetMethod("CreateControl", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, new[] { typeof(bool) })!
+                .Invoke(window, new object[] { true });
+            Check(list.IsHandleCreated && !window.Visible, "window: built with its handles, not shown");
+            // What Copy List would copy (the clipboard itself is the developer's: the harness leaves it alone).
+            string CopyListText() => RN.CopyList((List<(ReviewGroup Group, string Name, FileChange Change)>)window.GetType()
+                .GetMethod("CopyListRows", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(window, null)!);
+
+            var load = window.LoadAsync();
+            Pump(() => load.IsCompleted);
+            Check(load.IsCompletedSuccessfully, $"window: the changes load ({load.Exception?.GetBaseException().Message})");
+
+            string Rows() => string.Join(" | ", list.Items.Cast<ListViewItem>().Select(r => $"{r.Group?.Header} / {r.Text} / {r.SubItems[1].Text}"));
+            var headers = list.Groups.Cast<ListViewGroup>().Select(g => g.Header).ToList();
+            Check(headers.SequenceEqual(new[] { "App Classes · 2 · 1 working · 1 applied", "Record PeopleCode · 1 · 1 waiting", "Fields · 1 · 1 waiting", "Notes · 1 · 1 to read" }),
+                $"window: a group per type that has rows, in order, with its counts ({string.Join(" | ", headers)})");
+            Check(list.Groups.Cast<ListViewGroup>().All(g => g.CollapsedState == ListViewGroupCollapsedState.Expanded), "window: the groups can be collapsed, and start expanded");
+            ListViewItem Row(string name) => list.Items.Cast<ListViewItem>().First(r => r.Text == name);
+            var names = list.Items.Cast<ListViewItem>().Select(r => r.Text).ToList();
+            Check(names.SequenceEqual(new[] { "PKG:New", "REC.FIELD  FieldChange", "ZZ_F", "plan.md", "PKG:Old" }), $"window: readable names, the applied row after the changes ({Rows()})");
+            var working = Row("PKG:New");
+            Check(working.SubItems[1].Text == "Agent working…" && working.ForeColor == Color.FromArgb(95, 99, 104) && working.Font.Italic && working.SubItems[1].Font.Italic &&
+                  working.ToolTipText == NewClass + " (new)", $"window: a file the agent is working on is grey and italic, its tooltip the path ({working.SubItems[1].Text}, {working.ToolTipText})");
+            var waiting = Row("REC.FIELD  FieldChange");
+            Check(waiting.SubItems[1].Text == "Waiting" && waiting.SubItems[1].ForeColor == Color.FromArgb(179, 38, 30) && !waiting.Font.Italic && waiting.ToolTipText == RecordProgram,
+                $"window: a waiting change is red ({waiting.SubItems[1].Text})");
+            Check(Row("plan.md").SubItems[1].Text == "To read" && Row("plan.md").SubItems[1].ForeColor == SystemColors.WindowText, "window: a note reads To read, in the default colour");
+            var applied = Row("PKG:Old");
+            Check(applied.Tag is SessionLedger.SettledEntry && applied.SubItems[1].Text == "Applied" && applied.SubItems[1].ForeColor == Color.FromArgb(0, 90, 200) &&
+                  applied.Group?.Header.StartsWith("App Classes") == true && applied.ToolTipText == OldClass, "window: a settled change is an Applied row (blue) in its group, tagged with its history entry");
+            Check(summary.Text == "5 changes · 2 waiting · 1 the agent is still working on · 1 applied · 1 to read", $"window: the summary ({summary.Text})");
+            Check(applyAll.Text == "Apply All Ready" && !applyAll.Enabled, $"window: nothing ready, so Apply All Ready has no count ({applyAll.Text})");
+
+            // The applied row: its diff, and nothing to apply, reject or mark done.
+            list.SelectedItems.Clear();
+            applied.Selected = true;
+            Pump(() => diff.Text.Contains("method Added"), 5000);
+            Check(diff.Text.Contains("+    method Added();") && !diff.Text.Contains("New file"), $"window: an applied row shows its diff, before the agent's change to what was read back ({diff.Text.Replace("\n", "|")})");
+            Check(details.Text.Contains("App Classes: PKG:Old") && details.Text.Contains("Applied ") && details.Text.Contains(OldClass), $"window: an applied row's details ({details.Text.Replace("\r\n", "|")})");
+            Check(!apply.Enabled && !reject.Enabled && !done.Enabled, "window: Apply, Reject and Mark Done are off for an applied row");
+
+            // Everything selected: the applied row isn't counted for Apply or Mark Done.
+            foreach (ListViewItem r in list.Items) r.Selected = true;
+            Application.DoEvents();
+            Check(apply.Text == "Apply (0)" && done.Text == "Mark Done (4)" && !reject.Enabled, $"window: a selection's counts leave the applied row out ({apply.Text}, {done.Text})");
+
+            // Hidden with Show applied off; still in the summary.
+            show.Checked = false;
+            Application.DoEvents();
+            Check(list.Items.Count == 4 && list.Items.Cast<ListViewItem>().All(r => r.Tag is ReviewItem) && list.Groups[0].Header == "App Classes · 1 · 1 working" &&
+                  summary.Text.Contains("1 applied"), $"window: Show applied off hides the applied rows ({Rows()})");
+            show.Checked = true;
+            Application.DoEvents();
+            Check(list.Items.Count == 5, "window: Show applied on lists them again");
+
+            // Layout, at the default size and at the smallest: nothing overlaps, nothing is cut off, no horizontal scroll bar.
+            foreach (var size in new[] { window.ClientSize, window.MinimumSize })
+            {
+                window.Size = size == window.MinimumSize ? size : window.Size;
+                window.PerformLayout();
+                Application.DoEvents();
+                var buttons = applyAll.Parent!.Controls.OfType<Button>().ToList();
+                var overlap = (from a in buttons from b in buttons where a != b && a.Bounds.IntersectsWith(b.Bounds) select $"{a.Text}/{b.Text}").FirstOrDefault();
+                bool inside = buttons.All(b => b.Left >= 0 && b.Right <= applyAll.Parent.ClientSize.Width);
+                Check(buttons.Count == 9 && overlap == null && inside, $"window {window.Width}x{window.Height}: the bottom buttons don't overlap or run off ({overlap}, {string.Join(" ", buttons.Select(b => $"{b.Left}-{b.Right}"))})");
+                Check(show.Width > 0 && show.Right <= show.Parent!.ClientSize.Width && summary.Right <= show.Left && summary.Width > 200,
+                    $"window {window.Width}x{window.Height}: the summary and Show applied share the top row (summary 0-{summary.Right}, check {show.Left}-{show.Right} of {show.Parent.ClientSize.Width})");
+                Check(list.Columns[0].Width + list.Columns[1].Width <= list.ClientSize.Width && list.Columns[0].Width >= 120,
+                    $"window {window.Width}x{window.Height}: the columns fit the list ({list.Columns[0].Width}+{list.Columns[1].Width} in {list.ClientSize.Width})");
+            }
+
+            // Copy List: the applied changes; with Show applied off, the ones in review too.
+            string copied = CopyListText();
+            Check(copied == "App Classes\r\n  changed  PKG:Old\r\n", $"window: Copy List copies the applied changes ({copied.Replace("\r\n", "|")})");
+            show.Checked = false;
+            copied = CopyListText();
+            Check(copied == "App Classes\r\n  changed  PKG:Old\r\n  new  PKG:New\r\n\r\nRecord PeopleCode\r\n  changed  REC.FIELD  FieldChange\r\n\r\nFields\r\n  new  ZZ_F\r\n\r\nNotes\r\n  new  plan.md\r\n",
+                $"window: with Show applied off, Copy List takes the changes in review too ({copied.Replace("\r\n", "|")})");
+        }
+        finally
+        {
+            show.Checked = showApplied;
+            window.CloseForSessionEnd();
+        }
+    }
+}

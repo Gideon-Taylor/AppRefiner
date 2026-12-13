@@ -147,14 +147,28 @@ namespace AppRefiner.CodeAssist
         public bool IsSubmitted => SubmissionGate.Allows(Submission);
 
         /// <summary>Can be put into App Designer (again, if already applied).</summary>
-        public bool CanApply => (Category == ReviewCategory.Code || Managed != null) && Status != ReviewStatus.Done &&
-                                (Readiness == Readiness.Ready || Readiness == Readiness.ReadyWithWarnings) && IsSubmitted &&
-                                WaitsOnUnsubmitted == null;
+        public bool CanApply => ReadyToApply && IsSubmitted && WaitsOnUnsubmitted == null;
+
+        /// <summary>
+        /// Something Apply would put into App Designer as far as the database goes, whether or not the agent has submitted
+        /// it: what Mark Done asks about before settling it unapplied.
+        /// </summary>
+        public bool ReadyToApply => (Category == ReviewCategory.Code || Managed != null) && Status != ReviewStatus.Done &&
+                                    (Readiness == Readiness.Ready || Readiness == Readiness.ReadyWithWarnings);
+
+        /// <summary>
+        /// Something to read, not to apply: a note under .docs/ (which needs no submitting), or another file that is no
+        /// definition and no code once the agent has submitted it. Mark Done settles it.
+        /// </summary>
+        public bool IsToRead => Status == ReviewStatus.Pending && Category == ReviewCategory.Other && Readiness == Readiness.Review && !PlanFailed &&
+                                (Submission == Submission.Submitted || Path.Replace('\\', '/').StartsWith(SyncPaths.NotesDir + "/", StringComparison.OrdinalIgnoreCase));
 
         public string StatusText => Status switch
         {
-            ReviewStatus.Applied => "Applied",
+            // In App Designer's editor, not saved. "Applied" is what review's history rows read: settled this session.
+            ReviewStatus.Applied => "In editor, unsaved",
             ReviewStatus.Done => "Done",
+            _ when IsToRead => "To read",
             _ => Submission switch
             {
                 Submission.Held => "You're fixing this",
