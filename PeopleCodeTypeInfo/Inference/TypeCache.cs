@@ -199,6 +199,21 @@ public class TypeCache
     }
 
     /// <summary>
+    /// Removes every entry whose qualified name matches <paramref name="match"/>, each as <see cref="Remove"/> does
+    /// (with the entries that depend on it).
+    /// </summary>
+    /// <returns>How many matching entries were removed</returns>
+    public int RemoveWhere(Func<string, bool> match)
+    {
+        int removed = 0;
+        foreach (var name in _cache.Keys.Where(match).ToList())
+        {
+            if (Remove(name)) removed++;
+        }
+        return removed;
+    }
+
+    /// <summary>
     /// Clears all cached metadata and resets generation counter.
     /// </summary>
     public void Clear()

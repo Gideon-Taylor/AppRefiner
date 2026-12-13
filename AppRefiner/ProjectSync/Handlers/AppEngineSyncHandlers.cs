@@ -82,6 +82,12 @@ namespace AppRefiner.ProjectSync.Handlers
         private static readonly object CacheLock = new();
         private static (IDataManager DataManager, string AeId, DateTime At, AppEngineDefinition? Definition)? cached;
 
+        /// <summary>Drops the briefly cached program: something was just saved, so the next read is the database's.</summary>
+        internal static void ForgetCached()
+        {
+            lock (CacheLock) cached = null;
+        }
+
         public static string AeId(LiveProjectItem item)
         {
             var key = item.Keys.FirstOrDefault(k => k.ClassId == (int)PSCLASSID.AEAPPLICATIONID);

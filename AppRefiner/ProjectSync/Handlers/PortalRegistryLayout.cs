@@ -63,6 +63,15 @@ namespace AppRefiner.ProjectSync.Handlers
         private static readonly object CacheLock = new();
         private static readonly Dictionary<string, (DateTime At, IDataManager DataManager, string? Parent)> ParentCache = new();
 
+        /// <summary>
+        /// Drops the cached folder parents ("doesn't exist" included): something was just saved (a folder created, moved
+        /// or deleted), so the next path is worked out from the database.
+        /// </summary>
+        internal static void ForgetParents()
+        {
+            lock (CacheLock) ParentCache.Clear();
+        }
+
         /// <summary>The folder's own parent, "" for the root, null if the folder doesn't exist.</summary>
         private static string? ParentOf(IDataManager dataManager, string portal, string folder)
         {

@@ -4889,55 +4889,25 @@ namespace AppRefiner
                     return;
                 }
 
+                var qualifiedName = TypeInferenceRunner.DetermineQualifiedName(editor);
+                var changed = new List<CodeAssist.ChangedDefinition>();
+
                 // Saving a CI's PeopleCode can change its user-defined methods: drop the cached
                 // definition and the type metadata built from it so the next lookup re-reads it.
                 var openTarget = OpenTargetBuilder.CreateFromCaption(editor.Caption);
                 if (openTarget?.Type == OpenTargetType.ComponentInterfacePeopleCode)
-                {
-                    try
-                    {
-                        appDesignerProcess.DataManager?.InvalidateComponentInterface(openTarget.Name);
-                        appDesignerProcess.TypeResolver?.InvalidateComponentInterface(openTarget.Name);
-                        Debug.Log($"InvalidateTypeCacheForEditor: Component interface '{openTarget.Name}' invalidated");
-                    }
-                    catch (Exception ciEx)
-                    {
-                        Debug.Log($"InvalidateTypeCacheForEditor: Component interface invalidate failed: {ciEx.Message}");
-                    }
-                }
+                    changed.Add(new CodeAssist.ChangedDefinition(CodeAssist.ChangedKind.ComponentInterface, openTarget.Name));
 
-                var qualifiedName = TypeInferenceRunner.DetermineQualifiedName(editor);
+                // The program itself. An app class (PKG:Class) also loses its catalog entry (the save may
+                // have created it) and its packages' class lists (wildcard imports); any program loses its
+                // type metadata and the refinements inferred from it. Other classes stay cached: they are
+                // still valid after one save.
+                changed.Add(new CodeAssist.ChangedDefinition(
+                    qualifiedName.Contains(':') ? CodeAssist.ChangedKind.AppClass : CodeAssist.ChangedKind.Program, qualifiedName));
 
-                // Evict type metadata for this program, and (inside TypeCache.Remove) the cached
-                // refinements inferred from it. Don't Clear() the whole resolver: other classes
-                // are still valid after one save.
-                if (appDesignerProcess.TypeResolver != null)
-                {
-                    // A saved app class may be new: its package's class list (wildcard imports) is stale.
-                    int lastColon = qualifiedName.LastIndexOf(':');
-                    if (lastColon > 0 && appDesignerProcess.TypeResolver is DatabaseTypeMetadataResolver databaseResolver)
-                        databaseResolver.InvalidatePackageClasses(qualifiedName[..lastColon]);
-
-                    bool removed = appDesignerProcess.TypeResolver.Cache.Remove(qualifiedName);
-                    Debug.Log(removed
-                        ? $"InvalidateTypeCacheForEditor: Removed '{qualifiedName}' from TypeCache"
-                        : $"InvalidateTypeCacheForEditor: '{qualifiedName}' was not in TypeCache");
-                }
-                else
-                {
-                    Debug.Log("InvalidateTypeCacheForEditor: TypeResolver is null (database not connected?)");
-                }
-
-                // Evict DB source/exists catalog cache so the next resolve re-reads SAM/DB.
-                try
-                {
-                    appDesignerProcess.DataManager?.InvalidateAppClassCache(qualifiedName);
-                    Debug.Log($"InvalidateTypeCacheForEditor: AppClass catalog cache invalidated for '{qualifiedName}'");
-                }
-                catch (Exception invEx)
-                {
-                    Debug.Log($"InvalidateTypeCacheForEditor: AppClass cache invalidate failed: {invEx.Message}");
-                }
+                // The same eviction a managed Apply does (CodeAssist.DefinitionCaches): one place knows the caches.
+                CodeAssist.DefinitionCaches.Evict(appDesignerProcess.DataManager, appDesignerProcess.TypeResolver, changed,
+                    $"saved in the editor: {editor.Caption}");
             }
             catch (Exception ex)
             {
