@@ -47,6 +47,22 @@ namespace AppRefiner.CodeAssist
             return Submission.NotSubmitted;
         }
 
+        /// <summary>
+        /// Opens a ticket for files that didn't come through submit_changes (a zip import, or the developer's Treat as
+        /// Submitted), holding each as it is now so review can apply it. A file still being written is left out: what it
+        /// will be isn't what anyone vouched for. Non-agent origins are never shown to the agent.
+        /// </summary>
+        public static Ticket TreatAsSubmitted(TicketStore tickets, string root, IReadOnlyList<string> paths, TicketOrigin origin, string summary)
+        {
+            var files = new List<(string Path, string Sha256)>();
+            foreach (string path in paths)
+            {
+                try { files.Add((path, ReviewState.HashOf(root, path))); }
+                catch (AgentFileBusyException) { Debug.Log($"CodeAssist: {path} left out of \"{summary}\": it's being written"); }
+            }
+            return tickets.Create(summary, files, origin);
+        }
+
         /// <summary>Submitted as it is now, or the developer's to apply.</summary>
         public static bool Allows(Submission submission) => submission is Submission.Submitted or Submission.Held;
 

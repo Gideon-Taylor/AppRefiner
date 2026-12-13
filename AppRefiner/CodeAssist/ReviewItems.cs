@@ -95,6 +95,15 @@ namespace AppRefiner.CodeAssist
         /// <summary>The agent still had the file open when it was planned: review plans it again on the next refresh.</summary>
         public bool BeingWritten { get; set; }
 
+        /// <summary>
+        /// Planning it threw (not because the file was busy): it has no program and no plan, so no check ran on it.
+        /// <see cref="PlanError"/> says why.
+        /// </summary>
+        public bool PlanFailed { get; set; }
+
+        /// <summary>What planning it threw (<see cref="PlanFailed"/>), else null.</summary>
+        public string? PlanError { get; set; }
+
         /// <summary>Pending, applied into App Designer, or done (see <see cref="ReviewState"/>).</summary>
         public ReviewStatus Status { get; set; }
 
@@ -254,7 +263,12 @@ namespace AppRefiner.CodeAssist
                 catch (Exception ex)
                 {
                     Debug.Log($"CodeAssist: planning {change.Path} failed: {ex}");
-                    item = new ReviewItem(change, ReviewCategory.Other) { Reason = $"Couldn't check this change: {ex.Message}" };
+                    item = new ReviewItem(change, ReviewCategory.Other)
+                    {
+                        PlanFailed = true,
+                        PlanError = ex.Message,
+                        Reason = $"Couldn't check this change: {ex.Message}",
+                    };
                     try { item.Status = state.StatusOf(session.Root, change.Path); }
                     catch (IOException) { }
                 }

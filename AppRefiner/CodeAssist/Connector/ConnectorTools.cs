@@ -296,6 +296,8 @@ namespace AppRefiner.CodeAssist.Connector
             var items = ReviewPlanner.Plan(session, changed);
             // Busy while it was planned: the planner gave up on it, so none of the checks below would see it.
             if (BeingWrittenPath(items) is { } unplanned) return ChangedWhileChecked(unplanned);
+            // Planning it failed some other way: nothing below would check it either.
+            if (PlanFailedItem(items) is { } failed) return CouldNotCheck(failed);
             if (items.FirstOrDefault(i => i.IsReference) is { } reference)
                 throw new ConnectorRefusal($"{reference.Path} is in .refs/, which is read-only context and never applied.", ConnectorProtocol.ErrorInvalid);
 
@@ -478,6 +480,16 @@ namespace AppRefiner.CodeAssist.Connector
 
         /// <summary>The first file the planner couldn't read because the agent was writing it (so it was never checked), else null.</summary>
         internal static string? BeingWrittenPath(IEnumerable<ReviewItem> items) => items.FirstOrDefault(i => i.BeingWritten)?.Path;
+
+        /// <summary>The first item the planner couldn't plan (it threw, not busy), so no check ran on it, else null.</summary>
+        internal static ReviewItem? PlanFailedItem(IEnumerable<ReviewItem> items) => items.FirstOrDefault(i => i.PlanFailed);
+
+        /// <summary>Planning the file threw: it can't be vouched for, so nothing is submitted.</summary>
+        internal static JsonObject CouldNotCheck(ReviewItem item) => new()
+        {
+            ["submitted"] = false,
+            ["why"] = $"AppRefiner couldn't check {item.Path} ({item.PlanError}); fix it or submit it again.",
+        };
 
         /// <summary>The file's hash (<see cref="ReviewState.HashOf"/>), or null while the agent is still writing it.</summary>
         private static string? HashOrBusy(CodeAssistSession session, string path)

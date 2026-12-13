@@ -139,6 +139,10 @@ namespace AppRefiner.Commands.BuiltIn
 
             if (!DebugProjectUi.Confirm(appDesigner, Title, report, "Import and Review")) return;
             int imported = SessionTransfer.Apply(root, plan);
+            // The agent's work arrives whole: what was imported is what the developer chose to take, so it can be applied.
+            // Files already identical aren't changes, and conflicts weren't imported: neither gets a ticket.
+            SubmissionGate.TreatAsSubmitted(CodeAssistSession.Find(root)?.Tickets ?? new TicketStore(root), root,
+                toImport.Select(f => f.Path).ToList(), TicketOrigin.Import, $"Imported from {Path.GetFileName(zipPath)}");
             string note = $"Imported {imported} change(s) from {Path.GetFileName(zipPath)}." +
                           (conflicts.Count > 0 ? $" {conflicts.Count} not imported (changed here since the export)." : "");
             StartCodeAssistSessionCommand.ShowWindow(appDesigner, mainForm, root, projectName, note, openReview: true);
