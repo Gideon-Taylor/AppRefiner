@@ -210,6 +210,7 @@ indexes:
         fails += SubmitGateTests.Run();
         fails += ConnectorGateTests.Run();
         fails += TreatAsSubmittedTests.Run();
+        fails += FailureRoutingTests.Run();
         if (Environment.GetEnvironmentVariable("CT_LIVE_DIR") is { } ctdir) { LiveToolbarGen.Run(ctdir); return 0; }
         if (Environment.GetEnvironmentVariable("PF_LIVE_DIR") is { } pfdir) { LiveFolderGen.Run(pfdir); return 0; }
         if (Environment.GetEnvironmentVariable("HT_LIVE_DIR") is { } htdir) { LiveHtmlGen.Run(htdir); return 0; }

@@ -141,7 +141,9 @@ namespace AppRefiner.Dialogs
             selectAll.ShortcutKeyDisplayString = "Ctrl+A";
             ListViewGroup? menuGroup = null;
             selectGroup.Click += (s, e) => { if (menuGroup != null) SelectRows(menuGroup.Items.Cast<ListViewItem>()); };
-            menu.Items.AddRange(new ToolStripItem[] { selectGroup, selectAll });
+            // A file sent back to the agent, or one that's yours but not in the editor yet: take it over now.
+            var fixMyself = new ToolStripMenuItem("Fix It Myself", null, async (s, e) => { if (Selected is { } item) await FixItMyselfAsync(item); });
+            menu.Items.AddRange(new ToolStripItem[] { fixMyself, new ToolStripSeparator(), selectGroup, selectAll });
             menu.Opening += (s, e) =>
             {
                 var at = list.PointToClient(Cursor.Position);
@@ -149,6 +151,7 @@ namespace AppRefiner.Dialogs
                 selectGroup.Enabled = !Blocked && menuGroup != null;
                 selectGroup.Text = menuGroup == null ? "Select All in This Group" : $"Select All: {menuGroup.Header}";
                 selectAll.Enabled = !Blocked && list.Items.Count > 0;
+                fixMyself.Enabled = !Blocked && Selected is { } item && FailureRouting.CanFixMyself(item);
             };
             list.ContextMenuStrip = menu;
             list.DoubleClick += async (s, e) => { if (Selected is { CanApply: true } item) await ApplyAsync(new[] { item }); };
@@ -1001,6 +1004,128 @@ namespace AppRefiner.Dialogs
         }
 
         /// <summary>
+        /// One failed managed Apply (an item's, or a cycle member's): <see cref="FailureRouting.Handle"/> decides who gets the
+        /// file and records it; this says so in <paramref name="messages"/>. Sent back to the agent, nothing goes into the
+        /// editor. The developer's: code that didn't compile goes into the editor with the error selected, as before.
+        /// Nobody's (the environment): the result's own message (<paramref name="inCycle"/>: the cycle's message said it).
+        /// Returns whether the file was routed, so the list is planned again and the row stops showing Ready.
+        /// </summary>
+        private async Task<bool> RouteFailedApplyAsync(ReviewItem item, ManagedApplyResult result, bool cycleChangedDatabase, List<string> messages, bool inCycle)
+        {
+            string display = item.Managed?.Display ?? item.Path;
+            FailureDecision decision;
+            try
+            {
+                decision = await Task.Run(() => FailureRouting.Handle(session, item.Path, result, cycleChangedDatabase));
+            }
+            catch (Exception ex)
+            {
+                // The tickets or the ledger couldn't be written: the failure stands as it was reported before routing existed.
+                Debug.LogException(ex, $"CodeAssist: routing the failed apply of {item.Path} failed");
+                decision = new FailureDecision(ApplyFailureCause.Environment, FailureRoute.None, result.Message);
+            }
+            switch (decision.Route)
+            {
+                case FailureRoute.Agent:
+                    messages.Add($"{display}: didn't apply, sent back to the agent ({decision.Error})");
+                    return true;
+                case FailureRoute.Developer:
+                    if (result.Compile is { } compile)
+                    {
+                        // Nothing of it was saved: the code goes into the editor with the error selected.
+                        messages.Add(await ApplyToEditorAfterCompileErrorAsync(item, result, compile));
+                        return true;
+                    }
+                    if (!inCycle) messages.Add(result.Message);
+                    messages.Add(item.Program != null
+                        ? $"{display}: yours to fix. Fix It Myself (right-click it) puts it into App Designer's editor."
+                        : $"{display}: yours to fix in App Designer, then Mark Done");
+                    return true;
+                default:
+                    if (result.Compile is { } unrouted) messages.Add(await ApplyToEditorAfterCompileErrorAsync(item, result, unrouted));
+                    else if (!inCycle) messages.Add(result.Message);
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// Fix It Myself (<see cref="FailureRouting.CanFixMyself"/>): the developer takes over a file that was sent back to the
+        /// agent (<see cref="FailureRouting.HandToDeveloper"/>: held, the agent is told), and a program goes into App
+        /// Designer's editor, recorded as Applied so a save reads it back. A definition is changed by hand, then Mark Done.
+        /// A file that is already held is only put into the editor: nothing is counted or announced again.
+        /// </summary>
+        private async Task FixItMyselfAsync(ReviewItem item)
+        {
+            if (Blocked || IsDisposed || !FailureRouting.CanFixMyself(item)) return;
+            applying = true;
+            UpdateButtons();
+            string display = item.Target?.Display ?? item.Managed?.Display ?? item.Path;
+            string message;
+            try
+            {
+                if (item.Submission != Submission.Held)
+                {
+                    string reason = item.ReturnedDetail is { Length: > 0 } detail ? detail : "taken over by the developer";
+                    string? agentText = item.Hold?.AgentText;
+                    await Task.Run(() => FailureRouting.HandToDeveloper(session, item.Path, reason, agentText));
+                    item.Hold = session.Ledger.HoldFor(item.Path);
+                }
+                // Held from here on: the editor apply takes only what is submitted or held.
+                item.Submission = Submission.Held;
+                if (item.Program == null) message = $"{display}: yours to fix in App Designer, then Mark Done";
+                else
+                {
+                    SetBusy(true, $"Putting {display} into App Designer...");
+                    ApplyResult result;
+                    try
+                    {
+                        result = await EditorApplier.ApplyAsync(session, item, Confirm);
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.Log($"CodeAssist: fix it myself: apply of {item.Path} failed: {ex}");
+                        result = ApplyResult.Failed(ex.Message);
+                    }
+                    Debug.Log($"CodeAssist: fix it myself {item.Path}: {result}");
+                    if (!result.Applied)
+                        message = $"{display} is yours to fix, but putting it into App Designer's editor failed: {result.Message}";
+                    else
+                    {
+                        try
+                        {
+                            string? note = await RecordEditorApplyAsync(item, result, ReviewState.Load(session.Root));
+                            message = $"{display} is in App Designer's editor (unsaved), yours to fix. Save it there and AppRefiner reads it back.{(note != null ? " " + note : "")}";
+                        }
+                        catch (AgentFileBusyException ex)
+                        {
+                            Debug.Log($"CodeAssist: {item.Path} put into the editor but not recorded: {ex.Message}");
+                            message = $"{display} is in App Designer's editor, but the agent is writing {Path.GetFileName(ex.FilePath)} again, so it stays pending: use Fix It Myself again once it's done.";
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, $"CodeAssist: fix it myself on {item.Path} failed");
+                message = $"Couldn't take over {display}: {ex.Message}";
+            }
+            finally
+            {
+                SetBusy(false, null);
+                applying = false;
+                if (!IsDisposed)
+                {
+                    UpdateButtons();
+                    ChoosePendingTablespace();
+                    RunPendingRestamp();
+                }
+            }
+            if (IsDisposed) return;
+            await LoadAsync(item.Path);
+            if (!IsDisposed) resultLabel.Text = message;
+        }
+
+        /// <summary>
         /// Definition files AppRefiner applies itself (<see cref="ManagedApplier"/>): asks once, then applies in rounds
         /// (<see cref="ApplyOrder"/>): what's Ready, plan again, what that made Ready, until a round is empty. A change whose
         /// dependency failed (or didn't compile) isn't attempted; anything independent still goes ahead. Classes that import
@@ -1097,11 +1222,13 @@ namespace AppRefiner.Dialogs
                                 // Members saved in full stay applied; the rest failed (what depends on them isn't attempted).
                                 failed.UnionWith(members.Where(m => !memberResults.Any(r => r.Path.Equals(m.Path, StringComparison.OrdinalIgnoreCase) && r.Result.Applied))
                                     .Select(m => m.Path));
+                                // Each member that failed goes to the agent or the developer by its own cause (a member with no
+                                // result of its own, or one the environment failed, goes nowhere: the cycle's message says it).
                                 foreach (var (path, memberResult) in memberResults)
                                 {
-                                    if (memberResult.Compile is not { } memberCompile) continue;
+                                    if (memberResult.Applied) continue;
                                     var member = members.FirstOrDefault(m => m.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
-                                    if (member != null) messages.Add(await ApplyToEditorAfterCompileErrorAsync(member, memberResult, memberCompile));
+                                    if (member != null) reload |= await RouteFailedApplyAsync(member, memberResult, cycleResult.ChangedDatabase, messages, inCycle: true);
                                 }
                             }
                             continue;
@@ -1121,6 +1248,7 @@ namespace AppRefiner.Dialogs
                             Debug.LogException(ex, $"CodeAssist: applying {item.Path} failed");
                             result = new ManagedApplyResult(false, $"{item.Managed.Display}: {ex.Message}");
                         }
+                        bool selfCommittedSettled = false;
                         if (result.SelfCommitted)
                         {
                             // The save committed before a later step failed: the next plan must compare the agent's file with the
@@ -1136,18 +1264,25 @@ namespace AppRefiner.Dialogs
                                 rebased = new ResolveResult(false, $"Couldn't re-read {item.Path} from the database ({ex.Message}): get it again (get_definition) before applying again.");
                             }
                             result = result with { Message = $"{result.Message} {rebased.Message}" };
+                            // Re-read first: when that settled it (the save did everything) it isn't a change any more, and
+                            // there's nothing to hand to anyone.
+                            try
+                            {
+                                selfCommittedSettled = !await Task.Run(() => session.Repository.Changes().Any(c => TicketStore.SamePath(c.Path, item.Path)));
+                            }
+                            catch (Exception ex)
+                            {
+                                Debug.LogException(ex, $"CodeAssist: checking whether {item.Path} is still a change failed");
+                                selfCommittedSettled = true; // can't tell: nothing is held
+                            }
                         }
                         opens.Add(result);
                         reload |= result.Applied || result.ChangedDatabase || result.Compile != null;
                         if (!result.Applied && result.Log is { Length: > 0 } log) logs.Add($"{item.Managed.Display}:\r\n{log.Replace("\n", "\r\n")}");
                         if (!result.Applied) failed.Add(item.Path); // what depends on it isn't attempted; the rest goes ahead
-                        if (result.Compile is { } compile)
-                        {
-                            // Nothing was saved: the code goes into the editor with the error selected.
-                            messages.Add(await ApplyToEditorAfterCompileErrorAsync(item, result, compile));
-                            continue;
-                        }
-                        messages.Add(result.Message);
+                        if (result.Applied || selfCommittedSettled) messages.Add(result.Message);
+                        // Back to the agent once, then (or when something was saved, or it isn't the agent's) the developer's.
+                        else reload |= await RouteFailedApplyAsync(item, result, cycleChangedDatabase: false, messages, inCycle: false);
                     }
                 }
                 finally
