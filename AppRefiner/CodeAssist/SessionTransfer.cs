@@ -31,6 +31,11 @@ namespace AppRefiner.CodeAssist
         public List<ImportedFile> Files { get; } = new();
         /// <summary>Agent changes the folder already has (imported before): their paths.</summary>
         public List<string> AlreadyThereFiles { get; } = new();
+        /// <summary>
+        /// Of <see cref="AlreadyThereFiles"/>, those still a change (they differ from the folder's current baseline). One that
+        /// was applied and saved identically since is in the baseline now: nothing is left to apply.
+        /// </summary>
+        public List<string> AlreadyTherePending { get; } = new();
         /// <summary>How many agent changes the folder already has.</summary>
         public int AlreadyThere => AlreadyThereFiles.Count;
         /// <summary>True when the folder's baseline moved on since the export (a newer sync).</summary>
@@ -192,6 +197,7 @@ namespace AppRefiner.CodeAssist
                 if (SameBytes(here, after))
                 {
                     plan.AlreadyThereFiles.Add(path);
+                    if (!SameBytes(here, current == null ? null : Blob(current, path))) plan.AlreadyTherePending.Add(path);
                     continue;
                 }
 

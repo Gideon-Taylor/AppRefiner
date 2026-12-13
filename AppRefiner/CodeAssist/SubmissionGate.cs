@@ -65,14 +65,17 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>
-        /// The files a zip import tickets: those it imported, and those already in the folder from an earlier import
-        /// (<see cref="ImportPlan.AlreadyThereFiles"/>) that no open ticket holds as they are now (that import may have
-        /// failed partway, skipped a busy file, or run before imports were ticketed). Conflicts weren't imported: none.
+        /// The files a zip import tickets: those it imported, and those already in the folder from an earlier import that are
+        /// still a change (<see cref="ImportPlan.AlreadyTherePending"/>) and that no open ticket holds as they are now (that
+        /// import may have failed partway, skipped a busy file, or run before imports were ticketed). One applied and saved
+        /// since is in the baseline: a ticket for it would never be settled. Conflicts weren't imported: none.
+        /// Deliberately, a re-import (the developer's choice) submits again a file whose latest entry was Returned or
+        /// Declined at the same content: importing the zip again says the developer wants the agent's version.
         /// </summary>
         public static List<string> ImportPathsToTicket(ImportPlan plan, TicketStore tickets, string root)
         {
             var paths = plan.ToImport.Select(f => f.Path).ToList();
-            foreach (string path in plan.AlreadyThereFiles)
+            foreach (string path in plan.AlreadyTherePending)
             {
                 string hash;
                 try { hash = ReviewState.HashOf(root, path); }
