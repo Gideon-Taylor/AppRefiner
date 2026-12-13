@@ -76,6 +76,14 @@ static class MessageBoxDialogTests
             Check(scroller != null && scroller.VerticalScroll.Visible && scroller.DisplayRectangle.Height > scroller.ClientSize.Height,
                 $"300 lines: the message scrolls ({scroller?.DisplayRectangle} in {scroller?.ClientSize})");
             Check(scroller != null && !scroller.HorizontalScroll.Visible, "300 lines: no horizontal scroll bar");
+            // Whatever the DPI: the label, the vertical scroll bar at the dialog's DPI and a gap fit across the panel.
+            var longLabel = All(tall).OfType<Label>().First(l => l.Text.StartsWith("  - line 1 "));
+            int bar = SystemInformation.GetVerticalScrollBarWidthForDpi(tall.DeviceDpi);
+            // The widest the label can wrap to (a line as long as its MaximumSize), not this text's width.
+            int widest = longLabel.Left + longLabel.MaximumSize.Width;
+            Check(scroller != null && widest + bar + 8 <= scroller.Width,
+                $"300 lines: the label at its widest ({widest}) and the scroll bar ({bar}) fit the panel ({scroller?.Width}) with a gap, so no horizontal bar at any DPI");
+            // Short messages keep 400: only a capped dialog widens for its scroll bar.
             Check(tall.AcceptButton is Button { Text: "Yes" } && tall.CancelButton is Button { Text: "No" }, "300 lines: Enter is Yes, Escape is No");
 
             // Fitted to a smaller screen (as OnShown does for the screen it lands on): inside it, buttons still shown.

@@ -121,6 +121,11 @@ namespace AppRefiner.Dialogs
         /// <summary>Space kept between the dialog and the edges of the working area when the message is too long for it.</summary>
         private const int ScreenMargin = 40;
 
+        /// <summary>Space between the label's widest wrap and the vertical scroll bar of a capped dialog.</summary>
+        private const int ScrollBarGap = 8;
+
+        private bool widenedForScrollBar;
+
         /// <summary>
         /// No taller than <paramref name="workingArea"/> less a margin (the message scrolls instead; the buttons stay at the
         /// bottom), and moved inside it if it's partly outside. A dialog that fits is left as it is.
@@ -134,6 +139,14 @@ namespace AppRefiner.Dialogs
                 // Room under the last line once it scrolls. (Not before: the label's own height is a little more than
                 // the height measured for it, and a margin would put a scroll bar on a short message.)
                 messagePanel.AutoScrollMargin = new Size(0, 20);
+                if (!widenedForScrollBar)
+                {
+                    // The vertical scroll bar takes width the label wraps into: wider by the bar at this DPI (21 px at 125%,
+                    // 26 at 150%; the sizes here aren't scaled), plus a gap, so it never needs a horizontal one too. The label
+                    // keeps its wrap width, so its height doesn't change. Once only: OnShown fits again.
+                    widenedForScrollBar = true;
+                    Width += SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi) + ScrollBarGap;
+                }
             }
             int x = Math.Max(workingArea.Left, Math.Min(Left, workingArea.Right - Width));
             int y = Math.Max(workingArea.Top, Math.Min(Top, workingArea.Bottom - Height));

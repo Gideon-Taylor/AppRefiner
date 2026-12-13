@@ -30,7 +30,8 @@ namespace AppRefiner.CodeAssist
         /// <summary>
         /// The same for a change review settled this session (a history row), from its path: settled, it's in the database
         /// unless it was a delete. A program by <paramref name="paths"/> (the manifest, or its path), a text definition or a
-        /// managed type's definition by its path. Null for anything else (a note, an App Engine's files, .refs/).
+        /// managed type's definition by its path. Null for anything else: a note, .refs/, an App Engine's program and SQL files,
+        /// and its PeopleCode unless the manifest knows it (a synced step: its keys carry the EFFDT, which the path doesn't).
         /// </summary>
         public static string? TargetFor(string path, FileChange change, ProgramPaths? paths)
         {
@@ -44,6 +45,18 @@ namespace AppRefiner.CodeAssist
                 return type.OpenTarget(name);
             return null;
         }
+
+        /// <summary>
+        /// Why a row has nothing to open (a double-click on it says so): deleted, not in the database yet (a
+        /// <paramref name="change"/> of Added to code or a definition, <paramref name="opensOnceApplied"/>), or a file
+        /// App Designer has nothing for (a note, a script).
+        /// </summary>
+        public static string NothingToOpen(FileChange change, bool opensOnceApplied) => change switch
+        {
+            FileChange.Deleted => "Nothing to open in App Designer: it's deleted.",
+            FileChange.Added when opensOnceApplied => "Nothing to open in App Designer yet: it isn't in the database until it's applied.",
+            _ => "Nothing to open in App Designer: it isn't a definition App Designer opens (a note or a script, say).",
+        };
 
         /// <summary>
         /// Whether opening <paramref name="target"/> (RECORD.X, PAGE.X, COMPONENT.X, MENU.X) would hold
@@ -69,15 +82,18 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>
         /// Explorer's arguments for Open Containing Folder: <c>/select,"file"</c> for a file that's there; for one that isn't
-        /// (a delete) its nearest folder that is, opened.
+        /// (a delete) its nearest folder that is, opened. Never outside <paramref name="root"/>: a path that leaves it (..)
+        /// opens the root, and the walk up stops there (the root itself, even if it's gone).
         /// </summary>
         public static string ExplorerArguments(string root, string path)
         {
-            string full = Path.GetFullPath(SyncPaths.Absolute(root, path.Replace('\\', '/')));
-            if (File.Exists(full)) return $"/select,\"{full}\"";
-            string? folder = Path.GetDirectoryName(full);
-            while (folder != null && !Directory.Exists(folder)) folder = Path.GetDirectoryName(folder);
-            return $"\"{Path.TrimEndingDirectorySeparator(folder ?? Path.GetFullPath(root))}\"";
+            string top = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            string full = Path.GetFullPath(SyncPaths.Absolute(top, path.Replace('\\', '/')));
+            if (!full.StartsWith(top + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) full = top;
+            if (full != top && File.Exists(full)) return $"/select,\"{full}\"";
+            string folder = full == top ? top : Path.GetDirectoryName(full)!;
+            while (folder.Length > top.Length && !Directory.Exists(folder)) folder = Path.GetDirectoryName(folder)!;
+            return $"\"{folder}\"";
         }
     }
 }

@@ -198,7 +198,8 @@ namespace AppRefiner.Dialogs
             };
             list.ContextMenuStrip = menu;
             // Double-click opens the row in App Designer, as the menu does (when there's something to open).
-            list.DoubleClick += async (s, e) => { if (!Blocked && CanOpenInAppDesigner()) await OpenInAppDesignerAsync(); };
+            // With nothing to open, the result line says why (OpenInAppDesignerAsync).
+            list.DoubleClick += async (s, e) => { if (!Blocked && list.SelectedItems.Count == 1) await OpenInAppDesignerAsync(); };
             layout.Controls.Add(list, 0, 1);
 
             var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(8, 0, 0, 0) };
@@ -968,7 +969,9 @@ namespace AppRefiner.Dialogs
         private async Task OpenInAppDesignerAsync()
         {
             if (IsDisposed || Blocked) return;
+            // The row as it is now: the selection can change while App Designer opens it.
             var item = Selected;
+            var entry = SelectedEntry;
             string? target;
             try
             {
@@ -982,7 +985,8 @@ namespace AppRefiner.Dialogs
             }
             if (target == null)
             {
-                resultLabel.Text = "There's nothing to open in App Designer for this: it isn't in the database (yet), or App Designer has nothing that shows it.";
+                resultLabel.Text = item != null ? ReviewOpen.NothingToOpen(item.File.Change, item.Target != null || item.Managed != null)
+                    : ReviewOpen.NothingToOpen(history.FirstOrDefault(h => h.Entry == entry)?.Change ?? FileChange.Modified, false);
                 return;
             }
             if (!await showLock.WaitAsync(0))
@@ -999,10 +1003,10 @@ namespace AppRefiner.Dialogs
                 }
                 else
                 {
+                    string name = item != null ? ReviewNaming.Describe(item.Path, item, null).Name
+                        : history.FirstOrDefault(h => h.Entry == entry)?.Name ?? target;
                     bool opened = await Task.Run(() => session.AppDesigner.SetOpenTarget(target));
                     if (!opened) Debug.Log($"CodeAssist: App Designer didn't take the open of {target}");
-                    string name = item != null ? ReviewNaming.Describe(item.Path, item, null).Name
-                        : history.FirstOrDefault(h => h.Entry == SelectedEntry)?.Name ?? target;
                     message = opened ? $"Opened {name} in App Designer." : $"Couldn't open {name} in App Designer: it didn't take the request.";
                     // An open record, page, component or menu holds its PeopleCode: say so when some of that is still to apply.
                     var held = items.Where(i => i.Program != null && i.Status == ReviewStatus.Pending && i.File.Change != FileChange.Deleted && ReviewOpen.Holds(target, i.Program!))
@@ -1029,7 +1033,7 @@ namespace AppRefiner.Dialogs
             if (SelectedPathOrEntry is not { } path) return;
             try
             {
-                System.Diagnostics.Process.Start("explorer.exe", ReviewOpen.ExplorerArguments(session.Root, path));
+                using var explorer = System.Diagnostics.Process.Start("explorer.exe", ReviewOpen.ExplorerArguments(session.Root, path));
             }
             catch (Exception ex)
             {
