@@ -62,8 +62,9 @@ static class ReviewNamingTests
         Is(root, "pages/MY_PAGE/Activate.pcode", ReviewGroup.PagePeopleCode, "MY_PAGE  Activate");
         Is(root, "component_interfaces/MY_CI/OnExecute.pcode", ReviewGroup.OtherPeopleCode, "MY_CI  OnExecute");
         Is(root, "menus/MY_MENU/BAR.ITEM.ItemSelected.pcode", ReviewGroup.OtherPeopleCode, "MY_MENU.BAR.ITEM  ItemSelected");
-        // App Engine PeopleCode isn't read from the path (its keys aren't all there): the path below its folder.
-        Is(root, "app_engines/MY_AE/MAIN.Step01.pcode", ReviewGroup.OtherPeopleCode, "MY_AE/MAIN.Step01");
+        // App Engine PeopleCode is in App Engines, PROGRAM.SECTION.STEP (PeopleCode) from the path (a section's market and platform left out).
+        Is(root, "app_engines/MY_AE/MAIN.Step01.pcode", ReviewGroup.AppEngines, "MY_AE.MAIN.Step01 (PeopleCode)");
+        Is(root, "app_engines/MY_AE/LOOP.USA.Oracle.Step03.pcode", ReviewGroup.AppEngines, "MY_AE.LOOP.Step03 (PeopleCode)");
         Is(root, "records/FOO/record.yaml", ReviewGroup.Records, "FOO");
         Is(root, "records/FOO/view.sql", ReviewGroup.Records, "FOO  view SQL");
         Is(root, "fields/MY_FIELD.yaml", ReviewGroup.Fields, "MY_FIELD");
@@ -124,6 +125,18 @@ static class ReviewNamingTests
         d = RN.Describe(root, aePath, new ReviewItem(new ChangedFile(aePath, FileChange.Modified), ReviewCategory.Code));
         Check(d == RN.Describe(root, aePath, null) && d.Group == ReviewGroup.AppEngines && d.Name == "MY_AE.MAIN.Step01 (SQL)",
             $"App Engine SQL: PROGRAM.SECTION.STEP (ACTION) from its path, the same with and without its item ({d.Group} {d.Name})");
+        // App Engine PeopleCode: the same name pending (with the program's keys, as the manifest gives them) and as a history row.
+        const string aePcode = "app_engines/MY_AE/MAIN.USA.Step01.pcode";
+        var aeItem = new ReviewItem(new ChangedFile(aePcode, FileChange.Modified), ReviewCategory.Code)
+        {
+            Program = new ProgramKeys(new[] { (AppRefiner.Database.PSCLASSID.AEAPPLICATIONID, "MY_AE"), (AppRefiner.Database.PSCLASSID.AESECTION, "MAIN"),
+                (AppRefiner.Database.PSCLASSID.MARKET, "USA"), (AppRefiner.Database.PSCLASSID.EFFDT, "1900-01-01"), (AppRefiner.Database.PSCLASSID.AESTEP, "Step01"),
+                (AppRefiner.Database.PSCLASSID.METHOD, "OnExecute") }),
+        };
+        d = RN.Describe(root, aePcode, aeItem);
+        var aeHistory = RN.Describe(root, aePcode, null);
+        Check(d == aeHistory && d.Group == ReviewGroup.AppEngines && d.Name == "MY_AE.MAIN.Step01 (PeopleCode)",
+            $"App Engine PeopleCode: PROGRAM.SECTION.STEP (PeopleCode), pending ({d.Group} {d.Name}) and in history ({aeHistory.Group} {aeHistory.Name})");
         const string aeProgram = "app_engines/MY_AE/program.yaml";
         d = RN.Describe(root, aeProgram, new ReviewItem(new ChangedFile(aeProgram, FileChange.Modified), ReviewCategory.Definition));
         Check(d == RN.Describe(root, aeProgram, null) && d.Group == ReviewGroup.AppEngines && d.Name == "MY_AE",
@@ -163,7 +176,12 @@ static class ReviewNamingTests
             new AppRefiner.Database.Models.SqlDefinitionVariant("GBL", "", "1900-01-01", "select 1"));
         var aeSqlName = RN.Describe(root, aeSql, null);
         Check(aeSqlName.Group == ReviewGroup.AppEngines && aeSqlName.Name == "AE.MAIN.Step01 (SQL)", $"AppEngineLayout.SqlPath -> App Engines, AE.MAIN.Step01 (SQL) ({aeSql}: {aeSqlName.Name})");
-        Check(G(AppEngineLayout.PeopleCodePath("AE", "MAIN", "GBL", "", "Step01")) == ReviewGroup.OtherPeopleCode, "AppEngineLayout.PeopleCodePath -> Other PeopleCode");
+        string aePc = AppEngineLayout.PeopleCodePath("AE", "MAIN", "GBL", "", "Step01");
+        Check(G(aePc) == ReviewGroup.AppEngines && RN.Describe(root, aePc, null).Name == "AE.MAIN.Step01 (PeopleCode)",
+            $"AppEngineLayout.PeopleCodePath -> App Engines, AE.MAIN.Step01 (PeopleCode) ({aePc})");
+        string aePcSuffixed = AppEngineLayout.PeopleCodePath("AE", "MAIN", "USA", "2", "Step01");
+        Check(G(aePcSuffixed) == ReviewGroup.AppEngines && RN.Describe(root, aePcSuffixed, null).Name == "AE.MAIN.Step01 (PeopleCode)",
+            $"AppEngineLayout.PeopleCodePath with a market and platform -> AE.MAIN.Step01 (PeopleCode) ({aePcSuffixed}: {RN.Describe(root, aePcSuffixed, null).Name})");
         Check(G(SyncPaths.NotesDir + "/x.md") == ReviewGroup.Notes, "SyncPaths.NotesDir -> Notes");
         Check(G(AppRefiner.CodeAssist.Managed.DeclaredFunctions.PathFor("R", "F", "FieldFormula")) == ReviewGroup.RecordPeopleCode, "a record program's path -> Record PeopleCode");
     }
