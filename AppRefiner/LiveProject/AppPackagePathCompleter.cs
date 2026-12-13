@@ -8,9 +8,10 @@ namespace AppRefiner.LiveProject
     /// </summary>
     /// <remarks>
     /// Package keys mirror PSPACKAGEDEFN: APPLICATION_PACKAGE is the package's own name,
-    /// PACKAGEROOT the top-level package, and PACKAGEQUALIFYPATH the path above it ("." for a
-    /// root package). Live-confirmed for a root package (ADS / ADS / "."); subpackages follow
-    /// the same table, so each derived insert is checked against a fresh snapshot.
+    /// PACKAGEROOT the top-level package, and PACKAGEQUALIFYPATH its qualify path (see
+    /// <see cref="QualifyPath"/>). Live-confirmed for a root package (ADS / ADS / ".") and a
+    /// direct subpackage (Test / ZZ_CF / ":"); each derived insert is checked against a fresh
+    /// snapshot.
     /// </remarks>
     public sealed class AppPackagePathCompleter : IDisposable
     {
@@ -215,7 +216,20 @@ namespace AppRefiner.LiveProject
         {
             new LiveProjectKey(ClassApplicationPackage, segments[depth]),
             new LiveProjectKey(ClassPackageRoot, segments[0]),
-            new LiveProjectKey(ClassPackageQualifyPath, depth == 0 ? "." : string.Join(":", segments.Take(depth))),
+            new LiveProjectKey(ClassPackageQualifyPath, QualifyPath(segments, depth)),
         };
+
+        /// <summary>
+        /// The qualify path of the package at <paramref name="depth"/> (0 = root) of a package path given root first:
+        /// "." for the root, ":" for its direct subpackages, else the path between the root and the package, without
+        /// either (R:A:B -> "A"). The one rule for both PSPACKAGEDEFN.QUALIFYPATH (live-checked on delivered
+        /// packages, 8.63) and a project item's Qualify Path key.
+        /// </summary>
+        /// <remarks>
+        /// As a project key, the root (".") and a direct subpackage (":") are confirmed in a live project. Depth 2
+        /// and deeper is assumed to match PSPACKAGEDEFN and isn't confirmed live yet.
+        /// </remarks>
+        public static string QualifyPath(IReadOnlyList<string> segments, int depth) =>
+            depth == 0 ? "." : depth == 1 ? ":" : string.Join(":", segments.Skip(1).Take(depth - 1));
     }
 }
