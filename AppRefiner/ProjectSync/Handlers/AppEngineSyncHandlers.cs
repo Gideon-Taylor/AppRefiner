@@ -14,7 +14,7 @@ namespace AppRefiner.ProjectSync.Handlers
     /// </code>
     /// The market suffix is left out for GBL and the platform suffix for "all platforms".
     /// </summary>
-    internal static class AppEngineLayout
+    public static class AppEngineLayout
     {
         public const string ProgramFileName = "program.yaml";
 
@@ -45,6 +45,10 @@ namespace AppRefiner.ProjectSync.Handlers
 
         public static string PeopleCodePath(string aeId, string section, string market, string dbType, string step) =>
             SyncPaths.Relative("app_engines", aeId, $"{SectionStem(section, market, dbType)}.{step.Trim()}.pcode");
+
+        /// <summary><c>app_engines/AE/SECTION[...].STEP.Action[.MKT][.PLATFORM].sql</c>: one variant of an action's SQL.</summary>
+        public static string SqlPath(string aeId, string sectionStem, string step, string actionName, SqlDefinitionVariant variant) =>
+            SyncPaths.Relative("app_engines", aeId, SqlSyncHandler.VariantFileName($"{sectionStem}.{step}.{actionName}", variant));
 
         /// <summary>File name part for an action's SQL; null for actions without SQL.</summary>
         public static string? SqlActionName(string type) => type switch
@@ -263,8 +267,7 @@ namespace AppRefiner.ProjectSync.Handlers
                         var sqlFiles = new List<string>();
                         foreach (var variant in dataManager.GetSqlDefinitionVariants(action.SqlId, "1"))
                         {
-                            string path = SyncPaths.Relative("app_engines", program.AeId,
-                                SqlSyncHandler.VariantFileName($"{stem}.{step.Name}.{actionName}", variant));
+                            string path = AppEngineLayout.SqlPath(program.AeId, stem, step.Name, actionName, variant);
                             files.Add(new SyncFile(path, Shared.SQL.SqlTextFormatter.TryFormat(variant.Text)));
                             sqlFiles.Add(path);
                         }

@@ -39,7 +39,7 @@ static class ReviewNamingTests
     {
         var expected = new[]
         {
-            "App Classes", "Record PeopleCode", "Component PeopleCode", "Page PeopleCode", "Other PeopleCode", "Records", "Fields", "SQL Objects",
+            "App Classes", "Record PeopleCode", "Component PeopleCode", "Page PeopleCode", "Other PeopleCode", "Records", "Fields", "SQL Objects", "App Engines",
             "HTML", "Pages", "Components", "Menus", "Portal", "Permission Lists and Roles", "Integration Broker", "Other Definitions", "Notes",
         };
         var groups = Enum.GetValues<ReviewGroup>();
@@ -79,8 +79,12 @@ static class ReviewNamingTests
         Is(root, "integration_broker/service_operations/MY_OP.yaml", ReviewGroup.IntegrationBroker, "MY_OP");
         Is(root, "integration_broker/documents/PKG/DOC.v1.yaml", ReviewGroup.IntegrationBroker, "PKG/DOC.v1");
         Is(root, "style_sheets/MY_CSS.css", ReviewGroup.OtherDefinitions, "style sheet MY_CSS");
-        Is(root, "app_engines/MY_AE/MAIN.Step01.SQL.sql", ReviewGroup.OtherDefinitions, "app_engines/MY_AE/MAIN.Step01.SQL");
-        Is(root, "app_engines/MY_AE/program.yaml", ReviewGroup.OtherDefinitions, "app_engines/MY_AE/program");
+        // App Engines: the program, each action's SQL as PROGRAM.SECTION.STEP (ACTION), anything else by its path below app_engines/.
+        Is(root, "app_engines/MY_AE/program.yaml", ReviewGroup.AppEngines, "MY_AE");
+        Is(root, "app_engines/MY_AE/MAIN.Step01.SQL.sql", ReviewGroup.AppEngines, "MY_AE.MAIN.Step01 (SQL)");
+        Is(root, "app_engines/MY_AE/MAIN.Step02.DoSelect.sql", ReviewGroup.AppEngines, "MY_AE.MAIN.Step02 (DoSelect)");
+        Is(root, "app_engines/MY_AE/LOOP.USA.Oracle.Step03.DoWhile.USA.Oracle.sql", ReviewGroup.AppEngines, "MY_AE.LOOP.Step03 (DoWhile)");
+        Is(root, "app_engines/MY_AE/MAIN.section.yaml", ReviewGroup.AppEngines, "MY_AE/MAIN.section.yaml");
         Is(root, ".docs/plan.md", ReviewGroup.Notes, "plan.md");
         Is(root, ".docs/design/notes.md", ReviewGroup.Notes, "design/notes.md");
         Is(root, "README.txt", ReviewGroup.Notes, "README.txt");
@@ -118,7 +122,12 @@ static class ReviewNamingTests
             $"a style sheet: its Display, the same with and without its item ({d.Name})");
         const string aePath = "app_engines/MY_AE/MAIN.Step01.SQL.sql";
         d = RN.Describe(root, aePath, new ReviewItem(new ChangedFile(aePath, FileChange.Modified), ReviewCategory.Code));
-        Check(d == RN.Describe(root, aePath, null) && d.Name == "app_engines/MY_AE/MAIN.Step01.SQL", $"App Engine SQL: named by its path, the same with and without its item ({d.Name})");
+        Check(d == RN.Describe(root, aePath, null) && d.Group == ReviewGroup.AppEngines && d.Name == "MY_AE.MAIN.Step01 (SQL)",
+            $"App Engine SQL: PROGRAM.SECTION.STEP (ACTION) from its path, the same with and without its item ({d.Group} {d.Name})");
+        const string aeProgram = "app_engines/MY_AE/program.yaml";
+        d = RN.Describe(root, aeProgram, new ReviewItem(new ChangedFile(aeProgram, FileChange.Modified), ReviewCategory.Definition));
+        Check(d == RN.Describe(root, aeProgram, null) && d.Group == ReviewGroup.AppEngines && d.Name == "MY_AE",
+            $"App Engine program: its name, the same with and without its item ({d.Group} {d.Name})");
 
         const string fieldPath = "fields/MY_FIELD.yaml";
         var field = Item(fieldPath, ReviewCategory.Definition);
@@ -148,6 +157,13 @@ static class ReviewNamingTests
         var folder = RN.Describe(root, AppRefiner.CodeAssist.Managed.PortalFolderChanges.PathFor("EMPLOYEE", new[] { "A" }, "FOLDER"), null);
         Check(folder.Name == "EMPLOYEE/FOLDER", $"a portal folder's file names the folder ({folder.Name})");
         Check(G(AppRefiner.CodeAssist.Managed.ServiceOperationChanges.PathFor("OP")) == ReviewGroup.IntegrationBroker, "ServiceOperationChanges.PathFor -> Integration Broker");
+        Check(G(AppEngineLayout.ProgramPath("AE")) == ReviewGroup.AppEngines && RN.Describe(root, AppEngineLayout.ProgramPath("AE"), null).Name == "AE",
+            "AppEngineLayout.ProgramPath -> App Engines, named for the program");
+        string aeSql = AppEngineLayout.SqlPath("AE", AppEngineLayout.SectionStem("MAIN", "GBL", ""), "Step01", AppEngineLayout.SqlActionName("S")!,
+            new AppRefiner.Database.Models.SqlDefinitionVariant("GBL", "", "1900-01-01", "select 1"));
+        var aeSqlName = RN.Describe(root, aeSql, null);
+        Check(aeSqlName.Group == ReviewGroup.AppEngines && aeSqlName.Name == "AE.MAIN.Step01 (SQL)", $"AppEngineLayout.SqlPath -> App Engines, AE.MAIN.Step01 (SQL) ({aeSql}: {aeSqlName.Name})");
+        Check(G(AppEngineLayout.PeopleCodePath("AE", "MAIN", "GBL", "", "Step01")) == ReviewGroup.OtherPeopleCode, "AppEngineLayout.PeopleCodePath -> Other PeopleCode");
         Check(G(SyncPaths.NotesDir + "/x.md") == ReviewGroup.Notes, "SyncPaths.NotesDir -> Notes");
         Check(G(AppRefiner.CodeAssist.Managed.DeclaredFunctions.PathFor("R", "F", "FieldFormula")) == ReviewGroup.RecordPeopleCode, "a record program's path -> Record PeopleCode");
     }
@@ -198,6 +214,8 @@ static class ReviewNamingTests
         Check(header == "Records · 8 · 1 ready · 1 waiting · 1 working · 1 fixing · 1 in editor · 1 applied · 1 to read",
             $"header: the order, in editor apart from applied, other kinds only in the total ({header})");
         Check(RN.GroupHeader(ReviewGroup.Fields, new[] { RN.Other }) == "Fields · 1", "header: nothing but the total when no kind is counted");
+        header = RN.GroupHeader(ReviewGroup.AppEngines, new[] { RN.Ready, RN.Applied });
+        Check(header == "App Engines · 2 · 1 ready · 1 applied", $"header: App Engines ({header})");
     }
 
     static void Summaries()
@@ -220,8 +238,12 @@ static class ReviewNamingTests
             (ReviewGroup.AppClasses, "PKG:B", FileChange.Modified),
             (ReviewGroup.AppClasses, "PKG:A", FileChange.Added),
             (ReviewGroup.Records, "BAR", FileChange.Deleted),
+            (ReviewGroup.Html, "MY_HTML", FileChange.Modified),
+            (ReviewGroup.AppEngines, "MY_AE", FileChange.Modified),
+            (ReviewGroup.SqlObjects, "MY_SQL", FileChange.Added),
         });
-        string expected = "App Classes\r\n  changed  PKG:B\r\n  new  PKG:A\r\n\r\nRecords\r\n  new  FOO\r\n  deleted  BAR\r\n";
+        string expected = "App Classes\r\n  changed  PKG:B\r\n  new  PKG:A\r\n\r\nRecords\r\n  new  FOO\r\n  deleted  BAR\r\n" +
+            "\r\nSQL Objects\r\n  new  MY_SQL\r\n\r\nApp Engines\r\n  changed  MY_AE\r\n\r\nHTML\r\n  changed  MY_HTML\r\n";
         Check(text == expected, $"copy list: a block per group in display order, rows in the order given ({text.Replace("\r\n", "|")})");
         Check(RN.CopyList(Array.Empty<(ReviewGroup, string, FileChange)>()) == "", "copy list: nothing gives an empty text");
     }
@@ -389,7 +411,7 @@ static class ReviewNamingTests
             plan = FullPlan(working.Tag!);
             Check(plan.StartsWith(NewClass + " (new file)"), $"window: its full plan starts with the file ({plan.Replace("\r\n", "|")})");
             var links = details.Controls.OfType<LinkLabel>().ToList();
-            Check(links.Select(l => l.Text).SequenceEqual(new[] { "Treat as submitted", "Full plan" }) && links.All(l => Shown(l) && l.Width > 20) && links[0].Right < links[1].Left,
+            Check(links.Select(l => l.Text).SequenceEqual(new[] { "Treat as Submitted", "Full plan" }) && links.All(l => Shown(l) && l.Width > 20) && links[0].Right < links[1].Left,
                 $"window: the links are in the footer row, in order ({string.Join(", ", links.Select(l => $"{l.Text} {l.Bounds}"))})");
             var headline = details.Controls.OfType<Label>().First(l => l.Text == "The agent is still working on this");
             Check(headline.Font.Bold && Math.Abs(headline.Font.SizeInPoints - 11F) < 0.01 && headline.ForeColor == Color.FromArgb(85, 90, 96) && !headline.UseMnemonic,
@@ -446,7 +468,7 @@ static class ReviewNamingTests
                     "A headline long enough that it has to wrap onto a second line of the details pane, whatever the width of the window is at the time, and then some more of it",
                     HeadlineTone.Warning, Enumerable.Range(1, 4).Select(i => $"• line {i} with &amp and enough text to say something about what Apply will do to the definition").ToList(),
                     "#12 “a ticket with a summary long enough to take the footer row to itself, so the links go under it, and longer still than that to be sure of it”",
-                    new[] { new HeadlineLink("Select ZZ_OTHER", "select", "x"), new HeadlineLink("Fix it myself", "fixItMyself", null), new HeadlineLink("Full plan", "fullPlan", null) });
+                    new[] { new HeadlineLink("Select ZZ_OTHER", "select", "x"), new HeadlineLink("Fix It Myself", "fixItMyself", null), new HeadlineLink("Full plan", "fullPlan", null) });
                 details.Show(tall);
                 Application.DoEvents();
                 bool shortWindow = size == window.MinimumSize;

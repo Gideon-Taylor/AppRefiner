@@ -70,7 +70,7 @@ namespace AppRefiner.CodeAssist
                 tone = HeadlineTone.Working;
                 if (item.ReturnedDetail is { Length: > 0 } detail) lines.Add(detail);
                 lines.Add("The agent gets one try to fix it. If it fails again, it comes to you.");
-                links.Add(new HeadlineLink("Fix it myself", FixItMyself, null));
+                links.Add(new HeadlineLink("Fix It Myself", FixItMyself, null));
             }
             else if (item.Submission is Submission.NotSubmitted or Submission.ChangedSinceSubmit && item.Status != ReviewStatus.Done)
             {
@@ -82,7 +82,7 @@ namespace AppRefiner.CodeAssist
                     ? "The agent changed it after submitting it. It can be applied once the agent submits it again."
                     : "It can be applied once the agent submits it.");
                 // The developer's override, for what no ticket holds (leftovers, say). Not while the agent is writing it.
-                if (ticket == null && !item.BeingWritten) links.Add(new HeadlineLink("Treat as submitted", TreatAsSubmitted, null));
+                if (ticket == null && !item.BeingWritten) links.Add(new HeadlineLink("Treat as Submitted", TreatAsSubmitted, null));
             }
             else if (item.Status == ReviewStatus.Applied)
             {

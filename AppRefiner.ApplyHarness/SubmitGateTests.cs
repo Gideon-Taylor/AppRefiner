@@ -52,6 +52,7 @@ static class SubmitGateTests
 
     const string A = "app_packages/ZZ_P/A.pcode";
     const string B = "app_packages/ZZ_P/B.pcode";
+    const string C = "app_packages/ZZ_P/C.pcode";
 
     static CodeAssistSession Session(string root) => new(root, "ZZ_G", null!);
 
@@ -132,10 +133,19 @@ static class SubmitGateTests
         Write(root, A, "two");
         bool touched = SubmissionGate.Evaluate(session, A) == Submission.NotSubmitted;
         Check(untouched && touched, $"returned, untouched → Returned; touched → NotSubmitted ({untouched}, {touched})");
+        string? touchedRefusal = SubmissionGate.RefuseUnlessSubmitted(session, A, "ZZ_P:A");
+        Check(touchedRefusal == "ZZ_P:A: the agent changed it after submitting it; it can be applied once the agent submits it again",
+            $"returned, touched: refused as changed after submitting (it was submitted once) ({touchedRefusal})");
         Write(root, B, "one");
         Submit(session, B);
         session.Tickets.Settle(B, TicketOutcome.Accepted, "saved");
         Check(SubmissionGate.Evaluate(session, B) == Submission.NotSubmitted, "accepted (settled) ticket, file a change again → NotSubmitted");
+        Write(root, C, "one");
+        var old = Submit(session, C);
+        old.Files[0].Sha256 = null; // from before hashes were recorded
+        session.Tickets.Settle(C, TicketOutcome.Accepted, "saved");
+        string? noHash = SubmissionGate.RefuseUnlessSubmitted(session, C, "ZZ_P:C");
+        Check(noHash == "ZZ_P:C can't be applied yet: the agent hasn't submitted it.", $"latest ticket entry without a hash: refused as never submitted ({noHash})");
     }
 
     static void Held(string root)
@@ -164,7 +174,7 @@ static class SubmitGateTests
             refusal = SubmissionGate.RefuseUnlessSubmitted(session, A);
         }
         Check(result == Submission.NotSubmitted, "busy file is not submitted");
-        Check(refusal != null, "busy file is refused at Apply");
+        Check(refusal == A + " can't be applied yet: the agent is still writing it.", $"busy file is refused at Apply, saying the agent is writing it ({refusal})");
         Check(SubmissionGate.Evaluate(session, A) == Submission.Submitted, "busy file: Submitted again once the writer is done");
     }
 
@@ -172,7 +182,8 @@ static class SubmitGateTests
     {
         var session = Session(root);
         Write(root, A, "one");
-        Check(SubmissionGate.RefuseUnlessSubmitted(session, A) != null, "never submitted is refused at Apply");
+        string? never = SubmissionGate.RefuseUnlessSubmitted(session, A, "ZZ_P:A");
+        Check(never == "ZZ_P:A can't be applied yet: the agent hasn't submitted it.", $"never submitted is refused at Apply, saying so ({never})");
         Submit(session, A);
         Check(SubmissionGate.RefuseUnlessSubmitted(session, A) == null, "submitted is not refused at Apply");
         Write(root, A, "two");

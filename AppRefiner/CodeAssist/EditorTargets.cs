@@ -259,7 +259,7 @@ namespace AppRefiner.CodeAssist
                         if (!fileName.StartsWith($"{stem}.{step.Name}.{actionName}.", StringComparison.OrdinalIgnoreCase)) continue;
                         foreach (var variant in dataManager.GetSqlDefinitionVariants(action.SqlId, "1"))
                         {
-                            string variantPath = SyncPaths.Relative("app_engines", program.AeId, SqlSyncHandler.VariantFileName($"{stem}.{step.Name}.{actionName}", variant));
+                            string variantPath = AppEngineLayout.SqlPath(program.AeId, stem, step.Name, actionName, variant);
                             if (!string.Equals(variantPath, path, StringComparison.OrdinalIgnoreCase)) continue;
                             string dbType = variant.DbType.Trim();
                             return new TextDefinition(TextKind.AppEngineSql, action.SqlId)
