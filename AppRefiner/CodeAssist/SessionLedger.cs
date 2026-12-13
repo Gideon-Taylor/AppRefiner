@@ -68,10 +68,17 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>Starts a session from this commit, clearing anything left from an earlier one.</summary>
         public void Begin(string startCommit) => Update(() =>
-            state = new State { StartCommit = startCommit, StartedUtc = DateTime.UtcNow });
+        {
+            state = new State { StartCommit = startCommit, StartedUtc = DateTime.UtcNow };
+            return true;
+        });
 
         /// <summary>Ends the session: clears its state (not the files or git history).</summary>
-        public void End() => Update(() => state = new State { Ended = true });
+        public void End() => Update(() =>
+        {
+            state = new State { Ended = true };
+            return true;
+        });
 
         // ---- Progress notes
 
@@ -82,6 +89,7 @@ namespace AppRefiner.CodeAssist
             {
                 var now = DateTime.UtcNow;
                 foreach (var path in list) state.Progress[Key(path)] = new ProgressNote(note, now);
+                return list.Count > 0;
             });
         }
 
@@ -108,6 +116,7 @@ namespace AppRefiner.CodeAssist
                 string key = Key(path);
                 count = (state.Failures.TryGetValue(key, out int n) ? n : 0) + 1;
                 state.Failures[key] = count;
+                return true;
             });
             return count;
         }
@@ -116,7 +125,11 @@ namespace AppRefiner.CodeAssist
 
         // ---- Developer holds
 
-        public void SetHold(string path, Hold hold) => Update(() => state.Holds[Key(path)] = hold);
+        public void SetHold(string path, Hold hold) => Update(() =>
+        {
+            state.Holds[Key(path)] = hold;
+            return true;
+        });
 
         public Hold? HoldFor(string path)
         {
@@ -145,12 +158,13 @@ namespace AppRefiner.CodeAssist
             if (index < 0)
             {
                 state.History.Add(new SettledEntry(key, beforeCommit, afterCommit, outcome, DateTime.UtcNow, ticketId, null));
-                return;
+                return true;
             }
             var previous = state.History[index];
             var earlier = new List<SettledEntry> { previous with { Earlier = null } };
             if (previous.Earlier != null) earlier.AddRange(previous.Earlier);
             state.History[index] = new SettledEntry(previous.Path, previous.BeforeCommit, afterCommit, outcome, DateTime.UtcNow, ticketId, earlier);
+            return true;
         });
 
         /// <summary>What this session settled, ordered by first settle.</summary>
@@ -173,15 +187,7 @@ namespace AppRefiner.CodeAssist
         public void Prune(IEnumerable<string> changedPaths)
         {
             var keep = new HashSet<string>(changedPaths.Select(Key), StringComparer.OrdinalIgnoreCase);
-            bool changed = false;
-            lock (sync)
-            {
-                changed |= RemoveExcept(state.Progress, keep);
-                changed |= RemoveExcept(state.Failures, keep);
-                changed |= RemoveExcept(state.Holds, keep);
-                if (changed) SaveLocked();
-            }
-            if (changed) RaiseChanged();
+            Update(() => RemoveExcept(state.Progress, keep) | RemoveExcept(state.Failures, keep) | RemoveExcept(state.Holds, keep));
         }
 
         // ---- Plumbing
@@ -197,12 +203,15 @@ namespace AppRefiner.CodeAssist
             return gone.Count > 0;
         }
 
-        /// <summary>Applies a change under the lock, saves, then raises <see cref="Changed"/> outside it.</summary>
-        private void Update(Action change)
+        /// <summary>
+        /// Applies a change under the lock; when it reports that something changed, saves and then raises
+        /// <see cref="Changed"/> outside the lock. A no-op (clearing what isn't there) neither saves nor raises.
+        /// </summary>
+        private void Update(Func<bool> change)
         {
             lock (sync)
             {
-                change();
+                if (!change()) return;
                 SaveLocked();
             }
             RaiseChanged();
@@ -214,13 +223,27 @@ namespace AppRefiner.CodeAssist
             catch (Exception ex) { Debug.LogException(ex, "CodeAssist: a session ledger Changed handler failed"); }
         }
 
+        /// <summary>
+        /// Reads the saved state. A file that doesn't parse is moved aside to <c>session.json.corrupt</c> (replacing an
+        /// older one) so the next save can't destroy it, and the session starts empty.
+        /// </summary>
         private static State Load(string root)
         {
+            string path = SyncPaths.Absolute(root, FileName);
+            string text;
             try
             {
-                string path = SyncPaths.Absolute(root, FileName);
                 if (!File.Exists(path)) return new State();
-                var loaded = JsonSerializer.Deserialize<State>(File.ReadAllText(path), JsonOptions) ?? new State();
+                text = File.ReadAllText(path);
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: couldn't read {FileName}: {ex.Message}");
+                return new State();
+            }
+            try
+            {
+                var loaded = JsonSerializer.Deserialize<State>(text, JsonOptions) ?? new State();
                 // The serializer builds ordinal dictionaries; keys compare ignoring case.
                 loaded.Progress = new Dictionary<string, ProgressNote>(loaded.Progress ?? new(), StringComparer.OrdinalIgnoreCase);
                 loaded.Failures = new Dictionary<string, int>(loaded.Failures ?? new(), StringComparer.OrdinalIgnoreCase);
@@ -230,7 +253,16 @@ namespace AppRefiner.CodeAssist
             }
             catch (Exception ex)
             {
-                Debug.Log($"CodeAssist: couldn't read {FileName}: {ex.Message}");
+                string aside = path + ".corrupt";
+                try
+                {
+                    File.Move(path, aside, overwrite: true);
+                    Debug.Log($"CodeAssist: {FileName} doesn't parse ({ex.Message}); moved it to {aside} and started an empty session state");
+                }
+                catch (Exception moveEx)
+                {
+                    Debug.Log($"CodeAssist: {FileName} doesn't parse ({ex.Message}) and couldn't be moved aside: {moveEx.Message}");
+                }
                 return new State();
             }
         }
@@ -241,7 +273,10 @@ namespace AppRefiner.CodeAssist
             {
                 string path = SyncPaths.Absolute(root, FileName);
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
-                File.WriteAllText(path, JsonSerializer.Serialize(state, JsonOptions));
+                // Write aside, then swap in: a crash mid-write leaves the old file whole.
+                string temp = path + ".tmp";
+                File.WriteAllText(temp, JsonSerializer.Serialize(state, JsonOptions));
+                File.Move(temp, path, overwrite: true);
             }
             catch (Exception ex)
             {

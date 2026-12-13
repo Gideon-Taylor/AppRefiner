@@ -20,6 +20,8 @@ static class SessionLedgerTests
         WithRoot(PathsCaseInsensitive);
         WithRoot(PruneKeepsHistory);
         WithRoot(ChangedRaised);
+        WithRoot(NoOpsDontSave);
+        WithRoot(CorruptFileMovedAside);
         WithRoot(RepositoryReads);
         WithRoot(ChangeKinds);
         return fails;
@@ -168,6 +170,43 @@ static class SessionLedgerTests
         ledger.RecordSettled("a", null, "c", TicketOutcome.Accepted, null);
         ledger.End();
         Check(raised == 6, $"Changed raised after every save ({raised})");
+    }
+
+    static void NoOpsDontSave(string root)
+    {
+        var ledger = new SessionLedger(root);
+        ledger.Begin("s");
+        string file = SyncPaths.Absolute(root, SessionLedger.FileName);
+        var stamp = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(file, stamp);
+        int raised = 0;
+        ledger.Changed += () => raised++;
+        ledger.ClearProgress("absent");
+        ledger.ClearFailures("absent");
+        var released = ledger.ReleaseHold("absent");
+        ledger.SetProgress(Array.Empty<string>(), "n");
+        ledger.Prune(Array.Empty<string>());   // nothing to drop
+        bool quiet = raised == 0 && released == null && File.GetLastWriteTimeUtc(file) == stamp;
+        ledger.SetProgress(new[] { "a" }, "n");
+        bool oneRaise = raised == 1 && File.GetLastWriteTimeUtc(file) != stamp;
+        ledger.ClearProgress("a");
+        Check(quiet && oneRaise && raised == 2, $"no-op changes neither save nor raise Changed; real ones do ({raised})");
+    }
+
+    static void CorruptFileMovedAside(string root)
+    {
+        string file = SyncPaths.Absolute(root, SessionLedger.FileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file + ".corrupt", "older garbage");
+        const string garbage = "{ not json at all";
+        File.WriteAllText(file, garbage);
+        var ledger = new SessionLedger(root);
+        bool empty = !ledger.IsActive && ledger.StartCommit == null && ledger.History().Count == 0;
+        bool aside = File.Exists(file + ".corrupt") && File.ReadAllText(file + ".corrupt") == garbage && !File.Exists(file);
+        ledger.Begin("s");   // the next save mustn't touch the corrupt copy
+        Check(empty && aside && File.ReadAllText(file + ".corrupt") == garbage && new SessionLedger(root).StartCommit == "s"
+              && !File.Exists(file + ".tmp"),
+            "corrupt session.json loads empty and is kept as session.json.corrupt");
     }
 
     static void RepositoryReads(string root)
