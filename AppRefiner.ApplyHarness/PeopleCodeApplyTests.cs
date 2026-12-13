@@ -302,7 +302,32 @@ static class PeopleCodeApplyTests
             new() { Status = AppRefiner.LiveProject.LiveProjectStatus.Ok, Items = items };
         var m = AppRefiner.LiveProject.AppPackagePathCompleter.MissingPackagesFor(Snap(Pkg(0)), pkgs);
         Check(m.Count == 2 && m[0].Path == "ZZ_P:Sub" && m[1].Path == "ZZ_P:Sub:Sub2", "chain: root present -> Sub, Sub2 in order");
-        Check(m.Count == 2 && m[0].Keys[2].Value == "ZZ_P" && m[1].Keys[2].Value == "ZZ_P:Sub", "chain: qualify paths");
+        // Qualify paths follow PSPACKAGEDEFN: "." root, ":" a direct subpackage, deeper the path below the root.
+        Check(m.Count == 2 && m[0].Keys[2].Value == ":" && m[1].Keys[2].Value == "Sub", $"chain: qualify paths ({(m.Count == 2 ? m[0].Keys[2].Value + " / " + m[1].Keys[2].Value : "?")})");
+        Check(AppRefiner.LiveProject.AppPackagePathCompleter.PackageKeys(pkgs, 0)[2].Value == ".", "chain: root qualify path is '.'");
+        Check(AppRefiner.LiveProject.AppPackagePathCompleter.PackageKeys(new[] { "R", "A", "B", "C" }, 3)[2].Value == "A:B", "chain: depth 3 qualify path is the path below the root");
+        // Keyed as App Designer has it (Tim's project: package Test, root ZZ_CF, qualify path ":").
+        var asAppDesigner = new AppRefiner.LiveProject.LiveProjectItem
+        {
+            ObjectType = 57, Status = 3,
+            Keys = new[] { new AppRefiner.LiveProject.LiveProjectKey(104, "Test"), new AppRefiner.LiveProject.LiveProjectKey(116, "ZZ_CF"), new AppRefiner.LiveProject.LiveProjectKey(117, ":") },
+        };
+        var cf = AppRefiner.LiveProject.AppPackagePathCompleter.MissingPackagesFor(Snap(asAppDesigner), new[] { "ZZ_CF", "Test" });
+        Check(cf.Count == 1 && cf[0].Path == "ZZ_CF", $"chain: a subpackage keyed as App Designer has it (qualify path ':') counts as present ({string.Join(",", cf.Select(x => x.Path))})");
+        // The live watcher: an added, unsaved class in ZZ_CF:Test with that subpackage and the root present needs nothing.
+        var cls = new AppRefiner.LiveProject.LiveProjectItem
+        {
+            ObjectType = 58, Status = AppRefiner.LiveProject.LiveProjectItemStatus.AddedUnsaved,
+            Keys = new[] { new AppRefiner.LiveProject.LiveProjectKey(104, "ZZ_CF"), new AppRefiner.LiveProject.LiveProjectKey(105, "Test"), new AppRefiner.LiveProject.LiveProjectKey(107, "C") },
+        };
+        var rootCf = new AppRefiner.LiveProject.LiveProjectItem
+        {
+            ObjectType = 57, Status = 3,
+            Keys = new[] { new AppRefiner.LiveProject.LiveProjectKey(104, "ZZ_CF"), new AppRefiner.LiveProject.LiveProjectKey(116, "ZZ_CF"), new AppRefiner.LiveProject.LiveProjectKey(117, ".") },
+        };
+        Check(AppRefiner.LiveProject.AppPackagePathCompleter.FindMissingPackages(Snap(cls, rootCf, asAppDesigner)).Count == 0, "chain: watcher finds nothing missing when the packages are keyed as App Designer has them");
+        var w = AppRefiner.LiveProject.AppPackagePathCompleter.FindMissingPackages(Snap(cls, rootCf));
+        Check(w.Count == 1 && w[0].Path == "ZZ_CF:Test" && w[0].Keys[0].Value == "Test" && w[0].Keys[1].Value == "ZZ_CF" && w[0].Keys[2].Value == ":", "chain: watcher adds ZZ_CF:Test as Test / ZZ_CF / ':'");
         Check(AppRefiner.LiveProject.AppPackagePathCompleter.MissingPackagesFor(Snap(Pkg(0), Pkg(1), Pkg(2)), pkgs).Count == 0, "chain: all present -> none");
         var e = AppRefiner.LiveProject.AppPackagePathCompleter.MissingPackagesFor(Snap(), pkgs);
         Check(e.Count == 3 && e[0].Path == "ZZ_P" && e[2].Path == "ZZ_P:Sub:Sub2", "chain: empty -> three, root first");

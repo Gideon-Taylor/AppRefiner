@@ -50,9 +50,10 @@ namespace AppRefiner.CodeAssist.Managed
                 .Select(p => p.Value).ToList();
 
         /// <summary>PSPACKAGEDEFN.QUALIFYPATH of the package at <paramref name="level"/> (0 = root): '.' for the root, ':' for
-        /// its direct subpackages, else the path between the root and the package (live-checked on delivered packages, 8.63).</summary>
+        /// its direct subpackages, else the path between the root and the package. The same rule keys the package in a
+        /// project, so there is one implementation: <see cref="LiveProject.AppPackagePathCompleter.QualifyPath"/>.</summary>
         public static string PackageQualifyPath(IReadOnlyList<string> packages, int level) =>
-            level == 0 ? "." : level == 1 ? ":" : string.Join(":", packages.Skip(1).Take(level - 1));
+            LiveProject.AppPackagePathCompleter.QualifyPath(packages, level);
 
         /// <summary>PSAPPCLASSDEFN.QUALIFYPATH of a class in the package at <paramref name="level"/>: ':' in the root, else the path below the root.</summary>
         public static string ClassQualifyPath(IReadOnlyList<string> packages, int level) =>
