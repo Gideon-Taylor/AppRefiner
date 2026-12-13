@@ -347,13 +347,24 @@ namespace AppRefiner.CodeAssist.Connector
                 };
             }
 
-            var ticket = session.Tickets.Create(summary, paths);
+            // Each file's hash as submitted: review applies only that content.
+            var submitted = new List<(string Path, string Sha256)>();
+            foreach (string path in paths)
+            {
+                try { submitted.Add((path, ReviewState.HashOf(session.Root, path))); }
+                catch (AgentFileBusyException)
+                {
+                    throw new ConnectorRefusal($"{path} is still being written. Submit again once it's written.", ConnectorProtocol.ErrorBusy);
+                }
+            }
+            var ticket = session.Tickets.Create(summary, submitted);
             Debug.Log($"Connector: ticket {ticket.Id} for {session.ProjectName}: {string.Join(", ", paths)}");
             session.ShowSubmission(ticket);
             // Only waiting from here (ticket state is locked on its own): the agent's other calls run meanwhile.
             ConnectorTurn.Release();
             var answered = await session.Tickets.WaitAsync(ticket.Id, SubmitWait, cancellation).ConfigureAwait(false);
             if (!answered.IsOpen) session.Tickets.MarkReported(answered.Id);
+            else session.Tickets.MarkFilesReported(answered.Id);
 
             var result = TicketJson(answered);
             result["submitted"] = true;
@@ -922,6 +933,7 @@ namespace AppRefiner.CodeAssist.Connector
                 TicketOutcome.AcceptedWithChanges => "accepted with changes",
                 TicketOutcome.Declined => "declined",
                 TicketOutcome.Superseded => "superseded",
+                TicketOutcome.Returned => "returned",
                 _ => "waiting",
             },
             ["detail"] = file.Detail,
