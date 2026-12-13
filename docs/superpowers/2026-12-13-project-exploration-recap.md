@@ -199,14 +199,13 @@ is git-ignored and lives in the developer's working tree only.
 
 - **No direct SQL writes to the database.** SELECT only. Changes go through `%Metadata`.
 - Never read or print decrypted password fields, and never store the sign-on password anywhere.
-- Never commit `agent-assist-handoff.md`. Leave the root `create/delete/update/view.pcode` files
-  alone; they are untracked developer scratch.
+- Never commit `agent-assist-handoff.md`.
 - Don't touch the developer's `ZZ_CF_*`, `ZZ_E2E_*` or `ZZ_D2_*` objects in the database.
 - Tests:
   - `dotnet test PeopleCodeParser.SelfHosted.Tests` (959 pass);
   - `dotnet test PeopleCodeTypeInfo.Tests` (232 pass);
   - build `AppRefiner` and `AppRefiner.Mcp` (0 errors).
-- **Test gap:** many managed-apply tests (pages, components, iScripts, folders, compile-argument
-  cases, ...) were written in a scratch harness outside the repo (`C:/Users/tslat/AppData/Local/Temp/claude/s/922351809226/scratchpad/rec2`, 54 `.cs` files as of 2026-12-13; it references the AppRefiner build output), not
-  in git. A temp-folder cleanup will delete them. Bringing the important ones into a real test project is worth doing
-  before large UX refactors of the apply or review code.
+- **Managed-apply tests:** the scratch harness (pages, components, iScripts, folders,
+  compile-argument cases, ...) is now in `AppRefiner.ApplyHarness/`. It's a console app with PASS/FAIL
+  lines; see its README. It isn't xUnit and isn't in the solution yet. Moving the important checks
+  into a real test project is still worth doing before large UX refactors of the apply or review code.
