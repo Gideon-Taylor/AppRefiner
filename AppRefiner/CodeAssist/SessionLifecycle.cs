@@ -1,0 +1,56 @@
+namespace AppRefiner.CodeAssist
+{
+    /// <summary>What Start Session (or a zip import) does with the session ledger it finds.</summary>
+    public enum SessionStartChoice
+    {
+        /// <summary>No session is active: begin one.</summary>
+        New,
+        /// <summary>Keep the active session and its history.</summary>
+        Continue,
+        /// <summary>End the active session, then begin a new one.</summary>
+        StartFresh,
+        /// <summary>Don't start.</summary>
+        Cancel,
+    }
+
+    /// <summary>
+    /// A code assist session lasts until End Session (spec §7.5): closing review or restarting AppRefiner keeps its
+    /// ledger, and the next Start Session asks once whether to continue it or start fresh.
+    /// </summary>
+    public static class SessionLifecycle
+    {
+        /// <summary>
+        /// New if the ledger isn't active; otherwise asks once: <paramref name="askContinue"/> returns true to continue,
+        /// false to start fresh, null to cancel. Doesn't change the ledger: the caller ends it on StartFresh.
+        /// </summary>
+        public static SessionStartChoice Decide(SessionLedger ledger, Func<bool?> askContinue)
+        {
+            if (!ledger.IsActive) return SessionStartChoice.New;
+            return askContinue() switch
+            {
+                true => SessionStartChoice.Continue,
+                false => SessionStartChoice.StartFresh,
+                null => SessionStartChoice.Cancel,
+            };
+        }
+
+        /// <summary>
+        /// The question <see cref="Dialogs.SessionContinueDialog"/> asks. <paramref name="leftovers"/>: Start Session's
+        /// form, which says how many changes wait for review (<paramref name="waiting"/>) and what runs next; false for
+        /// a zip import, which says neither.
+        /// </summary>
+        public static string ContinueText(string projectName, DateTime? startedUtc, int waiting, bool leftovers)
+        {
+            string since = startedUtc is { } at ? $", started {at.ToLocalTime():yyyy-MM-dd HH:mm}" : "";
+            string text = $"A code assist session for {projectName} is still going{since}.";
+            if (leftovers && waiting > 0)
+                text += $" {waiting} change(s) are waiting to review.";
+            text += "\r\n\r\nContinue this session, or start fresh? Starting fresh clears the list of what was applied in this session.";
+            if (leftovers)
+                text += waiting > 0
+                    ? " Either way, review opens on the waiting changes without a sync."
+                    : " Either way, the project syncs from the database.";
+            return text;
+        }
+    }
+}

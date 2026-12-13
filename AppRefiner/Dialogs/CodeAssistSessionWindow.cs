@@ -335,16 +335,22 @@ namespace AppRefiner.Dialogs
 
         private void ReviewChanges() => OpenReview();
 
+        /// <summary>What End Session's confirmation adds: ending clears the session's Applied history (spec §7.5).</summary>
+        internal const string EndClearsApplied = "This also clears the list of what was applied in this session.";
+
         private void EndSession()
         {
             if (changes.Count > 0)
             {
                 using var confirm = new MessageBoxDialog(
                     $"{changes.Count} change(s) from the agent haven't been reviewed. They stay in the folder; " +
-                    "the next session for this project will ask what to do with them. End the session?",
+                    "the next session for this project will ask what to do with them. " + EndClearsApplied + " End the session?",
                     "End Code Assist Session", MessageBoxButtons.YesNo, Handle);
                 if (confirm.ShowDialog(this) != DialogResult.Yes) return;
             }
+            // Only an explicit End Session ends the ledger; closing otherwise keeps it for the next Start Session to continue.
+            session.Ledger.End();
+            Debug.Log($"CodeAssist: session for {session.ProjectName} ended by End Session (ledger cleared)");
             Close();
         }
 

@@ -21,6 +21,9 @@ namespace AppRefiner.Commands.BuiltIn
         protected override string? OpenSessionBlocks =>
             "A code assist session is open for this project. End it first (its changes stay in the folder), then export.";
 
+        /// <summary>Export only syncs and records a baseline: it never begins a session or asks to continue one.</summary>
+        protected override bool TracksSession => false;
+
         private protected override string? AfterBaseline(SyncTarget target, SessionRepository repository, string projectName,
             IProgress<SyncProgress> progress)
         {
@@ -131,6 +134,7 @@ namespace AppRefiner.Commands.BuiltIn
                 // Nothing new; if an earlier import is still waiting, that's what they want to look at.
                 if (plan.AlreadyThere > 0 && DebugProjectUi.Confirm(appDesigner, Title, report, "Review"))
                 {
+                    if (!BeginOrContinue(appDesigner, root, projectName)) return;
                     TicketImport(root, plan, zipPath);
                     StartCodeAssistSessionCommand.ShowWindow(appDesigner, mainForm, root, projectName,
                         $"Changes from {Path.GetFileName(zipPath)}.", openReview: true);
@@ -141,11 +145,31 @@ namespace AppRefiner.Commands.BuiltIn
             }
 
             if (!DebugProjectUi.Confirm(appDesigner, Title, report, "Import and Review")) return;
+            if (!BeginOrContinue(appDesigner, root, projectName)) return;
             int imported = SessionTransfer.Apply(root, plan);
             TicketImport(root, plan, zipPath);
             string note = $"Imported {imported} change(s) from {Path.GetFileName(zipPath)}." +
                           (conflicts.Count > 0 ? $" {conflicts.Count} not imported (changed here since the export)." : "");
             StartCodeAssistSessionCommand.ShowWindow(appDesigner, mainForm, root, projectName, note, openReview: true);
+        }
+
+        /// <summary>
+        /// The import starts a session if none is going (at the folder's HEAD, before its tickets are made); one still going
+        /// is continued or started fresh, as Start Session asks (without the leftover wording). False: cancelled, import
+        /// nothing. An open session's own ledger is used, so its window sees the change.
+        /// </summary>
+        private static bool BeginOrContinue(AppDesignerProcess appDesigner, string root, string projectName)
+        {
+            var ledger = CodeAssistSession.Find(root)?.Ledger ?? new SessionLedger(root);
+            var choice = SessionLifecycle.Decide(ledger,
+                () => StartCodeAssistSessionCommand.AskContinue(appDesigner, Title, projectName, ledger, 0, leftovers: false));
+            Debug.Log($"CodeAssist: import for {projectName}: {choice}");
+            if (choice == SessionStartChoice.Cancel) return false;
+            if (choice == SessionStartChoice.Continue) return true;
+            if (choice == SessionStartChoice.StartFresh) ledger.End();
+            if (new SessionRepository(root).BaselineId is { } head) ledger.Begin(head);
+            else Debug.Log($"CodeAssist: {root} has no commit to begin the session at");
+            return true;
         }
 
         /// <summary>

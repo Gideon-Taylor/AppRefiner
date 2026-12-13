@@ -72,6 +72,12 @@ namespace AppRefiner.Dialogs
 
         /// <summary>The session is ending anyway (its window is closing): close without asking.</summary>
         private bool sessionEnding;
+
+        /// <summary>
+        /// The End Session button closed review: the session's ledger (its Applied history) is cleared. Closing any other way
+        /// (the X, Escape, App Designer going away) ends the live session but keeps the ledger, so Start Session offers Continue.
+        /// </summary>
+        private bool endRequested;
         private readonly ToolTip toolTip = new();
         private List<ReviewItem> items = new();
         private bool busy;
@@ -326,7 +332,11 @@ namespace AppRefiner.Dialogs
                 session.ForgetTablespaces(); // Check Again reads the tablespace list again too
                 await LoadAsync();
             };
-            closeButton.Click += (s, e) => Close();
+            closeButton.Click += (s, e) =>
+            {
+                endRequested = true;
+                Close();
+            };
             Style(requestsButton, "Requests", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
             requestsButton.Click += (s, e) => session.Window?.OpenRequests();
             bottom.Controls.AddRange(new Control[] { applyButton, rejectButton, doneButton, applyAllButton, copyListButton, refreshButton, requestsButton, agentButton, closeButton });
@@ -1998,6 +2008,7 @@ namespace AppRefiner.Dialogs
             if (Blocked && e.CloseReason == CloseReason.UserClosing && !sessionEnding)
             {
                 e.Cancel = true;
+                endRequested = false;
                 base.OnFormClosing(e);
                 return;
             }
@@ -2005,10 +2016,12 @@ namespace AppRefiner.Dialogs
             if (!sessionEnding && e.CloseReason == CloseReason.UserClosing)
             {
                 int open = items.Count(i => i.Status != ReviewStatus.Done);
+                string clears = endRequested ? CodeAssistSessionWindow.EndClearsApplied + " " : "";
                 if (open > 0 && !Confirm($"{open} change(s) from the agent haven't been reviewed. They stay in the folder; the next " +
-                                         "session for this project will ask what to do with them. End the session?"))
+                                         $"session for this project will ask what to do with them. {clears}End the session?"))
                     e.Cancel = true;
             }
+            if (e.Cancel) endRequested = false;
             base.OnFormClosing(e);
         }
 
@@ -2021,8 +2034,14 @@ namespace AppRefiner.Dialogs
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            base.OnFormClosed(e);
+            // Before FormClosed closes the session window. Unsubscribed first: this window is going, it needn't reload.
             session.Ledger.Changed -= OnSubmissionChanged;
+            if (endRequested)
+            {
+                session.Ledger.End();
+                Debug.Log($"CodeAssist: session for {session.ProjectName} ended by End Session (ledger cleared)");
+            }
+            base.OnFormClosed(e);
             session.Tickets.Changed -= OnSubmissionChanged;
             toolTip.Dispose();
             italicFont?.Dispose();
