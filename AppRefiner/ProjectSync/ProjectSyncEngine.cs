@@ -237,6 +237,8 @@ namespace AppRefiner.ProjectSync
                     continue;
                 }
 
+                // The filter's owner check and the export read the same definition: one read for both (this item only).
+                using var sharedRead = Database.Models.GenericDefinitionReader.ShareReads();
                 string? skipReason = context.Filter.Reject(handler.Subject(item), dataManager);
                 if (skipReason != null)
                 {
