@@ -409,11 +409,26 @@ namespace AppRefiner.CodeAssist
                 ? $"AppRefiner/App Designer filled in: {string.Join(", ", filled.Take(12))}{(filled.Count > 12 ? $" and {filled.Count - 12} more" : "")}"
                 : null;
 
+        /// <summary>
+        /// How a file read back after a save goes into the session's history (<see cref="SessionHistory"/>): the agent's
+        /// version as written, or with the developer's changes; null for a file the agent never touched (only App Designer
+        /// changed it), which isn't the session's work.
+        /// </summary>
+        public static TicketOutcome? HistoryOutcome(ResyncKind kind) => kind switch
+        {
+            ResyncKind.AgentVersionSaved => TicketOutcome.Accepted,
+            ResyncKind.SavedDifferently => TicketOutcome.AcceptedWithChanges,
+            _ => null,
+        };
+
         internal static void Commit(CodeAssistSession session, List<string> commit, ResyncResult result)
         {
             if (commit.Count == 0) return;
             var repository = session.Repository;
-            repository.CommitPaths(commit, $"Saved in App Designer: {string.Join(", ", commit)} ({DateTime.Now:yyyy-MM-dd HH:mm})");
+            // Before the tickets are settled below: the history takes each file's open ticket.
+            TicketOutcome? HistoryOutcomeOf(string path) =>
+                result.Files.FirstOrDefault(f => TicketStore.SamePath(f.Path, path)) is { } file ? HistoryOutcome(file.Kind) : null;
+            SessionHistory.CommitSettled(session, commit, HistoryOutcomeOf, $"Saved in App Designer: {string.Join(", ", commit)} ({DateTime.Now:yyyy-MM-dd HH:mm})");
             var state = ReviewState.Load(session.Root);
             int marks = state.Marks.Count;
             state.Prune(repository.Changes().Select(c => c.Path));

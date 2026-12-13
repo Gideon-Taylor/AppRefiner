@@ -400,7 +400,10 @@ namespace AppRefiner.Dialogs
             {
                 (items, spaces) = await Task.Run(() =>
                 {
-                    var planned = ReviewPlanner.Plan(session, session.Repository.Changes());
+                    var changes = session.Repository.Changes();
+                    // A safety net, on a full load only: holds, counts and notes of files that aren't changes any more.
+                    session.Ledger.Prune(changes.Select(c => c.Path));
+                    var planned = ReviewPlanner.Plan(session, changes);
                     return (planned, ReadTablespaceChoices(planned));
                 });
                 resultLabel.Text = "";
@@ -1359,6 +1362,8 @@ namespace AppRefiner.Dialogs
                 if (!string.IsNullOrWhiteSpace(reason)) why += $". Reason: {reason}";
                 session.Notice(new[] { new FileNotice(item.Path, why) });
                 session.Tickets.Settle(item.Path, TicketOutcome.Declined, string.IsNullOrWhiteSpace(reason) ? "declined (no reason given)" : reason!);
+                // Rejected is no history; the file's hold, failure count and progress note end with it.
+                SessionHistory.Released(session, item.Path);
                 int index = items.IndexOf(item);
                 items.Remove(item);
                 string? next = items.Count == 0 ? null : items[Math.Min(index, items.Count - 1)].Path;
