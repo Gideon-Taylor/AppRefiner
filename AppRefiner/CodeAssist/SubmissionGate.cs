@@ -59,20 +59,27 @@ namespace AppRefiner.CodeAssist
         /// <see cref="RefuseUnlessSubmitted"/> for the other files whose content a plan saves
         /// (<see cref="Managed.ManagedPlan.ContentFiles"/>): the first that is a change (<paramref name="isChanged"/>) and isn't
         /// submitted as it is now (or held) refuses the Apply. One that isn't a change is what was synced: nothing of the agent's.
+        /// <paramref name="display"/>: the definition being applied, for the message.
         /// </summary>
-        public static string? RefuseUnlessContentSubmitted(CodeAssistSession session, IEnumerable<string> contentFiles, Func<string, bool> isChanged)
+        public static string? RefuseUnlessContentSubmitted(CodeAssistSession session, string display, IEnumerable<string> contentFiles, Func<string, bool> isChanged)
         {
             foreach (string file in contentFiles)
-                if (isChanged(file) && RefuseUnlessSubmitted(session, file) is { } refusal) return refusal;
+            {
+                if (!isChanged(file)) continue;
+                var submission = Evaluate(session, file);
+                if (Allows(submission)) continue;
+                Debug.Log($"CodeAssist: {display} not applied: it saves {file}, which is {submission} at Apply");
+                return $"{display} can't be applied yet: it saves {file}, which the agent hasn't submitted (or changed after submitting).";
+            }
             return null;
         }
 
-        /// <summary><see cref="RefuseUnlessContentSubmitted(CodeAssistSession, IEnumerable{string}, Func{string, bool})"/> against the session's current changes.</summary>
-        public static string? RefuseUnlessContentSubmitted(CodeAssistSession session, IReadOnlyCollection<string> contentFiles)
+        /// <summary><see cref="RefuseUnlessContentSubmitted(CodeAssistSession, string, IEnumerable{string}, Func{string, bool})"/> against the session's current changes.</summary>
+        public static string? RefuseUnlessContentSubmitted(CodeAssistSession session, string display, IReadOnlyCollection<string> contentFiles)
         {
             if (contentFiles.Count == 0) return null;
             var changed = new HashSet<string>(session.Repository.Changes().Select(c => TicketStore.NormalizePath(c.Path)), StringComparer.OrdinalIgnoreCase);
-            return RefuseUnlessContentSubmitted(session, contentFiles, f => changed.Contains(TicketStore.NormalizePath(f)));
+            return RefuseUnlessContentSubmitted(session, display, contentFiles, f => changed.Contains(TicketStore.NormalizePath(f)));
         }
     }
 }

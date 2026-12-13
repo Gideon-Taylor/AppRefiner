@@ -79,8 +79,8 @@ namespace AppRefiner.CodeAssist.Managed
                     return new ManagedApplyResult(false, changedMeanwhile);
                 if (plan == null) return new ManagedApplyResult(false, $"AppRefiner can't apply {item.Path}.");
                 // So must the other files whose content the plan saves (a view's view.sql): read by the plan, checked after it.
-                if (SubmissionGate.RefuseUnlessContentSubmitted(session, plan.ContentFiles) is { } contentNotSubmitted)
-                    return new ManagedApplyResult(false, $"{plan.Display} can't be applied: it saves {contentNotSubmitted}.");
+                if (SubmissionGate.RefuseUnlessContentSubmitted(session, plan.Display, plan.ContentFiles) is { } contentNotSubmitted)
+                    return new ManagedApplyResult(false, contentNotSubmitted);
                 if (plan.Problems.Count > 0 || plan.Waiting.Count > 0)
                     return new ManagedApplyResult(false, $"{plan.Display} can't be applied: " +
                         string.Join(" ", plan.Problems.Concat(plan.Waiting.Select(w => w.Message))));
