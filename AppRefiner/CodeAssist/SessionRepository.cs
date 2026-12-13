@@ -227,8 +227,20 @@ namespace AppRefiner.CodeAssist
         public byte[]? BaselineContent(string path)
         {
             using var repo = new Git.Repository(Root);
-            var entry = repo.Head.Tip?[path.Replace('\\', '/')];
-            if (entry?.Target is not Git.Blob blob) return null;
+            return ReadBlob(repo.Head.Tip, path);
+        }
+
+        /// <summary>The file's content in commit <paramref name="commitSha"/>, or null if the path (or the commit) isn't there.</summary>
+        public byte[]? ContentAt(string commitSha, string path)
+        {
+            if (!Git.Repository.IsValid(Root)) return null;
+            using var repo = new Git.Repository(Root);
+            return ReadBlob(repo.Lookup(commitSha, Git.ObjectType.Commit) as Git.Commit, path);
+        }
+
+        private static byte[]? ReadBlob(Git.Commit? commit, string path)
+        {
+            if (commit?[path.Replace('\\', '/')]?.Target is not Git.Blob blob) return null;
             using var stream = blob.GetContentStream();
             using var memory = new MemoryStream();
             stream.CopyTo(memory);

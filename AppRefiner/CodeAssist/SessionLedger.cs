@@ -1,0 +1,252 @@
+using AppRefiner.ProjectSync;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace AppRefiner.CodeAssist
+{
+    /// <summary>
+    /// A code assist session's own state, kept until End Session (across AppRefiner and App Designer restarts):
+    /// the commit it started from, the agent's progress notes, failed-Apply counts, files the developer has taken
+    /// over (holds), and what review settled this session (the Applied history). Paths compare as
+    /// <see cref="TicketStore.SamePath"/> does. Saved on every change; thread-safe.
+    /// </summary>
+    public sealed class SessionLedger
+    {
+        public const string FileName = SyncPaths.MetaDir + "/session.json";
+
+        /// <summary>A file the developer is fixing: why, the agent's explanation if it handed the file over, and since when.</summary>
+        public sealed record Hold(string Reason, string? AgentText, DateTime SinceUtc, bool HandedOffByAgent);
+
+        /// <summary>
+        /// A file this session settled through review. <see cref="BeforeCommit"/> is the commit holding the file as it was
+        /// before the agent's first change this session (null: no such commit, the file is new); a later settle keeps it, so
+        /// the diff stays cumulative. <see cref="Earlier"/> holds the previous settles of the path, most recent first.
+        /// </summary>
+        public sealed record SettledEntry(string Path, string? BeforeCommit, string AfterCommit, TicketOutcome Outcome, DateTime AtUtc,
+            int? TicketId, IReadOnlyList<SettledEntry>? Earlier);
+
+        private sealed record ProgressNote(string Note, DateTime AtUtc);
+
+        private sealed class State
+        {
+            public string? StartCommit { get; set; }
+            public DateTime? StartedUtc { get; set; }
+            public bool Ended { get; set; }
+            public Dictionary<string, ProgressNote> Progress { get; set; } = NewMap<ProgressNote>();
+            public Dictionary<string, int> Failures { get; set; } = NewMap<int>();
+            public Dictionary<string, Hold> Holds { get; set; } = NewMap<Hold>();
+            public List<SettledEntry> History { get; set; } = new();
+        }
+
+        private static readonly JsonSerializerOptions JsonOptions = new()
+        {
+            WriteIndented = true,
+            Converters = { new JsonStringEnumConverter() },
+        };
+
+        private readonly string root;
+        private readonly object sync = new();
+        private State state;
+
+        public SessionLedger(string root)
+        {
+            this.root = root;
+            state = Load(root);
+        }
+
+        /// <summary>Raised (any thread) after every change is saved, for the windows.</summary>
+        public event Action? Changed;
+
+        // ---- Lifecycle
+
+        public string? StartCommit { get { lock (sync) return state.StartCommit; } }
+
+        public DateTime? StartedUtc { get { lock (sync) return state.StartedUtc; } }
+
+        /// <summary>A session has begun and not been ended.</summary>
+        public bool IsActive { get { lock (sync) return state.StartCommit != null && !state.Ended; } }
+
+        /// <summary>Starts a session from this commit, clearing anything left from an earlier one.</summary>
+        public void Begin(string startCommit) => Update(() =>
+            state = new State { StartCommit = startCommit, StartedUtc = DateTime.UtcNow });
+
+        /// <summary>Ends the session: clears its state (not the files or git history).</summary>
+        public void End() => Update(() => state = new State { Ended = true });
+
+        // ---- Progress notes
+
+        public void SetProgress(IEnumerable<string> paths, string note)
+        {
+            var list = paths.ToList();
+            Update(() =>
+            {
+                var now = DateTime.UtcNow;
+                foreach (var path in list) state.Progress[Key(path)] = new ProgressNote(note, now);
+            });
+        }
+
+        public (string Note, DateTime AtUtc)? ProgressFor(string path)
+        {
+            lock (sync) return state.Progress.TryGetValue(Key(path), out var p) ? (p.Note, p.AtUtc) : null;
+        }
+
+        public void ClearProgress(string path) => Update(() => state.Progress.Remove(Key(path)));
+
+        // ---- Failed-Apply counts
+
+        public int FailureCount(string path)
+        {
+            lock (sync) return state.Failures.TryGetValue(Key(path), out int n) ? n : 0;
+        }
+
+        /// <summary>Counts one more failed Apply for the file; returns the new count.</summary>
+        public int RecordFailure(string path)
+        {
+            int count = 0;
+            Update(() =>
+            {
+                string key = Key(path);
+                count = (state.Failures.TryGetValue(key, out int n) ? n : 0) + 1;
+                state.Failures[key] = count;
+            });
+            return count;
+        }
+
+        public void ClearFailures(string path) => Update(() => state.Failures.Remove(Key(path)));
+
+        // ---- Developer holds
+
+        public void SetHold(string path, Hold hold) => Update(() => state.Holds[Key(path)] = hold);
+
+        public Hold? HoldFor(string path)
+        {
+            lock (sync) return state.Holds.TryGetValue(Key(path), out var hold) ? hold : null;
+        }
+
+        /// <summary>Ends the file's hold; returns it, or null if it had none.</summary>
+        public Hold? ReleaseHold(string path)
+        {
+            Hold? released = null;
+            Update(() => state.Holds.Remove(Key(path), out released));
+            return released;
+        }
+
+        // ---- Settled history
+
+        /// <summary>
+        /// Records that review settled the file. Settled again (it had become a change again), the entry keeps its first
+        /// <see cref="SettledEntry.BeforeCommit"/>, takes the new commit, outcome and ticket, and keeps the previous settle in
+        /// <see cref="SettledEntry.Earlier"/>; it stays where it was in <see cref="History"/>.
+        /// </summary>
+        public void RecordSettled(string path, string? beforeCommit, string afterCommit, TicketOutcome outcome, int? ticketId) => Update(() =>
+        {
+            string key = Key(path);
+            int index = state.History.FindIndex(e => TicketStore.SamePath(e.Path, key));
+            if (index < 0)
+            {
+                state.History.Add(new SettledEntry(key, beforeCommit, afterCommit, outcome, DateTime.UtcNow, ticketId, null));
+                return;
+            }
+            var previous = state.History[index];
+            var earlier = new List<SettledEntry> { previous with { Earlier = null } };
+            if (previous.Earlier != null) earlier.AddRange(previous.Earlier);
+            state.History[index] = new SettledEntry(previous.Path, previous.BeforeCommit, afterCommit, outcome, DateTime.UtcNow, ticketId, earlier);
+        });
+
+        /// <summary>What this session settled, ordered by first settle.</summary>
+        public IReadOnlyList<SettledEntry> History()
+        {
+            lock (sync) return state.History.ToList();
+        }
+
+        /// <summary>Whether the settled file was new, changed or deleted, from its content at the entry's before and after commits.</summary>
+        public static FileChange ChangeKind(SessionRepository repo, SettledEntry e)
+        {
+            bool before = e.BeforeCommit != null && repo.ContentAt(e.BeforeCommit, e.Path) != null;
+            bool after = repo.ContentAt(e.AfterCommit, e.Path) != null;
+            if (!before && after) return FileChange.Added;
+            if (before && !after) return FileChange.Deleted;
+            return FileChange.Modified;
+        }
+
+        /// <summary>Drops holds, failure counts and progress notes for files that aren't changes any more. History stays.</summary>
+        public void Prune(IEnumerable<string> changedPaths)
+        {
+            var keep = new HashSet<string>(changedPaths.Select(Key), StringComparer.OrdinalIgnoreCase);
+            bool changed = false;
+            lock (sync)
+            {
+                changed |= RemoveExcept(state.Progress, keep);
+                changed |= RemoveExcept(state.Failures, keep);
+                changed |= RemoveExcept(state.Holds, keep);
+                if (changed) SaveLocked();
+            }
+            if (changed) RaiseChanged();
+        }
+
+        // ---- Plumbing
+
+        private static string Key(string path) => TicketStore.NormalizePath(path);
+
+        private static Dictionary<string, T> NewMap<T>() => new(StringComparer.OrdinalIgnoreCase);
+
+        private static bool RemoveExcept<T>(Dictionary<string, T> map, HashSet<string> keep)
+        {
+            var gone = map.Keys.Where(k => !keep.Contains(k)).ToList();
+            foreach (var key in gone) map.Remove(key);
+            return gone.Count > 0;
+        }
+
+        /// <summary>Applies a change under the lock, saves, then raises <see cref="Changed"/> outside it.</summary>
+        private void Update(Action change)
+        {
+            lock (sync)
+            {
+                change();
+                SaveLocked();
+            }
+            RaiseChanged();
+        }
+
+        private void RaiseChanged()
+        {
+            try { Changed?.Invoke(); }
+            catch (Exception ex) { Debug.LogException(ex, "CodeAssist: a session ledger Changed handler failed"); }
+        }
+
+        private static State Load(string root)
+        {
+            try
+            {
+                string path = SyncPaths.Absolute(root, FileName);
+                if (!File.Exists(path)) return new State();
+                var loaded = JsonSerializer.Deserialize<State>(File.ReadAllText(path), JsonOptions) ?? new State();
+                // The serializer builds ordinal dictionaries; keys compare ignoring case.
+                loaded.Progress = new Dictionary<string, ProgressNote>(loaded.Progress ?? new(), StringComparer.OrdinalIgnoreCase);
+                loaded.Failures = new Dictionary<string, int>(loaded.Failures ?? new(), StringComparer.OrdinalIgnoreCase);
+                loaded.Holds = new Dictionary<string, Hold>(loaded.Holds ?? new(), StringComparer.OrdinalIgnoreCase);
+                loaded.History ??= new();
+                return loaded;
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: couldn't read {FileName}: {ex.Message}");
+                return new State();
+            }
+        }
+
+        private void SaveLocked()
+        {
+            try
+            {
+                string path = SyncPaths.Absolute(root, FileName);
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, JsonSerializer.Serialize(state, JsonOptions));
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: couldn't write {FileName}: {ex.Message}");
+            }
+        }
+    }
+}

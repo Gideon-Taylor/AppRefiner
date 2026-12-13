@@ -21,10 +21,14 @@ namespace AppRefiner.CodeAssist
             Repository = new SessionRepository(root);
             Tickets = new TicketStore(root);
             Tickets.Changed += RefreshWindow;
+            Ledger = new SessionLedger(root);
         }
 
         /// <summary>The agent's submit_changes requests and what the developer did with them.</summary>
         public TicketStore Tickets { get; }
+
+        /// <summary>This session's state: start commit, progress notes, failure counts, developer holds and settled history.</summary>
+        public SessionLedger Ledger { get; }
 
         /// <summary>The agent submitted changes: review comes forward on the first of them. Any thread.</summary>
         internal void ShowSubmission(Ticket ticket)

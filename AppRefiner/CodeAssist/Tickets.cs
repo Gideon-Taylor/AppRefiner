@@ -414,8 +414,11 @@ namespace AppRefiner.CodeAssist
             catch (Exception ex) { Debug.LogException(ex, "CodeAssist: a ticket Changed handler failed"); }
         }
 
-        private static bool SamePath(string a, string b) =>
-            string.Equals(a.Replace('\\', '/'), b.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase);
+        /// <summary>A session path as tickets and the session ledger compare it: forward slashes (compared ignoring case).</summary>
+        internal static string NormalizePath(string path) => path.Replace('\\', '/');
+
+        internal static bool SamePath(string a, string b) =>
+            string.Equals(NormalizePath(a), NormalizePath(b), StringComparison.OrdinalIgnoreCase);
 
         private static State Load(string root)
         {
