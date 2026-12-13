@@ -149,7 +149,7 @@ static class ReBaselineTests
             session.Repository.CommitPaths(new[] { Full }, "baseline FULL");
             const string FullAgent = "page: ZZ_C9_FULL\ncontrols: [old, new]\n";
             Write(Full, Synced(Full, FullAgent));
-            session.Tickets.Create("full", new[] { Full });
+            session.Tickets.Create("full", new[] { (Full, ReviewState.HashOf(root, Full)) });
             Check(session.Tickets.OpenFor(Full) != null, "fix 1: (setup) the change has an open ticket");
             var fullItem = new ReviewItem(new ChangedFile(Full, FileChange.Modified), ReviewCategory.Definition);
             var fullRes = ReviewResolver.Rebaseline(session, fullItem, new PageChanges().ItemFor(Full)!, new[] { new SyncFile(Full, FullAgent) });
@@ -163,7 +163,7 @@ static class ReBaselineTests
             Write(Gone, "page: ZZ_C9_GONE\n");
             session.Repository.CommitPaths(new[] { Gone }, "baseline GONE");
             File.Delete(SyncPaths.Absolute(root, Gone));
-            session.Tickets.Create("gone", new[] { Gone });
+            session.Tickets.Create("gone", new[] { (Gone, ReviewState.HashOf(root, Gone)) });
             var goneItem = new ReviewItem(new ChangedFile(Gone, FileChange.Deleted), ReviewCategory.Definition);
             var goneRes = ReviewResolver.Rebaseline(session, goneItem, new PageChanges().ItemFor(Gone)!, Array.Empty<SyncFile>());
             Check(goneRes.Resolved && goneRes.Message.Contains("nothing left to apply") && Base(Gone) == null

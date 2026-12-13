@@ -203,6 +203,7 @@ indexes:
         fails += ComponentToolbarTests.Run();
         fails += CompileArgTests.Run();
         fails += FinalFix2Tests.Run();
+        fails += TicketStoreTests.Run();
         if (Environment.GetEnvironmentVariable("CT_LIVE_DIR") is { } ctdir) { LiveToolbarGen.Run(ctdir); return 0; }
         if (Environment.GetEnvironmentVariable("PF_LIVE_DIR") is { } pfdir) { LiveFolderGen.Run(pfdir); return 0; }
         if (Environment.GetEnvironmentVariable("HT_LIVE_DIR") is { } htdir) { LiveHtmlGen.Run(htdir); return 0; }

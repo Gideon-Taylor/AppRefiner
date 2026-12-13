@@ -15,13 +15,33 @@ namespace AppRefiner.CodeAssist
         Declined,
         /// <summary>The agent submitted the file again in a later ticket.</summary>
         Superseded,
+        /// <summary>Sent back to the agent to fix (an Apply failed), with what went wrong.</summary>
+        Returned,
+    }
+
+    /// <summary>Who opened a ticket.</summary>
+    public enum TicketOrigin
+    {
+        /// <summary>The agent, with submit_changes.</summary>
+        Agent = 0,
+        /// <summary>The developer imported the files (a zip).</summary>
+        Import,
+        /// <summary>The developer treated the files as submitted.</summary>
+        Developer,
     }
 
     public sealed class TicketFile
     {
         public string Path { get; set; } = string.Empty;
+
+        /// <summary>The file's content hash when it was submitted (<see cref="ReviewState.HashOf"/>); null in tickets from before hashes were kept.</summary>
+        public string? Sha256 { get; set; }
+
         public TicketOutcome? Outcome { get; set; }
         public string? Detail { get; set; }
+
+        /// <summary>The agent has been told this file's outcome on its own (a Returned file, while its ticket may still be open).</summary>
+        public bool Reported { get; set; }
     }
 
     /// <summary>The developer's answer to a definition request.</summary>
@@ -69,6 +89,7 @@ namespace AppRefiner.CodeAssist
     {
         public int Id { get; set; }
         public string Summary { get; set; } = string.Empty;
+        public TicketOrigin Origin { get; set; }
         public DateTime SubmittedUtc { get; set; }
         public DateTime? ClosedUtc { get; set; }
         public List<TicketFile> Files { get; set; } = new();
@@ -81,14 +102,19 @@ namespace AppRefiner.CodeAssist
 
         [JsonIgnore] public bool IsOpen => ClosedUtc == null;
 
-        /// <summary>The developer answered (closed, or a definition request deferred): the agent's wait is over.</summary>
-        [JsonIgnore] public bool IsAnswered => !IsOpen || Request?.Answer == RequestAnswer.Deferred;
+        /// <summary>A file in it was sent back to the agent.</summary>
+        [JsonIgnore] public bool AnyReturned => Files.Any(f => f.Outcome == TicketOutcome.Returned);
+
+        /// <summary>
+        /// The developer answered (closed, a definition request deferred, or a file sent back): the agent's wait is over.
+        /// </summary>
+        [JsonIgnore] public bool IsAnswered => !IsOpen || Request?.Answer == RequestAnswer.Deferred || AnyReturned;
     }
 
     /// <summary>
     /// A session's tickets, in .apprefiner/tickets.json (so they survive closing AppRefiner). A ticket
-    /// closes when every file in it is settled: read back after a save, marked done, rejected, or
-    /// submitted again. Closed tickets the agent hasn't been told about go out with its next call.
+    /// closes when every file in it is settled: read back after a save, marked done, rejected, sent
+    /// back to the agent, or submitted again. Closed tickets the agent hasn't been told about go out with its next call.
     /// Thread-safe.
     /// </summary>
     public sealed class TicketStore
@@ -122,21 +148,28 @@ namespace AppRefiner.CodeAssist
         /// <summary>Raised (any thread) when tickets open or close, for the windows.</summary>
         public event Action? Changed;
 
-        /// <summary>Opens a ticket for these files; an open ticket that has any of them gets them marked superseded.</summary>
-        public Ticket Create(string summary, IReadOnlyList<string> paths)
+        /// <summary>
+        /// Opens a ticket for these files, each with its content hash; an open ticket that has any of them
+        /// gets them marked superseded. Only the agent's tickets are reported to it: the developer's own
+        /// (imported, treated as submitted) start out reported.
+        /// </summary>
+        public Ticket Create(string summary, IReadOnlyList<(string Path, string Sha256)> files, TicketOrigin origin = TicketOrigin.Agent)
         {
             Ticket ticket;
             var closed = new List<Ticket>();
+            bool reported = origin != TicketOrigin.Agent;
             lock (sync)
             {
                 ticket = new Ticket
                 {
                     Id = state.NextId++,
                     Summary = summary,
+                    Origin = origin,
                     SubmittedUtc = DateTime.UtcNow,
-                    Files = paths.Select(p => new TicketFile { Path = p }).ToList(),
+                    Files = files.Select(f => new TicketFile { Path = f.Path, Sha256 = f.Sha256, Reported = reported }).ToList(),
+                    Reported = reported,
                 };
-                foreach (var path in paths)
+                foreach (var (path, _) in files)
                     if (SettleLocked(path, TicketOutcome.Superseded, $"submitted again in ticket {ticket.Id}") is { } done) closed.Add(done);
                 state.Tickets.Add(ticket);
                 SaveLocked();
@@ -228,16 +261,31 @@ namespace AppRefiner.CodeAssist
             lock (sync) return OpenForLocked(path);
         }
 
-        /// <summary>Records what happened to a submitted file (no-op if it isn't in an open ticket).</summary>
-        public void Settle(string path, TicketOutcome outcome, string detail)
+        /// <summary>The newest ticket entry for a file, open or closed, settled or not.</summary>
+        public (Ticket Ticket, TicketFile File)? LatestFor(string path)
         {
-            Ticket? closed;
             lock (sync)
             {
-                closed = SettleLocked(path, outcome, detail);
+                foreach (var ticket in state.Tickets.OrderByDescending(t => t.Id))
+                    if (ticket.Files.LastOrDefault(f => SamePath(f.Path, path)) is { } file) return (ticket, file);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Records what happened to a submitted file (no-op if it isn't in an open ticket). A file sent
+        /// back (Returned) ends the agent's wait at once, even though the ticket stays open.
+        /// </summary>
+        public void Settle(string path, TicketOutcome outcome, string detail)
+        {
+            Ticket? answered;
+            lock (sync)
+            {
+                var open = OpenForLocked(path);
+                answered = SettleLocked(path, outcome, detail) ?? (outcome == TicketOutcome.Returned ? open : null);
                 SaveLocked();
             }
-            Signal(closed == null ? Array.Empty<Ticket>() : new[] { closed });
+            Signal(answered == null ? Array.Empty<Ticket>() : new[] { answered });
         }
 
         /// <summary>Waits until the ticket is answered (closed, or a request deferred) or the time is up; the ticket either way.</summary>
@@ -270,18 +318,47 @@ namespace AppRefiner.CodeAssist
                 var ticket = state.Tickets.FirstOrDefault(t => t.Id == id);
                 if (ticket == null || ticket.IsOpen || ticket.Reported) return;
                 ticket.Reported = true;
+                MarkReturnedLocked(ticket);
                 SaveLocked();
             }
         }
 
-        /// <summary>Closed tickets the agent hasn't been told about; marks them told.</summary>
+        /// <summary>The agent has been told about this ticket's returned files (in the answer to its own call).</summary>
+        public void MarkFilesReported(int id)
+        {
+            lock (sync)
+            {
+                if (state.Tickets.FirstOrDefault(t => t.Id == id) is { } ticket && MarkReturnedLocked(ticket)) SaveLocked();
+            }
+        }
+
+        /// <summary>Closed tickets the agent hasn't been told about; marks them told (their returned files too).</summary>
         public List<Ticket> TakeClosedUnreported()
         {
             lock (sync)
             {
                 var taken = state.Tickets.Where(t => !t.IsOpen && !t.Reported).ToList();
                 if (taken.Count == 0) return taken;
-                foreach (var t in taken) t.Reported = true;
+                foreach (var t in taken)
+                {
+                    t.Reported = true;
+                    MarkReturnedLocked(t);
+                }
+                SaveLocked();
+                return taken;
+            }
+        }
+
+        /// <summary>Files sent back to the agent that it hasn't been told about, open ticket or closed; marks them told.</summary>
+        public List<(int TicketId, TicketFile File)> TakeReturnedUnreported()
+        {
+            lock (sync)
+            {
+                var taken = state.Tickets
+                    .SelectMany(t => t.Files.Where(f => f.Outcome == TicketOutcome.Returned && !f.Reported).Select(f => (t.Id, f)))
+                    .ToList();
+                if (taken.Count == 0) return taken;
+                foreach (var (_, file) in taken) file.Reported = true;
                 SaveLocked();
                 return taken;
             }
@@ -310,6 +387,18 @@ namespace AppRefiner.CodeAssist
             ticket.ClosedUtc = DateTime.UtcNow;
             Debug.Log($"CodeAssist: ticket {ticket.Id} closed: " + string.Join(", ", ticket.Files.Select(f => $"{f.Path} {f.Outcome}")));
             return ticket;
+        }
+
+        /// <summary>Marks the ticket's returned files told; whether any weren't.</summary>
+        private static bool MarkReturnedLocked(Ticket ticket)
+        {
+            bool changed = false;
+            foreach (var file in ticket.Files.Where(f => f.Outcome == TicketOutcome.Returned && !f.Reported))
+            {
+                file.Reported = true;
+                changed = true;
+            }
+            return changed;
         }
 
         /// <summary>Ends the waits of these answered tickets and tells the windows.</summary>
