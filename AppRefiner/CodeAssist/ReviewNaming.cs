@@ -82,7 +82,7 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>
         /// The group and readable name of the changed file at <paramref name="path"/>. With its <paramref name="item"/>, the
-        /// name is the program's, text definition's or managed plan's own; without one (a settled change from the session's
+        /// name is the program's or managed plan's own (a text definition's is read from the path either way); without one (a settled change from the session's
         /// history) a program is read from the path (<see cref="ProgramPaths"/>, which loads the sync manifest: pass one to
         /// the other overload when describing many).
         /// </summary>
@@ -101,7 +101,9 @@ namespace AppRefiner.CodeAssist
             var program = item != null ? item.Program : pcode ? paths?.Find(normal, out _) : null;
             string name = program != null ? ProgramName(program)
                 : group == ReviewGroup.Notes ? NoteName(relative)
-                : item?.TextDefinition is { Kind: not TextKind.ViewSql } text ? text.Display
+                // From the path, with or without the item, so a change and its later Applied row read the same. (An App
+                // Engine statement's display name needs the database: it's named by its path both times.)
+                : TextDefinition.FromPath(relative, out _) is { Kind: not TextKind.ViewSql } text ? text.Display
                 : item?.Managed is { } plan ? plan.Name
                 : PathName(group, segments);
             return (group, reference ? name + "  (.refs)" : name);

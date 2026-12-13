@@ -78,7 +78,8 @@ static class ReviewNamingTests
         Is(root, "roles/My Role.yaml", ReviewGroup.Security, "My Role");
         Is(root, "integration_broker/service_operations/MY_OP.yaml", ReviewGroup.IntegrationBroker, "MY_OP");
         Is(root, "integration_broker/documents/PKG/DOC.v1.yaml", ReviewGroup.IntegrationBroker, "PKG/DOC.v1");
-        Is(root, "style_sheets/MY_CSS.css", ReviewGroup.OtherDefinitions, "style_sheets/MY_CSS");
+        Is(root, "style_sheets/MY_CSS.css", ReviewGroup.OtherDefinitions, "style sheet MY_CSS");
+        Is(root, "app_engines/MY_AE/MAIN.Step01.SQL.sql", ReviewGroup.OtherDefinitions, "app_engines/MY_AE/MAIN.Step01.SQL");
         Is(root, "app_engines/MY_AE/program.yaml", ReviewGroup.OtherDefinitions, "app_engines/MY_AE/program");
         Is(root, ".docs/plan.md", ReviewGroup.Notes, "plan.md");
         Is(root, ".docs/design/notes.md", ReviewGroup.Notes, "design/notes.md");
@@ -113,7 +114,11 @@ static class ReviewNamingTests
         const string cssPath = "style_sheets/MY_CSS.css";
         var css = new ReviewItem(new ChangedFile(cssPath, FileChange.Modified), ReviewCategory.Code) { TextDefinition = TextDefinition.FromPath(cssPath, out _) };
         d = RN.Describe(root, cssPath, css);
-        Check(d.Group == ReviewGroup.OtherDefinitions && d.Name == css.TextDefinition!.Display, $"another text definition: its Display ({d.Name})");
+        Check(d.Group == ReviewGroup.OtherDefinitions && d.Name == css.TextDefinition!.Display && d == RN.Describe(root, cssPath, null),
+            $"a style sheet: its Display, the same with and without its item ({d.Name})");
+        const string aePath = "app_engines/MY_AE/MAIN.Step01.SQL.sql";
+        d = RN.Describe(root, aePath, new ReviewItem(new ChangedFile(aePath, FileChange.Modified), ReviewCategory.Code));
+        Check(d == RN.Describe(root, aePath, null) && d.Name == "app_engines/MY_AE/MAIN.Step01.SQL", $"App Engine SQL: named by its path, the same with and without its item ({d.Name})");
 
         const string fieldPath = "fields/MY_FIELD.yaml";
         var field = Item(fieldPath, ReviewCategory.Definition);
@@ -385,6 +390,29 @@ static class ReviewNamingTests
             copied = CopyListText();
             Check(copied == "App Classes\r\n  changed  PKG:Old\r\n  new  PKG:New\r\n\r\nRecord PeopleCode\r\n  changed  REC.FIELD  FieldChange\r\n\r\nFields\r\n  new  ZZ_F\r\n\r\nNotes\r\n  new  plan.md\r\n",
                 $"window: with Show applied off, Copy List takes the changes in review too ({copied.Replace("\r\n", "|")})");
+
+            // Only applied rows selected: not counted as changes.
+            show.Checked = true;
+            Application.DoEvents();
+            list.SelectedItems.Clear();
+            foreach (ListViewItem r in list.Items) r.Selected = r.Tag is SessionLedger.SettledEntry || r.Text == "plan.md";
+            Application.DoEvents();
+            Check(details.Text.StartsWith("1 change selected"), $"window: a selection's text counts changes, not applied rows ({details.Text})");
+
+            // The agent changes the settled class again: the list shows it once, as the change it is now; Copy List still
+            // has it (it was changed in the database this session), once.
+            Write(session, OldClass, "class Old\n   method Added();\n   method More();\nend-class;\n");
+            load = window.LoadAsync();
+            Pump(() => load.IsCompleted);
+            var old = list.Items.Cast<ListViewItem>().Where(r => r.Text == "PKG:Old").ToList();
+            Check(old.Count == 1 && old[0].Tag is ReviewItem && !list.Items.Cast<ListViewItem>().Any(r => r.Tag is SessionLedger.SettledEntry),
+                $"window: a settled file the agent changed again shows once, as the change ({Rows()})");
+            copied = CopyListText();
+            Check(copied == "App Classes\r\n  changed  PKG:Old\r\n", $"window: Copy List keeps a settled object the agent has changed again ({copied.Replace("\r\n", "|")})");
+            show.Checked = false;
+            copied = CopyListText();
+            Check(copied.Split("PKG:Old").Length == 2 && copied.StartsWith("App Classes\r\n  changed  PKG:Old\r\n  new  PKG:New\r\n"),
+                $"window: with the changes in review too, it's listed once ({copied.Replace("\r\n", "|")})");
         }
         finally
         {
