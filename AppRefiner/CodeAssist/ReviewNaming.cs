@@ -12,12 +12,12 @@ namespace AppRefiner.CodeAssist
         RecordPeopleCode,
         ComponentPeopleCode,
         PagePeopleCode,
-        /// <summary>App Engine, menu, component interface and message PeopleCode, and a .pcode file where sync puts none.</summary>
+        /// <summary>Menu, component interface and message PeopleCode, and a .pcode file where sync puts none.</summary>
         OtherPeopleCode,
         Records,
         Fields,
         SqlObjects,
-        /// <summary>Everything sync writes under app_engines/ but the programs' PeopleCode (that's in Other PeopleCode).</summary>
+        /// <summary>Everything sync writes under app_engines/, the programs' PeopleCode included.</summary>
         AppEngines,
         Html,
         Pages,
@@ -102,7 +102,8 @@ namespace AppRefiner.CodeAssist
             var segments = relative.Split('/');
             bool pcode = relative.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase);
             var group = GroupOf(segments, pcode);
-            var program = item != null ? item.Program : pcode ? paths?.Find(normal, out _) : null;
+            // App Engine PeopleCode is named from its path, like the rest of the program's files (its keys carry the EFFDT).
+            var program = group == ReviewGroup.AppEngines ? null : item != null ? item.Program : pcode ? paths?.Find(normal, out _) : null;
             string name = program != null ? ProgramName(program)
                 : group == ReviewGroup.Notes ? NoteName(relative)
                 // From the path, with or without the item, so a change and its later Applied row read the same. (An App
@@ -130,7 +131,7 @@ namespace AppRefiner.CodeAssist
                 case "fields": return ReviewGroup.Fields;
                 case "sql": return ReviewGroup.SqlObjects;
                 case "html": return ReviewGroup.Html;
-                case "app_engines": return pcode ? ReviewGroup.OtherPeopleCode : ReviewGroup.AppEngines;
+                case "app_engines": return ReviewGroup.AppEngines;
                 case "portal_registry": return ReviewGroup.Portal;
                 case "permission_lists":
                 case "roles": return ReviewGroup.Security;
@@ -208,7 +209,9 @@ namespace AppRefiner.CodeAssist
         /// <summary>
         /// As <see cref="AppEngineLayout"/> names the files: <c>AE/program.yaml</c> is the program ("AE");
         /// <c>AE/SECTION[.MKT][.PLATFORM].STEP.Action[.MKT][.PLATFORM].sql</c> an action's SQL ("AE.SECTION.STEP (Action)",
-        /// the way <see cref="TextDefinition"/> names it from the database); anything else its path below app_engines/.
+        /// the way <see cref="TextDefinition"/> names it from the database); <c>AE/SECTION[.MKT][.PLATFORM].STEP.pcode</c> a
+        /// step's PeopleCode ("AE.SECTION.STEP (PeopleCode)", <see cref="AppEngineLayout.PeopleCodePath"/>); anything else its
+        /// path below app_engines/.
         /// </summary>
         private static string AppEngineName(string[] segments)
         {
@@ -216,6 +219,12 @@ namespace AppRefiner.CodeAssist
             if (segments.Length != 3) return below;
             string ae = segments[1], file = segments[2];
             if (file.Equals(AppEngineLayout.ProgramFileName, StringComparison.OrdinalIgnoreCase)) return ae;
+            if (file.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase))
+            {
+                // The section, its market and platform if any, then the step: the step is last.
+                var parts = WithoutExtension(file).Split('.');
+                return parts.Length >= 2 ? $"{ae}.{parts[0]}.{parts[^1]} (PeopleCode)" : below;
+            }
             if (file.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
             {
                 var parts = WithoutExtension(file).Split('.');
