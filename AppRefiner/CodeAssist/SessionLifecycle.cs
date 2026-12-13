@@ -34,6 +34,21 @@ namespace AppRefiner.CodeAssist
             };
         }
 
+        /// <summary>What End Session's confirmation says: ending clears the session's Applied history.</summary>
+        public const string EndClearsApplied = "This also clears the list of what was applied in this session.";
+
+        /// <summary>
+        /// End Session's confirmation (both the session window's and review's button): with changes still unreviewed, those
+        /// and the Applied list; with only an Applied list, that; null, nothing to lose, end without asking.
+        /// </summary>
+        public static string? EndConfirmText(int unreviewed, int applied)
+        {
+            if (unreviewed > 0)
+                return $"{unreviewed} change(s) from the agent haven't been reviewed. They stay in the folder; the next session " +
+                       $"for this project will ask what to do with them. {EndClearsApplied} End the session?";
+            return applied > 0 ? "End this session? " + EndClearsApplied : null;
+        }
+
         /// <summary>
         /// The question <see cref="Dialogs.SessionContinueDialog"/> asks. <paramref name="leftovers"/>: Start Session's
         /// form, which says how many changes wait for review (<paramref name="waiting"/>) and what runs next; false for

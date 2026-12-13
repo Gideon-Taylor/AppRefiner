@@ -2016,13 +2016,19 @@ namespace AppRefiner.Dialogs
             if (!sessionEnding && e.CloseReason == CloseReason.UserClosing)
             {
                 int open = items.Count(i => i.Status != ReviewStatus.Done);
-                string clears = endRequested ? CodeAssistSessionWindow.EndClearsApplied + " " : "";
-                if (open > 0 && !Confirm($"{open} change(s) from the agent haven't been reviewed. They stay in the folder; the next " +
-                                         $"session for this project will ask what to do with them. {clears}End the session?"))
+                // End Session also clears the Applied list, so it asks when there's one even with nothing unreviewed; the X
+                // and Escape keep the ledger, so they ask only about unreviewed changes, as before.
+                string? question = endRequested
+                    ? SessionLifecycle.EndConfirmText(open, session.Ledger.History().Count)
+                    : open > 0
+                        ? $"{open} change(s) from the agent haven't been reviewed. They stay in the folder; the next " +
+                          "session for this project will ask what to do with them. End the session?"
+                        : null;
+                if (question != null && !Confirm(question))
                     e.Cancel = true;
             }
-            if (e.Cancel) endRequested = false;
             base.OnFormClosing(e);
+            if (e.Cancel) endRequested = false; // after the handlers too: any of them may cancel
         }
 
         /// <summary>The session window is closing (the session ends anyway): close without asking.</summary>
