@@ -88,8 +88,7 @@ namespace AppRefiner.Dialogs
         /// <summary>A submission change came in while planning or an Apply was under way: stamped once that ends.</summary>
         private bool restampPending;
         private int diffRequest;
-        private int showRequest;
-        private bool populating;
+        /// <summary>One Open in App Designer at a time.</summary>
         private readonly SemaphoreSlim showLock = new(1, 1);
         private string? initialSelection;
         private string? initialNote;
@@ -169,13 +168,6 @@ namespace AppRefiner.Dialogs
             list.Columns.Add("Status", StatusColumnWidth);
             list.ClientSizeChanged += (s, e) => SizeNameColumn();
             list.SelectedIndexChanged += (s, e) => ShowSelected();
-            // Clicking the already-selected applied change brings App Designer back to it (no selection change fires).
-            list.MouseUp += (s, e) =>
-            {
-                if (e.Button == MouseButtons.Left && !Blocked && Selected is { Status: ReviewStatus.Applied, Target: not null } item &&
-                    list.HitTest(e.Location).Item?.Tag == item)
-                    _ = ShowInAppDesignerAsync(item);
-            };
             var menu = new ContextMenuStrip();
             var selectGroup = new ToolStripMenuItem("Select All in This Group");
             var selectAll = new ToolStripMenuItem("Select All", null, (s, e) => SelectRows(list.Items.Cast<ListViewItem>()));
@@ -186,7 +178,10 @@ namespace AppRefiner.Dialogs
             var fixMyself = new ToolStripMenuItem("Fix It Myself", null, async (s, e) => { if (Selected is { } item) await FixItMyselfAsync(item); });
             // The developer's override: files the agent hasn't submitted as they are now (leftovers, say) become appliable.
             var treatSubmitted = new ToolStripMenuItem("Treat as Submitted", null, async (s, e) => await TreatAsSubmittedAsync());
-            menu.Items.AddRange(new ToolStripItem[] { treatSubmitted, fixMyself, new ToolStripSeparator(), selectGroup, selectAll });
+            // Review opens nothing by itself (not on Apply, not on selecting a row): the developer asks.
+            var openInAppDesigner = new ToolStripMenuItem("Open in App Designer", null, async (s, e) => await OpenInAppDesignerAsync());
+            var openFolder = new ToolStripMenuItem("Open Containing Folder", null, (s, e) => OpenContainingFolder());
+            menu.Items.AddRange(new ToolStripItem[] { openInAppDesigner, openFolder, new ToolStripSeparator(), treatSubmitted, fixMyself, new ToolStripSeparator(), selectGroup, selectAll });
             menu.Opening += (s, e) =>
             {
                 var at = list.PointToClient(Cursor.Position);
@@ -194,13 +189,16 @@ namespace AppRefiner.Dialogs
                 selectGroup.Enabled = !Blocked && menuGroup != null;
                 selectGroup.Text = menuGroup?.Tag is ReviewGroup group ? $"Select All: {ReviewNaming.GroupTitle(group)}" : "Select All in This Group";
                 selectAll.Enabled = !Blocked && list.Items.Count > 0;
+                openInAppDesigner.Enabled = !Blocked && CanOpenInAppDesigner();
+                openFolder.Enabled = list.SelectedItems.Count == 1 && SelectedPathOrEntry != null;
                 fixMyself.Enabled = !Blocked && Selected is { } item && FailureRouting.CanFixMyself(item);
                 int unsubmitted = SelectedAll.Count(CanTreatAsSubmitted);
                 treatSubmitted.Enabled = !Blocked && unsubmitted > 0;
                 treatSubmitted.Text = unsubmitted > 1 ? $"Treat as Submitted ({unsubmitted})" : "Treat as Submitted";
             };
             list.ContextMenuStrip = menu;
-            list.DoubleClick += async (s, e) => { if (Selected is { CanApply: true } item) await ApplyAsync(new[] { item }); };
+            // Double-click opens the row in App Designer, as the menu does (when there's something to open).
+            list.DoubleClick += async (s, e) => { if (!Blocked && CanOpenInAppDesigner()) await OpenInAppDesignerAsync(); };
             layout.Controls.Add(list, 0, 1);
 
             var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(8, 0, 0, 0) };
@@ -408,7 +406,6 @@ namespace AppRefiner.Dialogs
         {
             if (Blocked) return;
             list.BeginUpdate();
-            populating = true; // not a user click on one change: don't open anything in App Designer
             try
             {
                 var wanted = rows.ToHashSet();
@@ -416,7 +413,6 @@ namespace AppRefiner.Dialogs
             }
             finally
             {
-                populating = false;
                 list.EndUpdate();
             }
             ShowSelected();
@@ -743,10 +739,7 @@ namespace AppRefiner.Dialogs
                          ?? (list.Items.Count > 0 ? list.Items[0] : null);
             if (select != null)
             {
-                // Selected by the list being rebuilt, not by the user: don't open it in App Designer.
-                populating = true;
-                try { select.Selected = true; }
-                finally { populating = false; }
+                select.Selected = true;
                 select.EnsureVisible();
             }
             else ShowSelected();
@@ -851,7 +844,6 @@ namespace AppRefiner.Dialogs
             catch (Exception ex) { Debug.Log($"CodeAssist: couldn't read the open ticket for {item.Path}: {ex.Message}"); }
             detailsPanel.Show(ReviewHeadline.For(item, ReviewNaming.GroupTitle(group), name, ticket, DisplayOfListed));
             ShowDiff();
-            if (item.Status == ReviewStatus.Applied && item.Target != null && !Blocked && !populating) _ = ShowInAppDesignerAsync(item);
         }
 
         /// <summary>The readable name of the change at <paramref name="path"/> when it's in the list (so a link can select it), else null.</summary>
@@ -923,8 +915,8 @@ namespace AppRefiner.Dialogs
                     case ReviewHeadline.CheckAgain:
                         await LoadAsync();
                         break;
-                    case ReviewHeadline.ShowInAppDesigner:
-                        if (item != null) await ShowInAppDesignerAsync(item);
+                    case ReviewHeadline.OpenInAppDesigner:
+                        await OpenInAppDesignerAsync();
                         break;
                     default:
                         Debug.Log($"CodeAssist: review's details pane has no action \"{link.Action}\"");
@@ -938,33 +930,111 @@ namespace AppRefiner.Dialogs
             }
         }
 
+        /// <summary>The selected row's file: the change's path, or the history entry's. Null unless one row is selected.</summary>
+        private string? SelectedPathOrEntry => Selected?.Path ?? SelectedEntry?.Path;
+
         /// <summary>
-        /// Selecting an applied change brings App Designer to it (open at its event, scrolled to the change).
-        /// Waits a moment so arrowing through the list only opens where it stops; one open at a time.
+        /// What Open in App Designer opens for the one selected row (<see cref="ReviewOpen"/>), or null: nothing App Designer
+        /// can open that's in the database. A history row's definition is read from its path.
         /// </summary>
-        private async Task ShowInAppDesignerAsync(ReviewItem item)
+        private string? OpenTargetOfSelected()
         {
-            int request = ++showRequest;
-            await Task.Delay(350);
-            if (request != showRequest || IsDisposed) return;
-            await showLock.WaitAsync();
+            if (Selected is { } item) return ReviewOpen.TargetFor(item);
+            if (SelectedEntry is not { } entry) return null;
+            var change = history.FirstOrDefault(h => h.Entry == entry)?.Change ?? FileChange.Modified;
+            // The manifest only for a program: the rest is read from the path alone.
+            var paths = entry.Path.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase) ? new ProgramPaths(session.Root) : null;
+            return ReviewOpen.TargetFor(entry.Path, change, paths);
+        }
+
+        private bool CanOpenInAppDesigner()
+        {
             try
             {
-                if (request != showRequest || IsDisposed || Blocked || Selected != item) return;
-                var result = await EditorApplier.ShowAsync(session, item);
-                if (IsDisposed) return;
-                resultLabel.Text = result.Message;
-                // Opening activates App Designer; keep the list usable from the keyboard.
-                if (request == showRequest) Activate();
+                return OpenTargetOfSelected() != null;
             }
             catch (Exception ex)
             {
-                Debug.Log($"CodeAssist: showing {item.Path} failed: {ex}");
-                if (!IsDisposed) resultLabel.Text = $"Couldn't show it in App Designer: {ex.Message}";
+                Debug.Log($"CodeAssist: couldn't tell what {SelectedPathOrEntry} opens in App Designer: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Open in App Designer (the menu, a double-click, the details pane's link): a change in the editor is shown at the
+        /// change (<see cref="EditorApplier.ShowAsync"/>); anything else is opened (App Designer's SetOpenTarget). Only when
+        /// the developer asks: review opens nothing by itself. Errors go to the result line.
+        /// </summary>
+        private async Task OpenInAppDesignerAsync()
+        {
+            if (IsDisposed || Blocked) return;
+            var item = Selected;
+            string? target;
+            try
+            {
+                target = OpenTargetOfSelected();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, $"CodeAssist: couldn't tell what {SelectedPathOrEntry} opens in App Designer");
+                resultLabel.Text = $"Couldn't open it in App Designer: {ex.Message}";
+                return;
+            }
+            if (target == null)
+            {
+                resultLabel.Text = "There's nothing to open in App Designer for this: it isn't in the database (yet), or App Designer has nothing that shows it.";
+                return;
+            }
+            if (!await showLock.WaitAsync(0))
+            {
+                resultLabel.Text = "Already opening one in App Designer.";
+                return;
+            }
+            try
+            {
+                string message;
+                if (item is { Status: ReviewStatus.Applied, Target: not null })
+                {
+                    message = (await EditorApplier.ShowAsync(session, item)).Message;
+                }
+                else
+                {
+                    bool opened = await Task.Run(() => session.AppDesigner.SetOpenTarget(target));
+                    if (!opened) Debug.Log($"CodeAssist: App Designer didn't take the open of {target}");
+                    string name = item != null ? ReviewNaming.Describe(item.Path, item, null).Name
+                        : history.FirstOrDefault(h => h.Entry == SelectedEntry)?.Name ?? target;
+                    message = opened ? $"Opened {name} in App Designer." : $"Couldn't open {name} in App Designer: it didn't take the request.";
+                    // An open record, page, component or menu holds its PeopleCode: say so when some of that is still to apply.
+                    var held = items.Where(i => i.Program != null && i.Status == ReviewStatus.Pending && i.File.Change != FileChange.Deleted && ReviewOpen.Holds(target, i.Program!))
+                        .ToList();
+                    if (opened && held.Count > 0)
+                        message += $" PeopleCode in it is still to apply ({ReviewNaming.Describe(held[0].Path, held[0], null).Name}{(held.Count > 1 ? $" and {held.Count - 1} more" : "")}): it waits until you close it.";
+                }
+                if (!IsDisposed) resultLabel.Text = message;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, $"CodeAssist: opening {target} in App Designer failed");
+                if (!IsDisposed) resultLabel.Text = $"Couldn't open it in App Designer: {ex.Message}";
             }
             finally
             {
                 showLock.Release();
+            }
+        }
+
+        /// <summary>Open Containing Folder: Explorer with the row's file selected, or its nearest folder that's there (a delete).</summary>
+        private void OpenContainingFolder()
+        {
+            if (SelectedPathOrEntry is not { } path) return;
+            try
+            {
+                System.Diagnostics.Process.Start("explorer.exe", ReviewOpen.ExplorerArguments(session.Root, path));
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, $"CodeAssist: opening the folder of {path} failed");
+                resultLabel.Text = $"Couldn't open the folder: {ex.Message}";
             }
         }
 
@@ -1433,9 +1503,6 @@ namespace AppRefiner.Dialogs
             var failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             // Never attempted twice in one Apply, whatever the re-plan says: the loop always ends.
             var attempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            // Opened once the last round is done: an open record (page, component, menu) holds its PeopleCode, so opening it
-            // between rounds would make a program on it that a later round saves wait on the editor.
-            var opens = new ManagedApplier.DeferredOpens();
             var waitingBefore = items.Where(i => i.Managed != null && i.Readiness == Readiness.Waiting).Select(i => i.Path).ToHashSet();
             string selectPath = readyNow[0].Path;
             int n = 0;
@@ -1539,7 +1606,6 @@ namespace AppRefiner.Dialogs
                                 selfCommittedSettled = true; // can't tell: nothing is held
                             }
                         }
-                        opens.Add(result);
                         reload |= result.Applied || result.ChangedDatabase || result.Compile != null;
                         if (!result.Applied && result.Log is { Length: > 0 } log) logs.Add($"{item.Managed.Display}:\r\n{log.Replace("\n", "\r\n")}");
                         if (!result.Applied) failed.Add(item.Path); // what depends on it isn't attempted; the rest goes ahead
@@ -1557,13 +1623,6 @@ namespace AppRefiner.Dialogs
                 await LoadCoreAsync(selectPath);
             }
             if (IsDisposed) return;
-            if (opens.Targets.Count > 0)
-            {
-                // Not one that holds PeopleCode still to apply: the list was planned with it closed.
-                var pending = items.Where(i => i.Program != null && i.Status == ReviewStatus.Pending && i.File.Change != FileChange.Deleted)
-                    .Select(i => i.Program!).ToList();
-                await Task.Run(() => opens.OpenAll(session.AppDesigner.SetOpenTarget, pending));
-            }
             // A record waiting for a field this applied is ready now (outside what was applied).
             int nowReady = items.Count(i => waitingBefore.Contains(i.Path) && !attempted.Contains(i.Path) && i.CanApply && i.Status == ReviewStatus.Pending);
             if (nowReady > 0) messages.Add($"{nowReady} change{(nowReady == 1 ? " that was" : "s that were")} waiting for this {(nowReady == 1 ? "is" : "are")} ready now: apply {(nowReady == 1 ? "it" : "them")} next.");

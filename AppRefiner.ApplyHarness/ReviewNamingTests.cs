@@ -434,6 +434,29 @@ static class ReviewNamingTests
 
             Check(!apply.Enabled && !reject.Enabled && !done.Enabled, "window: Apply, Reject and Mark Done are off for an applied row");
 
+            // The list's menu: Open in App Designer and Open Containing Folder first, for one row, when there's something to open.
+            var menu = list.ContextMenuStrip!;
+            var menuTexts = menu.Items.Cast<ToolStripItem>().Select(i => i is ToolStripSeparator ? "-" : i.Text).ToList();
+            Check(menuTexts.Take(4).SequenceEqual(new[] { "Open in App Designer", "Open Containing Folder", "-", "Treat as Submitted" }),
+                $"window: the menu starts with Open in App Designer and Open Containing Folder, then a separator ({string.Join(", ", menuTexts)})");
+            string MenuFor(params string[] rows)
+            {
+                list.SelectedItems.Clear();
+                foreach (string r in rows) Row(r).Selected = true;
+                Application.DoEvents();
+                typeof(ToolStripDropDown).GetMethod("OnOpening", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(menu, new object[] { new System.ComponentModel.CancelEventArgs() });
+                return $"{(menu.Items[0].Enabled ? "open" : "-")} {(menu.Items[1].Enabled ? "folder" : "-")}";
+            }
+            Check(MenuFor("PKG:Old") == "open folder", $"window menu: an applied (history) class opens, from its path ({MenuFor("PKG:Old")})");
+            Check(MenuFor("PKG:New") == "- folder", $"window menu: a new class not applied yet: only its folder ({MenuFor("PKG:New")})");
+            Check(MenuFor("REC.FIELD  FieldChange") == "open folder", $"window menu: a changed program that's in the database opens ({MenuFor("REC.FIELD  FieldChange")})");
+            Check(MenuFor("plan.md") == "- folder", $"window menu: a note: only its folder ({MenuFor("plan.md")})");
+            Check(MenuFor("PKG:Old", "REC.FIELD  FieldChange") == "- -", $"window menu: two rows: neither ({MenuFor("PKG:Old", "REC.FIELD  FieldChange")})");
+            list.SelectedItems.Clear();
+            applied.Selected = true;
+            Application.DoEvents();
+
             // One headline per state, the old details behind Full plan.
             list.SelectedItems.Clear();
             working.Selected = true;

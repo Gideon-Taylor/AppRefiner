@@ -215,6 +215,7 @@ indexes:
         fails += ReviewNamingTests.Run();
         fails += ReviewHeadlineTests.Run();
         fails += MessageBoxDialogTests.Run();
+        fails += ReviewOpenTests.Run();
         fails += ReadAfterWriteTests.Run();
         if (Environment.GetEnvironmentVariable("CT_LIVE_DIR") is { } ctdir) { LiveToolbarGen.Run(ctdir); return 0; }
         if (Environment.GetEnvironmentVariable("PF_LIVE_DIR") is { } pfdir) { LiveFolderGen.Run(pfdir); return 0; }
