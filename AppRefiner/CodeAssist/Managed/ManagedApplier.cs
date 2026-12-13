@@ -123,13 +123,13 @@ namespace AppRefiner.CodeAssist.Managed
                 if (OpenEditorMessage(plan, OpenEditors.Read(session.AppDesigner)) is { } openEditor)
                     return new ManagedApplyResult(false, openEditor);
 
-                first = Run(proxy, plan, plan.Program, item.Path, "");
+                first = Run(session.AppDesigner, proxy, plan, plan.Program, item.Path, "");
                 // A new class: the package and class are committed first, then its code is saved in its own run.
                 if (first.Ok && plan.SecondProgram != null)
                 {
                     try
                     {
-                        second = Run(proxy, plan, plan.SecondProgram, item.Path, " (save)");
+                        second = Run(session.AppDesigner, proxy, plan, plan.SecondProgram, item.Path, " (save)");
                     }
                     catch (Exception ex)
                     {
@@ -476,14 +476,30 @@ namespace AppRefiner.CodeAssist.Managed
             return null;
         }
 
-        private static RunOutcome Run(SqlProxy proxy, ManagedPlan plan, string program, string path, string what) =>
-            RunProgram(proxy, program, plan.PatchMode, path, what, $"{plan.Action} {plan.Display}");
+        private static RunOutcome Run(AppDesignerProcess appDesigner, SqlProxy proxy, ManagedPlan plan, string program, string path, string what) =>
+            RunProgram(appDesigner, proxy, plan, program, path, what, $"{plan.Action} {plan.Display}");
 
         /// <summary>
-        /// One <c>ExecPeopleCode</c> of a %Metadata program, committed only if every step returned OK (plus patch mode for
-        /// application package saves), logged as "apply {path}{what} ({action})". The caller holds <c>session.ResyncLock</c>.
+        /// One <c>ExecPeopleCode</c> of a %Metadata program of <paramref name="plan"/> (its own, or one made for it: a cycle's
+        /// stub, save or restore), committed only if every step returned OK (plus patch mode for application package saves),
+        /// logged as "apply {path}{what} ({action})". The caller holds <c>session.ResyncLock</c>.
+        /// Every managed write goes through here, so this is where AppRefiner forgets what it cached about the plan's
+        /// definition (<see cref="DefinitionCaches.AfterManagedWrite(AppDesignerProcess, ManagedPlan)"/>): after the run,
+        /// whatever came of it (a failed or thrown run may still have committed).
         /// </summary>
-        internal static RunOutcome RunProgram(SqlProxy proxy, string program, bool patchMode, string path, string what, string action)
+        internal static RunOutcome RunProgram(AppDesignerProcess appDesigner, SqlProxy proxy, ManagedPlan plan, string program, string path, string what, string action)
+        {
+            try
+            {
+                return RunProgramCore(proxy, program, plan.PatchMode, path, what, action);
+            }
+            finally
+            {
+                DefinitionCaches.AfterManagedWrite(appDesigner, plan);
+            }
+        }
+
+        private static RunOutcome RunProgramCore(SqlProxy proxy, string program, bool patchMode, string path, string what, string action)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var result = proxy.ExecPeopleCode(program,

@@ -420,7 +420,7 @@ namespace AppRefiner.CodeAssist.Managed
                     {
                         if (step.Kind == StepKind.Create)
                         {
-                            var created = ManagedApplier.RunProgram(proxy, p.Plan.Program!, p.Plan.PatchMode, step.Path, " (cycle: create)", $"Create {display}");
+                            var created = ManagedApplier.RunProgram(session.AppDesigner, proxy, p.Plan, p.Plan.Program!, step.Path, " (cycle: create)", $"Create {display}");
                             logs.Add($"Run {n} (create {p.Plan.Name}):\n{created.Log}");
                             if (!created.Ok)
                             {
@@ -453,7 +453,7 @@ namespace AppRefiner.CodeAssist.Managed
                         // An added file: its first save adds the program, so it refuses one that appeared since planning (not
                         // its own stub, from this Apply or an interrupted one).
                         bool expectNew = p.Plan.Action == ManagedAction.Create && !stubbed.Contains(step.Path, Paths) && !journaledBefore;
-                        var saved = ManagedApplier.RunProgram(proxy, PeopleCodeSave.BuildSaveProgram(p.Keys, p.Plan.Name, text, expectNew), p.Plan.PatchMode,
+                        var saved = ManagedApplier.RunProgram(session.AppDesigner, proxy, p.Plan, PeopleCodeSave.BuildSaveProgram(p.Keys, p.Plan.Name, text, expectNew),
                             step.Path, $" (cycle: {what})", $"Save {display} ({what})");
                         logs.Add($"Run {n} ({(step.Kind == StepKind.Stub ? "stub of" : "save")} {p.Plan.Name}):\n{saved.Log}");
                         if (saved.Ok)
@@ -515,7 +515,7 @@ namespace AppRefiner.CodeAssist.Managed
                 {
                     try
                     {
-                        Restore(session.Root, proxy, members, byPath, stubbed, fullSaved, logs, restored, restoreNotes);
+                        Restore(session.Root, session.AppDesigner, proxy, members, byPath, stubbed, fullSaved, logs, restored, restoreNotes);
                     }
                     catch (Exception ex)
                     {
@@ -599,7 +599,7 @@ namespace AppRefiner.CodeAssist.Managed
         /// another stubbed member's old members) is tried again once the others are back. Adds what was put back to
         /// <paramref name="restored"/>, and a note for each one that couldn't be.
         /// </summary>
-        private static void Restore(string root, SqlProxy proxy, IReadOnlyList<Member> members, Dictionary<string, Prepared> prepared,
+        private static void Restore(string root, AppDesignerProcess appDesigner, SqlProxy proxy, IReadOnlyList<Member> members, Dictionary<string, Prepared> prepared,
             List<string> stubbed, List<string> fullSaved, List<string> logs, List<string> restored, List<string> notes)
         {
             var pending = RestorePlan(members, stubbed, fullSaved);
@@ -617,7 +617,7 @@ namespace AppRefiner.CodeAssist.Managed
                         continue;
                     }
                     string program = RestoreProgram(p.Keys, p.Plan.Name, kind == RestoreKind.SaveDatabaseText ? p.Member.DatabaseText : null);
-                    var run = ManagedApplier.RunProgram(proxy, program, p.Plan.PatchMode, path, " (cycle: restore)", $"Restore {p.Plan.Display}");
+                    var run = ManagedApplier.RunProgram(appDesigner, proxy, p.Plan, program, path, " (cycle: restore)", $"Restore {p.Plan.Display}");
                     logs.Add($"Restore {p.Plan.Name} ({(kind == RestoreKind.SaveDatabaseText ? "database text" : "delete the stub's program")}):\n{run.Log}");
                     if (run.Ok)
                     {

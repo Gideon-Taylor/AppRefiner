@@ -239,6 +239,15 @@ namespace AppRefiner.ProjectSync.Handlers
         private static readonly Dictionary<string, (IDataManager DataManager, DateTime At, StructureBuilder Builder)> StructureCache = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
+        /// Drops every component structure kept for <see cref="PagePlacements"/> (each holds its component's pages and their
+        /// records' fields): something was just saved, so the next export builds it from the database.
+        /// </summary>
+        internal static void ForgetStructures()
+        {
+            lock (StructureCacheLock) StructureCache.Clear();
+        }
+
+        /// <summary>
         /// Where <paramref name="page"/> sits in a component's buffer (level, scroll primary record,
         /// rowset path), once per place it's walked. The component's structure is built once and
         /// kept for 30 seconds, since syncing a project exports many pages of the same component.

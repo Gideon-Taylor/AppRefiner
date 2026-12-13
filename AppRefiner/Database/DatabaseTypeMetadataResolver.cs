@@ -199,6 +199,18 @@ namespace AppRefiner.Database
         public void InvalidatePackageClasses(string packagePath) => _packageClassCache.TryRemove(packagePath, out _);
 
         /// <summary>
+        /// Forgets the field list of <paramref name="recordName"/> (a "no such record" answer included), so the next
+        /// member check on it re-reads the database. Call when the record was created, changed or deleted.
+        /// </summary>
+        public void InvalidateRecordFields(string recordName) => _recordFieldCache.TryRemove(recordName, out _);
+
+        /// <summary>
+        /// Forgets the type of <paramref name="fieldName"/> (Any, for a field that didn't exist when it was asked for).
+        /// Call when the field was created, changed or deleted.
+        /// </summary>
+        public void InvalidateFieldType(string fieldName) => _fieldTypeCache.TryRemove(fieldName, out _);
+
+        /// <summary>
         /// Looks up a component interface definition. Caching is handled by the base class.
         /// Not connected is Unknown; a failure throws so the base class answers Unknown (never
         /// Missing: a spurious Missing would report a CI that exists as "doesn't exist") and holds
