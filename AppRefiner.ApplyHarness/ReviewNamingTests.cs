@@ -301,8 +301,27 @@ static class ReviewNamingTests
         {
             var list = Field<ListView>(window, "list");
             var summary = Field<Label>(window, "summaryLabel");
-            var details = Field<TextBox>(window, "detailsBox");
             var diff = Field<RichTextBox>(window, "diffBox");
+            var details = Field<AppRefiner.Dialogs.ReviewDetailsPanel>(window, "detailsPanel");
+            string Headline() => details.Current is { } h ? $"[{h.TypeTag}] {h.Name} ({h.Badge}): \"{h.Text}\" {h.Tone} [{string.Join(" | ", h.Lines)}] {h.Footer} links {string.Join(",", h.Links.Select(l => l.Action))}" : "(nothing)";
+            string FullPlan(object row) => (string)window.GetType().GetMethod("FullPlanText", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, new[] { row.GetType() })!
+                .Invoke(window, new[] { row })!;
+            // The pane is laid out to its width: every visible part inside it, none over another, and its row as tall as it asks.
+            // The window isn't shown, so Visible is false for everything in it: whether a control itself is set visible.
+            var getState = typeof(Control).GetMethod("GetState", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            object visibleState = Enum.ToObject(getState.GetParameters()[0].ParameterType, 2);
+            bool Shown(Control c) => (bool)getState.Invoke(c, new[] { visibleState })!;
+            string? PaneFault()
+            {
+                var parts = details.Controls.Cast<Control>().Where(Shown).ToList();
+                if (parts.FirstOrDefault(c => c.Left < 0 || c.Right > details.ClientSize.Width || c.Top < 0) is { } outside) return $"\"{outside.Text}\" at {outside.Bounds} runs outside {details.ClientSize}";
+                var over = (from a in parts from b in parts where a != b && a.Bounds.IntersectsWith(b.Bounds) select $"\"{a.Text}\" {a.Bounds} over \"{b.Text}\" {b.Bounds}").FirstOrDefault();
+                if (over != null) return over;
+                if (details.Height != details.PaneHeightFor(details.Width)) return $"height {details.Height}, wants {details.PaneHeightFor(details.Width)} at width {details.Width}";
+                if (parts.Count == 0) return "nothing is shown";
+                if (details.Height < 84 || details.Height > details.HeightLimit) return $"height {details.Height} outside 84-{details.HeightLimit}";
+                return diff.Top >= details.Bottom && diff.Height > 100 ? null : $"diff {diff.Bounds} under pane {details.Bounds}";
+            }
             var apply = Field<Button>(window, "applyButton");
             var reject = Field<Button>(window, "rejectButton");
             var done = Field<Button>(window, "doneButton");
@@ -350,8 +369,46 @@ static class ReviewNamingTests
             applied.Selected = true;
             Pump(() => diff.Text.Contains("method Added"), 5000);
             Check(diff.Text.Contains("+    method Added();") && !diff.Text.Contains("New file"), $"window: an applied row shows its diff, before the agent's change to what was read back ({diff.Text.Replace("\n", "|")})");
-            Check(details.Text.Contains("App Classes: PKG:Old") && details.Text.Contains("Applied ") && details.Text.Contains(OldClass), $"window: an applied row's details ({details.Text.Replace("\r\n", "|")})");
+            var shown = details.Current;
+            Check(shown is { TypeTag: "App Classes", Name: "PKG:Old", Badge: null, Tone: HeadlineTone.Applied } && shown.Text.StartsWith("Applied ") && shown.Text.Length == "Applied 00:00".Length &&
+                  shown.Lines.SequenceEqual(new[] { "as the agent wrote it" }) && shown.Links.Select(l => l.Action).SequenceEqual(new[] { "fullPlan" }),
+                $"window: an applied row's headline ({Headline()})");
+            string plan = FullPlan(applied.Tag!);
+            Check(plan.Contains("App Classes: PKG:Old") && plan.Contains("Applied ") && plan.Contains(OldClass), $"window: an applied row's full plan keeps the old details ({plan.Replace("\r\n", "|")})");
+            Check(PaneFault() == null, $"window: the details pane fits an applied row's headline ({PaneFault()})");
+
             Check(!apply.Enabled && !reject.Enabled && !done.Enabled, "window: Apply, Reject and Mark Done are off for an applied row");
+
+            // One headline per state, the old details behind Full plan.
+            list.SelectedItems.Clear();
+            working.Selected = true;
+            Application.DoEvents();
+            shown = details.Current;
+            Check(shown is { TypeTag: "App Classes", Name: "PKG:New", Badge: "new", Text: "The agent is still working on this", Tone: HeadlineTone.Working, Footer: null } &&
+                  shown.Links.Select(l => l.Action).SequenceEqual(new[] { "treatAsSubmitted", "fullPlan" }), $"window: a file the agent is working on ({Headline()})");
+            plan = FullPlan(working.Tag!);
+            Check(plan.StartsWith(NewClass + " (new file)"), $"window: its full plan starts with the file ({plan.Replace("\r\n", "|")})");
+            var links = details.Controls.OfType<LinkLabel>().ToList();
+            Check(links.Select(l => l.Text).SequenceEqual(new[] { "Treat as submitted", "Full plan" }) && links.All(l => Shown(l) && l.Width > 20) && links[0].Right < links[1].Left,
+                $"window: the links are in the footer row, in order ({string.Join(", ", links.Select(l => $"{l.Text} {l.Bounds}"))})");
+            var headline = details.Controls.OfType<Label>().First(l => l.Text == "The agent is still working on this");
+            Check(headline.Font.Bold && Math.Abs(headline.Font.SizeInPoints - 11F) < 0.01 && headline.ForeColor == Color.FromArgb(85, 90, 96) && !headline.UseMnemonic,
+                $"window: the headline is bold 11pt in its tone's colour ({headline.Font.SizeInPoints}, {headline.ForeColor})");
+            var tag = details.Controls.OfType<Label>().First(l => l.Text == "App Classes");
+            var paneName = details.Controls.OfType<Label>().First(l => l.Text == "PKG:New");
+            var badge = details.Controls.OfType<Label>().First(l => l.Text == "new");
+            Check(tag.BackColor == Color.FromArgb(232, 234, 237) && paneName.Font.Bold && tag.Right <= paneName.Left && paneName.Right <= badge.Left && tag.Top == paneName.Top && headline.Top >= paneName.Bottom,
+                $"window: the type tag (grey fill), the name (bold), the badge, then the headline ({tag.Bounds} {paneName.Bounds} {badge.Bounds} {headline.Bounds})");
+            Check(PaneFault() == null && details.Height < 110, $"window: a short headline and one line keep the pane short ({PaneFault()}, {details.Height})");
+
+            list.SelectedItems.Clear();
+            waiting.Selected = true;
+            Application.DoEvents();
+            shown = details.Current;
+            Check(shown is { TypeTag: "Record PeopleCode", Name: "REC.FIELD  FieldChange", Badge: null, Tone: HeadlineTone.Waiting, Footer: not null } && shown.Footer.Contains("“record and field”") &&
+                  shown.Links[^1].Action == "fullPlan", $"window: a submitted change that waits, its ticket in the footer ({Headline()})");
+            Check(FullPlan(waiting.Tag!).Contains("Submitted by the agent (ticket "), "window: its full plan has the ticket too");
+            Check(PaneFault() == null, $"window: the details pane fits a waiting change's headline ({PaneFault()})");
 
             // Everything selected: the applied row isn't counted for Apply or Mark Done.
             foreach (ListViewItem r in list.Items) r.Selected = true;
@@ -381,6 +438,27 @@ static class ReviewNamingTests
                     $"window {window.Width}x{window.Height}: the summary and Show applied share the top row (summary 0-{summary.Right}, check {show.Left}-{show.Right} of {show.Parent.ClientSize.Width})");
                 Check(list.Columns[0].Width + list.Columns[1].Width <= list.ClientSize.Width && list.Columns[0].Width >= 120,
                     $"window {window.Width}x{window.Height}: the columns fit the list ({list.Columns[0].Width}+{list.Columns[1].Width} in {list.ClientSize.Width})");
+                // The details pane: as tall as its headline needs, from 84 to 200; the diff keeps the rest.
+                details.Show(ReviewHeadline.Plain("Short"));
+                Application.DoEvents();
+                Check(PaneFault() == null && details.Height == 84, $"window {window.Width}x{window.Height}: a short headline, the least height ({PaneFault()}, {details.Height})");
+                var tall = new Headline("Records", "ZZ_A_RECORD_WITH_A_LONG_NAME  " + new string('N', 200), "new",
+                    "A headline long enough that it has to wrap onto a second line of the details pane, whatever the width of the window is at the time, and then some more of it",
+                    HeadlineTone.Warning, Enumerable.Range(1, 4).Select(i => $"• line {i} with &amp and enough text to say something about what Apply will do to the definition").ToList(),
+                    "#12 “a ticket with a summary long enough to take the footer row to itself, so the links go under it, and longer still than that to be sure of it”",
+                    new[] { new HeadlineLink("Select ZZ_OTHER", "select", "x"), new HeadlineLink("Fix it myself", "fixItMyself", null), new HeadlineLink("Full plan", "fullPlan", null) });
+                details.Show(tall);
+                Application.DoEvents();
+                bool shortWindow = size == window.MinimumSize;
+                Check(shortWindow ? details.HeightLimit is > 100 and < 200 : details.HeightLimit == 200,
+                    $"window {window.Width}x{window.Height}: the pane takes up to 200, less in a short window so the diff keeps its room ({details.HeightLimit})");
+                Check(PaneFault() == null && details.Height > 100, $"window {window.Width}x{window.Height}: a long headline wraps and the pane grows ({PaneFault()}, {details.Height})");
+                details.Show(tall with { Lines = Enumerable.Range(1, 30).Select(i => $"line {i}").ToList() });
+                Application.DoEvents();
+                Check(PaneFault() == null && details.Height == details.HeightLimit && details.VerticalScroll.Visible, $"window {window.Width}x{window.Height}: more than fits stops at the most height and scrolls ({PaneFault()}, {details.Height})");
+                details.Show(null);
+                Application.DoEvents();
+                Check(details.Height == 84 && !details.Controls.Cast<Control>().Any(Shown) && !details.VerticalScroll.Visible, $"window {window.Width}x{window.Height}: nothing selected, an empty pane ({details.Height})");
             }
 
             // Copy List: the applied changes; with Show applied off, the ones in review too.
@@ -397,7 +475,14 @@ static class ReviewNamingTests
             list.SelectedItems.Clear();
             foreach (ListViewItem r in list.Items) r.Selected = r.Tag is SessionLedger.SettledEntry || r.Text == "plan.md";
             Application.DoEvents();
-            Check(details.Text.StartsWith("1 change selected"), $"window: a selection's text counts changes, not applied rows ({details.Text})");
+            Check(details.Current is { Text: "1 change selected", Tone: HeadlineTone.Neutral, Links.Count: 0, TypeTag: "" } && details.Current.Lines.Count == 1,
+                $"window: a selection's headline counts changes, not applied rows ({Headline()})");
+            HeadlineLink? clicked = null;
+            details.LinkClicked += l => clicked = l;
+            details.Show(new Headline("", "", null, "x", HeadlineTone.Neutral, Array.Empty<string>(), null, new[] { new HeadlineLink("Nothing", "noSuchAction", null) }));
+            typeof(LinkLabel).GetMethod("OnLinkClicked", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(details.Controls.OfType<LinkLabel>().Single(), new object[] { new LinkLabelLinkClickedEventArgs(null) });
+            Check(clicked is { Action: "noSuchAction" }, "window: clicking a link raises LinkClicked with it (an action the window doesn't know is only logged)");
 
             // The agent changes the settled class again: the list shows it once, as the change it is now; Copy List still
             // has it (it was changed in the database this session), once.

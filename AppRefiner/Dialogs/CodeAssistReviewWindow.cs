@@ -25,7 +25,7 @@ namespace AppRefiner.Dialogs
         private readonly IntPtr owner;
         private readonly Label summaryLabel = new();
         private readonly ListView list = new();
-        private readonly TextBox detailsBox = new();
+        private readonly ReviewDetailsPanel detailsPanel = new();
         private readonly CheckBox fullFileCheck = new();
         private readonly NumericUpDown contextLines = new();
         private readonly Label contextLabel = new();
@@ -204,15 +204,17 @@ namespace AppRefiner.Dialogs
             layout.Controls.Add(list, 0, 1);
 
             var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(8, 0, 0, 0) };
-            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 84F));
+            // The details pane is as tall as its headline needs, from ReviewDetailsPanel.MinHeight to MaxHeight (it says
+            // so itself: GetPreferredSize); the diff takes the rest.
+            right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             right.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
             right.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            detailsBox.Dock = DockStyle.Fill;
-            detailsBox.Multiline = true;
-            detailsBox.ReadOnly = true;
-            detailsBox.ScrollBars = ScrollBars.Vertical;
-            detailsBox.BackColor = SystemColors.Window;
-            right.Controls.Add(detailsBox, 0, 0);
+            detailsPanel.Dock = DockStyle.Fill;
+            detailsPanel.Margin = new Padding(3);
+            detailsPanel.LinkClicked += OnDetailsLink;
+            // In a short window the diff keeps most of the column: the pane scrolls sooner.
+            right.SizeChanged += (s, e) => detailsPanel.HeightLimit = right.ClientSize.Height * 2 / 5;
+            right.Controls.Add(detailsPanel, 0, 0);
 
             var diffOptions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 3, 0, 0) };
             fullFileCheck.Text = "Full file";
@@ -319,8 +321,7 @@ namespace AppRefiner.Dialogs
             Style(copyListButton, "Copy List", new Point(0, y), 90, Color.FromArgb(100, 100, 100));
             copyListButton.Click += (s, e) => CopyList();
             Style(applyAllButton, "Apply All Ready", new Point(0, y), 160, Color.FromArgb(100, 100, 100));
-            applyAllButton.Click += async (s, e) =>
-                await ApplyAsync(items.Where(i => i.CanApply && i.Status == ReviewStatus.Pending).ToList(), all: true);
+            applyAllButton.Click += async (s, e) => await ApplyAsync(ReviewNaming.ApplyAllReady(items), all: true);
             refreshButton.Click += async (s, e) =>
             {
                 session.ForgetTablespaces(); // Check Again reads the tablespace list again too
@@ -337,7 +338,7 @@ namespace AppRefiner.Dialogs
             toolTip.SetToolTip(applyButton, "Open the program in App Designer and put the agent's version in its editor, unsaved");
             toolTip.SetToolTip(rejectButton, "Put the file back as it was synced (the agent's version is lost)");
             toolTip.SetToolTip(doneButton, "Handled in App Designer and saved: read it back from the database. Notes are kept as the agent wrote them");
-            toolTip.SetToolTip(applyAllButton, "Apply every ready change that isn't applied yet");
+            toolTip.SetToolTip(applyAllButton, "Apply every ready change that isn't applied yet, the ready ones you're fixing included");
             toolTip.SetToolTip(closeButton, "Close review and end the code assist session (the agent's AppRefiner tools stop until the next session)");
             toolTip.SetToolTip(agentButton, "Open the coding agent on the session folder again (if you closed it)");
             toolTip.SetToolTip(refreshButton, "Look for changes and check readiness again (after creating a record a change is waiting for, say)");
@@ -788,7 +789,8 @@ namespace AppRefiner.Dialogs
                 doneButton.Enabled = !Blocked && item != null;
                 doneButton.Text = item?.Status == ReviewStatus.Done ? "Mark Pending" : "Mark Done";
             }
-            int allReady = items.Count(i => i.CanApply && i.Status == ReviewStatus.Pending);
+            // Counted as it's applied: a ready change the developer is fixing is one of them (the summary has it as yours to fix).
+            int allReady = ReviewNaming.ApplyAllReady(items).Count;
             applyAllButton.Enabled = !Blocked && allReady > 0;
             applyAllButton.Text = allReady > 0 ? $"Apply All Ready ({allReady})" : "Apply All Ready";
             copyListButton.Enabled = !Blocked;
@@ -809,6 +811,12 @@ namespace AppRefiner.Dialogs
             UpdateButtons();
         }
 
+        private static string ChangeSuffix(FileChange change) => change switch { FileChange.Added => " (new)", FileChange.Deleted => " (deleted)", _ => "" };
+
+        /// <summary>
+        /// The details pane leads with one headline for the selected row's state (<see cref="ReviewHeadline"/>); everything
+        /// else about it is behind its Full plan link (<see cref="FullPlanText(ReviewItem)"/>).
+        /// </summary>
         private void ShowSelected()
         {
             UpdateButtons();
@@ -816,14 +824,12 @@ namespace AppRefiner.Dialogs
             if (SelectedEntry is { } entry)
             {
                 var row = history.FirstOrDefault(h => h.Entry == entry);
-                string what = row == null ? entry.Path
-                    : $"{ReviewNaming.GroupTitle(row.Group)}: {row.Name}{row.Change switch { FileChange.Added => " (new)", FileChange.Deleted => " (deleted)", _ => "" }}";
-                string how = entry.Outcome == TicketOutcome.AcceptedWithChanges
-                    ? "saved in App Designer with changes to what the agent wrote"
-                    : "saved as the agent wrote it, or marked done";
-                detailsBox.Text = $"{what}\r\nApplied {entry.AtUtc.ToLocalTime():g}: {how}.{(entry.TicketId is { } id ? $" Ticket {id}." : "")}" +
-                                  (entry.Earlier is { Count: > 0 } earlier ? $" Settled {earlier.Count + 1} times this session." : "") +
-                                  $"\r\n{entry.Path}\r\nThe diff runs from the file before the agent's first change this session to what was read back from the database.";
+                // The ticket is in the footer; one that can't be read only leaves the footer out.
+                Ticket? settledTicket = null;
+                try { settledTicket = entry.TicketId is { } id ? session.Tickets.Get(id) : null; }
+                catch (Exception ex) { Debug.Log($"CodeAssist: couldn't read ticket {entry.TicketId} for {entry.Path}: {ex.Message}"); }
+                detailsPanel.Show(ReviewHeadline.ForHistory(entry, row == null ? "" : ReviewNaming.GroupTitle(row.Group), row?.Name ?? entry.Path, settledTicket,
+                    row == null ? null : ReviewHeadline.BadgeOf(row.Change)));
                 ShowDiff();
                 return;
             }
@@ -831,13 +837,33 @@ namespace AppRefiner.Dialogs
             {
                 // Applied rows in the selection aren't changes: they aren't counted, and nothing is done to them.
                 int count = list.SelectedItems.Count > 1 ? SelectedAll.Count : 0;
-                detailsBox.Text = count > 0
+                string text = count > 0
                     ? $"{count} change{(count == 1 ? "" : "s")} selected. Mark Done settles {(count == 1 ? "it" : "them all")}; Apply puts the ready ones into App Designer. Select one to see its diff."
-                    : list.SelectedItems.Count > 1 ? "Only applied changes are selected: there's nothing to apply or mark done. Select one to see its diff."
+                    : list.SelectedItems.Count > 1 ? "Only applied changes are selected. There's nothing to apply or mark done: select one to see its diff."
                     : "";
+                detailsPanel.Show(text.Length > 0 ? ReviewHeadline.Plain(text) : null);
                 diffBox.Clear();
                 return;
             }
+            var (group, name) = ReviewNaming.Describe(item.Path, item, null);
+            Ticket? ticket = null;
+            try { ticket = session.Tickets.OpenFor(item.Path); }
+            catch (Exception ex) { Debug.Log($"CodeAssist: couldn't read the open ticket for {item.Path}: {ex.Message}"); }
+            detailsPanel.Show(ReviewHeadline.For(item, ReviewNaming.GroupTitle(group), name, ticket, DisplayOfListed));
+            ShowDiff();
+            if (item.Status == ReviewStatus.Applied && item.Target != null && !Blocked && !populating) _ = ShowInAppDesignerAsync(item);
+        }
+
+        /// <summary>The readable name of the change at <paramref name="path"/> when it's in the list (so a link can select it), else null.</summary>
+        private string? DisplayOfListed(string path) =>
+            items.FirstOrDefault(i => TicketStore.SamePath(i.Path, path)) is { } other ? ReviewNaming.Describe(other.Path, other, null).Name : null;
+
+        /// <summary>
+        /// Everything review knows about a change, as text: its file, its ticket, where it stands and
+        /// <see cref="ReviewItem.Details"/> (the plan, what it waits on, warnings, notes). What the Full plan link shows.
+        /// </summary>
+        private string FullPlanText(ReviewItem item)
+        {
             string status = item.Status switch
             {
                 ReviewStatus.Applied => "In App Designer's editor, unsaved. Save it there and AppRefiner reads it back (Mark Done reads it back now).",
@@ -853,9 +879,63 @@ namespace AppRefiner.Dialogs
             // The list shows the readable name: the file (and whether it's new or deleted) is said here.
             string file = item.Path + item.File.Change switch { FileChange.Added => " (new file)", FileChange.Deleted => " (deleted)", _ => "" };
             string details = string.Join("\n", new[] { file, submitted, status, item.Details(), formatted }.Where(t => t.Length > 0));
-            detailsBox.Text = details.Replace("\r\n", "\n").Replace("\n", "\r\n");
-            ShowDiff();
-            if (item.Status == ReviewStatus.Applied && item.Target != null && !Blocked && !populating) _ = ShowInAppDesignerAsync(item);
+            return details.Replace("\r\n", "\n").Replace("\n", "\r\n");
+        }
+
+        /// <summary>The same for a change review settled this session (a history row).</summary>
+        private string FullPlanText(SessionLedger.SettledEntry entry)
+        {
+            var row = history.FirstOrDefault(h => h.Entry == entry);
+            string what = row == null ? entry.Path : $"{ReviewNaming.GroupTitle(row.Group)}: {row.Name}{ChangeSuffix(row.Change)}";
+            string how = entry.Outcome == TicketOutcome.AcceptedWithChanges
+                ? "saved in App Designer with changes to what the agent wrote"
+                : "saved as the agent wrote it, or marked done";
+            return $"{what}\r\nApplied {entry.AtUtc.ToLocalTime():g}: {how}.{(entry.TicketId is { } id ? $" Ticket {id}." : "")}" +
+                   (entry.Earlier is { Count: > 0 } earlier ? $" Settled {earlier.Count + 1} times this session." : "") +
+                   $"\r\n{entry.Path}\r\nThe diff runs from the file before the agent's first change this session to what was read back from the database.";
+        }
+
+        /// <summary>A link in the details pane, for the row that is selected now.</summary>
+        private async void OnDetailsLink(HeadlineLink link)
+        {
+            // An event handler: nothing here may reach the unhandled-exception handler.
+            try
+            {
+                if (IsDisposed) return;
+                var item = Selected;
+                switch (link.Action)
+                {
+                    case ReviewHeadline.FullPlan:
+                        string? plan = item != null ? FullPlanText(item) : SelectedEntry is { } entry ? FullPlanText(entry) : null;
+                        if (plan == null) return;
+                        using (var dialog = new TextViewDialog(plan, "Full Plan", Handle))
+                            dialog.ShowDialog(this);
+                        break;
+                    case ReviewHeadline.Select:
+                        if (!Blocked && link.Argument != null) Populate(link.Argument);
+                        break;
+                    case ReviewHeadline.FixItMyself:
+                        if (item != null) await FixItMyselfAsync(item);
+                        break;
+                    case ReviewHeadline.TreatAsSubmitted:
+                        await TreatAsSubmittedAsync();
+                        break;
+                    case ReviewHeadline.CheckAgain:
+                        await LoadAsync();
+                        break;
+                    case ReviewHeadline.ShowInAppDesigner:
+                        if (item != null) await ShowInAppDesignerAsync(item);
+                        break;
+                    default:
+                        Debug.Log($"CodeAssist: review's details pane has no action \"{link.Action}\"");
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, $"CodeAssist: review's details link {link.Action} failed");
+                if (!IsDisposed) resultLabel.Text = $"Couldn't do that: {ex.Message}";
+            }
         }
 
         /// <summary>
