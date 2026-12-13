@@ -72,7 +72,7 @@ static class ReviewHeadlineTests
         Check(Links(h) == "fixItMyself,fullPlan" && h.Links[0].Text == "Put it in the editor", $"held, a program not in the editor yet: a link puts it there ({Links(h)})");
         item.Status = ReviewStatus.Applied;
         h = For(item);
-        Check(h.Text == "You're fixing this" && h.Tone == HeadlineTone.Fixing && Links(h) == "showInAppDesigner,fullPlan", $"held, in the editor: still You're fixing this, and a link shows it ({Show(h)})");
+        Check(h.Text == "You're fixing this" && h.Tone == HeadlineTone.Fixing && Links(h) == "openInAppDesigner,fullPlan", $"held, in the editor: still You're fixing this, and a link shows it ({Show(h)})");
 
         // A hold stamped on a file the agent changed since: the agent's again (keyed on Submission, never on Hold).
         var stamped = Make(Submission.ChangedSinceSubmit);
@@ -123,13 +123,13 @@ static class ReviewHeadlineTests
         var item = Make(Submission.Submitted, status: ReviewStatus.Applied);
         var h = For(item);
         Check(h.Text == "In App Designer's editor, unsaved: save it there and AppRefiner reads it back" && h.Tone == HeadlineTone.Applied, $"in the editor ({Show(h)})");
-        Check(EndsWithFullPlan(h) && !h.Links.Any(l => l.Action == "showInAppDesigner"), $"in the editor, nothing to show it in: Full plan only ({Links(h)})");
+        Check(EndsWithFullPlan(h) && !h.Links.Any(l => l.Action == "openInAppDesigner"), $"in the editor, nothing to show it in: Full plan only ({Links(h)})");
         var cls = new ReviewItem(new ChangedFile("records/FOO/view.sql", FileChange.Modified), ReviewCategory.Code)
         {
             TextDefinition = TextDefinition.FromPath("records/FOO/view.sql", out _), Status = ReviewStatus.Applied, Submission = Submission.Submitted, Readiness = Readiness.Ready,
         };
         h = For(cls);
-        Check(Links(h) == "showInAppDesigner,fullPlan" && h.Links[0].Text == "Show in App Designer", $"in the editor, with its editor target: Show in App Designer ({Links(h)})");
+        Check(Links(h) == "openInAppDesigner,fullPlan" && h.Links[0].Text == "Open in App Designer", $"in the editor, with its editor target: Open in App Designer ({Links(h)})");
     }
 
     static void WaitingOnEditor()

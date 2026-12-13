@@ -6,7 +6,7 @@ namespace AppRefiner.CodeAssist
     /// <summary>
     /// Something the details pane offers under a headline. <paramref name="Action"/> is one of the constants on
     /// <see cref="ReviewHeadline"/> (<c>fullPlan</c>, <c>select</c>, <c>fixItMyself</c>, <c>treatAsSubmitted</c>,
-    /// <c>checkAgain</c>, <c>showInAppDesigner</c>); <paramref name="Argument"/>: the path <c>select</c> selects.
+    /// <c>checkAgain</c>, <c>openInAppDesigner</c>); <paramref name="Argument"/>: the path <c>select</c> selects.
     /// </summary>
     public sealed record HeadlineLink(string Text, string Action, string? Argument);
 
@@ -29,7 +29,7 @@ namespace AppRefiner.CodeAssist
         public const string FixItMyself = "fixItMyself";
         public const string TreatAsSubmitted = "treatAsSubmitted";
         public const string CheckAgain = "checkAgain";
-        public const string ShowInAppDesigner = "showInAppDesigner";
+        public const string OpenInAppDesigner = "openInAppDesigner";
 
         private const int MaxOperationLines = 3;
 
@@ -62,7 +62,7 @@ namespace AppRefiner.CodeAssist
                 if (item.Hold?.Reason is { Length: > 0 } reason) lines.Add(reason);
                 lines.Add("Save it in App Designer. The agent gets your fix as a diff.");
                 if (FailureRouting.CanFixMyself(item)) links.Add(new HeadlineLink("Put it in the editor", FixItMyself, null));
-                else if (item.Status == ReviewStatus.Applied && item.Target != null) links.Add(new HeadlineLink("Show in App Designer", ShowInAppDesigner, null));
+                else if (item.Status == ReviewStatus.Applied && item.Target != null) links.Add(new HeadlineLink("Open in App Designer", OpenInAppDesigner, null));
             }
             else if (item.Submission == Submission.Returned && item.Status != ReviewStatus.Done)
             {
@@ -88,7 +88,7 @@ namespace AppRefiner.CodeAssist
             {
                 text = "In App Designer's editor, unsaved: save it there and AppRefiner reads it back";
                 tone = HeadlineTone.Applied;
-                if (item.Target != null) links.Add(new HeadlineLink("Show in App Designer", ShowInAppDesigner, null));
+                if (item.Target != null) links.Add(new HeadlineLink("Open in App Designer", OpenInAppDesigner, null));
             }
             else if (item.Status == ReviewStatus.Done)
             {

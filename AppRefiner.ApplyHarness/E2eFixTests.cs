@@ -28,7 +28,7 @@ static partial class E2eFixTests
         // so it waits on the editor and the rest of the Apply skips it.
         var recPlan = new ManagedPlan(new RecordDefinitionChanges(), "ZZ_E2E_WRK", ManagedAction.Create) { Program = "x" };
         string? target = ManagedApplier.OpenTargetFor(recPlan);
-        Check(target == "RECORD.ZZ_E2E_WRK", $"E1: applying a record opens it ({target})");
+        Check(target == "RECORD.ZZ_E2E_WRK", $"E1: a record opens as RECORD.X (Open in App Designer) ({target})");
         var fc = new ProgramKeys(new[] { (PSCLASSID.RECORD, "ZZ_E2E_WRK"), (PSCLASSID.FIELD, "ZZ_E2E_GREET_BTN"), (PSCLASSID.METHOD, "FieldChange") });
         var openRecord = new OpenDefinition { Keys = new[] { new LiveProjectKey((int)PSCLASSID.RECORD, "ZZ_E2E_WRK"), new LiveProjectKey(0, "") } };
         Check(OpenEditors.IsOpenIn(fc, new[] { openRecord }), "E1: the opened record holds its FieldChange program (the stuck Waiting-on-editor state)");
@@ -44,31 +44,9 @@ static partial class E2eFixTests
         var delPlan = new ManagedPlan(new RecordDefinitionChanges(), "ZZ_E2E_WRK", ManagedAction.Delete) { Program = "x" };
         Check(ManagedApplier.OpenTargetFor(delPlan) == null, "E1: a delete opens nothing");
 
-        // The fix: the Apply defers opening until its last round, so nothing it opens blocks a program later in the same Apply.
-        var defer = new ManagedApplier.DeferredOpens();
-        defer.Add(new ManagedApplyResult(true, "a") { OpenTarget = "RECORD.ZZ_E2E_WRK" });
-        defer.Add(new ManagedApplyResult(false, "b") { OpenTarget = "PAGE.ZZ_X" });
-        defer.Add(new ManagedApplyResult(true, "c") { OpenTarget = "PAGE.ZZ_E2E_PG" });
-        defer.Add(new ManagedApplyResult(true, "d") { OpenTarget = "record.zz_e2e_wrk" });
-        defer.Add(new ManagedApplyResult(true, "e"));
-        Check(defer.Targets.SequenceEqual(new[] { "RECORD.ZZ_E2E_WRK", "PAGE.ZZ_E2E_PG" }),
-            $"E1: deferred opens: applied ones, in order, once each ({string.Join(", ", defer.Targets)})");
-        var opened = new List<string>();
-        var skipped = defer.OpenAll(t => { opened.Add(t); return true; }, Array.Empty<ProgramKeys>());
-        Check(opened.SequenceEqual(defer.Targets) && skipped.Count == 0, "E1: OpenAll opens each deferred target");
-
-        // Review fix 1: a target that would hold a program still pending (not applied in this Apply) isn't opened, so the
-        // final list doesn't go stale (Ready, then refused at the next Apply because the record is open).
-        Check(ManagedApplier.DeferredOpens.Holds("RECORD.ZZ_E2E_WRK", fc), "E1: RECORD.X holds X's record field program");
-        Check(!ManagedApplier.DeferredOpens.Holds("RECORD.ZZ_OTHER", fc) && !ManagedApplier.DeferredOpens.Holds("FIELD.ZZ_E2E_GREET_BTN", fc),
-            "E1: another record, or the field, doesn't");
-        var compPc = new ProgramKeys(new[] { (PSCLASSID.COMPONENT, "ZZ_CMP"), (PSCLASSID.MARKET, "GBL"), (PSCLASSID.RECORD, "ZZ_E2E_WRK"), (PSCLASSID.METHOD, "RowInit") });
-        Check(ManagedApplier.DeferredOpens.Holds("COMPONENT.ZZ_CMP", compPc) && ManagedApplier.DeferredOpens.Holds("PAGE.ZZ_PG",
-            new ProgramKeys(new[] { (PSCLASSID.PAGE, "ZZ_PG"), (PSCLASSID.METHOD, "Activate") })), "E1: a component or page holds its programs");
-        opened.Clear();
-        skipped = defer.OpenAll(t => { opened.Add(t); return true; }, new[] { fc });
-        Check(opened.SequenceEqual(new[] { "PAGE.ZZ_E2E_PG" }) && skipped.SequenceEqual(new[] { "RECORD.ZZ_E2E_WRK" }),
-            $"E1: a record whose program is still pending isn't opened (opened {string.Join(", ", opened)}; skipped {string.Join(", ", skipped)})");
+        // The fix: Apply doesn't open what it applied at all (the developer opens it from review's list: Open in App
+        // Designer), so nothing it opens blocks a program later in the same Apply. What an open would hold is ReviewOpen.Holds
+        // (ReviewOpenTests).
 
         // Review fix 3: the round loop at planning level. Record applied -> re-plan -> the program's open-editor check.
         var tables = new Dictionary<string, List<Dictionary<string, string>>>

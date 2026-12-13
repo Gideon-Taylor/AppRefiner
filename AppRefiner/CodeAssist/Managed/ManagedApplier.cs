@@ -67,12 +67,6 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>A cycle that ran and failed: what it left behind (<see cref="CycleOutcome"/>). Null for anything else.</summary>
         public CycleOutcome? Cycle { get; init; }
-
-        /// <summary>
-        /// What to open in App Designer to show the applied change: the caller opens it once its Apply is done
-        /// (<see cref="ManagedApplier.DeferredOpens"/>).
-        /// </summary>
-        public string? OpenTarget { get; init; }
     }
 
     /// <summary>
@@ -86,10 +80,9 @@ namespace AppRefiner.CodeAssist.Managed
     public static class ManagedApplier
     {
         /// <summary>
-        /// Runs off the UI thread. Doesn't open the applied definition: it's returned as <see cref="ManagedApplyResult.OpenTarget"/>
-        /// for the caller to open once its Apply is done (<see cref="DeferredOpens"/>). An open record, page, component or menu
-        /// holds its PeopleCode (<see cref="OpenEditors.IsOpenIn"/>), so opening it between rounds would make a program on it
-        /// that the same Apply saves next wait on the editor.
+        /// Runs off the UI thread. Doesn't open the applied definition: the developer opens it from review when they want to
+        /// (<see cref="ReviewOpen"/>). An open record, page, component or menu holds its PeopleCode
+        /// (<see cref="OpenEditors.IsOpenIn"/>), so opening it would make a program on it that a later Apply saves wait on the editor.
         /// </summary>
         public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, ReviewItem item)
         {
@@ -184,9 +177,6 @@ namespace AppRefiner.CodeAssist.Managed
                 }
             }
 
-            // Show what changed: the caller opens the new or changed definition in App Designer at the end of its Apply.
-            string? target = OpenTargetFor(plan);
-
             // Settle it like Mark Done: the file becomes what the database now has.
             // The database is saved: a file the agent is writing right now doesn't make that a failed apply; the item is
             // left for the next refresh to settle.
@@ -203,83 +193,12 @@ namespace AppRefiner.CodeAssist.Managed
                 notes.Add($"The agent is still writing {Path.GetFileName(ex.FilePath)}; its review state updates on the next refresh.");
             }
             if (plan.AfterApply != null) notes.Add(plan.AfterApply);
-            return new ManagedApplyResult(true, $"Applied: {plan.Display}. {string.Join(" ", notes)}".Trim(), log)
-            { OpenTarget = target };
+            return new ManagedApplyResult(true, $"Applied: {plan.Display}. {string.Join(" ", notes)}".Trim(), log);
         }
 
-        /// <summary>What App Designer opens to show an applied change (its definition), or null (a delete, or a type with nothing to open).</summary>
+        /// <summary>What App Designer opens to show the plan's definition (Open in App Designer), or null (a delete, or a type with nothing to open).</summary>
         public static string? OpenTargetFor(ManagedPlan plan) =>
             plan.Action != ManagedAction.Delete ? plan.Type.OpenTarget(plan.Name) : null;
-
-        /// <summary>
-        /// The definitions an Apply of several rounds opens once its last round is done (each applied change's
-        /// <see cref="ManagedApplyResult.OpenTarget"/>, in order, once each): opened between rounds, an open record would hold
-        /// the record field PeopleCode the next round saves, and the re-plan would make it wait on the editor.
-        /// </summary>
-        public sealed class DeferredOpens
-        {
-            private readonly List<string> targets = new();
-
-            public IReadOnlyList<string> Targets => targets;
-
-            public void Add(ManagedApplyResult result)
-            {
-                if (result.Applied && result.OpenTarget is { Length: > 0 } target &&
-                    !targets.Contains(target, StringComparer.OrdinalIgnoreCase))
-                    targets.Add(target);
-            }
-
-            /// <summary>
-            /// Whether opening <paramref name="target"/> (RECORD.X, PAGE.X, COMPONENT.X, MENU.X) would hold
-            /// <paramref name="program"/>: the program goes into that definition (<see cref="OpenEditors.IsOpenIn"/>).
-            /// </summary>
-            public static bool Holds(string target, ProgramKeys program)
-            {
-                int dot = target.IndexOf('.');
-                if (dot <= 0 || dot == target.Length - 1) return false;
-                PSCLASSID? id = target[..dot].ToUpperInvariant() switch
-                {
-                    "RECORD" => PSCLASSID.RECORD,
-                    "PAGE" => PSCLASSID.PAGE,
-                    "COMPONENT" => PSCLASSID.COMPONENT,
-                    "MENU" => PSCLASSID.MENU,
-                    _ => null,
-                };
-                if (id == null) return false;
-                var opened = new OpenDefinition { Keys = new[] { new LiveProjectKey((int)id.Value, target[(dot + 1)..]) } };
-                return OpenEditors.IsOpenIn(program, new[] { opened });
-            }
-
-            /// <summary>
-            /// Opens each target with <paramref name="open"/> (App Designer's SetOpenTarget), except one that would hold a
-            /// program of <paramref name="pending"/> (changes still to apply): opening it would make that program wait on the
-            /// editor (and the review list, planned before, wouldn't show it). Returns the targets skipped. Never throws.
-            /// </summary>
-            public IReadOnlyList<string> OpenAll(Func<string, bool> open, IEnumerable<ProgramKeys> pending)
-            {
-                var stillPending = pending.ToList();
-                var skipped = new List<string>();
-                foreach (string target in targets)
-                {
-                    if (stillPending.Any(p => Holds(target, p)))
-                    {
-                        skipped.Add(target);
-                        continue;
-                    }
-                    try
-                    {
-                        if (!open(target)) Debug.Log($"CodeAssist: couldn't ask App Designer to open {target}");
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.LogException(ex, $"CodeAssist: opening {target} failed");
-                    }
-                }
-                if (skipped.Count > 0)
-                    Debug.Log($"CodeAssist: not opening {string.Join(", ", skipped)}: PeopleCode in it is still to apply");
-                return skipped;
-            }
-        }
 
         /// <summary>
         /// Keys sync started writing after files were first synced: page.yaml <c>style:</c> on a hyperlink and record.yaml
