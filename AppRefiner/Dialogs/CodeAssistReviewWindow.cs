@@ -829,9 +829,11 @@ namespace AppRefiner.Dialogs
             }
             if (item == null)
             {
-                int count = list.SelectedItems.Count;
-                detailsBox.Text = count > 1
-                    ? $"{count} changes selected. Mark Done settles them all; Apply puts the ready ones into App Designer. Select one to see its diff."
+                // Applied rows in the selection aren't changes: they aren't counted, and nothing is done to them.
+                int count = list.SelectedItems.Count > 1 ? SelectedAll.Count : 0;
+                detailsBox.Text = count > 0
+                    ? $"{count} change{(count == 1 ? "" : "s")} selected. Mark Done settles {(count == 1 ? "it" : "them all")}; Apply puts the ready ones into App Designer. Select one to see its diff."
+                    : list.SelectedItems.Count > 1 ? "Only applied changes are selected: there's nothing to apply or mark done. Select one to see its diff."
                     : "";
                 diffBox.Clear();
                 return;
@@ -1701,13 +1703,18 @@ namespace AppRefiner.Dialogs
             ? "Copy this session's applied changes and the ones still in review as text, grouped by type, each as new, changed or deleted (with Show applied ticked: the applied ones only)"
             : "Copy this session's applied changes as text, grouped by type, each as new, changed or deleted (with Show applied unticked: the ones still in review too)");
 
-        /// <summary>What Copy List copies: the changes review settled this session, and the ones still in review too when Show applied is off.</summary>
+        /// <summary>
+        /// What Copy List copies: every change review settled this session, and the ones still in review too when Show
+        /// applied is off. A settled file the agent has changed again is still an object that was changed in the database:
+        /// it's listed as settled (the list itself shows it once, as the change it is now), and not a second time as pending.
+        /// </summary>
         private List<(ReviewGroup Group, string Name, FileChange Change)> CopyListRows()
         {
-            var rows = SettledRows().Select(h => (h.Group, h.Name, h.Change)).ToList();
+            var rows = history.Select(h => (h.Group, h.Name, h.Change)).ToList();
             if (!CopyListTakesPending) return rows;
             foreach (var item in items)
             {
+                if (history.Any(h => TicketStore.SamePath(h.Entry.Path, item.Path))) continue;
                 var named = ReviewNaming.Describe(item.Path, item, null);
                 rows.Add((named.Group, named.Name, item.File.Change));
             }
