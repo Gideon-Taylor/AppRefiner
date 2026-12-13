@@ -66,7 +66,7 @@ namespace AppRefiner.CodeAssist
                 if (accept.Count > 0)
                 {
                     progress?.Report((0, items.Count, $"{accept.Count} kept as written"));
-                    session.Repository.CommitPaths(accept.Select(i => i.Path).ToList(),
+                    SessionHistory.CommitSettled(session, accept.Select(i => i.Path).ToList(), _ => TicketOutcome.Accepted,
                         $"Accepted in review as the agent wrote them: {accept.Count} file(s) ({DateTime.Now:yyyy-MM-dd HH:mm})");
                     PruneMarks(session);
                     foreach (var item in accept)
@@ -99,7 +99,7 @@ namespace AppRefiner.CodeAssist
 
         private static ResolveResult Accept(CodeAssistSession session, ReviewItem item)
         {
-            session.Repository.CommitPaths(new[] { item.Path }, $"Accepted in review as the agent wrote it: {item.Path} ({DateTime.Now:yyyy-MM-dd HH:mm})");
+            SessionHistory.CommitSettled(session, new[] { item.Path }, _ => TicketOutcome.Accepted, $"Accepted in review as the agent wrote it: {item.Path} ({DateTime.Now:yyyy-MM-dd HH:mm})");
             PruneMarks(session);
             session.Tickets.Settle(item.Path, TicketOutcome.Accepted, "marked done in review, kept as you wrote it");
             Debug.Log($"CodeAssist: review accepted {item.Path} as the agent wrote it");
@@ -191,6 +191,7 @@ namespace AppRefiner.CodeAssist
                 foreach (var stale in previous.Where(p => !baselines.ContainsKey(p))) baselines[stale] = null;
             }
             if (!baselines.ContainsKey(item.Path)) baselines[item.Path] = null; // the database has no such file (now)
+            string? before = repository.BaselineId;
             bool moved = repository.CommitContent(baselines,
                 $"Re-read after a save that committed before the Apply failed: {item.Path} ({DateTime.Now:yyyy-MM-dd HH:mm})");
             Debug.Log($"CodeAssist: re-baselined {item.Path} from the database ({files.Count} file(s); baseline {(moved ? "moved" : "unchanged")})");
@@ -207,6 +208,8 @@ namespace AppRefiner.CodeAssist
             if (!busy && (disk == null ? now == null : now != null && disk.AsSpan().SequenceEqual(now)))
             {
                 PruneMarks(session);
+                // Before the ticket is settled: the history takes the open ticket. Ends the item's hold and counts too.
+                SessionHistory.Settled(session, item.Path, before, TicketOutcome.Accepted);
                 session.Tickets.Settle(item.Path, TicketOutcome.Accepted, "saved; a check after the save failed, the read-back matches your version");
                 return new ResolveResult(true, disk == null
                     ? $"Read {item.Path} back: it's deleted in the database too, so there's nothing left to apply."
