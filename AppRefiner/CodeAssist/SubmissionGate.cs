@@ -99,7 +99,10 @@ namespace AppRefiner.CodeAssist
             var submission = Evaluate(session, path);
             if (Allows(submission)) return null;
             Debug.Log($"CodeAssist: {path} not applied: {submission} at Apply");
-            return $"{display ?? path}: the agent changed it after submitting it; it can be applied once the agent submits it again";
+            // Sent back and untouched since: the agent hasn't changed it, it has yet to.
+            return submission == Submission.Returned
+                ? $"{display ?? path} was sent back to the agent; it can be applied once the agent submits it again"
+                : $"{display ?? path}: the agent changed it after submitting it; it can be applied once the agent submits it again";
         }
 
         /// <summary>

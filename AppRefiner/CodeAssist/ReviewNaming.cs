@@ -226,6 +226,14 @@ namespace AppRefiner.CodeAssist
             };
         }
 
+        /// <summary>
+        /// What Apply All Ready takes (and counts on its button): every change that can be applied and isn't in the editor
+        /// yet. That includes a ready one the developer is fixing (<see cref="Submission.Held"/>), which the summary counts
+        /// as yours to fix, not as ready to apply: each change is counted once there, by its status.
+        /// </summary>
+        public static List<ReviewItem> ApplyAllReady(IEnumerable<ReviewItem> items) =>
+            items.Where(i => i.CanApply && i.Status == ReviewStatus.Pending).ToList();
+
         /// <summary>The counts by kind, in the order they're shown: (ready, waiting, working, fixing, in editor, applied, to read).</summary>
         private static int[] Count(IReadOnlyCollection<string> kinds) => new[]
         {
