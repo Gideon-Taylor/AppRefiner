@@ -25,6 +25,7 @@ static class ReviewNamingTests
             Headers();
             Summaries();
             CopyLists();
+            CappedLists();
             WindowSmoke();
         }
         catch (Exception ex) { Check(false, $"ReviewNamingTests threw {ex.GetType().Name}: {ex.Message}"); }
@@ -264,6 +265,20 @@ static class ReviewNamingTests
             "\r\nSQL Objects\r\n  new  MY_SQL\r\n\r\nApp Engines\r\n  changed  MY_AE\r\n\r\nHTML\r\n  changed  MY_HTML\r\n";
         Check(text == expected, $"copy list: a block per group in display order, rows in the order given ({text.Replace("\r\n", "|")})");
         Check(RN.CopyList(Array.Empty<(ReviewGroup, string, FileChange)>()) == "", "copy list: nothing gives an empty text");
+    }
+
+    /// <summary>The lists in review's confirmations: at most 12 entries, then "…and N more".</summary>
+    static void CappedLists()
+    {
+        var names = Enumerable.Range(1, 30).Select(i => $"ZZ_{i}").ToList();
+        string text = RN.Bullets(names);
+        var lines = text.Split('\n').Skip(1).ToList();
+        Check(text.StartsWith("\n  - ZZ_1\n") && lines.Count == 13 && lines[11] == "  - ZZ_12" && lines[12] == "  …and 18 more",
+            $"capped list: 12 entries, then \"…and 18 more\" ({text.Replace("\n", "|")})");
+        Check(RN.Bullets(names.Take(12).ToList()) == string.Concat(names.Take(12).Select(n => "\n  - " + n)), "capped list: 12 entries, all listed, no \"more\" line");
+        Check(RN.Bullets(names.Take(13).ToList()).EndsWith("\n  - ZZ_12\n  …and 1 more"), "capped list: 13 entries, the 13th counted");
+        Check(RN.Bullets(names, 3) == "\n  - ZZ_1\n  - ZZ_2\n  - ZZ_3\n  …and 27 more", "capped list: another limit");
+        Check(RN.Bullets(Array.Empty<string>()) == "", "capped list: nothing, no text");
     }
 
     // ---- The review window itself, built and filled without being shown (no database, no App Designer).
