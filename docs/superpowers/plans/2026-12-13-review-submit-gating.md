@@ -53,7 +53,8 @@ and the Details artboard).
 - **How to verify:**
   - `dotnet build AppRefiner/AppRefiner.csproj` and `dotnet build AppRefiner.Mcp/AppRefiner.Mcp.csproj`
     finish with 0 errors;
-  - `dotnet run --project AppRefiner.ApplyHarness` prints no `FAIL` and exits 0;
+  - `dotnet run --project AppRefiner.ApplyHarness` prints no `FAIL` beyond the 5 baseline failures,
+    which predate this work and are listed by name in the SDD ledger;
   - `dotnet test PeopleCodeParser.SelfHosted.Tests` passes 959 at the start (parser untouched).
 - **Commits:** one per task, on the worktree branch, with a message saying what changed and why. Don't
   push.
@@ -107,6 +108,19 @@ These are the failure modes most likely to bite, each pinned by a test in the ta
     as settled when closing a ticket.
 - Hash function: `ReviewState.HashOf(root, relativePath)`. It returns `"deleted"` for a missing file
   and throws `AgentFileBusyException` while the file is being written.
+
+**Plan-review amendments (binding; where they differ from the text above, they win):**
+
+- **Existing harness call sites.** `ReBaselineTests.cs:152` and `:166` call `Tickets.Create("…", new[] { path })`. Update them to the new signature.
+- **Non-agent tickets are never reported.** `Create` sets `Reported = true` on a ticket, and on each file, when the origin isn't `Agent`. That keeps "Imported from…" and "Treated as submitted…" tickets out of `ticketsClosed`, `returnedFiles` and `list_tickets`.
+- **A return reaches the agent straight away and only once.**
+  - `Settle(path, Returned, …)` completes the ticket's waiter even while the ticket stays open, so a waiting `submit_changes` wakes. Add `bool Ticket.AnyReturned` (JsonIgnore) and make `IsAnswered` include it.
+  - `MarkReported(id)` and `TakeClosedUnreported()` also set `File.Reported = true` on that ticket's returned files.
+  - Add `void TicketStore.MarkFilesReported(int id)`, which sets `Reported` on the ticket's returned files.
+- Tests to add:
+  - "non-agent ticket not reported";
+  - "returned wakes the waiter": `WaitAsync` with a 5 s timeout returns within 1 s after `Settle(Returned)` on one file of a two-file ticket;
+  - "closing marks returned files reported": after `TakeClosedUnreported`, `TakeReturnedUnreported` is empty.
 
 - [ ] **Step 1: Write the failing tests in `TicketStoreTests.Run()`.** Each uses a temp root (as
   `E2eFixBTests` does) and deletes it in `finally`:
@@ -174,6 +188,17 @@ These are the failure modes most likely to bite, each pinned by a test in the ta
   - `string? HeadSha()`: null if there's no commit yet.
   - `byte[]? ContentAt(string commitSha, string path)`: null if the path isn't in that commit.
 
+**Plan-review amendments (binding; where they differ from the text above, they win):**
+
+- **Don't add `HeadSha()`.** `SessionRepository` already has `BaselineId` (`SessionRepository.cs:37-45`). Use it everywhere the plan says `HeadSha()`, and add only `ContentAt`.
+- **`SettledEntry` gains fields:** `SettledEntry(string Path, string? BeforeCommit, string AfterCommit, TicketOutcome Outcome, DateTime AtUtc, int? TicketId, IReadOnlyList<SettledEntry>? Earlier)`. `RecordSettled` gains an `int? ticketId` parameter.
+  - When a path is settled again after it had become a change again (a resettle), the previous entry is pushed into `Earlier` (most recent first).
+  - The new entry keeps the very first `BeforeCommit`, as before. That way the earlier applied history stays reachable (spec §7.5).
+- **`FileChange SessionLedger.ChangeKind(SessionRepository repo, SettledEntry e)`** derives new, changed or deleted from `ContentAt(before)` and `ContentAt(after)` being null. Put it in `SessionLedger`.
+- **`void Prune(IEnumerable<string> changedPaths)`** drops holds, failure counts and progress for paths that aren't changes any more. History is never pruned.
+- **`event Action? Changed`** is raised (on any thread) after every save, like `TicketStore.Changed`.
+- Tests to add: "earlier history kept on resettle", "prune drops hold/progress/failures but not history", "ChangeKind new/changed/deleted".
+
 - [ ] **Step 1: Write failing tests in `SessionLedgerTests.Run()`:**
   - "begin/end lifecycle": `Begin("abc")` gives `IsActive` and `StartCommit == "abc"`. `End()` makes
     `IsActive` false and clears progress, history, holds and failures.
@@ -231,6 +256,24 @@ These are the failure modes most likely to bite, each pinned by a test in the ta
     `SubmissionGate.Evaluate`, `Ledger.ProgressFor`, the latest Returned detail and `Ledger.HoldFor`.
     `Readiness` itself is unchanged.
   - `ApplyOrder.WillFollow` only takes candidates whose `Submission is Submitted or Held`.
+
+**Plan-review amendments (binding; where they differ from the text above, they win):**
+
+- **Stale stamps (blocker).**
+  - Add `static bool ReviewPlanner.Restamp(CodeAssistSession session, IReadOnlyList<ReviewItem> items)`. It re-evaluates the four stamped members with no database reads and returns true if any changed.
+  - `CodeAssistReviewWindow.OnFolderChanged` runs it off the UI thread on every tick, then re-`Populate`s (keeping the selection) when it returns true.
+  - Also hook `session.Ledger.Changed` and `session.Tickets.Changed` to the same restamp. Marshal with `BeginInvoke`, and skip it while `Blocked`; the next tick catches up.
+- **Re-check at Apply (blocker).**
+  - Inside `ManagedApplier.ApplyAsync` and `CycleApplier.ApplyAsync`, take `ResyncLock`. Inside `EditorApplier.ApplyAsync`, at the start.
+  - Re-run `SubmissionGate.Evaluate` for each path. If it isn't `Submitted` or `Held`, return a failure: "{display}: the agent changed it after submitting it; it can be applied once the agent submits it again". For `ManagedApplyResult`, leave `Cause` at Environment.
+  - Add a test: "edited after submit is refused at Apply". Call the gate check helper you extract, for example `SubmissionGate.RefuseUnlessSubmitted(session, path) -> string?`, since the appliers need App Designer.
+- **Waiting on an unsubmitted file.**
+  - Add `ReviewItem.WaitsOnUnsubmitted : string?`, the path of the first `Managed.Waiting[i].SatisfiedBy` that is planned but not Submitted or Held.
+  - A cycle (`Managed.CycleWith`) with any member not Submitted or Held sets every member to `Readiness.Waiting`, with `Reason` "applied together with {name}, which the agent is still working on".
+  - Add a test: "cycle with an unsubmitted member waits".
+- **Planner stamping and the developer-only "Agent working" tests.** In `ReviewPlanner.Plan`, the stamping must not call `session.AppDesigner` for anything new.
+- **Harness fallout.** These files plan or assert on items that go through `ApplyOrder` or `CanApply`, and need `Submission = Submitted` where they expect an item to apply: `ContainerWaitTests`, `DeclaredFunctionWaitTests`, `PeopleCodeApplyTests`, `E2eFixTests`, `ReBaselineTests`, `CrefTests`, `HtmlObjectTests` and `PortalFolderChangesTests`. The baseline FAIL list (5 named in the ledger) must not grow.
+- **Don't prune the ledger in `ReviewPlanner.Plan`.** It's also called with subsets (`ConnectorTools.cs:272`, `ManagedApplier.cs:641`).
 
 - [ ] **Step 1: Write failing tests in `SubmitGateTests.Run()`.** Each uses a temp root with a real
   `CodeAssistSession(root, "ZZ_G", null!)` and files written under it. Call `SubmissionGate.Evaluate`
@@ -303,6 +346,26 @@ These are the failure modes most likely to bite, each pinned by a test in the ta
     `{ "ticket": id, "path": p, "error": detail }` from `Tickets.TakeReturnedUnreported()`, next to
     `ticketsClosed`. It's omitted when empty.
 
+**Plan-review amendments (binding; where they differ from the text above, they win):**
+
+- **Make the connector testable without App Designer.** Change `session.AppDesigner.DataManager` to `session.AppDesigner?.DataManager` at `ReviewItems.cs:162` (`ReviewPlanner.Plan`) and `ConnectorTools.cs:315`.
+- **Session news on every result.** Extract the block at `ConnectorDispatcher.cs:108-116` into `internal static void ConnectorDispatcher.AttachSessionNews(CodeAssistSession session, JsonObject result)`.
+  - It adds `changedByAppRefiner`, `ticketsClosed`, `ticketsDeferred`, then `returnedFiles` (`TakeReturnedUnreported`, called after `TakeClosedUnreported`).
+  - Test "returnedFiles rides on the next call" through `AttachSessionNews`, not the pipe.
+- **Submit waits on a short, injectable time.** `SubmitChangesAsync` waits for `ConnectorTools.SubmitWait`; make it an `internal static TimeSpan` property the test can set to 200 ms. Don't use a cancellation trick: `WaitAsync` lets `OperationCanceledException` escape.
+- **`SubmitChangesAsync` treats any returned file as answered.** After the wait, it calls `Tickets.MarkFilesReported(ticket.Id)` for the returned files it reports in its own result.
+- **`ListTicketsAsync`** marks returned files reported, like closed tickets.
+- **Hash timing (spec: "hash the same bytes the planner reads").**
+  1. Hash each path before `ReviewPlanner.Plan`.
+  2. Re-hash right before `Tickets.Create`.
+  3. A mismatch, or `AgentFileBusyException` at either point, returns `submitted: false` with why "{path} changed (or is still being written) while AppRefiner checked it; submit again when you're done writing it."
+- **`developerFix` holds only the files that fail a check** (compile errors or definition problems). Files that pass are submitted normally. With `developerFix` and no failing file, it's ignored, and the result says so in a `note`.
+- **Resubmitting a handed-off file.** A path whose hold has `HandedOffByAgent` and is resubmitted without `developerFix` releases the hold (ruling R2).
+- **`KnownArgs`.** `ConnectorDispatcher.cs:44-58` rejects unknown arguments. Add `developerFix` to `submit_changes` and add a `report_progress` entry (`files`, `note`).
+  - In `AppRefiner.Mcp/ConnectorTools.cs:25-30`, add `returnedFiles` to `ChangedNote`.
+- **`ReportProgressAsync`** relies on `Ledger.Changed` (Task 2) for the window refresh. There's nothing extra to call.
+- **GuideTests and the MCP descriptions.** The harness references only `AppRefiner`, so read `AppRefiner.Mcp/ConnectorTools.cs` as text, located through `HarnessPaths` from the repo root, for the `developerFix` description check. Don't add a project reference.
+
 - [ ] **Step 1: Write failing tests in `ConnectorGateTests.Run()`.** Call
   `new ConnectorTools()` directly as `E2eFixBTests` does, with a temp root, `Repository.Ensure()` and a
   baseline commit. Then write a non-PeopleCode file (`.docs/x.md`) so the submit needs no database:
@@ -352,6 +415,10 @@ These are the failure modes most likely to bite, each pinned by a test in the ta
   It uses `CodeAssistSession.Find(root)?.Tickets ?? new TicketStore(root)`.
 - The review window's Treat as Submitted action (Task 8) calls it with `TicketOrigin.Developer` and
   summary "Treated as submitted by the developer".
+
+**Plan-review amendments (binding; where they differ from the text above, they win):**
+
+- **`AlreadyThere` imports.** Imported files that were already identical (`CodeAssistTransferCommands.cs:129-137`) get no ticket. That's fine: they aren't changes. Files that conflicted aren't imported, so they get no ticket either.
 
 - [ ] **Step 1: Write failing tests:**
   - "treat as submitted makes files Submitted": two files, call it, and `SubmissionGate.Evaluate` gives
@@ -426,6 +493,31 @@ These are the failure modes most likely to bite, each pinned by a test in the ta
     3. Then reload.
     - It's reachable from the details pane link (Task 9) and the list's context menu.
 
+**Plan-review amendments (binding; where they differ from the text above, they win):**
+
+- **Classification order (blocker; a new class that fails to compile is the common case).** `Classify`:
+  1. `SelfCommitted` or `cycleChangedDatabase` → Partial.
+  2. `Compile != null` → Partial if `NoSelection`, else Content.
+  3. `ChangedDatabase` → Partial.
+  4. Otherwise → `result.Cause`.
+  - Add a test: "Compile + ChangedDatabase (new class) → Content".
+- **Where `Content` is set (replaces the list above).**
+  - **Content:**
+    - a `%Metadata` failure where the steps ran but one didn't return OK (`RunOutcome.StepsRan && !CommitFailed`, `ManagedApplier.cs:446`, `:524-527`);
+    - plan `Problems` at Apply time. Split `ManagedApplier.cs:73-75`: Problems → Content, Waiting → Environment.
+  - **Environment:** a run that failed at a stage (time-out, proxy, execute), and a commit failure.
+  - **Cycle pre-check failures with no `Members`** (`CycleApplier.cs:341-381`): the Content cause attaches only to the member whose plan had Problems. The other members aren't routed (Environment).
+- **Holds win (blocker).**
+  - `Route(ApplyFailureCause cause, TicketOrigin origin, int failuresSoFar, bool held)`: held → Developer first, before any other rule. The window passes `Ledger.HoldFor(path) != null`.
+  - **Fix It Myself** is enabled for `Returned` items, and for `Held` items with `Program != null` whose `Status` isn't Applied (in the editor already).
+  - Before the editor apply, set `item.Submission = Submission.Held`, so the `CanApply` check in `EditorApplier` passes. For a Held item, skip `HandToDeveloper` (it's already held), and don't count a failure.
+- **The compiler's line and text (spec §7.2).**
+  - Add `static string FailureRouting.DescribeCompile(string? submittedText, CompileError compile, bool noSelection)`. It returns "line N: {message}\n{source line}", with the line from `compile.Start` in `submittedText`, or just the message when `noSelection` is set or there's no text.
+  - Use it for `SendBack` and for the hold reason. Test it.
+- **SelfCommitted ordering.** `ApplyManagedAsync` rebaselines a SelfCommitted item before routing. Route it only if its path is still in `session.Repository.Changes()` afterwards. If it was settled, nothing is held.
+- **Reload after routing.** Set `reload = true` whenever the route is Agent or Developer (`CodeAssistReviewWindow.cs:1060`, `:1077`), so the row stops showing Ready.
+- **R1.** Task 6 implements `FixItMyselfAsync(ReviewItem)` and adds its context-menu entry. Tasks 8 and 9 reuse it.
+
 - [ ] **Step 1: Write failing tests in `FailureRoutingTests.Run()`, on the pure functions:**
   - The `Classify` cases: SelfCommitted → Partial; ChangedDatabase → Partial; a cycle that changed the
     database → Partial; Compile with NoSelection → Partial; Compile → Content; `Cause=Content` →
@@ -474,6 +566,19 @@ These are the failure modes most likely to bite, each pinned by a test in the ta
     - `SaveResync.Commit` passes Accepted for `AgentVersionSaved`, else AcceptedWithChanges, as its
       ticket settle does now.
     - `ReviewResolver.Accept` passes Accepted.
+
+**Plan-review amendments (binding; where they differ from the text above, they win):**
+
+- **Every way out of a hold or a return clears state.** Add `static void SessionHistory.Released(CodeAssistSession session, string path)`, which calls `Ledger.ReleaseHold`, `ClearFailures` and `ClearProgress`. Call it from:
+  - `CodeAssistReviewWindow.Reject()`, after its `Tickets.Settle(Declined)`. Reject records no history.
+  - The settle branch of `ReviewResolver.Rebaseline` (`ReviewResolver.cs:194-214`). That branch also records history: capture `BaselineId` before `CommitContent` and `RecordSettled` after, with outcome Accepted and the open ticket's id.
+- **Only the agent's files go into history.** `CommitSettled` takes outcomes per path, and `SaveResync.Commit` passes `null` for files of kind `ChangedInAppDesigner` (siblings the agent never touched). `CommitSettled` skips null outcomes for `RecordSettled`, but still commits them. Change `outcomeOf` to `Func<string, TicketOutcome?>`.
+- **Ticket id** for `RecordSettled`: `Tickets.OpenFor(path)?.Id`, read before the ticket is settled.
+- **Safety net.** `CodeAssistReviewWindow.LoadCoreAsync` (a full load only) calls `session.Ledger.Prune(changedPaths)`. `ReviewPlanner.Plan` must not.
+- Tests to add:
+  - "reject releases hold";
+  - "ChangedInAppDesigner sibling not in history";
+  - "rebaseline settle records history".
 
 - [ ] **Step 1: Write failing tests in `SessionHistoryTests.Run()`.** Each uses a temp session with
   `Repository.Ensure()` + `CommitBaseline` and `Ledger.Begin(HeadSha())`:
@@ -567,6 +672,17 @@ These are the failure modes most likely to bite, each pinned by a test in the ta
   - **Apply and Apply All Ready** respect the new `CanApply` (already gated). The Apply All Ready text
     shows the count: "Apply All Ready (14)".
 
+**Plan-review amendments (binding; where they differ from the text above, they win):**
+
+- **History rows aren't `ReviewItem`s (code mismatch).** Every cast changes:
+  - `SelectedAll` (`CodeAssistReviewWindow.cs:321`) becomes `OfType<ReviewItem>()`;
+  - `Populate`'s reselect (`:538`) matches by path whether the tag is a `ReviewItem` or a `SettledEntry`;
+  - the `list.MouseUp` and `DoubleClick` handlers check the tag type.
+  - History rows are excluded from the Apply and Mark Done counts, and from Select All in This Group actions that apply.
+- **"Applied" means one thing.** The status for `ReviewStatus.Applied` (put into the editor, unsaved) is renamed **"In editor, unsaved"**, in blue with a lighter shade (0,120,215). Only history rows read **Applied**, in blue (0,90,200). `GroupHeader` counts "in editor" separately from "applied".
+- **"To read".** `StatusText` returns "To read" for `ReviewCategory.Other` items in Readiness `Review` that are submitted, or that came from `.docs/`. Notes don't need submitting: a `.docs/` note shows "To read" whatever its submission state, and Mark Done settles it as today.
+- **Waiting on an unsubmitted file shows its status as "Waiting"** (the headline gives the detail in Task 9).
+
 - [ ] **Step 1: Write failing tests in `ReviewNamingTests.Run()`** for `Describe` with `item == null`
   over representative paths, one per group, including record PeopleCode → "REC.FIELD  FieldChange",
   `.docs/plan.md` → Notes "plan.md", and an app class → "PKG:SUB:Class". Also test `GroupHeader`'s
@@ -638,6 +754,13 @@ These are the failure modes most likely to bite, each pinned by a test in the ta
     - showInAppDesigner calls `ShowInAppDesignerAsync`.
   - Multi-select keeps today's sentence as a Neutral headline.
 
+**Plan-review amendments (binding; where they differ from the text above, they win):**
+
+- **Headline inputs.** The signature becomes `ReviewHeadline.For(ReviewItem item, string typeTag, string name, Ticket? ticket, Func<string, string?> displayOfPath)`, and it reads `item.WaitsOnUnsubmitted` (Task 3).
+  - When that's set, the Waiting headline is "Waiting on {display} (the agent is still working on it)".
+- **`ForHistory`** takes the entry's `TicketId`. The window passes the ticket from `Tickets.Get(id)` for the footer. History rows with `Earlier` entries add the line "applied N times this session".
+- **Status Applied rename.** Case 4 reads "In App Designer's editor, unsaved: save it there and AppRefiner reads it back" (unchanged), with tone Applied.
+
 - [ ] **Step 1: Write failing tests in `ReviewHeadlineTests.Run()`.** One per priority case, building
   `ReviewItem`s directly:
   - assert `Text` and `Tone`;
@@ -687,6 +810,21 @@ These are the failure modes most likely to bite, each pinned by a test in the ta
   offers Continue.
   - Update the End Session confirmation text to add: "This also clears the list of what was applied in
     this session."
+
+**Plan-review amendments (binding; where they differ from the text above, they win):**
+
+- **One question, not two (spec §7.5).**
+  - Write a small three-button dialog, `SessionContinueDialog`, in `Dialogs/`. It's borderless like the others, owned by App Designer, and its buttons are **Continue this session**, **Start fresh** and **Cancel**. `MessageBoxDialog` has no custom button text.
+  - When the ledger is active, this dialog is the only question. Its text says how many changes are waiting to review, if there are any.
+  - `HasLeftoverChanges`' own "Review Them" prompt is skipped when the dialog was shown. In that case:
+    - **Continue** with leftovers → open review without a sync (today's leftover path).
+    - **Start fresh** with leftovers → `End()` the ledger, `Begin(BaselineId)` at the current HEAD, and open review without a sync. A sync can't run over leftovers, whichever button is pressed.
+    - Without leftovers, both buttons sync as today. Start fresh `End`s, then `Begin`s after `CommitBaseline`.
+  - When the ledger is inactive, today's flow runs unchanged, plus `Begin` after `CommitBaseline` (or at HEAD in the leftover path).
+- **The command uses a throwaway `new SessionLedger(root)`** for the decision. There's no `CodeAssistSession` yet; it's created in `ShowWindow`. Don't keep it. The session constructs its own.
+- **Export doesn't `Begin`.** `ExportCodeAssistSessionCommand` inherits `Run` (`CodeAssistTransferCommands.cs:12-36`). Guard it so Export never calls `Begin` or shows the continue dialog; it only syncs and records a baseline, as today.
+- **Import follows the same rule (spec §7.5).** If the ledger is active, show `SessionContinueDialog` (without the leftover wording). Start fresh `End`s and `Begin`s, Continue keeps it, and Cancel aborts the import. If it's inactive, `Begin`.
+- **Escape counts as closing by the window's X** (`CodeAssistReviewWindow.cs:274`, `:362`). Only the End Session button and the session window's End Session call `Ledger.End()`. Give the review window an `endRequested` flag, set by its End Session button before `Close()`.
 
 - [ ] **Step 1: Write failing tests:**
   - "inactive → New";
