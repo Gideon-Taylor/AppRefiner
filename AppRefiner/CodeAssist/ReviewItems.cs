@@ -152,8 +152,8 @@ namespace AppRefiner.CodeAssist
                 Submission.Returned => "Sent back",
                 Submission.NotSubmitted or Submission.ChangedSinceSubmit =>
                     ProgressNote is { } progress && Shorten(progress.Note) is { Length: > 0 } note ? "Agent working: " + note : "Agent working…",
-                // Ready itself, but a file it's applied with isn't submitted.
-                _ => WaitsOnUnsubmitted != null ? "Waiting" : ReadinessText,
+                // Ready itself, but a file it's applied with isn't submitted. (Review and By hand aren't applied: they keep their text.)
+                _ => WaitsOnUnsubmitted != null && Readiness is not (Readiness.Review or Readiness.Manual) ? "Waiting" : ReadinessText,
             },
         };
 

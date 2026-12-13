@@ -585,7 +585,7 @@ namespace AppRefiner.Dialogs
                     ReviewStatus.Done => SystemColors.GrayText,
                     // The agent's to finish (or sent back to it): nothing for the developer to do yet.
                     _ when !item.IsSubmitted => item.Submission == Submission.Returned ? Color.FromArgb(190, 120, 0) : SystemColors.GrayText,
-                    _ when item.WaitsOnUnsubmitted != null => Color.FromArgb(190, 0, 0),
+                    _ when item.WaitsOnUnsubmitted != null && item.Readiness is not (Readiness.Review or Readiness.Manual) => Color.FromArgb(190, 0, 0),
                     _ => item.Readiness switch
                     {
                         Readiness.Ready => Color.FromArgb(0, 128, 0),

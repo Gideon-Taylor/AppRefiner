@@ -882,7 +882,14 @@ namespace AppRefiner.CodeAssist.Managed
                         // A left label needs room: never put the box closer to its container's (or the page's) edge than its label.
                         if (c.At == null && PageControlDefaults.LabelSideOf(n.Flat.Type) == PageControlDefaults.LabelSide.Left
                             && LabelFor(c, n, lookups) is { Length: > 0 } label)
+                        {
                             x = Math.Max(x, PageLayoutHelper.LeftForLabel(container?.Left ?? 0, PageLayoutHelper.MeasureText(label, null)));
+                            // A label taken from the agent's field or record file decides where the control is saved: that file's
+                            // content is part of what this applies, so it must be submitted too.
+                            if (c.Label == null && n.Fld.Length > 0)
+                                foreach (string file in lookups.LabelFiles(n.Rec, n.Fld))
+                                    if (!plan.ContentFiles.Contains(file, StringComparer.OrdinalIgnoreCase)) plan.ContentFiles.Add(file);
+                        }
                         n.Left = x;
                         n.Top = y;
                         n.HasSize = w > 0 || h > 0;
@@ -1786,6 +1793,9 @@ namespace AppRefiner.CodeAssist.Managed
             /// <summary>The label a bound control without <c>label:</c> shows (<see cref="PageFieldLabels"/>: the agent's field and record
             /// files first, else the database).</summary>
             public string? DefaultLabel(string rec, string fld) => labels.DefaultLabel(rec, fld);
+
+            /// <summary>The agent's files that label came from, if not the database (<see cref="PageFieldLabels.AgentFilesFor"/>).</summary>
+            public IReadOnlyList<string> LabelFiles(string rec, string fld) => labels.AgentFilesFor(rec, fld);
 
             /// <summary>An edit box's FieldSize: the field length (10 when it isn't known).</summary>
             public int FieldLength(string fld) => KnownFieldLength(fld) is int l && l > 0 ? l : 10;

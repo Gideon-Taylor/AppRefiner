@@ -327,23 +327,32 @@ static class SubmitGateTests
             $"record.yaml submitted, view.sql not: not appliable, waits on view.sql ({rec.WaitsOnUnsubmitted}, {rec.StatusText})");
         Check(rec.Details().Contains("the agent is still working on " + Sql), "record.yaml submitted, view.sql not: the details say what it waits on");
         Check(ApplyOrder.NextRound(items, scope, new HashSet<string>()).Count == 0, "record.yaml submitted, view.sql not: not in the next round");
-        string? refusal = SubmissionGate.RefuseUnlessContentSubmitted(session, plan.ContentFiles, changed.Contains);
-        Check(refusal == Sql + ": the agent changed it after submitting it; it can be applied once the agent submits it again",
+        string? refusal = SubmissionGate.RefuseUnlessContentSubmitted(session, "Record ZZ_VW", plan.ContentFiles, changed.Contains);
+        Check(refusal == "Record ZZ_VW can't be applied yet: it saves " + Sql + ", which the agent hasn't submitted (or changed after submitting).",
             $"record.yaml submitted, view.sql not: refused at Apply ({refusal})");
         Check(SubmissionGate.RefuseUnlessSubmitted(session, Rec) == null, "record.yaml submitted, view.sql not: record.yaml alone would have passed");
 
         Submit(session, Sql);
         Check(ReviewPlanner.Restamp(session, items) && rec.CanApply && rec.WaitsOnUnsubmitted == null && rec.StatusText == "Ready",
             "record.yaml and view.sql submitted: appliable");
-        Check(SubmissionGate.RefuseUnlessContentSubmitted(session, plan.ContentFiles, changed.Contains) == null, "record.yaml and view.sql submitted: allowed at Apply");
+        Check(SubmissionGate.RefuseUnlessContentSubmitted(session, "Record ZZ_VW", plan.ContentFiles, changed.Contains) == null, "record.yaml and view.sql submitted: allowed at Apply");
         Check(ApplyOrder.NextRound(items, scope, new HashSet<string>()).Contains(rec), "record.yaml and view.sql submitted: in the next round");
 
         Write(root, Sql, "SELECT OPRID FROM PSOPRDEFN WHERE 1 = 0");
         Check(ReviewPlanner.Restamp(session, items) && !rec.CanApply && rec.WaitsOnUnsubmitted == Sql, "view.sql edited after submit: record.yaml stops being appliable");
-        Check(SubmissionGate.RefuseUnlessContentSubmitted(session, plan.ContentFiles, changed.Contains) != null, "view.sql edited after submit: refused at Apply");
+        Check(SubmissionGate.RefuseUnlessContentSubmitted(session, "Record ZZ_VW", plan.ContentFiles, changed.Contains) != null, "view.sql edited after submit: refused at Apply");
+
+        // Review and By hand aren't applied: waiting on a sibling doesn't hide what they are.
+        rec.Readiness = Readiness.Manual;
+        bool byHand = rec.StatusText == "By hand";
+        rec.Readiness = Readiness.Review;
+        bool review = rec.StatusText == "Review";
+        rec.Readiness = Readiness.ReadyWithWarnings;
+        Check(byHand && review && rec.StatusText == "Waiting", "unsubmitted sibling: By hand and Review keep their text; Ready with warnings reads Waiting");
+        rec.Readiness = Readiness.Ready;
 
         session.Ledger.SetHold(Sql, SampleHold());
-        Check(ReviewPlanner.Restamp(session, items) && rec.CanApply && SubmissionGate.RefuseUnlessContentSubmitted(session, plan.ContentFiles, changed.Contains) == null,
+        Check(ReviewPlanner.Restamp(session, items) && rec.CanApply && SubmissionGate.RefuseUnlessContentSubmitted(session, "Record ZZ_VW", plan.ContentFiles, changed.Contains) == null,
             "view.sql held by the developer: record.yaml appliable");
     }
 

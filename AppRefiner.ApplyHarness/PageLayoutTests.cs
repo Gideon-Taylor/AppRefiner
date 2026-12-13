@@ -299,6 +299,25 @@ static class PageLayoutTests
               label: Status
             """);
         Check(stacked.Problems.Count == 0 && !stacked.Warnings.Any(w => w.Contains("overlap")), "8: a control Apply stacks below the one before: no overlap warning");
+        // A label taken from the agent's changed field / record file moves the control Apply places: those files are content.
+        {
+            const string noLabel = "page: ZZ_LAY_PG\ncontrols:\n- edit_box: ZZ_DEMO_WRK.DESCR100\n";
+            var agentFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["fields/DESCR100.yaml"] = "field: DESCR100\ntype: character\nlength: 100\nlabels:\n- id: DESCR100\n  long: A very long description label indeed\n  short: Descr\n  default: true\n- id: ALT\n  long: Alt\n  short: Alt\n",
+            };
+            ManagedPlan PlanWith(string after, bool changed) => type.Plan(new ManagedContext("pages/ZZ_LAY_PG/page.yaml", null, after, db,
+                p => agentFiles.TryGetValue(p, out var t) ? t : null, p => changed && agentFiles.ContainsKey(p)));
+            var fromFile = PlanWith(noLabel, true);
+            Check(fromFile.ContentFiles.SequenceEqual(new[] { "fields/DESCR100.yaml" }), "8b: label from the agent's field file: the file is content (" + string.Join(", ", fromFile.ContentFiles) + ")");
+            Check(PlanWith(noLabel, false).ContentFiles.Count == 0, "8b: field file not a change: the label is the database's, no content file");
+            Check(PlanWith(noLabel.Replace("DESCR100\n", "DESCR100\n  label: Message\n"), true).ContentFiles.Count == 0, "8b: the page gives the label itself: no content file");
+            Check(PlanWith(noLabel.Replace("DESCR100\n", "DESCR100\n  at: [100, 8]\n"), true).ContentFiles.Count == 0, "8b: the page gives at: the label doesn't place it, no content file");
+            agentFiles["records/ZZ_DEMO_WRK/record.yaml"] = "record: ZZ_DEMO_WRK\ntype: derived\nfields:\n- name: DESCR100\n  label_id: ALT\n- name: STATUS\n";
+            var withRecord = PlanWith(noLabel, true);
+            Check(withRecord.ContentFiles.OrderBy(f => f).SequenceEqual(new[] { "fields/DESCR100.yaml", "records/ZZ_DEMO_WRK/record.yaml" }),
+                "8b: label id from the agent's record file: both files are content (" + string.Join(", ", withRecord.ContentFiles) + ")");
+        }
         var outside = Plan("""
             page: ZZ_LAY_PG
             controls:

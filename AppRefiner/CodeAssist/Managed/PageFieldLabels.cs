@@ -16,6 +16,8 @@ namespace AppRefiner.CodeAssist.Managed
         private readonly Func<string, string?> agentFile;
         private readonly Database.IDataManager? dataManager;
         private readonly Dictionary<string, string?> cache = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<string>> agentFilesUsed = new(StringComparer.Ordinal);
+        private List<string>? reading;
 
         /// <param name="agentFile">The agent's text of a session file by relative path, or null when it has none.</param>
         /// <param name="dataManager">The database, or null when there's no connection.</param>
@@ -33,10 +35,25 @@ namespace AppRefiner.CodeAssist.Managed
             string key = $"{rec}|{fld}";
             if (cache.TryGetValue(key, out var known)) return known;
             string? label = null;
+            reading = new List<string>();
             try { label = Read(rec, fld); }
             catch (Exception ex) { Debug.Log($"Page labels: {rec}.{fld} failed: {ex.Message}"); }
+            agentFilesUsed[key] = reading;
+            reading = null;
             cache[key] = label;
             return label;
+        }
+
+        /// <summary>
+        /// The agent's files <see cref="DefaultLabel"/> took its answer from, rather than the database: the field file that gave
+        /// the label, the record file that gave the label id. Empty when the answer is the database's. What uses the label for
+        /// something it saves must have these submitted (<see cref="ManagedPlan.ContentFiles"/>).
+        /// </summary>
+        public IReadOnlyList<string> AgentFilesFor(string rec, string fld)
+        {
+            DefaultLabel(rec, fld);
+            string key = $"{(rec ?? "").Trim().ToUpperInvariant()}|{(fld ?? "").Trim().ToUpperInvariant()}";
+            return agentFilesUsed.TryGetValue(key, out var files) ? files : Array.Empty<string>();
         }
 
         private string? Read(string rec, string fld)
@@ -47,7 +64,11 @@ namespace AppRefiner.CodeAssist.Managed
                 var labels = field.Labels.Where(l => l != null && (l.Long ?? "").Trim().Length > 0).ToList();
                 var pick = (labelId.Length > 0 ? labels.FirstOrDefault(l => Same(l.Id, labelId)) : null)
                            ?? labels.FirstOrDefault(l => l.Default == true) ?? labels.FirstOrDefault();
-                if (pick != null) return pick.Long.Trim();
+                if (pick != null)
+                {
+                    reading?.Add(FieldSyncHandler.PathFor(fld));
+                    return pick.Long.Trim();
+                }
                 // No usable long label in the file: the database's, if it has the field.
             }
             var row = (labelId.Length > 0 ? Row("PSDBFLDLABL", new[] { "FIELDNAME", "LABEL_ID" }, new[] { fld, labelId }) : null)
@@ -62,7 +83,10 @@ namespace AppRefiner.CodeAssist.Managed
             // The agent's record file's label_id when it gives one; else the database's (a file without label_id says nothing).
             if (Agent<RecordDocument>(RecordSyncHandler.PathFor(rec)) is { } record
                 && (record.Fields.FirstOrDefault(f => f != null && Same(f.Name, fld))?.LabelId ?? "").Trim() is { Length: > 0 } fileId)
+            {
+                reading?.Add(RecordSyncHandler.PathFor(rec));
                 return fileId.ToUpperInvariant();
+            }
             var rf = Row("PSRECFIELD", new[] { "RECNAME", "FIELDNAME" }, new[] { rec, fld })
                      ?? Row("PSRECFIELDDB", new[] { "RECNAME", "FIELDNAME" }, new[] { rec, fld });
             return rf == null ? "" : ManagedSql.Text(rf, "LABEL_ID").Trim().ToUpperInvariant();
