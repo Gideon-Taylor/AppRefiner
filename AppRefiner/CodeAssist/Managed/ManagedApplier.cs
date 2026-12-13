@@ -45,6 +45,8 @@ namespace AppRefiner.CodeAssist.Managed
     /// plans the change again from the files and the database as they are now, checks nobody saved the definition
     /// since it was synced, runs the %Metadata program in App Designer (committed only if every step returned OK),
     /// adds a new definition to the open project, then reads the definition back so the change settles as Done.
+    /// Only a file the agent submitted as it is now (or the developer holds) is applied: checked again here, since review's
+    /// own check may be a moment old (<see cref="SubmissionGate.RefuseUnlessSubmitted"/>).
     /// </summary>
     public static class ManagedApplier
     {
@@ -68,7 +70,13 @@ namespace AppRefiner.CodeAssist.Managed
             await session.ResyncLock.WaitAsync().ConfigureAwait(false);
             try
             {
+                string? gateDisplay = item.Managed?.Display;
+                if (SubmissionGate.RefuseUnlessSubmitted(session, item.Path, gateDisplay) is { } notSubmitted)
+                    return new ManagedApplyResult(false, notSubmitted);
                 plan = ManagedDefinitions.Plan(session, item.File, dataManager);
+                // Again now the plan has read the file: what it applies is then what was submitted, not an edit made in between.
+                if (SubmissionGate.RefuseUnlessSubmitted(session, item.Path, plan?.Display ?? gateDisplay) is { } changedMeanwhile)
+                    return new ManagedApplyResult(false, changedMeanwhile);
                 if (plan == null) return new ManagedApplyResult(false, $"AppRefiner can't apply {item.Path}.");
                 if (plan.Problems.Count > 0 || plan.Waiting.Count > 0)
                     return new ManagedApplyResult(false, $"{plan.Display} can't be applied: " +

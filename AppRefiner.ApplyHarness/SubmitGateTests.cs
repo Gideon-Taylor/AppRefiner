@@ -1,0 +1,338 @@
+using AppRefiner.CodeAssist;
+using AppRefiner.CodeAssist.Managed;
+using AppRefiner.Database;
+
+// Review applies only files the agent submitted: an open ticket whose hash matches the file (or a developer hold).
+static class SubmitGateTests
+{
+    static int fails;
+    static void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) fails++; }
+
+    public static int Run()
+    {
+        fails = 0;
+        Console.WriteLine("==== SubmitGateTests");
+        WithRoot(NoTicket);
+        WithRoot(SubmittedSameContent);
+        WithRoot(SameBytesRewritten);
+        WithRoot(EditedAfterSubmit);
+        WithRoot(TicketWithoutHash);
+        WithRoot(DeletedFileSubmitted);
+        WithRoot(Returned);
+        WithRoot(Held);
+        WithRoot(BusyFile);
+        WithRoot(RefusedAtApply);
+        WithRoot(RestampStamps);
+        WithRoot(RestampWaitsOnUnsubmitted);
+        WithRoot(CycleWithUnsubmittedMemberWaits);
+        CanApplyRequiresSubmission();
+        StatusTexts();
+        WillFollowExcludesUnsubmitted();
+        return fails;
+    }
+
+    static void WithRoot(Action<string> test)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "ar-gate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try { test(root); }
+        catch (Exception ex) { Check(false, $"{test.Method.Name} threw {ex.GetType().Name}: {ex.Message}"); }
+        finally
+        {
+            try
+            {
+                foreach (var f in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+                Directory.Delete(root, true);
+            }
+            catch { }
+        }
+    }
+
+    const string A = "app_packages/ZZ_P/A.pcode";
+    const string B = "app_packages/ZZ_P/B.pcode";
+
+    static CodeAssistSession Session(string root) => new(root, "ZZ_G", null!);
+
+    static void Write(string root, string path, string text)
+    {
+        string full = Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, text);
+    }
+
+    static Ticket Submit(CodeAssistSession session, params string[] paths) =>
+        session.Tickets.Create("s", paths.Select(p => (p, ReviewState.HashOf(session.Root, p))).ToList());
+
+    static SessionLedger.Hold SampleHold() => new("compile error", "please fix", DateTime.UtcNow, false);
+
+    static void NoTicket(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.NotSubmitted, "no ticket → NotSubmitted");
+    }
+
+    static void SubmittedSameContent(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        Submit(session, A);
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Submitted, "submitted, same content → Submitted");
+        Check(SubmissionGate.Evaluate(session, A.Replace('/', '\\').ToUpperInvariant()) == Submission.Submitted, "submitted: the path is compared ignoring case and slashes");
+    }
+
+    static void SameBytesRewritten(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        Submit(session, A);
+        Write(root, A, "one");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Submitted, "same bytes rewritten stay submitted");
+    }
+
+    static void EditedAfterSubmit(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        Submit(session, A);
+        Write(root, A, "two");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.ChangedSinceSubmit, "edited after submit → ChangedSinceSubmit");
+        Check(session.Tickets.OpenFor(A) != null, "edited after submit: the ticket stays open");
+        Submit(session, A);
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Submitted, "submitted again → Submitted");
+    }
+
+    static void TicketWithoutHash(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        var ticket = Submit(session, A);
+        ticket.Files[0].Sha256 = null; // a ticket from before hashes were recorded
+        Check(SubmissionGate.Evaluate(session, A) == Submission.ChangedSinceSubmit, "open ticket without a hash → ChangedSinceSubmit");
+    }
+
+    static void DeletedFileSubmitted(string root)
+    {
+        var session = Session(root);
+        Submit(session, A); // never written: the agent deleted it, and submitted the delete
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Submitted, "submitted delete (file gone) → Submitted");
+        Write(root, A, "back");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.ChangedSinceSubmit, "submitted delete, file written again → ChangedSinceSubmit");
+    }
+
+    static void Returned(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        Submit(session, A);
+        session.Tickets.Settle(A, TicketOutcome.Returned, "doesn't compile");
+        bool untouched = SubmissionGate.Evaluate(session, A) == Submission.Returned;
+        Write(root, A, "two");
+        bool touched = SubmissionGate.Evaluate(session, A) == Submission.NotSubmitted;
+        Check(untouched && touched, $"returned, untouched → Returned; touched → NotSubmitted ({untouched}, {touched})");
+        Write(root, B, "one");
+        Submit(session, B);
+        session.Tickets.Settle(B, TicketOutcome.Accepted, "saved");
+        Check(SubmissionGate.Evaluate(session, B) == Submission.NotSubmitted, "accepted (settled) ticket, file a change again → NotSubmitted");
+    }
+
+    static void Held(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        session.Ledger.SetHold(A, SampleHold());
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Held, "held → Held, even with no ticket");
+        Submit(session, A);
+        Write(root, A, "two");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Held, "held → Held, even when edited after submit");
+        session.Ledger.ReleaseHold(A);
+        Check(SubmissionGate.Evaluate(session, A) == Submission.ChangedSinceSubmit, "hold released: back to what the ticket says");
+    }
+
+    static void BusyFile(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        Submit(session, A);
+        Submission result;
+        string? refusal;
+        using (new FileStream(Path.Combine(root, A.Replace('/', Path.DirectorySeparatorChar)), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            result = SubmissionGate.Evaluate(session, A);
+            refusal = SubmissionGate.RefuseUnlessSubmitted(session, A);
+        }
+        Check(result == Submission.NotSubmitted, "busy file is not submitted");
+        Check(refusal != null, "busy file is refused at Apply");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Submitted, "busy file: Submitted again once the writer is done");
+    }
+
+    static void RefusedAtApply(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        Check(SubmissionGate.RefuseUnlessSubmitted(session, A) != null, "never submitted is refused at Apply");
+        Submit(session, A);
+        Check(SubmissionGate.RefuseUnlessSubmitted(session, A) == null, "submitted is not refused at Apply");
+        Write(root, A, "two");
+        string? refusal = SubmissionGate.RefuseUnlessSubmitted(session, A, "ZZ_P:A");
+        Check(refusal == "ZZ_P:A: the agent changed it after submitting it; it can be applied once the agent submits it again",
+            $"edited after submit is refused at Apply ({refusal})");
+        Check(SubmissionGate.RefuseUnlessSubmitted(session, A) == A + ": the agent changed it after submitting it; it can be applied once the agent submits it again",
+            "refusal names the path when there's no display name");
+        session.Ledger.SetHold(A, SampleHold());
+        Check(SubmissionGate.RefuseUnlessSubmitted(session, A) == null, "held (the developer is fixing it) is not refused at Apply");
+    }
+
+    static ReviewItem Item(string name, params string[] waitsOn)
+    {
+        var keys = new ProgramKeys(new[] { (PSCLASSID.APPLICATION_PACKAGE, "ZZ_P"), (PSCLASSID.APPLICATION_CLASS, name), (PSCLASSID.METHOD, "OnExecute") });
+        var plan = new ManagedPlan(new PeopleCodeChanges(keys), "ZZ_P:" + name, ManagedAction.Update) { Program = "x" };
+        foreach (string w in waitsOn) plan.Waiting.Add(new ManagedDependency("application class", "ZZ_P:" + w, $"Apply ZZ_P:{w} first.", P(w)));
+        return new ReviewItem(new ChangedFile(P(name), FileChange.Modified), ReviewCategory.Code)
+        {
+            Managed = plan, Readiness = waitsOn.Length > 0 ? Readiness.Waiting : Readiness.Ready, Status = ReviewStatus.Pending,
+        };
+    }
+
+    static string P(string name) => $"app_packages/ZZ_P/{name}.pcode";
+
+    static void CanApplyRequiresSubmission()
+    {
+        ReviewItem Make(Submission s) => new(new ChangedFile(A, FileChange.Modified), ReviewCategory.Code)
+            { Readiness = Readiness.Ready, Status = ReviewStatus.Pending, Submission = s };
+        Check(new ReviewItem(new ChangedFile(A, FileChange.Modified), ReviewCategory.Code).Submission == Submission.NotSubmitted, "a new item is NotSubmitted");
+        Check(!Make(Submission.NotSubmitted).CanApply && Make(Submission.Submitted).CanApply && Make(Submission.Held).CanApply,
+            "CanApply requires submission");
+        Check(!Make(Submission.ChangedSinceSubmit).CanApply && !Make(Submission.Returned).CanApply, "CanApply: not when changed since submit, or sent back");
+    }
+
+    static void StatusTexts()
+    {
+        ReviewItem Make(Submission s, ReviewStatus status = ReviewStatus.Pending) => new(new ChangedFile(A, FileChange.Modified), ReviewCategory.Code)
+            { Readiness = Readiness.Ready, Status = status, Submission = s };
+        Check(Make(Submission.NotSubmitted).StatusText == "Agent working…" && Make(Submission.ChangedSinceSubmit).StatusText == "Agent working…",
+            "status: Agent working… for NotSubmitted and ChangedSinceSubmit");
+        var noted = Make(Submission.NotSubmitted);
+        noted.ProgressNote = ("fixing the loop", DateTime.UtcNow);
+        Check(noted.StatusText == "Agent working: fixing the loop", $"status: the progress note ({noted.StatusText})");
+        noted.ProgressNote = (new string('x', 60), DateTime.UtcNow);
+        Check(noted.StatusText == "Agent working: " + new string('x', 39) + "…", $"status: a long progress note is cut to 40 characters ({noted.StatusText})");
+        noted.ProgressNote = (new string('x', 40), DateTime.UtcNow);
+        Check(noted.StatusText == "Agent working: " + new string('x', 40), "status: a 40 character note isn't cut");
+        Check(Make(Submission.Returned).StatusText == "Sent back", "status: Sent back for Returned");
+        Check(Make(Submission.Held).StatusText == "You're fixing this", "status: You're fixing this for Held");
+        Check(Make(Submission.Submitted).StatusText == "Ready", "status: today's text when submitted");
+        var submittedNoted = Make(Submission.Submitted);
+        submittedNoted.ProgressNote = ("old note", DateTime.UtcNow);
+        Check(submittedNoted.StatusText == "Ready", "status: a submitted file doesn't show a progress note");
+        Check(Make(Submission.NotSubmitted, ReviewStatus.Applied).StatusText == "Applied" && Make(Submission.Returned, ReviewStatus.Done).StatusText == "Done" &&
+              Make(Submission.Held, ReviewStatus.Applied).StatusText == "Applied",
+            "status: Applied and Done keep their text whatever the submission state");
+    }
+
+    static void WillFollowExcludesUnsubmitted()
+    {
+        var a = Item("A");
+        var b = Item("B", "A");
+        a.Submission = Submission.Submitted;
+        var items = new List<ReviewItem> { a, b };
+        var scope = new HashSet<string>(new[] { a.Path, b.Path }, StringComparer.OrdinalIgnoreCase);
+        bool without = !ApplyOrder.WillFollow(items, scope).Contains(b);
+        b.Submission = Submission.Submitted;
+        bool with = ApplyOrder.WillFollow(items, scope).Contains(b);
+        Check(without && with, $"WillFollow excludes unsubmitted ({without}, {with})");
+        b.Submission = Submission.Held;
+        Check(ApplyOrder.WillFollow(items, scope).Contains(b), "WillFollow takes a held file");
+
+        // B is submitted, but what it waits on isn't: A doesn't go, so B doesn't follow.
+        a.Submission = Submission.NotSubmitted;
+        b.Submission = Submission.Submitted;
+        Check(ApplyOrder.WillFollow(items, scope).Count == 0 && ApplyOrder.NextRound(items, scope, new HashSet<string>()).Count == 0,
+            "nothing follows (or goes) when what it waits on isn't submitted");
+    }
+
+    static void RestampStamps(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        Write(root, B, "one");
+        var a = Item("A");
+        var b = Item("B");
+        var items = new List<ReviewItem> { a, b };
+        Check(!ReviewPlanner.Restamp(session, items) && a.Submission == Submission.NotSubmitted, "restamp: nothing submitted, nothing changed");
+
+        Submit(session, A);
+        Check(ReviewPlanner.Restamp(session, items) && a.Submission == Submission.Submitted && a.CanApply && !b.CanApply, "restamp: a submitted file becomes appliable");
+        Check(!ReviewPlanner.Restamp(session, items), "restamp: false when nothing changed since");
+
+        session.Ledger.SetProgress(new[] { B }, "writing the method");
+        Check(ReviewPlanner.Restamp(session, items) && b.ProgressNote?.Note == "writing the method" && b.StatusText == "Agent working: writing the method",
+            "restamp: the progress note");
+
+        Write(root, A, "two");
+        Check(ReviewPlanner.Restamp(session, items) && a.Submission == Submission.ChangedSinceSubmit && !a.CanApply, "restamp: edited after submit stops being appliable");
+
+        Write(root, A, "one");
+        ReviewPlanner.Restamp(session, items);
+        session.Tickets.Settle(A, TicketOutcome.Returned, "doesn't compile: line 3");
+        Check(ReviewPlanner.Restamp(session, items) && a.Submission == Submission.Returned && a.ReturnedDetail == "doesn't compile: line 3" && !a.CanApply,
+            "restamp: sent back, with why");
+
+        session.Ledger.SetHold(A, SampleHold());
+        Check(ReviewPlanner.Restamp(session, items) && a.Submission == Submission.Held && a.Hold?.Reason == "compile error" && a.CanApply,
+            "restamp: a held file, with its hold");
+        session.Ledger.ReleaseHold(A);
+        Check(ReviewPlanner.Restamp(session, items) && a.Hold == null && a.Submission == Submission.Returned, "restamp: hold released");
+
+        Submit(session, A);
+        Check(ReviewPlanner.Restamp(session, items) && a.Submission == Submission.Submitted && a.ReturnedDetail == null, "restamp: submitted again, no returned detail");
+    }
+
+    static void RestampWaitsOnUnsubmitted(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        Write(root, B, "one");
+        var a = Item("A");
+        var b = Item("B", "A", "C"); // C isn't among the changes
+        var items = new List<ReviewItem> { a, b };
+        Submit(session, B);
+        ReviewPlanner.Restamp(session, items);
+        Check(b.WaitsOnUnsubmitted == a.Path && a.WaitsOnUnsubmitted == null, $"waits on an unsubmitted file: its path ({b.WaitsOnUnsubmitted})");
+        Submit(session, A);
+        Check(ReviewPlanner.Restamp(session, items) && b.WaitsOnUnsubmitted == null, "waits on an unsubmitted file: cleared once it's submitted");
+    }
+
+    static void CycleWithUnsubmittedMemberWaits(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        Write(root, B, "one");
+        var a = Item("A", "B");
+        var b = Item("B", "A");
+        b.Warnings.Add("something");
+        var items = new List<ReviewItem> { a, b };
+        ApplyOrder.MarkCycles(items);
+        Submit(session, A);
+        ReviewPlanner.Restamp(session, items);
+        Check(a.Readiness == Readiness.Waiting && b.Readiness == Readiness.Waiting && !a.CanApply && !b.CanApply,
+            "cycle with an unsubmitted member waits");
+        Check(a.Reason == "applied together with ZZ_P:B, which the agent is still working on", $"cycle with an unsubmitted member: the reason names it ({a.Reason})");
+        Check(a.Submission == Submission.Submitted && a.StatusText == "Waiting" && b.StatusText == "Agent working…", "cycle with an unsubmitted member: the submitted one shows Waiting");
+        var scope = new HashSet<string>(new[] { a.Path, b.Path }, StringComparer.OrdinalIgnoreCase);
+        Check(ApplyOrder.NextRound(items, scope, new HashSet<string>()).Count == 0 && ApplyOrder.WillFollow(items, scope).Count == 0,
+            "cycle with an unsubmitted member: nothing goes or follows");
+        Check(!ReviewPlanner.Restamp(session, items), "cycle with an unsubmitted member: restamp is stable");
+
+        Submit(session, B);
+        Check(ReviewPlanner.Restamp(session, items) && a.Readiness == Readiness.Ready && b.Readiness == Readiness.ReadyWithWarnings &&
+              a.Reason == null && b.Reason == null && a.CanApply && b.CanApply,
+            "cycle: Ready together once every member is submitted");
+        Check(ApplyOrder.NextRound(items, scope, new HashSet<string>()).Count == 2, "cycle: both go once submitted");
+
+        Write(root, A, "two");
+        Check(ReviewPlanner.Restamp(session, items) && a.Readiness == Readiness.Waiting && b.Readiness == Readiness.Waiting &&
+              b.Reason == "applied together with ZZ_P:A, which the agent is still working on",
+            "cycle: a member edited after submit makes the cycle wait again");
+    }
+}

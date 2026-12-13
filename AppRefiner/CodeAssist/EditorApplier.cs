@@ -37,7 +37,11 @@ namespace AppRefiner.CodeAssist
             if (program == null || !item.CanApply) return ApplyResult.Failed("This change can't be put into App Designer.");
             var appDesigner = session.AppDesigner;
 
+            // Still what the agent submitted (or held)? Review's own check may be a moment old. Nothing here is serialized
+            // against the agent's writes, so it's checked again once the text is read: what goes in is what was submitted.
+            if (SubmissionGate.RefuseUnlessSubmitted(session, item.Path, program.Display) is { } notSubmitted) return ApplyResult.Failed(notSubmitted);
             string agentText = ProjectSync.SyncPaths.NormalizeLineEndings(ReviewPlanner.ReadText(session, item.Path));
+            if (SubmissionGate.RefuseUnlessSubmitted(session, item.Path, program.Display) is { } changedMeanwhile) return ApplyResult.Failed(changedMeanwhile);
             string baselineText = ReviewPlanner.BaselineText(session, item.Path);
             var clock = System.Diagnostics.Stopwatch.StartNew();
             void Step(string what) => Debug.Log($"CodeAssist: apply {program.OpenTarget}: {clock.ElapsedMilliseconds,6} ms {what}");

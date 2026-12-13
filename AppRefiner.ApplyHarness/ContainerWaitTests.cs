@@ -89,7 +89,7 @@ static class ContainerWaitTests
         string code = "WinMessage(\"Hi\");\n";
         files[PcPath] = code;
         var pcPlan = new PeopleCodeChanges(btn).Plan(new ManagedContext(PcPath, null, code, db, ReadFile, IsChanged));
-        var pcItem = new ReviewItem(new ChangedFile(PcPath, FileChange.Added), ReviewCategory.Code) { Program = btn, Status = ReviewStatus.Pending };
+        var pcItem = new ReviewItem(new ChangedFile(PcPath, FileChange.Added), ReviewCategory.Code) { Program = btn, Status = ReviewStatus.Pending, Submission = Submission.Submitted };
         ReviewPlanner.WaitOnContainers(pcItem, pcPlan, ReviewPlanner.Containers(db, btn, IsChanged, ReadFile).Supplied);
         Check(pcItem.Managed == pcPlan && pcItem.Readiness == Readiness.Waiting && !pcItem.CanApply && pcPlan.Program != null && pcPlan.SavesProgram != null
               && pcPlan.Waiting.Count == 1 && pcPlan.Waiting[0].SatisfiedBy == RecPath,
@@ -99,7 +99,7 @@ static class ContainerWaitTests
 
         var recPlan = new ManagedPlan(new RecordDefinitionChanges(), "ZZ_WRK", ManagedAction.Create) { Program = "x" };
         var recItem = new ReviewItem(new ChangedFile(RecPath, FileChange.Added), ReviewCategory.Definition)
-            { Managed = recPlan, Readiness = Readiness.Ready, Status = ReviewStatus.Pending };
+            { Managed = recPlan, Readiness = Readiness.Ready, Status = ReviewStatus.Pending, Submission = Submission.Submitted };
         var items = new List<ReviewItem> { pcItem, recItem };
         // Apply All Ready: the scope is every pending managed item; the confirmation's follow list.
         var scope = ApplyOrder.WithCycles(items, items.Where(i => i.Managed != null && i.Status == ReviewStatus.Pending).Select(i => i.Path));
@@ -126,7 +126,7 @@ static class ContainerWaitTests
         Check(after.Missing == null && after.Supplied.Count == 0, "after the record applies: the container exists");
         recItem.Status = ReviewStatus.Done;
         var replanned = new PeopleCodeChanges(btn).Plan(new ManagedContext(PcPath, null, code, db, ReadFile, IsChanged));
-        var pc2 = new ReviewItem(new ChangedFile(PcPath, FileChange.Added), ReviewCategory.Code) { Program = btn, Status = ReviewStatus.Pending };
+        var pc2 = new ReviewItem(new ChangedFile(PcPath, FileChange.Added), ReviewCategory.Code) { Program = btn, Status = ReviewStatus.Pending, Submission = Submission.Submitted };
         ReviewPlanner.WaitOnContainers(pc2, replanned, after.Supplied);
         Check(pc2.Readiness == Readiness.Ready && pc2.CanApply && replanned.SavesProgram != null, "re-planned code: Ready, saves the program (compile error falls back to the editor)");
         var items2 = new List<ReviewItem> { pc2, recItem };

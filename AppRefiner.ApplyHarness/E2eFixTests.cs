@@ -87,7 +87,7 @@ static partial class E2eFixTests
         ReviewItem Replan(IReadOnlyList<OpenDefinition>? open)
         {
             var plan = new PeopleCodeChanges(fc).Plan(new ManagedContext(PcPath, null, code, db, _ => null, _ => false));
-            var item = new ReviewItem(new ChangedFile(PcPath, FileChange.Added), ReviewCategory.Code) { Program = fc, Status = ReviewStatus.Pending };
+            var item = new ReviewItem(new ChangedFile(PcPath, FileChange.Added), ReviewCategory.Code) { Program = fc, Status = ReviewStatus.Pending, Submission = Submission.Submitted };
             ReviewPlanner.WaitOnContainers(item, plan, ReviewPlanner.Containers(db, fc, _ => false, _ => null).Supplied);
             ReviewPlanner.CheckOpenEditor(item, open);
             return item;

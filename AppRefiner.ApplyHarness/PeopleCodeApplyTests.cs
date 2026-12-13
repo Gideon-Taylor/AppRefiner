@@ -167,7 +167,7 @@ static class PeopleCodeApplyTests
             foreach (string w in waitsOn) plan.Waiting.Add(new ManagedDependency("application class", "ZZ_P:" + w, $"Apply ZZ_P:{w} first.", P(w)));
             return new ReviewItem(new ChangedFile(P(name), FileChange.Modified), ReviewCategory.Code)
             {
-                Managed = plan, Readiness = waitsOn.Length > 0 ? Readiness.Waiting : Readiness.Ready, Status = ReviewStatus.Pending,
+                Managed = plan, Readiness = waitsOn.Length > 0 ? Readiness.Waiting : Readiness.Ready, Status = ReviewStatus.Pending, Submission = Submission.Submitted,
             };
         }
         static string P(string name) => $"app_packages/ZZ_P/{name}.pcode";
