@@ -680,6 +680,18 @@ namespace AppRefiner.Properties {
                 this["CodeAssistDiffContext"] = value;
             }
         }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("True")]
+        public bool CodeAssistShowApplied {
+            get {
+                return ((bool)(this["CodeAssistShowApplied"]));
+            }
+            set {
+                this["CodeAssistShowApplied"] = value;
+            }
+        }
 
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]

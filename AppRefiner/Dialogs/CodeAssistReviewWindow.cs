@@ -11,8 +11,9 @@ namespace AppRefiner.Dialogs
 {
     /// <summary>
     /// Review of a code assist session's changes, non-modal and owned by App Designer: the changed files
-    /// by category (code to apply into App Designer, definitions and other files to handle by hand),
-    /// each code change's readiness, and a diff against the baseline.
+    /// grouped by type of definition under readable names (<see cref="ReviewNaming"/>), each one's status
+    /// (ready, waiting, the agent still working on it...), and a diff against the baseline. The changes
+    /// review settled this session stay listed as Applied, with their diffs (Show applied).
     /// Apply puts code into an App Designer editor (unsaved) and marks it applied; saving it there reads
     /// it back (<see cref="SaveResync"/>) and it leaves the list. Mark Done settles what was handled by
     /// hand at once (<see cref="ReviewResolver"/>). Reject puts a file back as synced. Nothing needs
@@ -48,6 +49,26 @@ namespace AppRefiner.Dialogs
         private readonly Button closeButton = new();
         private readonly Button requestsButton = new();
         private readonly Button agentButton = new();
+        private readonly Button copyListButton = new();
+        private readonly CheckBox showAppliedCheck = new();
+        private Font? italicFont;
+
+        // Status colours (spec 7.3). To read keeps the list's own text colour.
+        private static readonly Color ReadyColor = Color.FromArgb(0, 128, 0);
+        private static readonly Color AmberColor = Color.FromArgb(138, 83, 0);
+        private static readonly Color WaitingColor = Color.FromArgb(179, 38, 30);
+        private static readonly Color AgentColor = Color.FromArgb(95, 99, 104);
+        private static readonly Color InEditorColor = Color.FromArgb(0, 120, 215);
+        private static readonly Color AppliedColor = Color.FromArgb(0, 90, 200);
+
+        private const int NameColumnWidth = 270, StatusColumnWidth = 150;
+
+        /// <summary>A change review settled this session (<see cref="SessionLedger.History"/>), as its row shows it.</summary>
+        private sealed record HistoryRow(SessionLedger.SettledEntry Entry, ReviewGroup Group, string Name, FileChange Change);
+
+        /// <summary>The session's settled changes, read with the last plan. The list shows those that aren't a change again.</summary>
+        private List<HistoryRow> history = new();
+        private bool sizingColumns;
 
         /// <summary>The session is ending anyway (its window is closing): close without asking.</summary>
         private bool sessionEnding;
@@ -88,7 +109,8 @@ namespace AppRefiner.Dialogs
             Text = $"Review Agent Changes: {session.ProjectName}";
             Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
             ClientSize = new Size(1180, 720);
-            MinimumSize = new Size(900, 460);
+            // Wide enough that the two rows of buttons at the bottom don't run into each other.
+            MinimumSize = new Size(1160, 460);
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
             MinimizeBox = false;
@@ -111,8 +133,29 @@ namespace AppRefiner.Dialogs
             summaryLabel.TextAlign = ContentAlignment.MiddleLeft;
             summaryLabel.Font = new Font("Segoe UI", 10F, FontStyle.Bold, GraphicsUnit.Point);
             summaryLabel.Text = "Checking the agent's changes...";
-            layout.Controls.Add(summaryLabel, 0, 0);
-            layout.SetColumnSpan(summaryLabel, 2);
+            summaryLabel.AutoEllipsis = true;
+            summaryLabel.Margin = Padding.Empty;
+            showAppliedCheck.Text = "Show applied";
+            showAppliedCheck.AutoSize = true;
+            showAppliedCheck.Anchor = AnchorStyles.Right;
+            showAppliedCheck.Margin = new Padding(12, 0, 0, 0);
+            showAppliedCheck.Checked = Settings.Default.CodeAssistShowApplied;
+            showAppliedCheck.CheckedChanged += (s, e) =>
+            {
+                Settings.Default.CodeAssistShowApplied = showAppliedCheck.Checked;
+                Settings.Default.Save();
+                UpdateCopyListTip();
+                Populate(SelectedPath);
+            };
+            toolTip.SetToolTip(showAppliedCheck, "List the changes review settled this session (saved in App Designer and read back, or marked done), with their diffs");
+            var top = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            top.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            top.Controls.Add(summaryLabel, 0, 0);
+            top.Controls.Add(showAppliedCheck, 1, 0);
+            layout.Controls.Add(top, 0, 0);
+            layout.SetColumnSpan(top, 2);
 
             list.Dock = DockStyle.Fill;
             list.View = View.Details;
@@ -121,12 +164,10 @@ namespace AppRefiner.Dialogs
             list.MultiSelect = true;
             list.ShowGroups = true;
             list.ShowItemToolTips = true;
-            list.Columns.Add("", 22);
-            list.Columns.Add("File", 270);
-            list.Columns.Add("Status", 110);
-            list.Groups.Add(new ListViewGroup("code", "Code: apply into App Designer"));
-            list.Groups.Add(new ListViewGroup("definition", "Definitions: change in App Designer by hand"));
-            list.Groups.Add(new ListViewGroup("other", "Notes and other files"));
+            // The groups (one per type of definition that has rows) are made as the list is filled: Populate.
+            list.Columns.Add("Name", NameColumnWidth);
+            list.Columns.Add("Status", StatusColumnWidth);
+            list.ClientSizeChanged += (s, e) => SizeNameColumn();
             list.SelectedIndexChanged += (s, e) => ShowSelected();
             // Clicking the already-selected applied change brings App Designer back to it (no selection change fires).
             list.MouseUp += (s, e) =>
@@ -143,15 +184,20 @@ namespace AppRefiner.Dialogs
             selectGroup.Click += (s, e) => { if (menuGroup != null) SelectRows(menuGroup.Items.Cast<ListViewItem>()); };
             // A file sent back to the agent, or one that's yours but not in the editor yet: take it over now.
             var fixMyself = new ToolStripMenuItem("Fix It Myself", null, async (s, e) => { if (Selected is { } item) await FixItMyselfAsync(item); });
-            menu.Items.AddRange(new ToolStripItem[] { fixMyself, new ToolStripSeparator(), selectGroup, selectAll });
+            // The developer's override: files the agent hasn't submitted as they are now (leftovers, say) become appliable.
+            var treatSubmitted = new ToolStripMenuItem("Treat as Submitted", null, async (s, e) => await TreatAsSubmittedAsync());
+            menu.Items.AddRange(new ToolStripItem[] { treatSubmitted, fixMyself, new ToolStripSeparator(), selectGroup, selectAll });
             menu.Opening += (s, e) =>
             {
                 var at = list.PointToClient(Cursor.Position);
                 menuGroup = list.HitTest(at).Item?.Group;
                 selectGroup.Enabled = !Blocked && menuGroup != null;
-                selectGroup.Text = menuGroup == null ? "Select All in This Group" : $"Select All: {menuGroup.Header}";
+                selectGroup.Text = menuGroup?.Tag is ReviewGroup group ? $"Select All: {ReviewNaming.GroupTitle(group)}" : "Select All in This Group";
                 selectAll.Enabled = !Blocked && list.Items.Count > 0;
                 fixMyself.Enabled = !Blocked && Selected is { } item && FailureRouting.CanFixMyself(item);
+                int unsubmitted = SelectedAll.Count(CanTreatAsSubmitted);
+                treatSubmitted.Enabled = !Blocked && unsubmitted > 0;
+                treatSubmitted.Text = unsubmitted > 1 ? $"Treat as Submitted ({unsubmitted})" : "Treat as Submitted";
             };
             list.ContextMenuStrip = menu;
             list.DoubleClick += async (s, e) => { if (Selected is { CanApply: true } item) await ApplyAsync(new[] { item }); };
@@ -270,7 +316,9 @@ namespace AppRefiner.Dialogs
                 Color.FromArgb(100, 100, 100));
             agentButton.Click += (s, e) => session.Window?.LaunchAgent();
             Style(refreshButton, "Check Again", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
-            Style(applyAllButton, "Apply All Ready", new Point(0, y), 140, Color.FromArgb(100, 100, 100));
+            Style(copyListButton, "Copy List", new Point(0, y), 90, Color.FromArgb(100, 100, 100));
+            copyListButton.Click += (s, e) => CopyList();
+            Style(applyAllButton, "Apply All Ready", new Point(0, y), 160, Color.FromArgb(100, 100, 100));
             applyAllButton.Click += async (s, e) =>
                 await ApplyAsync(items.Where(i => i.CanApply && i.Status == ReviewStatus.Pending).ToList(), all: true);
             refreshButton.Click += async (s, e) =>
@@ -281,7 +329,7 @@ namespace AppRefiner.Dialogs
             closeButton.Click += (s, e) => Close();
             Style(requestsButton, "Requests", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
             requestsButton.Click += (s, e) => session.Window?.OpenRequests();
-            bottom.Controls.AddRange(new Control[] { applyButton, rejectButton, doneButton, applyAllButton, refreshButton, requestsButton, agentButton, closeButton });
+            bottom.Controls.AddRange(new Control[] { applyButton, rejectButton, doneButton, applyAllButton, copyListButton, refreshButton, requestsButton, agentButton, closeButton });
             bottom.Resize += (s, e) => LayoutRightButtons(bottom);
             layout.Controls.Add(bottom, 0, 2);
             layout.SetColumnSpan(bottom, 2);
@@ -293,6 +341,7 @@ namespace AppRefiner.Dialogs
             toolTip.SetToolTip(closeButton, "Close review and end the code assist session (the agent's AppRefiner tools stop until the next session)");
             toolTip.SetToolTip(agentButton, "Open the coding agent on the session folder again (if you closed it)");
             toolTip.SetToolTip(refreshButton, "Look for changes and check readiness again (after creating a record a change is waiting for, say)");
+            UpdateCopyListTip();
 
             Controls.Add(layout);
             ResumeLayout(false);
@@ -302,7 +351,7 @@ namespace AppRefiner.Dialogs
         private void LayoutRightButtons(Panel bottom)
         {
             int x = bottom.ClientSize.Width;
-            foreach (var b in new[] { closeButton, agentButton, refreshButton, applyAllButton, requestsButton })
+            foreach (var b in new[] { closeButton, agentButton, refreshButton, copyListButton, applyAllButton, requestsButton })
             {
                 x -= b.Width;
                 b.Left = x;
@@ -324,8 +373,35 @@ namespace AppRefiner.Dialogs
 
         private ReviewItem? Selected => list.SelectedItems.Count == 1 ? list.SelectedItems[0].Tag as ReviewItem : null;
 
-        /// <summary>Every selected change, in list order.</summary>
-        private List<ReviewItem> SelectedAll => list.SelectedItems.Cast<ListViewItem>().Select(r => (ReviewItem)r.Tag!).ToList();
+        /// <summary>The one selected row when it's a change review settled this session (a history row), else null.</summary>
+        private SessionLedger.SettledEntry? SelectedEntry => list.SelectedItems.Count == 1 ? list.SelectedItems[0].Tag as SessionLedger.SettledEntry : null;
+
+        /// <summary>Every selected change, in list order. History rows aren't changes: nothing is applied, rejected or marked done for them.</summary>
+        private List<ReviewItem> SelectedAll => list.SelectedItems.Cast<ListViewItem>().Select(r => r.Tag).OfType<ReviewItem>().ToList();
+
+        /// <summary>The file a row is for, whether it's a change or a history row.</summary>
+        private static string? RowPath(ListViewItem row) => row.Tag switch
+        {
+            ReviewItem item => item.Path,
+            SessionLedger.SettledEntry entry => entry.Path,
+            _ => null,
+        };
+
+        /// <summary>The one selected row's file (a change's or a history row's), to select it again when the list is rebuilt.</summary>
+        private string? SelectedPath => list.SelectedItems.Count == 1 ? RowPath(list.SelectedItems[0]) : null;
+
+        /// <summary>The Name column takes the width the Status column leaves, so the list needs no horizontal scroll bar.</summary>
+        private void SizeNameColumn()
+        {
+            if (sizingColumns || list.Columns.Count < 2) return;
+            sizingColumns = true;
+            try
+            {
+                int width = Math.Max(120, list.ClientSize.Width - list.Columns[1].Width);
+                if (list.Columns[0].Width != width) list.Columns[0].Width = width;
+            }
+            finally { sizingColumns = false; }
+        }
 
         private void SelectRows(IEnumerable<ListViewItem> rows)
         {
@@ -394,17 +470,17 @@ namespace AppRefiner.Dialogs
         {
             if (busy) return;
             SetBusy(true, "Checking the agent's changes...");
-            string? selectedPath = select ?? Selected?.Path;
+            string? selectedPath = select ?? SelectedPath;
             TablespaceChoices? spaces = null;
             try
             {
-                (items, spaces) = await Task.Run(() =>
+                (items, spaces, history) = await Task.Run(() =>
                 {
                     var changes = session.Repository.Changes();
                     // A safety net, on a full load only: holds and failure counts of files that aren't changes any more.
                     session.Ledger.Prune(changes.Select(c => c.Path));
                     var planned = ReviewPlanner.Plan(session, changes);
-                    return (planned, ReadTablespaceChoices(planned));
+                    return (planned, ReadTablespaceChoices(planned), ReadHistory());
                 });
                 resultLabel.Text = "";
             }
@@ -424,6 +500,36 @@ namespace AppRefiner.Dialogs
             if (!Blocked) ChoosePendingTablespace();
             RunPendingRestamp();
         }
+
+        /// <summary>
+        /// What review settled this session, each with its group, readable name and whether it was new, changed or deleted
+        /// (the sync manifest and the repository: any thread). One that can't be read is left out, not a failed load.
+        /// </summary>
+        private List<HistoryRow> ReadHistory()
+        {
+            var rows = new List<HistoryRow>();
+            var entries = session.Ledger.History();
+            if (entries.Count == 0) return rows;
+            ProgramPaths? paths = null;
+            foreach (var entry in entries)
+            {
+                try
+                {
+                    if (paths == null && entry.Path.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase)) paths = new ProgramPaths(session.Root);
+                    var (group, name) = ReviewNaming.Describe(entry.Path, null, paths);
+                    rows.Add(new HistoryRow(entry, group, name, SessionLedger.ChangeKind(session.Repository, entry)));
+                }
+                catch (Exception ex)
+                {
+                    Debug.Log($"CodeAssist: couldn't read the settled change {entry.Path} for review's list: {ex.Message}");
+                }
+            }
+            return rows;
+        }
+
+        /// <summary>The history rows the list shows: not a file that is a change again (it shows once, as what it is now).</summary>
+        private IEnumerable<HistoryRow> SettledRows() =>
+            history.Where(h => !items.Any(i => TicketStore.SamePath(i.Path, h.Entry.Path)));
 
         /// <summary>The tickets or the session ledger changed (any thread): the items' submission state is read again.</summary>
         private void OnSubmissionChanged()
@@ -468,9 +574,10 @@ namespace AppRefiner.Dialogs
                         if (!ReferenceEquals(planned, items)) continue; // planned again meanwhile: those stamps are newer
                         if (Blocked) { restampPending = true; return; }
                         if (!ReviewPlanner.ApplyStamps(planned, stamps)) continue;
-                        var selected = SelectedAll.Select(i => i.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                        Populate(Selected?.Path ?? selected.FirstOrDefault());
-                        if (selected.Count > 1) SelectRows(list.Items.Cast<ListViewItem>().Where(r => selected.Contains(((ReviewItem)r.Tag!).Path)));
+                        var selected = list.SelectedItems.Cast<ListViewItem>().Select(RowPath).Where(p => p != null).Select(p => p!)
+                            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        Populate(SelectedPath ?? selected.FirstOrDefault());
+                        if (selected.Count > 1) SelectRows(list.Items.Cast<ListViewItem>().Where(r => RowPath(r) is { } path && selected.Contains(path)));
                     } while (restampAgain);
                 }
                 finally
@@ -554,7 +661,8 @@ namespace AppRefiner.Dialogs
                 if (!now.SetEquals(shown) || items.Any(i => i.BeingWritten)) _ = LoadAsync();
                 else
                 {
-                    ShowDiff();
+                    // A change's content may have moved on; a settled one's diff is between two commits and doesn't.
+                    if (Selected != null) ShowDiff();
                     // Same files, but one may have been edited since it was submitted (or submitted since it was planned).
                     _ = RestampAsync();
                 }
@@ -568,55 +676,69 @@ namespace AppRefiner.Dialogs
 
         private void Populate(string? selectPath)
         {
+            var settled = showAppliedCheck.Checked ? SettledRows().ToList() : new List<HistoryRow>();
+            var described = items.Select(item => (Item: item, Named: ReviewNaming.Describe(item.Path, item, null), Kind: ReviewNaming.StatusKind(item))).ToList();
             list.BeginUpdate();
+            // Groups are rebuilt with the rows (only those that have any): one the developer collapsed stays collapsed.
+            var collapsed = list.Groups.Cast<ListViewGroup>().Where(g => g.CollapsedState == ListViewGroupCollapsedState.Collapsed && g.Tag is ReviewGroup)
+                .Select(g => (ReviewGroup)g.Tag!).ToHashSet();
             list.Items.Clear();
-            foreach (var item in items)
+            list.Groups.Clear();
+            var groups = new Dictionary<ReviewGroup, ListViewGroup>();
+            foreach (var group in Enum.GetValues<ReviewGroup>())
             {
-                string mark = item.File.Change switch { FileChange.Added => "+", FileChange.Deleted => "-", _ => "~" };
-                var row = new ListViewItem(new[] { mark, item.Path, session.Tickets.OpenFor(item.Path) is { } open ? $"#{open.Id} {item.StatusText}" : item.StatusText })
+                var kinds = described.Where(d => d.Named.Group == group).Select(d => d.Kind)
+                    .Concat(settled.Where(h => h.Group == group).Select(_ => ReviewNaming.Applied)).ToList();
+                if (kinds.Count == 0) continue;
+                var listGroup = new ListViewGroup(group.ToString(), ReviewNaming.GroupHeader(group, kinds))
+                {
+                    Tag = group,
+                    CollapsedState = collapsed.Contains(group) ? ListViewGroupCollapsedState.Collapsed : ListViewGroupCollapsedState.Expanded,
+                };
+                list.Groups.Add(listGroup);
+                groups[group] = listGroup;
+            }
+            foreach (var (item, named, kind) in described)
+            {
+                string change = item.File.Change switch { FileChange.Added => " (new)", FileChange.Deleted => " (deleted)", _ => "" };
+                var row = new ListViewItem(new[] { named.Name, item.StatusText })
                 {
                     Tag = item,
-                    Group = list.Groups[item.Category switch
-                    {
-                        ReviewCategory.Code => 0,
-                        ReviewCategory.Definition => 1,
-                        _ => 2,
-                    }],
+                    Group = groups[named.Group],
                     UseItemStyleForSubItems = false,
-                    ToolTipText = item.Details(),
+                    ToolTipText = item.Path + change,
                 };
-                row.SubItems[2].ForeColor = item.Status switch
+                row.SubItems[1].ForeColor = StatusColor(kind);
+                if (kind == ReviewNaming.Working)
                 {
-                    ReviewStatus.Applied => Color.FromArgb(0, 90, 200),
-                    ReviewStatus.Done => SystemColors.GrayText,
-                    // The agent's to finish (or sent back to it): nothing for the developer to do yet.
-                    _ when !item.IsSubmitted => item.Submission == Submission.Returned ? Color.FromArgb(190, 120, 0) : SystemColors.GrayText,
-                    _ when item.WaitsOnUnsubmitted != null && item.Readiness is not (Readiness.Review or Readiness.Manual) => Color.FromArgb(190, 0, 0),
-                    _ => item.Readiness switch
-                    {
-                        Readiness.Ready => Color.FromArgb(0, 128, 0),
-                        Readiness.ReadyWithWarnings => Color.FromArgb(190, 120, 0),
-                        Readiness.Waiting => Color.FromArgb(190, 0, 0),
-                        _ => SystemColors.GrayText,
-                    },
+                    // The agent's to finish: nothing for the developer to do yet, so the whole row steps back.
+                    italicFont ??= new Font(list.Font, FontStyle.Italic);
+                    row.ForeColor = AgentColor;
+                    row.Font = row.SubItems[1].Font = italicFont;
+                }
+                list.Items.Add(row);
+            }
+            // After its group's changes: what review settled this session.
+            foreach (var settledRow in settled)
+            {
+                string change = settledRow.Change switch { FileChange.Added => " (new)", FileChange.Deleted => " (deleted)", _ => "" };
+                var row = new ListViewItem(new[] { settledRow.Name, "Applied" })
+                {
+                    Tag = settledRow.Entry,
+                    Group = groups[settledRow.Group],
+                    UseItemStyleForSubItems = false,
+                    ToolTipText = settledRow.Entry.Path + change,
                 };
+                row.SubItems[1].ForeColor = AppliedColor;
                 list.Items.Add(row);
             }
             list.EndUpdate();
+            SizeNameColumn();
 
-            int pending = items.Count(i => i.Status == ReviewStatus.Pending);
-            int ready = items.Count(i => i.Status == ReviewStatus.Pending && i.CanApply);
-            int waiting = items.Count(i => i.Status == ReviewStatus.Pending && i.Readiness == Readiness.Waiting);
-            int applied = items.Count(i => i.Status == ReviewStatus.Applied);
-            int done = items.Count(i => i.Status == ReviewStatus.Done);
-            int submitted = items.Count(i => session.Tickets.OpenFor(i.Path) != null);
-            summaryLabel.Text = items.Count == 0
-                ? "No changes to review. The agent's changes show up here as it makes them."
-                : $"{items.Count} change{(items.Count == 1 ? "" : "s")}: {pending} pending ({ready} ready to apply" +
-                  $"{(waiting > 0 ? $", {waiting} waiting" : "")}), {applied} applied, {done} done" +
-                  (submitted > 0 ? $"; {submitted} submitted by the agent" : "");
+            // Every settled change counts, shown or not: the count says what Show applied would list.
+            summaryLabel.Text = ReviewNaming.Summary(described.Select(d => d.Kind).Concat(SettledRows().Select(_ => ReviewNaming.Applied)));
 
-            var select = list.Items.Cast<ListViewItem>().FirstOrDefault(r => ((ReviewItem)r.Tag!).Path == selectPath)
+            var select = (selectPath == null ? null : list.Items.Cast<ListViewItem>().FirstOrDefault(r => RowPath(r) is { } path && TicketStore.SamePath(path, selectPath)))
                          ?? (list.Items.Count > 0 ? list.Items[0] : null);
             if (select != null)
             {
@@ -630,6 +752,19 @@ namespace AppRefiner.Dialogs
             UpdateButtons();
             session.Window?.RequestRefresh();
         }
+
+        /// <summary>The Status column's colour for a kind of status (<see cref="ReviewNaming.StatusKind"/>).</summary>
+        private static Color StatusColor(string kind) => kind switch
+        {
+            ReviewNaming.Ready => ReadyColor,
+            ReviewNaming.Warning or ReviewNaming.Fixing => AmberColor,
+            ReviewNaming.Waiting => WaitingColor,
+            ReviewNaming.Working or ReviewNaming.Returned => AgentColor,
+            ReviewNaming.InEditor => InEditorColor,
+            ReviewNaming.Applied => AppliedColor,
+            ReviewNaming.ToRead => SystemColors.WindowText,
+            _ => SystemColors.GrayText, // By hand, Review, Done
+        };
 
         private void UpdateButtons()
         {
@@ -653,7 +788,11 @@ namespace AppRefiner.Dialogs
                 doneButton.Enabled = !Blocked && item != null;
                 doneButton.Text = item?.Status == ReviewStatus.Done ? "Mark Pending" : "Mark Done";
             }
-            applyAllButton.Enabled = !Blocked && items.Any(i => i.CanApply && i.Status == ReviewStatus.Pending);
+            int allReady = items.Count(i => i.CanApply && i.Status == ReviewStatus.Pending);
+            applyAllButton.Enabled = !Blocked && allReady > 0;
+            applyAllButton.Text = allReady > 0 ? $"Apply All Ready ({allReady})" : "Apply All Ready";
+            copyListButton.Enabled = !Blocked;
+            showAppliedCheck.Enabled = !Blocked;
             refreshButton.Enabled = !Blocked;
             tablespaceLabel.Enabled = tablespaceBox.Enabled = !Blocked;
             int openRequests = session.Tickets.OpenRequests().Count;
@@ -674,6 +813,20 @@ namespace AppRefiner.Dialogs
         {
             UpdateButtons();
             var item = Selected;
+            if (SelectedEntry is { } entry)
+            {
+                var row = history.FirstOrDefault(h => h.Entry == entry);
+                string what = row == null ? entry.Path
+                    : $"{ReviewNaming.GroupTitle(row.Group)}: {row.Name}{row.Change switch { FileChange.Added => " (new)", FileChange.Deleted => " (deleted)", _ => "" }}";
+                string how = entry.Outcome == TicketOutcome.AcceptedWithChanges
+                    ? "saved in App Designer with changes to what the agent wrote"
+                    : "saved as the agent wrote it, or marked done";
+                detailsBox.Text = $"{what}\r\nApplied {entry.AtUtc.ToLocalTime():g}: {how}.{(entry.TicketId is { } id ? $" Ticket {id}." : "")}" +
+                                  (entry.Earlier is { Count: > 0 } earlier ? $" Settled {earlier.Count + 1} times this session." : "") +
+                                  $"\r\n{entry.Path}\r\nThe diff runs from the file before the agent's first change this session to what was read back from the database.";
+                ShowDiff();
+                return;
+            }
             if (item == null)
             {
                 int count = list.SelectedItems.Count;
@@ -685,7 +838,7 @@ namespace AppRefiner.Dialogs
             }
             string status = item.Status switch
             {
-                ReviewStatus.Applied => "Applied: in App Designer's editor. Save it there and AppRefiner reads it back (Mark Done reads it back now).",
+                ReviewStatus.Applied => "In App Designer's editor, unsaved. Save it there and AppRefiner reads it back (Mark Done reads it back now).",
                 ReviewStatus.Done => "Marked done by an earlier version of review: Mark Pending, then Mark Done to read it back, or Reject.",
                 _ => "",
             };
@@ -695,8 +848,10 @@ namespace AppRefiner.Dialogs
             string submitted = session.Tickets.OpenFor(item.Path) is { } ticket
                 ? $"Submitted by the agent (ticket {ticket.Id}): {ticket.Summary}\nSave it in App Designer or mark it done to accept it; reject to decline (you can say why)."
                 : "";
-            string details = string.Join("\n", new[] { submitted, status, item.Details(), formatted }.Where(t => t.Length > 0));
-            detailsBox.Text = (details.Length > 0 ? details : item.Path).Replace("\r\n", "\n").Replace("\n", "\r\n");
+            // The list shows the readable name: the file (and whether it's new or deleted) is said here.
+            string file = item.Path + item.File.Change switch { FileChange.Added => " (new file)", FileChange.Deleted => " (deleted)", _ => "" };
+            string details = string.Join("\n", new[] { file, submitted, status, item.Details(), formatted }.Where(t => t.Length > 0));
+            detailsBox.Text = details.Replace("\r\n", "\n").Replace("\n", "\r\n");
             ShowDiff();
             if (item.Status == ReviewStatus.Applied && item.Target != null && !Blocked && !populating) _ = ShowInAppDesignerAsync(item);
         }
@@ -734,13 +889,20 @@ namespace AppRefiner.Dialogs
         private void ShowDiff()
         {
             var item = Selected;
-            if (item == null) return;
+            var entry = SelectedEntry;
+            if (item == null && entry == null) return;
             int request = ++diffRequest;
             int? context = fullFileCheck.Checked ? null : (int)contextLines.Value;
             // SQL as the editor shows it when Format SQL is on, so layout differences don't hide the change.
-            bool formatSql = SqlDisplay.AppliesTo(item.Target);
+            bool formatSql = item != null && SqlDisplay.AppliesTo(item.Target);
             Task.Run(() =>
                 {
+                    if (item == null)
+                    {
+                        // A settled change: from before the agent's first change this session to what was read back.
+                        var (before, after) = SessionHistory.DiffTexts(session, entry!);
+                        return BuildDiffRtf(before, after, context);
+                    }
                     string baseline = ReviewPlanner.BaselineText(session, item.Path);
                     // Still being written by the agent: no diff yet (and no exception), the next refresh shows it.
                     if (AgentFiles.TryRead(ProjectSync.SyncPaths.Absolute(session.Root, item.Path), out var bytes) == AgentFileRead.Busy)
@@ -936,7 +1098,7 @@ namespace AppRefiner.Dialogs
             if (failures.Count == 1) message += failures[0];
             else if (failures.Count > 1) message += $"{failures.Count} not applied, first: {failures[0]}";
             foreach (var item in items.Where(i => applied.Contains(i.Path))) item.Status = ReviewStatus.Applied;
-            Populate(Selected?.Path);
+            Populate(SelectedPath);
             resultLabel.Text = message.Trim();
             if (failures.Count > 1)
             {
@@ -1149,7 +1311,13 @@ namespace AppRefiner.Dialogs
             var readyNow = ApplyOrder.NextRound(items, scope, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
             if (readyNow.Count == 0)
             {
-                resultLabel.Text = "None of these can be applied yet: what they wait on, or a class they import each other with (or a program they declare each other's functions with), isn't among them.";
+                // Why: the agent hasn't submitted them (or a file they're applied with), or what they wait on isn't selected.
+                var scoped = items.Where(i => scope.Contains(i.Path)).ToList();
+                int working = scoped.Count(i => !i.IsSubmitted || i.WaitsOnUnsubmitted != null || i.CycleWaitsOnSubmission);
+                const string notAmong = "what they wait on, or a class they import each other with (or a program they declare each other's functions with), isn't among them.";
+                resultLabel.Text = working == 0 ? "None of these can be applied yet: " + notAmong
+                    : working >= scoped.Count ? "None of these can be applied yet: the agent is still working on them, or on a file they're applied with. They can be applied once the agent submits those."
+                    : $"None of these can be applied yet: the agent is still working on {working} of them (or on a file they're applied with), and for the rest " + notAmong;
                 return;
             }
 
@@ -1408,7 +1576,8 @@ namespace AppRefiner.Dialogs
             }
 
             var mode = ReviewResolver.ModeOf(session, item);
-            if (mode == ResolveMode.ReadBack && item.Category == ReviewCategory.Code && item.CanApply && item.Status == ReviewStatus.Pending &&
+            // On readiness, not on whether it's submitted: unapplied code the agent is still working on is asked about too.
+            if (mode == ResolveMode.ReadBack && item.Category == ReviewCategory.Code && item.ReadyToApply && item.Status == ReviewStatus.Pending &&
                 !Confirm($"Mark {item.Target?.Display} done without applying it? Use this when you put it into App Designer by hand " +
                          "and saved it: AppRefiner reads what was saved back from the database."))
                 return;
@@ -1447,7 +1616,7 @@ namespace AppRefiner.Dialogs
             if (Blocked || selected.Count == 0) return;
             var readBack = selected.Where(i => ReviewResolver.ModeOf(session, i) == ResolveMode.ReadBack).ToList();
             int kept = selected.Count - readBack.Count;
-            int notApplied = readBack.Count(i => i.Category == ReviewCategory.Code && i.CanApply && i.Status == ReviewStatus.Pending);
+            int notApplied = readBack.Count(i => i.Category == ReviewCategory.Code && i.ReadyToApply && i.Status == ReviewStatus.Pending);
             int unmapped = selected.Count(i => ReviewResolver.ModeOf(session, i) == ResolveMode.Accept &&
                                                (i.IsReference || !(i.Category == ReviewCategory.Other && !i.Path.EndsWith(".pcode", StringComparison.OrdinalIgnoreCase))));
             var question = new StringBuilder($"Mark {selected.Count} changes done?");
@@ -1483,6 +1652,87 @@ namespace AppRefiner.Dialogs
             {
                 using var dialog = new TextViewDialog(string.Join("\r\n\r\n", failed.Select(f => f.Result.Message)), "Not Marked Done", Handle);
                 dialog.ShowDialog(this);
+            }
+        }
+
+        /// <summary>Not submitted by the agent as it is now (never, or changed since), and readable: what Treat as Submitted takes.</summary>
+        private static bool CanTreatAsSubmitted(ReviewItem item) =>
+            item.Submission is Submission.NotSubmitted or Submission.ChangedSinceSubmit && item.Status != ReviewStatus.Done && !item.BeingWritten;
+
+        /// <summary>
+        /// Treat as Submitted, the developer's override (<see cref="SubmissionGate.TreatAsSubmitted"/>): one ticket for the
+        /// selected changes the agent hasn't submitted as they are now, with their current content, so review applies them.
+        /// </summary>
+        private async Task TreatAsSubmittedAsync()
+        {
+            if (Blocked || IsDisposed) return;
+            var paths = SelectedAll.Where(CanTreatAsSubmitted).Select(i => i.Path).ToList();
+            if (paths.Count == 0) return;
+            string? select = SelectedPath ?? paths[0];
+            string message;
+            SetBusy(true, paths.Count == 1 ? "Treating it as submitted..." : $"Treating {paths.Count} changes as submitted...");
+            try
+            {
+                var ticket = await Task.Run(() => SubmissionGate.TreatAsSubmitted(session.Tickets, session.Root, paths, TicketOrigin.Developer,
+                    "Treated as submitted by the developer"));
+                int taken = ticket?.Files.Count ?? 0;
+                message = ticket == null ? "Nothing was treated as submitted: the agent is still writing " + (paths.Count == 1 ? "the file." : "those files.")
+                    : $"{taken} change{(taken == 1 ? "" : "s")} treated as submitted (ticket {ticket.Id})." +
+                      (taken < paths.Count ? $" {paths.Count - taken} left out: the agent is still writing {(paths.Count - taken == 1 ? "it" : "them")}." : "");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, "CodeAssist: treat as submitted failed");
+                message = $"Couldn't treat {(paths.Count == 1 ? "it" : "them")} as submitted: {ex.Message}";
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
+            if (IsDisposed) return;
+            await LoadAsync(select);
+            if (!IsDisposed) resultLabel.Text = message;
+        }
+
+        /// <summary>Whether Copy List also takes the changes still in review: when the applied ones aren't listed.</summary>
+        private bool CopyListTakesPending => !showAppliedCheck.Checked;
+
+        private void UpdateCopyListTip() => toolTip.SetToolTip(copyListButton, CopyListTakesPending
+            ? "Copy this session's applied changes and the ones still in review as text, grouped by type, each as new, changed or deleted (with Show applied ticked: the applied ones only)"
+            : "Copy this session's applied changes as text, grouped by type, each as new, changed or deleted (with Show applied unticked: the ones still in review too)");
+
+        /// <summary>What Copy List copies: the changes review settled this session, and the ones still in review too when Show applied is off.</summary>
+        private List<(ReviewGroup Group, string Name, FileChange Change)> CopyListRows()
+        {
+            var rows = SettledRows().Select(h => (h.Group, h.Name, h.Change)).ToList();
+            if (!CopyListTakesPending) return rows;
+            foreach (var item in items)
+            {
+                var named = ReviewNaming.Describe(item.Path, item, null);
+                rows.Add((named.Group, named.Name, item.File.Change));
+            }
+            return rows;
+        }
+
+        /// <summary>Copy List: <see cref="CopyListRows"/> to the clipboard as plain text (<see cref="ReviewNaming.CopyList"/>).</summary>
+        private void CopyList()
+        {
+            var rows = CopyListRows();
+            if (rows.Count == 0)
+            {
+                resultLabel.Text = CopyListTakesPending ? "Nothing to copy: there are no changes."
+                    : "Nothing to copy: nothing has been applied this session yet (untick Show applied to copy the changes still in review).";
+                return;
+            }
+            try
+            {
+                Clipboard.SetText(ReviewNaming.CopyList(rows));
+                resultLabel.Text = $"Copied {rows.Count} change{(rows.Count == 1 ? "" : "s")} to the clipboard.";
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: copying the list failed: {ex.Message}");
+                resultLabel.Text = $"Couldn't copy the list: {ex.Message}";
             }
         }
 
@@ -1624,6 +1874,7 @@ namespace AppRefiner.Dialogs
             session.Ledger.Changed -= OnSubmissionChanged;
             session.Tickets.Changed -= OnSubmissionChanged;
             toolTip.Dispose();
+            italicFont?.Dispose();
             session.Window?.RequestRefresh();
         }
     }

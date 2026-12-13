@@ -227,9 +227,9 @@ static class SubmitGateTests
         var submittedNoted = Make(Submission.Submitted);
         submittedNoted.ProgressNote = ("old note", DateTime.UtcNow);
         Check(submittedNoted.StatusText == "Ready", "status: a submitted file doesn't show a progress note");
-        Check(Make(Submission.NotSubmitted, ReviewStatus.Applied).StatusText == "Applied" && Make(Submission.Returned, ReviewStatus.Done).StatusText == "Done" &&
-              Make(Submission.Held, ReviewStatus.Applied).StatusText == "Applied",
-            "status: Applied and Done keep their text whatever the submission state");
+        Check(Make(Submission.NotSubmitted, ReviewStatus.Applied).StatusText == "In editor, unsaved" && Make(Submission.Returned, ReviewStatus.Done).StatusText == "Done" &&
+              Make(Submission.Held, ReviewStatus.Applied).StatusText == "In editor, unsaved",
+            "status: In editor and Done keep their text whatever the submission state");
     }
 
     static void WillFollowExcludesUnsubmitted()
