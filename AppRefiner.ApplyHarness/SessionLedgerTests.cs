@@ -152,10 +152,10 @@ static class SessionLedgerTests
         }
         ledger.Prune(new[] { "KEEP.pcode" });
         var reloaded = new SessionLedger(root);
-        Check(reloaded.HoldFor("gone.pcode") == null && reloaded.ProgressFor("gone.pcode") == null && reloaded.FailureCount("gone.pcode") == 0
+        Check(reloaded.HoldFor("gone.pcode") == null && reloaded.ProgressFor("gone.pcode") != null && reloaded.FailureCount("gone.pcode") == 0
               && reloaded.HoldFor("keep.pcode") != null && reloaded.ProgressFor("keep.pcode") != null && reloaded.FailureCount("keep.pcode") == 1
               && reloaded.History().Count == 2,
-            "prune drops hold/progress/failures but not history");
+            "prune drops holds and failure counts, but not progress notes or history");
     }
 
     static void ChangedRaised(string root)

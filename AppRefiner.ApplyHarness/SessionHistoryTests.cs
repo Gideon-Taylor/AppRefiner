@@ -20,6 +20,8 @@ static class SessionHistoryTests
         WithSession(HeldFileSendsDiff);
         WithSession(HandOffHoldReleasedOnSettle);
         WithSession(HoldWithoutAgentTextSendsNoDiff);
+        WithSession(DeveloperTakeoverSendsDiff);
+        WithSession(SavedAsWrittenSendsNoDiff);
         WithSession(SettleClearsFailuresAndProgress);
         WithSession(RejectReleasesHold);
         WithSession(SiblingNotInHistory);
@@ -151,6 +153,40 @@ static class SessionHistoryTests
         session.TakeNotices();
         Settle(session, A);
         Check(session.Ledger.HoldFor(A) == null && session.TakeNotices().Count == 0, "a hold without the agent's text is released without a diff");
+    }
+
+    // Spec 7.2 end to end: a second failed Apply makes the file the developer's; their saved fix goes back as a diff.
+    static void DeveloperTakeoverSendsDiff(CodeAssistSession session)
+    {
+        Write(session, A, "x = 1;\ny = 1;\n");
+        session.Tickets.Create("s", new[] { (A, ReviewState.HashOf(session.Root, A)) });
+        var failed = new ManagedApplyResult(false, "a.md doesn't compile") { Compile = new CompileError("Expecting ;", 0, 1), SubmittedText = "x = 1;\ny = 1;\n" };
+        var first = FailureRouting.Handle(session, A, failed, false);
+        var second = FailureRouting.Handle(session, A, failed, false);
+        var hold = session.Ledger.HoldFor(A);
+        Check(first.Route == FailureRoute.Agent && second.Route == FailureRoute.Developer
+              && hold is { HandedOffByAgent: false, AgentText: "x = 1;\ny = 1;\n" },
+            "developer takeover: the second failure holds the file with the agent's text");
+        session.TakeNotices();
+        // The developer fixed it in App Designer and saved; the read-back is on disk.
+        Write(session, A, "x = 2;\ny = 1;\n");
+        SessionHistory.CommitSettled(session, new[] { A }, _ => TicketOutcome.AcceptedWithChanges, "m");
+        var notices = session.TakeNotices();
+        Check(notices.Count == 1 && notices[0].Path == A
+              && notices[0].Why == "the developer fixed it in App Designer; their changes to your version:\n-x = 1;\n+x = 2;"
+              && session.Ledger.HoldFor(A) == null && session.Ledger.FailureCount(A) == 0 && session.Ledger.History().Count == 1,
+            $"developer takeover: the saved fix goes back as a diff ({(notices.Count == 1 ? notices[0].Why.Replace("\n", "\\n") : notices.Count + " notices")})");
+    }
+
+    static void SavedAsWrittenSendsNoDiff(CodeAssistSession session)
+    {
+        // Read back as the agent's version (reformatted by App Designer), or kept as written: no fix to report.
+        session.Ledger.SetHold(A, new SessionLedger.Hold("r", "x=1;\n", DateTime.UtcNow, HandedOffByAgent: false));
+        Write(session, A, "x = 1;\n");
+        session.TakeNotices();
+        Settle(session, A);
+        Check(session.TakeNotices().Count == 0 && session.Ledger.HoldFor(A) == null && session.Ledger.History().Count == 1,
+            "a settle as the agent wrote it (Accepted) sends no diff, even when the text was reformatted");
     }
 
     static void SettleClearsFailuresAndProgress(CodeAssistSession session)
@@ -311,5 +347,9 @@ static class SessionHistoryTests
         var lines = SessionHistory.UnifiedDiff(before, after).Split('\n');
         Check(lines.Length == 201 && lines[^1] == "… (100 more lines)" && lines.Take(200).All(l => l[0] is '-' or '+'),
             $"unified diff: at most 200 lines, then how many more ({lines.Length} lines, last '{lines[^1]}')");
+        string wide = SessionHistory.UnifiedDiff("", string.Join("\n", Enumerable.Range(0, 50).Select(i => new string('w', 999))));
+        var wideLines = wide.Split('\n');
+        Check(wide.Length <= 8000 + 40 && wideLines.Length == 8 && wideLines[^1] == "… (43 more lines)",
+            $"unified diff: at most about 8000 characters, then how many more lines ({wide.Length} chars, {wideLines.Length} lines)");
     }
 }

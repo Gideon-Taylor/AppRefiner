@@ -401,7 +401,7 @@ namespace AppRefiner.Dialogs
                 (items, spaces) = await Task.Run(() =>
                 {
                     var changes = session.Repository.Changes();
-                    // A safety net, on a full load only: holds, counts and notes of files that aren't changes any more.
+                    // A safety net, on a full load only: holds and failure counts of files that aren't changes any more.
                     session.Ledger.Prune(changes.Select(c => c.Path));
                     var planned = ReviewPlanner.Plan(session, changes);
                     return (planned, ReadTablespaceChoices(planned));
