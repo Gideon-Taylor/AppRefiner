@@ -20,6 +20,9 @@ static class TicketStoreTests
         WithRoot(NonAgentNotReported);
         WithRoot(ReturnedWakesWaiter);
         WithRoot(ClosingMarksReturnedReported);
+        WithRoot(MarkFilesReportedMarksReturned);
+        WithRoot(MarkReportedMarksReturned);
+        WithRoot(TakeReturnedForTakesOnce);
         return fails;
     }
 
@@ -133,5 +136,50 @@ static class TicketStoreTests
         store.Settle("b.pcode", TicketOutcome.Accepted, "saved");
         var closed = store.TakeClosedUnreported();
         Check(closed.Count == 1 && store.TakeReturnedUnreported().Count == 0, "closing marks returned files reported");
+    }
+
+    static void MarkFilesReportedMarksReturned(string root)
+    {
+        var store = new TicketStore(root);
+        var ticket = store.Create("s", new[] { ("a.pcode", "ha"), ("b.pcode", "hb") });
+        var other = store.Create("t", new[] { ("c.pcode", "hc"), ("d.pcode", "hd") });
+        store.Settle("a.pcode", TicketOutcome.Returned, "err");
+        store.Settle("c.pcode", TicketOutcome.Returned, "err2");
+        store.MarkFilesReported(ticket.Id);
+        var left = store.TakeReturnedUnreported();
+        Check(ticket.IsOpen && !ticket.Reported && left.Count == 1 && left[0].TicketId == other.Id && left[0].File.Path == "c.pcode",
+            "MarkFilesReported marks that ticket's returned files reported (the ticket stays open and unreported; other tickets' aren't touched)");
+        Check(new TicketStore(root).TakeReturnedUnreported().Count == 0, "MarkFilesReported is saved");
+    }
+
+    static void MarkReportedMarksReturned(string root)
+    {
+        var store = new TicketStore(root);
+        var ticket = store.Create("s", new[] { ("a.pcode", "ha"), ("b.pcode", "hb") });
+        store.Settle("a.pcode", TicketOutcome.Returned, "err");
+        store.MarkReported(ticket.Id);
+        Check(!ticket.Reported && store.TakeReturnedUnreported().Count == 1, "MarkReported leaves an open ticket (and its returned files) alone");
+        var closing = store.Create("t", new[] { ("c.pcode", "hc") });
+        store.Settle("c.pcode", TicketOutcome.Returned, "err");
+        store.MarkReported(closing.Id);
+        Check(closing.Reported && store.TakeClosedUnreported().Count == 0 && store.TakeReturnedUnreported().Count == 0,
+            "MarkReported on a closed ticket marks its returned files reported too");
+    }
+
+    static void TakeReturnedForTakesOnce(string root)
+    {
+        var store = new TicketStore(root);
+        var ticket = store.Create("s", new[] { ("a.pcode", "ha"), ("b.pcode", "hb") });
+        var other = store.Create("t", new[] { ("c.pcode", "hc"), ("d.pcode", "hd") });
+        store.Settle("a.pcode", TicketOutcome.Returned, "err");
+        store.Settle("c.pcode", TicketOutcome.Returned, "err2");
+        var mine = store.TakeReturnedFor(ticket.Id);
+        var again = store.TakeReturnedFor(ticket.Id);
+        var rest = store.TakeReturnedUnreported();
+        Check(mine.Count == 1 && mine[0].Path == "a.pcode" && again.Count == 0 && rest.Count == 1 && rest[0].TicketId == other.Id,
+            "TakeReturnedFor takes one ticket's returned files, once");
+        store.Settle("d.pcode", TicketOutcome.Returned, "err3");
+        Check(store.TakeReturnedUnreported().Count == 1 && store.TakeReturnedFor(other.Id).Count == 0,
+            "a return another call already took isn't taken again for its ticket");
     }
 }

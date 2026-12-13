@@ -288,7 +288,7 @@ namespace AppRefiner.CodeAssist
             Signal(answered == null ? Array.Empty<Ticket>() : new[] { answered });
         }
 
-        /// <summary>Waits until the ticket is answered (closed, or a request deferred) or the time is up; the ticket either way.</summary>
+        /// <summary>Waits until the ticket is answered (closed, a request deferred, or a file sent back) or the time is up; the ticket either way.</summary>
         public async Task<Ticket> WaitAsync(int id, TimeSpan timeout, CancellationToken cancellation)
         {
             TaskCompletionSource<Ticket> waiter;
@@ -364,6 +364,24 @@ namespace AppRefiner.CodeAssist
             }
         }
 
+        /// <summary>
+        /// One ticket's files sent back to the agent that it hasn't been told about; marks them told. For the call that
+        /// waited on the ticket: taken in one step, so a call running meanwhile can't report the same files
+        /// (<see cref="TakeReturnedUnreported"/>).
+        /// </summary>
+        public List<TicketFile> TakeReturnedFor(int id)
+        {
+            lock (sync)
+            {
+                var taken = state.Tickets.FirstOrDefault(t => t.Id == id)?.Files
+                    .Where(f => f.Outcome == TicketOutcome.Returned && !f.Reported).ToList() ?? new List<TicketFile>();
+                if (taken.Count == 0) return taken;
+                foreach (var file in taken) file.Reported = true;
+                SaveLocked();
+                return taken;
+            }
+        }
+
         /// <summary>Open tickets, then the most recently closed.</summary>
         public (List<Ticket> Open, List<Ticket> Closed) List(int closedCount = 20)
         {
@@ -401,10 +419,13 @@ namespace AppRefiner.CodeAssist
             return changed;
         }
 
-        /// <summary>Ends the waits of these answered tickets and tells the windows.</summary>
-        private void Signal(IReadOnlyCollection<Ticket> closed)
+        /// <summary>
+        /// Ends the waits of these answered tickets (closed, a request deferred, or a file sent back while the ticket
+        /// stays open) and tells the windows.
+        /// </summary>
+        private void Signal(IReadOnlyCollection<Ticket> answered)
         {
-            foreach (var ticket in closed)
+            foreach (var ticket in answered)
             {
                 TaskCompletionSource<Ticket>? waiter;
                 lock (sync) waiters.Remove(ticket.Id, out waiter);
