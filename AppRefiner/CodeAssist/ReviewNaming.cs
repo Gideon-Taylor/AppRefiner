@@ -320,6 +320,18 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>
+        /// A list for a confirmation: a "\n  - entry" line for each of the first <paramref name="most"/> entries, then
+        /// "\n  …and N more" for the rest. Empty for none.
+        /// </summary>
+        public static string Bullets(IReadOnlyCollection<string> entries, int most = 12)
+        {
+            var text = new StringBuilder();
+            foreach (string entry in entries.Take(most)) text.Append("\n  - ").Append(entry);
+            if (entries.Count > most) text.Append("\n  …and ").Append(entries.Count - most).Append(" more");
+            return text.ToString();
+        }
+
+        /// <summary>
         /// The changed objects as plain text: a block per group (in display order, a blank line between), its title, then
         /// a "  new|changed|deleted  Name" line per row in the order given. Empty for no rows.
         /// </summary>

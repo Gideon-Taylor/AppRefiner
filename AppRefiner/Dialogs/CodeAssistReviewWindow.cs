@@ -1407,17 +1407,18 @@ namespace AppRefiner.Dialogs
             var question = new StringBuilder(total == 1
                 ? $"Apply {readyNow[0].Managed!.Display} to the database now?"
                 : $"Apply these {total} changes to the database now?");
-            foreach (var item in readyNow)
+            // At most 12 changes listed, each with at most 12 of its operations (the dialog scrolls, but it stays readable).
+            const int MostListed = 12;
+            foreach (var item in readyNow.Take(MostListed))
             {
                 question.Append($"\n\n{item.Managed!.Display}:");
-                foreach (string op in item.Managed.Operations.Take(12)) question.Append($"\n  - {op}");
-                if (item.Managed.Operations.Count > 12) question.Append($"\n  ... {item.Managed.Operations.Count - 12} more");
+                question.Append(ReviewNaming.Bullets(item.Managed.Operations, MostListed));
             }
+            if (readyNow.Count > MostListed) question.Append($"\n\n…and {readyNow.Count - MostListed} more ready now.");
             if (follow.Count > 0)
             {
                 question.Append("\n\nThen, as what they wait on is applied:");
-                foreach (var item in follow.Take(20)) question.Append($"\n  - {item.Managed!.Display}");
-                if (follow.Count > 20) question.Append($"\n  ... {follow.Count - 20} more");
+                question.Append(ReviewNaming.Bullets(follow.Select(i => i.Managed!.Display).ToList(), MostListed));
             }
             question.Append($"\n\nThis saves {(total == 1 ? "it" : "them")} (it isn't an unsaved editor change).");
             if (readyNow.Concat(follow).Any(i => i.Managed!.SavesProgram != null)) question.Append(" PeopleCode that doesn't compile goes into the editor instead.");

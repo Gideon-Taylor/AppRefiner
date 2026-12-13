@@ -5,6 +5,8 @@ namespace AppRefiner.Dialogs
         private readonly Panel headerPanel;
         private readonly Label headerLabel;
         private readonly Label messageLabel;
+        /// <summary>Holds the message and scrolls it when it's taller than the dialog may be.</summary>
+        private readonly Panel messagePanel;
         private readonly FlowLayoutPanel buttonsPanel; // To hold dynamic buttons
         private readonly IntPtr owner;
         private DialogHelper.ModalDialogMouseHandler? mouseHandler;
@@ -22,6 +24,7 @@ namespace AppRefiner.Dialogs
             this.headerPanel = new Panel();
             this.headerLabel = new Label();
             this.messageLabel = new Label();
+            this.messagePanel = new Panel();
             this.buttonsPanel = new FlowLayoutPanel();
             this.owner = owner;
             this.resultCallback = callback;
@@ -33,6 +36,7 @@ namespace AppRefiner.Dialogs
         {
             this.headerPanel.SuspendLayout();
             this.buttonsPanel.SuspendLayout();
+            this.messagePanel.SuspendLayout();
             this.SuspendLayout();
 
             // headerPanel
@@ -50,11 +54,15 @@ namespace AppRefiner.Dialogs
 
             // messageLabel
             this.messageLabel.Text = text;
-            this.messageLabel.Location = new Point(20, 50); // Y position might need adjustment
+            this.messageLabel.Location = new Point(20, 20); // in messagePanel, which starts under the header
             this.messageLabel.AutoSize = true; // Adjust size based on text
             this.messageLabel.MaximumSize = new Size(360, 0); // Max width, height adjusts
             this.messageLabel.TextAlign = ContentAlignment.MiddleLeft;
 
+            // messagePanel: fills what the header and the buttons leave; a long message scrolls in it (the label's
+            // MaximumSize keeps it narrower than the panel less a scroll bar, so it only ever scrolls down).
+            this.messagePanel.Dock = DockStyle.Fill;
+            this.messagePanel.AutoScroll = true;
 
             // buttonsPanel
             this.buttonsPanel.Dock = DockStyle.Bottom;
@@ -83,7 +91,10 @@ namespace AppRefiner.Dialogs
             // MessageBoxDialog
             this.Text = caption; // Windows title, though FormBorderStyle.None hides it
             this.ClientSize = new Size(dialogWidth, dialogHeight);
-            this.Controls.Add(this.messageLabel);
+            // Docked in reverse order of adding: the header, the buttons, then the message fills the rest. (The label goes
+            // into its panel only now: parented, its AutoSize would change the height measured above.)
+            this.messagePanel.Controls.Add(this.messageLabel);
+            this.Controls.Add(this.messagePanel);
             this.Controls.Add(this.buttonsPanel);
             this.Controls.Add(this.headerPanel);
             this.FormBorderStyle = FormBorderStyle.None;
@@ -98,7 +109,35 @@ namespace AppRefiner.Dialogs
 
             this.headerPanel.ResumeLayout(false);
             this.buttonsPanel.ResumeLayout(false);
+            this.messagePanel.ResumeLayout(false);
             this.ResumeLayout(false);
+
+            // Never taller than the screen it's likely shown on (the owner's, else the mouse's); OnShown fits it again to
+            // the screen it lands on.
+            var screen = owner != IntPtr.Zero ? Screen.FromHandle(owner) : Screen.FromPoint(Cursor.Position);
+            FitToWorkingArea(screen.WorkingArea);
+        }
+
+        /// <summary>Space kept between the dialog and the edges of the working area when the message is too long for it.</summary>
+        private const int ScreenMargin = 40;
+
+        /// <summary>
+        /// No taller than <paramref name="workingArea"/> less a margin (the message scrolls instead; the buttons stay at the
+        /// bottom), and moved inside it if it's partly outside. A dialog that fits is left as it is.
+        /// </summary>
+        public void FitToWorkingArea(Rectangle workingArea)
+        {
+            int most = Math.Max(workingArea.Height - 2 * ScreenMargin, headerPanel.Height + buttonsPanel.Height + 60);
+            if (Height > most)
+            {
+                Height = most;
+                // Room under the last line once it scrolls. (Not before: the label's own height is a little more than
+                // the height measured for it, and a margin would put a scroll bar on a short message.)
+                messagePanel.AutoScrollMargin = new Size(0, 20);
+            }
+            int x = Math.Max(workingArea.Left, Math.Min(Left, workingArea.Right - Width));
+            int y = Math.Max(workingArea.Top, Math.Min(Top, workingArea.Bottom - Height));
+            if (x != Left || y != Top) Location = new Point(x, y);
         }
 
         private void AddButtons(MessageBoxButtons buttons)
@@ -199,6 +238,8 @@ namespace AppRefiner.Dialogs
                 // Center on screen if no owner
                 this.CenterToScreen();
             }
+            // Centred on its owner it may have landed on another screen than the one it was sized for.
+            FitToWorkingArea(Screen.FromControl(this).WorkingArea);
 
             mouseHandler = new DialogHelper.ModalDialogMouseHandler(this, headerPanel, owner);
         }
