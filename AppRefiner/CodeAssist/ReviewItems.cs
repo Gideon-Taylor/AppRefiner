@@ -106,16 +106,62 @@ namespace AppRefiner.CodeAssist
         /// <summary>Notes that aren't problems ("new program: ...").</summary>
         public List<string> Notes { get; } = new();
 
+        /// <summary>
+        /// Whether the agent submitted the file as it is now (<see cref="SubmissionGate"/>). Stamped by
+        /// <see cref="ReviewPlanner.Plan"/> and kept current by <see cref="ReviewPlanner.Restamp"/>, like the three members after it.
+        /// </summary>
+        public Submission Submission { get; set; }
+
+        /// <summary>What the agent last said it's doing with the file (report_progress), if anything.</summary>
+        public (string Note, DateTime AtUtc)? ProgressNote { get; set; }
+
+        /// <summary>Why the file was last sent back to the agent, when its newest ticket entry is a returned one.</summary>
+        public string? ReturnedDetail { get; set; }
+
+        /// <summary>The developer's hold on the file (they're fixing it), if any.</summary>
+        public SessionLedger.Hold? Hold { get; set; }
+
+        /// <summary>
+        /// The first change this one waits on (<c>Managed.Waiting[i].SatisfiedBy</c>) that is in review but that the agent
+        /// hasn't submitted: it can't follow until that is.
+        /// </summary>
+        public string? WaitsOnUnsubmitted { get; set; }
+
+        /// <summary>
+        /// Ready as a cycle (<see cref="ApplyOrder.MarkCycles"/>), but Waiting because a member isn't submitted: Ready again
+        /// once every member is (<see cref="ReviewPlanner.Restamp"/>).
+        /// </summary>
+        internal bool CycleWaitsOnSubmission { get; set; }
+
+        /// <summary>Submitted by the agent as it is now, or held by the developer: the only changes review applies.</summary>
+        public bool IsSubmitted => SubmissionGate.Allows(Submission);
+
         /// <summary>Can be put into App Designer (again, if already applied).</summary>
         public bool CanApply => (Category == ReviewCategory.Code || Managed != null) && Status != ReviewStatus.Done &&
-                                (Readiness == Readiness.Ready || Readiness == Readiness.ReadyWithWarnings);
+                                (Readiness == Readiness.Ready || Readiness == Readiness.ReadyWithWarnings) && IsSubmitted;
 
         public string StatusText => Status switch
         {
             ReviewStatus.Applied => "Applied",
             ReviewStatus.Done => "Done",
-            _ => ReadinessText,
+            _ => Submission switch
+            {
+                Submission.Held => "You're fixing this",
+                Submission.Returned => "Sent back",
+                Submission.NotSubmitted or Submission.ChangedSinceSubmit =>
+                    ProgressNote is { } progress && Shorten(progress.Note) is { Length: > 0 } note ? "Agent working: " + note : "Agent working…",
+                _ => ReadinessText,
+            },
         };
+
+        private const int NoteLength = 40;
+
+        /// <summary>One line, at most <see cref="NoteLength"/> characters (the last an ellipsis when it was cut).</summary>
+        private static string Shorten(string note)
+        {
+            note = string.Join(" ", note.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            return note.Length <= NoteLength ? note : note[..(NoteLength - 1)].TrimEnd() + "…";
+        }
 
         public string ReadinessText => Readiness switch
         {
@@ -212,6 +258,8 @@ namespace AppRefiner.CodeAssist
             }
             // Classes that import each other, programs that declare each other's functions: Ready together once nothing outside the cycle stops them.
             ApplyOrder.MarkCycles(items);
+            // Only what the agent submitted can be applied (after the cycles: one with an unsubmitted member waits).
+            Restamp(session, items);
             foreach (var stub in stubs.Where(s => !changed.Contains(s.Path)))
                 Debug.Log($"CodeAssist: {stub.Path} is still a stub in the database from an interrupted Apply, and isn't among the changes");
             int marks = state.Marks.Count;
@@ -221,6 +269,97 @@ namespace AppRefiner.CodeAssist
                 .OrderBy(i => i.Category)
                 .ThenBy(i => i.Path, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+        }
+
+        /// <summary>
+        /// Brings each item's submission state up to date (<see cref="ReviewItem.Submission"/>, <see cref="ReviewItem.ProgressNote"/>,
+        /// <see cref="ReviewItem.ReturnedDetail"/>, <see cref="ReviewItem.Hold"/>) and what follows from it
+        /// (<see cref="ReviewItem.WaitsOnUnsubmitted"/>, a cycle with an unsubmitted member waiting); true if anything changed.
+        /// Reads the tickets, the session ledger and the files only (no database, no App Designer), so it can run on every
+        /// folder change: the agent edits and submits while review is open.
+        /// </summary>
+        public static bool Restamp(CodeAssistSession session, IReadOnlyList<ReviewItem> items) => ApplyStamps(items, ReadStamps(session, items));
+
+        /// <summary>What <see cref="Restamp"/> stamps on one item.</summary>
+        public sealed record SubmissionStamp(Submission Submission, (string Note, DateTime AtUtc)? ProgressNote, string? ReturnedDetail, SessionLedger.Hold? Hold);
+
+        /// <summary>
+        /// The reading half of <see cref="Restamp"/> (file hashes: off the UI thread), one stamp per item in order; it
+        /// changes nothing, so the items can be on screen meanwhile.
+        /// </summary>
+        public static IReadOnlyList<SubmissionStamp> ReadStamps(CodeAssistSession session, IReadOnlyList<ReviewItem> items)
+        {
+            var stamps = new List<SubmissionStamp>(items.Count);
+            foreach (var item in items)
+            {
+                Submission submission;
+                try { submission = SubmissionGate.Evaluate(session, item.Path); }
+                catch (Exception ex)
+                {
+                    // Unreadable for some other reason: nothing vouches for it, so it isn't applied.
+                    Debug.Log($"CodeAssist: couldn't check whether {item.Path} is submitted: {ex.Message}");
+                    submission = Submission.NotSubmitted;
+                }
+                string? returned = session.Tickets.LatestFor(item.Path) is { } latest && latest.File.Outcome == TicketOutcome.Returned
+                    ? latest.File.Detail ?? string.Empty
+                    : null;
+                stamps.Add(new SubmissionStamp(submission, session.Ledger.ProgressFor(item.Path), returned, session.Ledger.HoldFor(item.Path)));
+            }
+            return stamps;
+        }
+
+        /// <summary>The writing half of <see cref="Restamp"/>: <paramref name="stamps"/> are <see cref="ReadStamps"/> of the same items.</summary>
+        public static bool ApplyStamps(IReadOnlyList<ReviewItem> items, IReadOnlyList<SubmissionStamp> stamps)
+        {
+            bool changed = false;
+            for (int i = 0; i < items.Count && i < stamps.Count; i++)
+            {
+                var (item, stamp) = (items[i], stamps[i]);
+                if (item.Submission == stamp.Submission && item.ProgressNote == stamp.ProgressNote &&
+                    item.ReturnedDetail == stamp.ReturnedDetail && item.Hold == stamp.Hold) continue;
+                item.Submission = stamp.Submission;
+                item.ProgressNote = stamp.ProgressNote;
+                item.ReturnedDetail = stamp.ReturnedDetail;
+                item.Hold = stamp.Hold;
+                changed = true;
+            }
+
+            var byPath = items.GroupBy(i => i.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items)
+            {
+                string? waitsOn = item.Managed?.Waiting
+                    .Select(w => w.SatisfiedBy)
+                    .FirstOrDefault(s => s != null && byPath.TryGetValue(s, out var other) && !other.IsSubmitted);
+                if (!string.Equals(waitsOn, item.WaitsOnUnsubmitted, StringComparison.OrdinalIgnoreCase))
+                {
+                    item.WaitsOnUnsubmitted = waitsOn;
+                    changed = true;
+                }
+
+                // A cycle is saved as one unit: every member must be submitted, or none of it goes.
+                if (item.Managed is not { CycleWith.Count: > 0 } plan) continue;
+                var others = plan.CycleWith.Select(p => byPath.TryGetValue(p, out var m) ? m : null).Where(m => m != null).Select(m => m!).ToList();
+                var working = others.FirstOrDefault(m => !m.IsSubmitted);
+                if (working != null || !item.IsSubmitted)
+                {
+                    string reason = working != null
+                        ? $"applied together with {working.Managed?.Name ?? working.Path}, which the agent is still working on"
+                        : $"applied together with {string.Join(", ", others.Select(o => o.Managed?.Name ?? o.Path))}, once the agent submits it";
+                    if (item.CycleWaitsOnSubmission && item.Readiness == Readiness.Waiting && item.Reason == reason) continue;
+                    item.CycleWaitsOnSubmission = true;
+                    item.Readiness = Readiness.Waiting;
+                    item.Reason = reason;
+                    changed = true;
+                }
+                else if (item.CycleWaitsOnSubmission)
+                {
+                    item.CycleWaitsOnSubmission = false;
+                    item.Readiness = item.Warnings.Count > 0 ? Readiness.ReadyWithWarnings : Readiness.Ready;
+                    item.Reason = null;
+                    changed = true;
+                }
+            }
+            return changed;
         }
 
         private static ReviewItem PlanOne(CodeAssistSession session, ProgramPaths paths, IDataManager? dataManager, ChangedFile change,

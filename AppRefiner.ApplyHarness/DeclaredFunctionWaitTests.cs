@@ -149,10 +149,10 @@ static class DeclaredFunctionWaitTests
         Check(clsDecls.Count == 1 && clsDecls[0].Path == BPath, "app class: its Declare Function lines are found");
 
         // ---- Same Apply: B Ready, A waits on B; Apply All Ready applies B first, then A.
-        var aItem = new ReviewItem(new ChangedFile(APath, FileChange.Added), ReviewCategory.Code) { Program = a, Status = ReviewStatus.Pending };
+        var aItem = new ReviewItem(new ChangedFile(APath, FileChange.Added), ReviewCategory.Code) { Program = a, Status = ReviewStatus.Pending, Submission = Submission.Submitted };
         ReviewPlanner.WaitOnContainers(aItem, PlanOf(a, APath, null, aText), Array.Empty<ManagedDependency>());
         var bPlan = PlanOf(b, BPath, null, bText);
-        var bItem = new ReviewItem(new ChangedFile(BPath, FileChange.Added), ReviewCategory.Code) { Program = b, Status = ReviewStatus.Pending };
+        var bItem = new ReviewItem(new ChangedFile(BPath, FileChange.Added), ReviewCategory.Code) { Program = b, Status = ReviewStatus.Pending, Submission = Submission.Submitted };
         ReviewPlanner.WaitOnContainers(bItem, bPlan, Array.Empty<ManagedDependency>());
         Check(aItem.Readiness == Readiness.Waiting && bItem.Readiness == Readiness.Ready, $"A waits, B Ready ({aItem.Reason})");
         Check(aItem.Reason != null && aItem.Reason.StartsWith($"Waits for {BPath} (it defines DfB); applied after it."), $"A's reason: {aItem.Reason}");
@@ -168,9 +168,9 @@ static class DeclaredFunctionWaitTests
         string bCycle = "Declare Function DfA PeopleCode ZZ_DF_WRK.DESCR FieldFormula;\n\nFunction DfB() Returns string\n   Return \"b\";\nEnd-Function;\n\n" +
                         "Function DfB2(&n As number, &s As string) Returns number\n   Return &n + Len(DfA());\nEnd-Function;\n";
         files[BPath] = bCycle;
-        var ca = new ReviewItem(new ChangedFile(APath, FileChange.Added), ReviewCategory.Code) { Program = a, Status = ReviewStatus.Pending };
+        var ca = new ReviewItem(new ChangedFile(APath, FileChange.Added), ReviewCategory.Code) { Program = a, Status = ReviewStatus.Pending, Submission = Submission.Submitted };
         ReviewPlanner.WaitOnContainers(ca, PlanOf(a, APath, null, aText), Array.Empty<ManagedDependency>());
-        var cb = new ReviewItem(new ChangedFile(BPath, FileChange.Added), ReviewCategory.Code) { Program = b, Status = ReviewStatus.Pending };
+        var cb = new ReviewItem(new ChangedFile(BPath, FileChange.Added), ReviewCategory.Code) { Program = b, Status = ReviewStatus.Pending, Submission = Submission.Submitted };
         ReviewPlanner.WaitOnContainers(cb, PlanOf(b, BPath, null, bCycle), Array.Empty<ManagedDependency>());
         var cycleItems = new List<ReviewItem> { ca, cb };
         Check(ApplyOrder.Cycles(cycleItems) is { Count: 1 } cyc && cyc[0].Count == 2, "A and B declare from each other: a cycle");

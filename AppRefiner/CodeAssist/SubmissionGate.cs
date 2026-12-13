@@ -1,0 +1,58 @@
+namespace AppRefiner.CodeAssist
+{
+    /// <summary>Where a changed file stands with the agent: review applies only what it submitted (or the developer took over).</summary>
+    public enum Submission
+    {
+        /// <summary>No open ticket holds the file as it is now: the agent is still working on it.</summary>
+        NotSubmitted,
+        /// <summary>An open ticket holds the file, and the file is what was submitted.</summary>
+        Submitted,
+        /// <summary>An open ticket holds the file, but it changed since (the ticket stays open: the agent may submit again).</summary>
+        ChangedSinceSubmit,
+        /// <summary>Sent back to the agent, and not touched since.</summary>
+        Returned,
+        /// <summary>The developer is fixing it (a hold in the session ledger): theirs to apply, whatever the tickets say.</summary>
+        Held,
+    }
+
+    /// <summary>
+    /// Whether a changed file is one the agent submitted (submit_changes): the ticket's content hash must match the file.
+    /// Reads the tickets, the session ledger and the file; never the database or App Designer. Any thread.
+    /// </summary>
+    public static class SubmissionGate
+    {
+        public static Submission Evaluate(CodeAssistSession session, string path)
+        {
+            if (session.Ledger.HoldFor(path) != null) return Submission.Held;
+            string hash;
+            // The agent is writing it: whatever was submitted, this isn't it (yet).
+            try { hash = ReviewState.HashOf(session.Root, path); }
+            catch (AgentFileBusyException) { return Submission.NotSubmitted; }
+            if (session.Tickets.OpenFor(path) is { } open)
+            {
+                var entry = open.Files.FirstOrDefault(f => f.Outcome == null && TicketStore.SamePath(f.Path, path));
+                // No hash: a ticket from before hashes were recorded, which can't vouch for the content.
+                return entry?.Sha256 != null && entry.Sha256 == hash ? Submission.Submitted : Submission.ChangedSinceSubmit;
+            }
+            if (session.Tickets.LatestFor(path) is { } latest && latest.File.Outcome == TicketOutcome.Returned && latest.File.Sha256 == hash)
+                return Submission.Returned;
+            return Submission.NotSubmitted;
+        }
+
+        /// <summary>Submitted as it is now, or the developer's to apply.</summary>
+        public static bool Allows(Submission submission) => submission is Submission.Submitted or Submission.Held;
+
+        /// <summary>
+        /// The check Apply makes again just before it applies (review's own stamp may be a moment old): null when the file
+        /// is still what the agent submitted (or is held), else why it isn't applied. <paramref name="display"/>: the
+        /// definition's name for the message, else the path.
+        /// </summary>
+        public static string? RefuseUnlessSubmitted(CodeAssistSession session, string path, string? display = null)
+        {
+            var submission = Evaluate(session, path);
+            if (Allows(submission)) return null;
+            Debug.Log($"CodeAssist: {path} not applied: {submission} at Apply");
+            return $"{display ?? path}: the agent changed it after submitting it; it can be applied once the agent submits it again";
+        }
+    }
+}

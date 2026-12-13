@@ -62,6 +62,10 @@ namespace AppRefiner.Dialogs
         /// <summary>When the last plan finished: activation doesn't plan again straight after one (closing a dialog reactivates the window).</summary>
         private DateTime lastPlanned = DateTime.MinValue;
         private bool Blocked => busy || applying;
+        /// <summary>The items' submission state is being read again (<see cref="RestampAsync"/>); another change came in meanwhile.</summary>
+        private bool restamping, restampAgain;
+        /// <summary>A submission change came in while planning or an Apply was under way: stamped once that ends.</summary>
+        private bool restampPending;
         private int diffRequest;
         private int showRequest;
         private bool populating;
@@ -342,6 +346,9 @@ namespace AppRefiner.Dialogs
         {
             base.OnShown(e);
             if (owner != IntPtr.Zero) WindowHelper.CenterFormOnWindow(this, owner);
+            // The agent submits, reports progress and gets files sent back while review is open: what can be applied follows.
+            session.Ledger.Changed += OnSubmissionChanged;
+            session.Tickets.Changed += OnSubmissionChanged;
             await LoadAsync(initialSelection);
             initialSelection = null;
             if (!string.IsNullOrEmpty(initialNote) && !IsDisposed) resultLabel.Text = initialNote;
@@ -409,6 +416,64 @@ namespace AppRefiner.Dialogs
             ShowTablespaces(spaces);
             Populate(selectedPath);
             if (!Blocked) ChoosePendingTablespace();
+            RunPendingRestamp();
+        }
+
+        /// <summary>The tickets or the session ledger changed (any thread): the items' submission state is read again.</summary>
+        private void OnSubmissionChanged()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action(() => _ = RestampAsync())); }
+            catch (InvalidOperationException) { /* closing */ }
+        }
+
+        private void RunPendingRestamp()
+        {
+            if (!restampPending || Blocked || IsDisposed) return;
+            restampPending = false;
+            _ = RestampAsync();
+        }
+
+        /// <summary>
+        /// Reads each listed change's submission state again (<see cref="ReviewPlanner.Restamp"/>: tickets, ledger and file
+        /// hashes, off the UI thread; no database) and redraws the list, keeping the selection, when any changed: a file the
+        /// agent edits after submitting it stops being appliable, one it submits becomes appliable. Not while planning or an
+        /// Apply is under way (Apply checks each file again itself): it runs once that ends.
+        /// </summary>
+        private async Task RestampAsync()
+        {
+            // Called from event handlers and the refresh tick: nothing here may reach the unhandled-exception handler.
+            try
+            {
+                if (IsDisposed) return;
+                if (Blocked) { restampPending = true; return; }
+                if (restamping) { restampAgain = true; return; }
+                restamping = true;
+                try
+                {
+                    do
+                    {
+                        restampAgain = false;
+                        var planned = items;
+                        var stamps = await Task.Run(() => ReviewPlanner.ReadStamps(session, planned));
+                        if (IsDisposed) return;
+                        if (!ReferenceEquals(planned, items)) continue; // planned again meanwhile: those stamps are newer
+                        if (Blocked) { restampPending = true; return; }
+                        if (!ReviewPlanner.ApplyStamps(planned, stamps)) continue;
+                        var selected = SelectedAll.Select(i => i.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        Populate(Selected?.Path ?? selected.FirstOrDefault());
+                        if (selected.Count > 1) SelectRows(list.Items.Cast<ListViewItem>().Where(r => selected.Contains(((ReviewItem)r.Tag!).Path)));
+                    } while (restampAgain);
+                }
+                finally
+                {
+                    restamping = false;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: reading the changes' submission state failed (retrying next refresh): {ex}");
+            }
         }
 
         /// <summary>Saves a tablespace chosen in the dropdown (remembered for this database) and plans again: the plans show it.</summary>
@@ -479,7 +544,12 @@ namespace AppRefiner.Dialogs
                 var shown = items.Select(i => $"{i.File.Change}:{i.Path}").ToHashSet(StringComparer.OrdinalIgnoreCase);
                 // A change planned while the agent was still writing it is planned again now.
                 if (!now.SetEquals(shown) || items.Any(i => i.BeingWritten)) _ = LoadAsync();
-                else ShowDiff();
+                else
+                {
+                    ShowDiff();
+                    // Same files, but one may have been edited since it was submitted (or submitted since it was planned).
+                    _ = RestampAsync();
+                }
             }
             catch (Exception ex)
             {
@@ -511,6 +581,8 @@ namespace AppRefiner.Dialogs
                 {
                     ReviewStatus.Applied => Color.FromArgb(0, 90, 200),
                     ReviewStatus.Done => SystemColors.GrayText,
+                    // The agent's to finish (or sent back to it): nothing for the developer to do yet.
+                    _ when !item.IsSubmitted => item.Submission == Submission.Returned ? Color.FromArgb(190, 120, 0) : SystemColors.GrayText,
                     _ => item.Readiness switch
                     {
                         Readiness.Ready => Color.FromArgb(0, 128, 0),
@@ -771,6 +843,7 @@ namespace AppRefiner.Dialogs
                 {
                     UpdateButtons();
                     ChoosePendingTablespace();
+                    RunPendingRestamp();
                 }
             }
         }
@@ -825,7 +898,12 @@ namespace AppRefiner.Dialogs
                             failures.Add($"{item.Target?.Display ?? item.Path}: put into App Designer, but the agent is writing {Path.GetFileName(ex.FilePath)} again, so it stays pending: apply it again once it's done.");
                         }
                     }
-                    else failures.Add($"{item.Target?.Display ?? item.Path}: {result.Message}");
+                    else
+                    {
+                        // A refusal that names the change already (not submitted any more) isn't named twice.
+                        string name = item.Target?.Display ?? item.Path;
+                        failures.Add(result.Message.StartsWith(name + ": ", StringComparison.Ordinal) ? result.Message : $"{name}: {result.Message}");
+                    }
                 }
                 if (applied.Count > 0) state.Save(session.Root);
             }
@@ -1391,6 +1469,8 @@ namespace AppRefiner.Dialogs
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             base.OnFormClosed(e);
+            session.Ledger.Changed -= OnSubmissionChanged;
+            session.Tickets.Changed -= OnSubmissionChanged;
             toolTip.Dispose();
             session.Window?.RequestRefresh();
         }

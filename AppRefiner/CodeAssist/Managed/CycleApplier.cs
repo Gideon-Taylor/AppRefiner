@@ -334,6 +334,12 @@ namespace AppRefiner.CodeAssist.Managed
             await session.ResyncLock.WaitAsync().ConfigureAwait(false);
             try
             {
+                // Every member must still be what the agent submitted (or held): review's own check may be a moment old.
+                string? NotSubmitted() => cycle.OrderBy(i => i.Path, Paths)
+                    .Select(i => SubmissionGate.RefuseUnlessSubmitted(session, i.Path, i.Managed?.Display)).FirstOrDefault(r => r != null);
+                if (NotSubmitted() is { } notSubmitted)
+                    return new ManagedApplyResult(false, $"{notSubmitted}. None of {names} was applied.");
+
                 // Plan every member again; the only Waiting allowed is on another member.
                 foreach (var item in cycle.OrderBy(i => i.Path, Paths))
                 {
@@ -369,6 +375,9 @@ namespace AppRefiner.CodeAssist.Managed
                         member = member with { DatabaseText = journaled.DatabaseText, NoProgramBefore = !isNew && journaled.NoProgramBefore };
                     prepared.Add(new Prepared(item, plan, member, keys));
                 }
+                // Again now the plans have read the files: what's saved is then what was submitted, not an edit made in between.
+                if (NotSubmitted() is { } changedMeanwhile)
+                    return new ManagedApplyResult(false, $"{changedMeanwhile}. None of {names} was applied.");
                 // What each function program declares from the others decides whether a stub is needed at all.
                 var memberPaths = prepared.Select(p => p.Member.Path).ToList();
                 for (int i = 0; i < prepared.Count; i++)

@@ -336,7 +336,7 @@ static class PortalFolderChangesTests
         var pTop = Plan(folderPath, synced, null);
         AppRefiner.CodeAssist.ReviewItem Item(string p, ManagedPlan plan) => new(new AppRefiner.CodeAssist.ChangedFile(p, AppRefiner.CodeAssist.FileChange.Deleted),
             AppRefiner.CodeAssist.ReviewCategory.Definition)
-            { Managed = plan, Readiness = plan.CanApply ? AppRefiner.CodeAssist.Readiness.Ready : AppRefiner.CodeAssist.Readiness.Waiting, Status = AppRefiner.CodeAssist.ReviewStatus.Pending };
+            { Managed = plan, Readiness = plan.CanApply ? AppRefiner.CodeAssist.Readiness.Ready : AppRefiner.CodeAssist.Readiness.Waiting, Status = AppRefiner.CodeAssist.ReviewStatus.Pending, Submission = AppRefiner.CodeAssist.Submission.Submitted };
         var items = new List<AppRefiner.CodeAssist.ReviewItem> { Item(crefFile, pCref), Item(subCref, pSubCref), Item(subFile, pSub), Item(folderPath, pTop) };
         var scope = AppRefiner.CodeAssist.ApplyOrder.WithCycles(items, items.Select(i => i.Path));
         var follow = AppRefiner.CodeAssist.ApplyOrder.WillFollow(items, scope).Select(i => i.Path).ToList();

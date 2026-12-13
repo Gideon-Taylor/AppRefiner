@@ -157,8 +157,9 @@ namespace AppRefiner.CodeAssist
         /// <summary>
         /// Waiting managed items in <paramref name="scope"/> that applying the scope's Ready items would make Ready: every
         /// change they wait on is in the scope and is Ready or itself will follow (members of the same cycle don't count
-        /// against each other; a cycle is listed only when all its members are in the scope). For the confirmation's
-        /// "will follow" list.
+        /// against each other; a cycle is listed only when all its members are in the scope). Only changes the agent submitted
+        /// (or the developer holds) follow: one it is still working on stays behind, with whatever waits on it. For the
+        /// confirmation's "will follow" list.
         /// </summary>
         public static IReadOnlyList<ReviewItem> WillFollow(IReadOnlyList<ReviewItem> items, ISet<string> scope)
         {
@@ -168,7 +169,7 @@ namespace AppRefiner.CodeAssist
             var cycleOf = new Dictionary<string, List<string>>(Paths);
             foreach (var group in Cycles(items))
                 foreach (string p in group) cycleOf[p] = group;
-            var candidates = inScope.Values.Where(i => i.Status != ReviewStatus.Done && i.Readiness == Readiness.Waiting &&
+            var candidates = inScope.Values.Where(i => i.Status != ReviewStatus.Done && i.Readiness == Readiness.Waiting && i.IsSubmitted &&
                                                        !i.WaitingOnEditor && i.Managed!.Problems.Count == 0 && i.Managed.Waiting.Count > 0).ToList();
             var candidatePaths = new HashSet<string>(candidates.Select(c => c.Path), Paths);
             var follow = new List<ReviewItem>();
