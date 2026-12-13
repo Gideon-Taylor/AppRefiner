@@ -378,6 +378,10 @@ namespace AppRefiner.CodeAssist.Managed
                 // Again now the plans have read the files: what's saved is then what was submitted, not an edit made in between.
                 if (NotSubmitted() is { } changedMeanwhile)
                     return new ManagedApplyResult(false, $"{changedMeanwhile}. None of {names} was applied.");
+                // So must the other files whose content a member's plan saves (none for programs today).
+                foreach (var p in prepared)
+                    if (SubmissionGate.RefuseUnlessContentSubmitted(session, p.Plan.ContentFiles) is { } contentNotSubmitted)
+                        return new ManagedApplyResult(false, $"{p.Plan.Display} can't be applied: it saves {contentNotSubmitted}. None of {names} was applied.");
                 // What each function program declares from the others decides whether a stub is needed at all.
                 var memberPaths = prepared.Select(p => p.Member.Path).ToList();
                 for (int i = 0; i < prepared.Count; i++)

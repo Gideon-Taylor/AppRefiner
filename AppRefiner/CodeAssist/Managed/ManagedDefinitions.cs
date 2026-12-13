@@ -155,6 +155,13 @@ namespace AppRefiner.CodeAssist.Managed
         /// </summary>
         public List<string> Related { get; } = new();
 
+        /// <summary>
+        /// Other files in the session folder whose content the Apply saves along with this one's (a new view's view.sql,
+        /// saved by its record.yaml). Not files only looked at to decide what waits or is wrong. Apply is refused unless
+        /// each one that is a change was submitted too (<see cref="SubmissionGate.RefuseUnlessContentSubmitted"/>).
+        /// </summary>
+        public List<string> ContentFiles { get; } = new();
+
         /// <summary>Run the program in patch mode (<see cref="Database.SqlProxy.PeopleCodeRunFlags.PatchMode"/>): application package saves.</summary>
         public bool PatchMode { get; set; }
 
