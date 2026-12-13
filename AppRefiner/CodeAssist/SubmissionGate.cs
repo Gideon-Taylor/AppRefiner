@@ -54,5 +54,25 @@ namespace AppRefiner.CodeAssist
             Debug.Log($"CodeAssist: {path} not applied: {submission} at Apply");
             return $"{display ?? path}: the agent changed it after submitting it; it can be applied once the agent submits it again";
         }
+
+        /// <summary>
+        /// <see cref="RefuseUnlessSubmitted"/> for the other files whose content a plan saves
+        /// (<see cref="Managed.ManagedPlan.ContentFiles"/>): the first that is a change (<paramref name="isChanged"/>) and isn't
+        /// submitted as it is now (or held) refuses the Apply. One that isn't a change is what was synced: nothing of the agent's.
+        /// </summary>
+        public static string? RefuseUnlessContentSubmitted(CodeAssistSession session, IEnumerable<string> contentFiles, Func<string, bool> isChanged)
+        {
+            foreach (string file in contentFiles)
+                if (isChanged(file) && RefuseUnlessSubmitted(session, file) is { } refusal) return refusal;
+            return null;
+        }
+
+        /// <summary><see cref="RefuseUnlessContentSubmitted(CodeAssistSession, IEnumerable{string}, Func{string, bool})"/> against the session's current changes.</summary>
+        public static string? RefuseUnlessContentSubmitted(CodeAssistSession session, IReadOnlyCollection<string> contentFiles)
+        {
+            if (contentFiles.Count == 0) return null;
+            var changed = new HashSet<string>(session.Repository.Changes().Select(c => TicketStore.NormalizePath(c.Path)), StringComparer.OrdinalIgnoreCase);
+            return RefuseUnlessContentSubmitted(session, contentFiles, f => changed.Contains(TicketStore.NormalizePath(f)));
+        }
     }
 }

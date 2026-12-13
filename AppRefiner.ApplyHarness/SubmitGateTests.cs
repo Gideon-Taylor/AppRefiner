@@ -25,6 +25,8 @@ static class SubmitGateTests
         WithRoot(RestampStamps);
         WithRoot(RestampWaitsOnUnsubmitted);
         WithRoot(CycleWithUnsubmittedMemberWaits);
+        WithRoot(ContentSiblingMustBeSubmitted);
+        WithRoot(StampsFollowTheirItem);
         CanApplyRequiresSubmission();
         StatusTexts();
         WillFollowExcludesUnsubmitted();
@@ -301,6 +303,71 @@ static class SubmitGateTests
         Check(b.WaitsOnUnsubmitted == a.Path && a.WaitsOnUnsubmitted == null, $"waits on an unsubmitted file: its path ({b.WaitsOnUnsubmitted})");
         Submit(session, A);
         Check(ReviewPlanner.Restamp(session, items) && b.WaitsOnUnsubmitted == null, "waits on an unsubmitted file: cleared once it's submitted");
+    }
+
+    // A new view's record.yaml saves its view.sql too (ManagedPlan.ContentFiles): both must be submitted.
+    static void ContentSiblingMustBeSubmitted(string root)
+    {
+        const string Rec = "records/ZZ_VW/record.yaml", Sql = "records/ZZ_VW/view.sql", Other = "records/ZZ_VW/other.sql";
+        var session = Session(root);
+        Write(root, Rec, "record: ZZ_VW\ntype: view\n");
+        Write(root, Sql, "SELECT OPRID FROM PSOPRDEFN");
+        var plan = new ManagedPlan(new RecordDefinitionChanges(), "ZZ_VW", ManagedAction.Create) { Program = "x" };
+        plan.ContentFiles.Add(Sql);
+        plan.ContentFiles.Add(Other); // not a change: what was synced, nothing to submit
+        var rec = new ReviewItem(new ChangedFile(Rec, FileChange.Added), ReviewCategory.Definition) { Managed = plan, Readiness = Readiness.Ready, Status = ReviewStatus.Pending };
+        var sql = new ReviewItem(new ChangedFile(Sql, FileChange.Added), ReviewCategory.Code) { Readiness = Readiness.Ready, Status = ReviewStatus.Pending };
+        var items = new List<ReviewItem> { rec, sql };
+        var changed = new HashSet<string>(new[] { Rec, Sql }, StringComparer.OrdinalIgnoreCase);
+        var scope = new HashSet<string>(new[] { Rec, Sql }, StringComparer.OrdinalIgnoreCase);
+
+        Submit(session, Rec);
+        ReviewPlanner.Restamp(session, items);
+        Check(rec.Submission == Submission.Submitted && !rec.CanApply && rec.WaitsOnUnsubmitted == Sql && rec.StatusText == "Waiting",
+            $"record.yaml submitted, view.sql not: not appliable, waits on view.sql ({rec.WaitsOnUnsubmitted}, {rec.StatusText})");
+        Check(rec.Details().Contains("the agent is still working on " + Sql), "record.yaml submitted, view.sql not: the details say what it waits on");
+        Check(ApplyOrder.NextRound(items, scope, new HashSet<string>()).Count == 0, "record.yaml submitted, view.sql not: not in the next round");
+        string? refusal = SubmissionGate.RefuseUnlessContentSubmitted(session, plan.ContentFiles, changed.Contains);
+        Check(refusal == Sql + ": the agent changed it after submitting it; it can be applied once the agent submits it again",
+            $"record.yaml submitted, view.sql not: refused at Apply ({refusal})");
+        Check(SubmissionGate.RefuseUnlessSubmitted(session, Rec) == null, "record.yaml submitted, view.sql not: record.yaml alone would have passed");
+
+        Submit(session, Sql);
+        Check(ReviewPlanner.Restamp(session, items) && rec.CanApply && rec.WaitsOnUnsubmitted == null && rec.StatusText == "Ready",
+            "record.yaml and view.sql submitted: appliable");
+        Check(SubmissionGate.RefuseUnlessContentSubmitted(session, plan.ContentFiles, changed.Contains) == null, "record.yaml and view.sql submitted: allowed at Apply");
+        Check(ApplyOrder.NextRound(items, scope, new HashSet<string>()).Contains(rec), "record.yaml and view.sql submitted: in the next round");
+
+        Write(root, Sql, "SELECT OPRID FROM PSOPRDEFN WHERE 1 = 0");
+        Check(ReviewPlanner.Restamp(session, items) && !rec.CanApply && rec.WaitsOnUnsubmitted == Sql, "view.sql edited after submit: record.yaml stops being appliable");
+        Check(SubmissionGate.RefuseUnlessContentSubmitted(session, plan.ContentFiles, changed.Contains) != null, "view.sql edited after submit: refused at Apply");
+
+        session.Ledger.SetHold(Sql, SampleHold());
+        Check(ReviewPlanner.Restamp(session, items) && rec.CanApply && SubmissionGate.RefuseUnlessContentSubmitted(session, plan.ContentFiles, changed.Contains) == null,
+            "view.sql held by the developer: record.yaml appliable");
+    }
+
+    // Review's Reject removes an item from the list while stamps are being read off the UI thread: each stamp goes to its own item.
+    static void StampsFollowTheirItem(string root)
+    {
+        var session = Session(root);
+        Write(root, A, "one");
+        Write(root, B, "one");
+        var a = Item("A");
+        var b = Item("B");
+        var items = new List<ReviewItem> { a, b };
+        Submit(session, B);
+        session.Ledger.SetProgress(new[] { A }, "a's note");
+        var stamps = ReviewPlanner.ReadStamps(session, items.ToList());
+        items.Remove(a); // rejected meanwhile
+        bool changed = ReviewPlanner.ApplyStamps(items, stamps);
+        Check(changed && b.Submission == Submission.Submitted && b.ProgressNote == null && a.Submission == Submission.NotSubmitted && a.ProgressNote == null,
+            $"stamps read before an item was removed land on their own items ({b.Submission}, {b.ProgressNote?.Note})");
+        var c = Item("C");
+        items.Insert(0, c); // not in the stamps: keeps what it had
+        c.Submission = Submission.Submitted;
+        Check(!ReviewPlanner.ApplyStamps(items, stamps) && c.Submission == Submission.Submitted && b.Submission == Submission.Submitted,
+            "an item without a stamp keeps what it had");
     }
 
     static void CycleWithUnsubmittedMemberWaits(string root)

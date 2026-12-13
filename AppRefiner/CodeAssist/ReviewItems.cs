@@ -122,8 +122,9 @@ namespace AppRefiner.CodeAssist
         public SessionLedger.Hold? Hold { get; set; }
 
         /// <summary>
-        /// The first change this one waits on (<c>Managed.Waiting[i].SatisfiedBy</c>) that is in review but that the agent
-        /// hasn't submitted: it can't follow until that is.
+        /// The first change this one needs that is in review but that the agent hasn't submitted: a file whose content its
+        /// Apply saves too (<c>Managed.ContentFiles</c>: a view's view.sql), else one it waits on
+        /// (<c>Managed.Waiting[i].SatisfiedBy</c>). It can't be applied, or follow, until that is submitted.
         /// </summary>
         public string? WaitsOnUnsubmitted { get; set; }
 
@@ -138,7 +139,8 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>Can be put into App Designer (again, if already applied).</summary>
         public bool CanApply => (Category == ReviewCategory.Code || Managed != null) && Status != ReviewStatus.Done &&
-                                (Readiness == Readiness.Ready || Readiness == Readiness.ReadyWithWarnings) && IsSubmitted;
+                                (Readiness == Readiness.Ready || Readiness == Readiness.ReadyWithWarnings) && IsSubmitted &&
+                                WaitsOnUnsubmitted == null;
 
         public string StatusText => Status switch
         {
@@ -150,7 +152,8 @@ namespace AppRefiner.CodeAssist
                 Submission.Returned => "Sent back",
                 Submission.NotSubmitted or Submission.ChangedSinceSubmit =>
                     ProgressNote is { } progress && Shorten(progress.Note) is { Length: > 0 } note ? "Agent working: " + note : "Agent working…",
-                _ => ReadinessText,
+                // Ready itself, but a file it's applied with isn't submitted.
+                _ => WaitsOnUnsubmitted != null ? "Waiting" : ReadinessText,
             },
         };
 
@@ -187,6 +190,7 @@ namespace AppRefiner.CodeAssist
                 if (Managed.AfterApply != null) sb.AppendLine("Afterwards: " + Managed.AfterApply);
             }
             if (Reason != null) sb.AppendLine(Reason);
+            if (WaitsOnUnsubmitted != null && IsSubmitted) sb.AppendLine($"Waiting: the agent is still working on {WaitsOnUnsubmitted}. It can be applied once the agent submits that.");
             foreach (var w in Warnings) sb.AppendLine("Warning: " + w);
             foreach (var n in Notes) sb.AppendLine(n);
             return sb.ToString().TrimEnd();
@@ -280,16 +284,28 @@ namespace AppRefiner.CodeAssist
         /// </summary>
         public static bool Restamp(CodeAssistSession session, IReadOnlyList<ReviewItem> items) => ApplyStamps(items, ReadStamps(session, items));
 
+        /// <summary>
+        /// The first file <paramref name="item"/> needs submitted that is among <paramref name="byPath"/> and isn't: one whose
+        /// content its plan saves, else one it waits on.
+        /// </summary>
+        private static string? UnsubmittedNeed(ReviewItem item, IReadOnlyDictionary<string, ReviewItem> byPath)
+        {
+            if (item.Managed is not { } plan) return null;
+            return plan.ContentFiles.Concat(plan.Waiting.Select(w => w.SatisfiedBy))
+                .FirstOrDefault(s => s != null && byPath.TryGetValue(TicketStore.NormalizePath(s), out var other) && other != item && !other.IsSubmitted);
+        }
+
         /// <summary>What <see cref="Restamp"/> stamps on one item.</summary>
         public sealed record SubmissionStamp(Submission Submission, (string Note, DateTime AtUtc)? ProgressNote, string? ReturnedDetail, SessionLedger.Hold? Hold);
 
         /// <summary>
-        /// The reading half of <see cref="Restamp"/> (file hashes: off the UI thread), one stamp per item in order; it
-        /// changes nothing, so the items can be on screen meanwhile.
+        /// The reading half of <see cref="Restamp"/> (file hashes: off the UI thread), each item with its stamp; it changes
+        /// nothing, so the items can be on screen meanwhile. <paramref name="items"/> must not change during the call: pass a
+        /// copy of a list that can (review's own, which Reject removes from).
         /// </summary>
-        public static IReadOnlyList<SubmissionStamp> ReadStamps(CodeAssistSession session, IReadOnlyList<ReviewItem> items)
+        public static IReadOnlyList<(ReviewItem Item, SubmissionStamp Stamp)> ReadStamps(CodeAssistSession session, IReadOnlyList<ReviewItem> items)
         {
-            var stamps = new List<SubmissionStamp>(items.Count);
+            var stamps = new List<(ReviewItem, SubmissionStamp)>(items.Count);
             foreach (var item in items)
             {
                 Submission submission;
@@ -303,18 +319,22 @@ namespace AppRefiner.CodeAssist
                 string? returned = session.Tickets.LatestFor(item.Path) is { } latest && latest.File.Outcome == TicketOutcome.Returned
                     ? latest.File.Detail ?? string.Empty
                     : null;
-                stamps.Add(new SubmissionStamp(submission, session.Ledger.ProgressFor(item.Path), returned, session.Ledger.HoldFor(item.Path)));
+                stamps.Add((item, new SubmissionStamp(submission, session.Ledger.ProgressFor(item.Path), returned, session.Ledger.HoldFor(item.Path))));
             }
             return stamps;
         }
 
-        /// <summary>The writing half of <see cref="Restamp"/>: <paramref name="stamps"/> are <see cref="ReadStamps"/> of the same items.</summary>
-        public static bool ApplyStamps(IReadOnlyList<ReviewItem> items, IReadOnlyList<SubmissionStamp> stamps)
+        /// <summary>
+        /// The writing half of <see cref="Restamp"/>. Each stamp goes to the item it was read for, if that is still among
+        /// <paramref name="items"/> (one rejected since is skipped; an item without a stamp keeps what it had).
+        /// </summary>
+        public static bool ApplyStamps(IReadOnlyList<ReviewItem> items, IReadOnlyList<(ReviewItem Item, SubmissionStamp Stamp)> stamps)
         {
             bool changed = false;
-            for (int i = 0; i < items.Count && i < stamps.Count; i++)
+            var present = new HashSet<ReviewItem>(items);
+            foreach (var (item, stamp) in stamps)
             {
-                var (item, stamp) = (items[i], stamps[i]);
+                if (!present.Contains(item)) continue;
                 if (item.Submission == stamp.Submission && item.ProgressNote == stamp.ProgressNote &&
                     item.ReturnedDetail == stamp.ReturnedDetail && item.Hold == stamp.Hold) continue;
                 item.Submission = stamp.Submission;
@@ -324,12 +344,11 @@ namespace AppRefiner.CodeAssist
                 changed = true;
             }
 
-            var byPath = items.GroupBy(i => i.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            var byPath = items.GroupBy(i => TicketStore.NormalizePath(i.Path), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
             foreach (var item in items)
             {
-                string? waitsOn = item.Managed?.Waiting
-                    .Select(w => w.SatisfiedBy)
-                    .FirstOrDefault(s => s != null && byPath.TryGetValue(s, out var other) && !other.IsSubmitted);
+                string? waitsOn = UnsubmittedNeed(item, byPath);
                 if (!string.Equals(waitsOn, item.WaitsOnUnsubmitted, StringComparison.OrdinalIgnoreCase))
                 {
                     item.WaitsOnUnsubmitted = waitsOn;
@@ -338,7 +357,7 @@ namespace AppRefiner.CodeAssist
 
                 // A cycle is saved as one unit: every member must be submitted, or none of it goes.
                 if (item.Managed is not { CycleWith.Count: > 0 } plan) continue;
-                var others = plan.CycleWith.Select(p => byPath.TryGetValue(p, out var m) ? m : null).Where(m => m != null).Select(m => m!).ToList();
+                var others = plan.CycleWith.Select(p => byPath.TryGetValue(TicketStore.NormalizePath(p), out var m) ? m : null).Where(m => m != null).Select(m => m!).ToList();
                 var working = others.FirstOrDefault(m => !m.IsSubmitted);
                 if (working != null || !item.IsSubmitted)
                 {

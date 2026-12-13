@@ -72,6 +72,8 @@ fields:
         var p4 = Plan("records/ZZ_VW/record.yaml", null, view);
         Show(p4, "view");
         Check(p4.CanApply && p4.Program!.Contains("ArViewSql("), "view creates SQL");
+        Check(p4.ContentFiles.SequenceEqual(new[] { "records/ZZ_VW/view.sql" }) && p3.ContentFiles.SequenceEqual(new[] { "records/ZZ_VW/view.sql" }) && p2.ContentFiles.Count == 0,
+            "view: the plan names view.sql as a file whose content it saves (a table names none)");
         File.WriteAllText(HarnessPaths.Out("view.pcode"), p4.Program);
 
         // 3. update: reorder, remove, add, flags, subrecords

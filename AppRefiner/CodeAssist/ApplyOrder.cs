@@ -169,7 +169,7 @@ namespace AppRefiner.CodeAssist
             var cycleOf = new Dictionary<string, List<string>>(Paths);
             foreach (var group in Cycles(items))
                 foreach (string p in group) cycleOf[p] = group;
-            var candidates = inScope.Values.Where(i => i.Status != ReviewStatus.Done && i.Readiness == Readiness.Waiting && i.IsSubmitted &&
+            var candidates = inScope.Values.Where(i => i.Status != ReviewStatus.Done && i.Readiness == Readiness.Waiting && i.IsSubmitted && i.WaitsOnUnsubmitted == null &&
                                                        !i.WaitingOnEditor && i.Managed!.Problems.Count == 0 && i.Managed.Waiting.Count > 0).ToList();
             var candidatePaths = new HashSet<string>(candidates.Select(c => c.Path), Paths);
             var follow = new List<ReviewItem>();

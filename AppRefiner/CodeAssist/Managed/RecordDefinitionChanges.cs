@@ -116,7 +116,10 @@ namespace AppRefiner.CodeAssist.Managed
             string? viewSql = null;
             if (recType == 1)
             {
-                viewSql = context.ReadFile(SyncPaths.Relative("records", name, "view.sql"));
+                string viewPath = SyncPaths.Relative("records", name, "view.sql");
+                viewSql = context.ReadFile(viewPath);
+                // Its content is saved by this plan: it must be submitted too.
+                plan.ContentFiles.Add(viewPath);
                 if (string.IsNullOrWhiteSpace(viewSql))
                     plan.Problems.Add($"A view needs its SQL: write records/{name}/view.sql (the SELECT) and submit it with record.yaml.");
             }
