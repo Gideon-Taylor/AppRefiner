@@ -99,6 +99,36 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>
+        /// The members of a failed cycle Apply to route (<see cref="Handle"/>), each with its own result and whether it counts
+        /// as part of a cycle that changed the database. A cycle that left nothing behind (<see cref="CycleOutcome.LeftPartlyChanged"/>
+        /// false: nothing saved in full, every stub put back) is like a single file that failed: only the member whose step
+        /// failed is routed, by its own cause (code that doesn't compile goes back to the agent once), and the others, which
+        /// never really ran, aren't touched: no hold, no count, no notice. A cycle that left the database partly changed is the
+        /// developer's: the failed member, and the members left saved or still a stub (not one that is applied: it's settled).
+        /// None when the cycle was refused before it ran, except a member whose plan has problems (it alone, by that cause).
+        /// </summary>
+        public static IReadOnlyList<(string Path, ManagedApplyResult Result, bool CycleChangedDatabase)> CycleFailures(ManagedApplyResult cycleResult)
+        {
+            var routed = new List<(string, ManagedApplyResult, bool)>();
+            if (cycleResult.Applied || cycleResult.Cycle is not { } cycle || cycleResult.Members is not { } members) return routed;
+            ManagedApplyResult? ResultOf(string path) =>
+                members.Where(m => TicketStore.SamePath(m.Path, path)).Select(m => m.Result).FirstOrDefault();
+            if (!cycle.LeftPartlyChanged)
+            {
+                // The member's ChangedDatabase says the cycle committed something on the way; it was put back.
+                if (ResultOf(cycle.FailedPath) is { Applied: false } failed)
+                    routed.Add((cycle.FailedPath, failed with { ChangedDatabase = false }, false));
+                return routed;
+            }
+            foreach (string path in new[] { cycle.FailedPath }.Concat(cycle.LeftStubbed).Concat(cycle.LeftSaved))
+            {
+                if (routed.Any(r => TicketStore.SamePath(r.Item1, path))) continue;
+                if (ResultOf(path) is { Applied: false } result) routed.Add((path, result, true));
+            }
+            return routed;
+        }
+
+        /// <summary>
         /// Sends the file back to the agent: counts the failure and closes its ticket entry as Returned with the exact
         /// <paramref name="error"/>, which ends the agent's wait (it reads the error in the submit_changes result, or on its
         /// next call). Review shows it as sent back until the agent touches or resubmits it.

@@ -20,6 +20,15 @@ namespace AppRefiner.CodeAssist.Managed
         Partial,
     }
 
+    /// <summary>
+    /// How a failed cycle Apply (<see cref="CycleApplier"/>) left the database. <paramref name="FailedPath"/>: the member whose
+    /// step failed. <paramref name="LeftPartlyChanged"/>: some member was saved in full, or a stub couldn't be put back (or
+    /// putting the stubs back failed), or a step threw after an earlier one had committed; false when everything that was
+    /// saved along the way was put back (a new class created empty doesn't count, as for a single new class).
+    /// <paramref name="LeftSaved"/> and <paramref name="LeftStubbed"/>: the members left saved in full, and still a stub.
+    /// </summary>
+    public sealed record CycleOutcome(string FailedPath, bool LeftPartlyChanged, IReadOnlyList<string> LeftSaved, IReadOnlyList<string> LeftStubbed);
+
     public sealed record ManagedApplyResult(bool Applied, string Message, string? Log = null)
     {
         /// <summary>
@@ -55,6 +64,9 @@ namespace AppRefiner.CodeAssist.Managed
         /// because one member's plan has problems carries just that member's (its <see cref="Cause"/> is Content).
         /// </summary>
         public IReadOnlyList<(string Path, ManagedApplyResult Result)>? Members { get; init; }
+
+        /// <summary>A cycle that ran and failed: what it left behind (<see cref="CycleOutcome"/>). Null for anything else.</summary>
+        public CycleOutcome? Cycle { get; init; }
 
         /// <summary>
         /// What to open in App Designer to show the applied change: the caller opens it once its Apply is done

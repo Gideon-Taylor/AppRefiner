@@ -25,6 +25,7 @@ namespace AppRefiner.Mcp
         public const string ChangedNote =
             " Every answer carries changedByAppRefiner: files AppRefiner changed in the session folder since your last call " +
             "(saved in App Designer and re-read, rejected in review...), each with why. Re-read those before working on them. " +
+            "It carries notices about a file the same way (the developer is fixing it: don't edit it). " +
             "It also carries ticketsClosed: submit_changes and request_definition_work tickets the developer answered since your last call " +
             "(and ticketsDeferred, when present: definition requests the developer put off until later). " +
             "returnedFiles, when present, lists submitted files that failed to apply, each with its ticket, path and error: fix them and " +
