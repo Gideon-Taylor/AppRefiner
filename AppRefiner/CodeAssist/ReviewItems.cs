@@ -209,7 +209,7 @@ namespace AppRefiner.CodeAssist
         public static List<ReviewItem> Plan(CodeAssistSession session, IReadOnlyList<ChangedFile> changes)
         {
             var paths = new ProgramPaths(session.Root);
-            var dataManager = session.AppDesigner.DataManager;
+            var dataManager = session.AppDesigner?.DataManager;
             var state = ReviewState.Load(session.Root);
             var items = new List<ReviewItem>();
             var open = new Lazy<IReadOnlyList<AppRefiner.LiveProject.OpenDefinition>?>(() => OpenEditors.Read(session.AppDesigner));

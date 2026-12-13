@@ -20,7 +20,9 @@ namespace AppRefiner.CodeAssist.Connector
         Task<JsonObject> SyncProjectAsync(CodeAssistSession session, CancellationToken cancellation);
         Task<JsonObject> GetDefinitionAsync(CodeAssistSession session, IReadOnlyList<string> definitions, CancellationToken cancellation);
         Task<JsonObject> CheckFilesAsync(CodeAssistSession session, IReadOnlyList<string>? files, CancellationToken cancellation);
-        Task<JsonObject> SubmitChangesAsync(CodeAssistSession session, IReadOnlyList<string> files, string summary, CancellationToken cancellation);
+        Task<JsonObject> SubmitChangesAsync(CodeAssistSession session, IReadOnlyList<string> files, string summary, string? developerFix,
+            CancellationToken cancellation);
+        Task<JsonObject> ReportProgressAsync(CodeAssistSession session, IReadOnlyList<string> files, string note, CancellationToken cancellation);
         Task<JsonObject> ListTicketsAsync(CodeAssistSession session, CancellationToken cancellation);
         Task<JsonObject> FormatSqlAsync(CodeAssistSession session, IReadOnlyList<string> files, CancellationToken cancellation);
         Task<JsonObject> RequestDefinitionWorkAsync(CodeAssistSession session, string title, string reason, IReadOnlyList<string> steps,
@@ -47,7 +49,7 @@ namespace AppRefiner.CodeAssist.Connector
             [ConnectorProtocol.SyncProject] = Array.Empty<string>(),
             [ConnectorProtocol.GetDefinition] = new[] { "definitions" },
             [ConnectorProtocol.CheckFiles] = new[] { "files" },
-            [ConnectorProtocol.SubmitChanges] = new[] { "files", "summary" },
+            [ConnectorProtocol.SubmitChanges] = new[] { "files", "summary", "developerFix" },
             [ConnectorProtocol.ListTickets] = Array.Empty<string>(),
             [ConnectorProtocol.FormatSql] = new[] { "files" },
             [ConnectorProtocol.RequestDefinitionWork] = new[] { "title", "reason", "steps", "files", "verify", "canDefer" },
@@ -55,6 +57,7 @@ namespace AppRefiner.CodeAssist.Connector
             [ConnectorProtocol.LayoutPage] = new[] { "file" },
             [ConnectorProtocol.PreviewPage] = new[] { "file" },
             [ConnectorProtocol.GetSignature] = new[] { "kind", "name", "member", "event" },
+            [ConnectorProtocol.ReportProgress] = new[] { "files", "note" },
         };
 
         private readonly IConnectorBackend backend;
@@ -89,7 +92,7 @@ namespace AppRefiner.CodeAssist.Connector
                     ConnectorProtocol.GetDefinition => await backend.GetDefinitionAsync(session, Strings(args, "definitions", required: true)!,
                         cancellation).ConfigureAwait(false),
                     ConnectorProtocol.SubmitChanges => await backend.SubmitChangesAsync(session, Strings(args, "files", required: true)!,
-                        Text(args, "summary"), cancellation).ConfigureAwait(false),
+                        Text(args, "summary"), OptionalText(args, "developerFix"), cancellation).ConfigureAwait(false),
                     ConnectorProtocol.ListTickets => await backend.ListTicketsAsync(session, cancellation).ConfigureAwait(false),
                     ConnectorProtocol.FormatSql => await backend.FormatSqlAsync(session, Strings(args, "files", required: true)!, cancellation)
                         .ConfigureAwait(false),
@@ -102,18 +105,12 @@ namespace AppRefiner.CodeAssist.Connector
                     ConnectorProtocol.PreviewPage => await backend.PreviewPageAsync(session, Text(args, "file"), cancellation).ConfigureAwait(false),
                     ConnectorProtocol.GetSignature => await backend.GetSignatureAsync(session, Text(args, "kind"), Text(args, "name"),
                         OptionalText(args, "member"), OptionalText(args, "event"), cancellation).ConfigureAwait(false),
+                    ConnectorProtocol.ReportProgress => await backend.ReportProgressAsync(session, Strings(args, "files", required: true)!,
+                        Text(args, "note"), cancellation).ConfigureAwait(false),
                     _ => await backend.CheckFilesAsync(session, Strings(args, "files", required: false), cancellation).ConfigureAwait(false),
                 };
 
-                result["changedByAppRefiner"] = new JsonArray(session.TakeNotices()
-                    .Select(n => (JsonNode)new JsonObject { ["path"] = n.Path, ["why"] = n.Why }).ToArray());
-                // Requests the developer answered since the agent last heard (its own call's ticket is in the result).
-                result["ticketsClosed"] = new JsonArray(session.Tickets.TakeClosedUnreported()
-                    .Select(t => (JsonNode)ConnectorTools.TicketJson(t)).ToArray());
-                // Definition requests the developer put off: still open, answered later in ticketsClosed.
-                var deferred = session.Tickets.TakeDeferredUnreported();
-                if (deferred.Count > 0)
-                    result["ticketsDeferred"] = new JsonArray(deferred.Select(t => (JsonNode)ConnectorTools.TicketJson(t)).ToArray());
+                AttachSessionNews(session, result);
                 Debug.Log($"Connector: {request.Tool} from {who} for {session.ProjectName}: ok");
                 return ConnectorResponse.Success(request.Id, result);
             }
@@ -121,6 +118,32 @@ namespace AppRefiner.CodeAssist.Connector
             {
                 Debug.Log($"Connector: {request.Tool} from {who} for {session?.ProjectName ?? request.Folder}: {refusal.Kind} - {refusal.Message}");
                 return ConnectorResponse.Failure(request.Id, refusal.Kind, refusal.Message);
+            }
+        }
+
+        /// <summary>
+        /// What happened in the session since the agent's last call, added to any tool's result: files AppRefiner changed,
+        /// tickets the developer answered, requests put off, and files sent back to the agent while their ticket is still
+        /// open (<c>returnedFiles</c>, omitted when there are none). Each is reported once.
+        /// </summary>
+        internal static void AttachSessionNews(CodeAssistSession session, JsonObject result)
+        {
+            result["changedByAppRefiner"] = new JsonArray(session.TakeNotices()
+                .Select(n => (JsonNode)new JsonObject { ["path"] = n.Path, ["why"] = n.Why }).ToArray());
+            // Requests the developer answered since the agent last heard (its own call's ticket is in the result).
+            result["ticketsClosed"] = new JsonArray(session.Tickets.TakeClosedUnreported()
+                .Select(t => (JsonNode)ConnectorTools.TicketJson(t)).ToArray());
+            // Definition requests the developer put off: still open, answered later in ticketsClosed.
+            var deferred = session.Tickets.TakeDeferredUnreported();
+            if (deferred.Count > 0)
+                result["ticketsDeferred"] = new JsonArray(deferred.Select(t => (JsonNode)ConnectorTools.TicketJson(t)).ToArray());
+            // Files sent back while their ticket is open (a closed ticket's are in ticketsClosed, taken above). A tool that
+            // reported its own ticket's returns (submit_changes) already put them here: add to those.
+            var returned = session.Tickets.TakeReturnedUnreported();
+            if (returned.Count > 0)
+            {
+                if (result["returnedFiles"] is not JsonArray list) result["returnedFiles"] = list = new JsonArray();
+                foreach (var (ticketId, file) in returned) list.Add(ConnectorTools.ReturnedFileJson(ticketId, file));
             }
         }
 

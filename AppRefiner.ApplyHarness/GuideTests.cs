@@ -30,6 +30,23 @@ static class GuideTests
             "final DEMO-1: the content reference step says how to find a folder (find_definitions portal_folder, contentReferenceDirectory)");
         Check(guide.Contains("`portal_folder`"), "final DEMO-1: the find_definitions tool line names the portal_folder kind");
 
+        // ---- Submit gating: the guide and the MCP descriptions name the tools and fields the agent meets.
+        foreach (string word in new[] { "report_progress", "developerFix", "returnedFiles" })
+            Check(guide.Contains("`" + word + "`"), $"guide mentions {word}");
+        Check(guide.Contains("only files you submit can be applied", StringComparison.OrdinalIgnoreCase)
+              && guide.Contains("takes it back until you submit it again"), "guide says only submitted files are applied, and that changing one takes it back");
+        string mcp = File.ReadAllText(HarnessPaths.McpConnectorTools);
+        string Description(string tool)
+        {
+            int at = mcp.IndexOf($"[McpServerTool(Name = ConnectorProtocol.{tool}", StringComparison.Ordinal);
+            int close = at < 0 ? -1 : mcp.IndexOf("CancellationToken cancellation", at, StringComparison.Ordinal);
+            return close < 0 ? "" : mcp[at..close];
+        }
+        Check(Description("SubmitChanges").Contains("developerFix") && Description("SubmitChanges").Contains("string? developerFix"),
+            "MCP submit_changes describes developerFix and takes it");
+        Check(Description("ReportProgress").Contains("string note"), "MCP has a report_progress tool");
+        Check(mcp.Contains("returnedFiles") && Description("SubmitChanges").Contains("returnedFiles"), "MCP descriptions mention returnedFiles");
+
         // ---- Every path the recipe names is applied by the kind it belongs to.
         var samples = new Dictionary<string, string>
         {

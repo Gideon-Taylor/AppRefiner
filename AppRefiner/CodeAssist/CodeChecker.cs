@@ -82,7 +82,7 @@ namespace AppRefiner.CodeAssist
                     .Select(c => c.Path).ToList()
                 : paths.Select(p => SessionPaths.Relative(session.Root, p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
-            var dataManager = session.AppDesigner.DataManager;
+            var dataManager = session.AppDesigner?.DataManager;
             ITypeMetadataResolver? resolver = null;
             if (dataManager?.IsConnected == true && session.AppDesigner.TypeResolver is { } inner
                 && inner is not NullTypeMetadataResolver)
