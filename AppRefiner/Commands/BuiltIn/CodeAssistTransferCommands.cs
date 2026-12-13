@@ -130,8 +130,11 @@ namespace AppRefiner.Commands.BuiltIn
             {
                 // Nothing new; if an earlier import is still waiting, that's what they want to look at.
                 if (plan.AlreadyThere > 0 && DebugProjectUi.Confirm(appDesigner, Title, report, "Review"))
+                {
+                    TicketImport(root, plan, zipPath);
                     StartCodeAssistSessionCommand.ShowWindow(appDesigner, mainForm, root, projectName,
                         $"Changes from {Path.GetFileName(zipPath)}.", openReview: true);
+                }
                 else if (plan.AlreadyThere == 0)
                     DebugProjectUi.ShowText(appDesigner, Title, report);
                 return;
@@ -139,13 +142,22 @@ namespace AppRefiner.Commands.BuiltIn
 
             if (!DebugProjectUi.Confirm(appDesigner, Title, report, "Import and Review")) return;
             int imported = SessionTransfer.Apply(root, plan);
-            // The agent's work arrives whole: what was imported is what the developer chose to take, so it can be applied.
-            // Files already identical aren't changes, and conflicts weren't imported: neither gets a ticket.
-            SubmissionGate.TreatAsSubmitted(CodeAssistSession.Find(root)?.Tickets ?? new TicketStore(root), root,
-                toImport.Select(f => f.Path).ToList(), TicketOrigin.Import, $"Imported from {Path.GetFileName(zipPath)}");
+            TicketImport(root, plan, zipPath);
             string note = $"Imported {imported} change(s) from {Path.GetFileName(zipPath)}." +
                           (conflicts.Count > 0 ? $" {conflicts.Count} not imported (changed here since the export)." : "");
             StartCodeAssistSessionCommand.ShowWindow(appDesigner, mainForm, root, projectName, note, openReview: true);
+        }
+
+        /// <summary>
+        /// The agent's work arrives whole: what the developer chose to take can be applied. That's what was imported, and
+        /// what an earlier import of the zip left in the folder without a ticket; conflicts weren't imported, so never.
+        /// </summary>
+        private static void TicketImport(string root, ImportPlan plan, string zipPath)
+        {
+            var tickets = CodeAssistSession.Find(root)?.Tickets ?? new TicketStore(root);
+            var paths = SubmissionGate.ImportPathsToTicket(plan, tickets, root);
+            if (paths.Count > 0)
+                SubmissionGate.TreatAsSubmitted(tickets, root, paths, TicketOrigin.Import, $"Imported from {Path.GetFileName(zipPath)}");
         }
 
         private static string Describe(ImportPlan plan, List<ImportedFile> toImport, List<ImportedFile> conflicts,

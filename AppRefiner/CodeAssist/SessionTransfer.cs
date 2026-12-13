@@ -29,8 +29,10 @@ namespace AppRefiner.CodeAssist
         public required string Prefix { get; init; }
         /// <summary>Changes the agent made, conflicts included (those aren't imported).</summary>
         public List<ImportedFile> Files { get; } = new();
-        /// <summary>Agent changes the folder already has (imported before).</summary>
-        public int AlreadyThere { get; set; }
+        /// <summary>Agent changes the folder already has (imported before): their paths.</summary>
+        public List<string> AlreadyThereFiles { get; } = new();
+        /// <summary>How many agent changes the folder already has.</summary>
+        public int AlreadyThere => AlreadyThereFiles.Count;
         /// <summary>True when the folder's baseline moved on since the export (a newer sync).</summary>
         public bool BaselineMoved { get; set; }
 
@@ -189,7 +191,7 @@ namespace AppRefiner.CodeAssist
                 byte[]? here = File.Exists(full) ? File.ReadAllBytes(full) : null;
                 if (SameBytes(here, after))
                 {
-                    plan.AlreadyThere++;
+                    plan.AlreadyThereFiles.Add(path);
                     continue;
                 }
 

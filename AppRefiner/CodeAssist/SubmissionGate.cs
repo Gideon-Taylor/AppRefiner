@@ -50,9 +50,10 @@ namespace AppRefiner.CodeAssist
         /// <summary>
         /// Opens a ticket for files that didn't come through submit_changes (a zip import, or the developer's Treat as
         /// Submitted), holding each as it is now so review can apply it. A file still being written is left out: what it
-        /// will be isn't what anyone vouched for. Non-agent origins are never shown to the agent.
+        /// will be isn't what anyone vouched for. Null, and no ticket, when no file could be hashed (all busy, or none given).
+        /// Non-agent tickets are created reported: never pushed to the agent in results, though list_tickets still shows them.
         /// </summary>
-        public static Ticket TreatAsSubmitted(TicketStore tickets, string root, IReadOnlyList<string> paths, TicketOrigin origin, string summary)
+        public static Ticket? TreatAsSubmitted(TicketStore tickets, string root, IReadOnlyList<string> paths, TicketOrigin origin, string summary)
         {
             var files = new List<(string Path, string Sha256)>();
             foreach (string path in paths)
@@ -60,7 +61,26 @@ namespace AppRefiner.CodeAssist
                 try { files.Add((path, ReviewState.HashOf(root, path))); }
                 catch (AgentFileBusyException) { Debug.Log($"CodeAssist: {path} left out of \"{summary}\": it's being written"); }
             }
-            return tickets.Create(summary, files, origin);
+            return files.Count == 0 ? null : tickets.Create(summary, files, origin);
+        }
+
+        /// <summary>
+        /// The files a zip import tickets: those it imported, and those already in the folder from an earlier import
+        /// (<see cref="ImportPlan.AlreadyThereFiles"/>) that no open ticket holds as they are now (that import may have
+        /// failed partway, skipped a busy file, or run before imports were ticketed). Conflicts weren't imported: none.
+        /// </summary>
+        public static List<string> ImportPathsToTicket(ImportPlan plan, TicketStore tickets, string root)
+        {
+            var paths = plan.ToImport.Select(f => f.Path).ToList();
+            foreach (string path in plan.AlreadyThereFiles)
+            {
+                string hash;
+                try { hash = ReviewState.HashOf(root, path); }
+                catch (AgentFileBusyException) { paths.Add(path); continue; } // TreatAsSubmitted leaves it out
+                var entry = tickets.OpenFor(path)?.Files.FirstOrDefault(f => f.Outcome == null && TicketStore.SamePath(f.Path, path));
+                if (entry?.Sha256 != hash) paths.Add(path);
+            }
+            return paths;
         }
 
         /// <summary>Submitted as it is now, or the developer's to apply.</summary>
