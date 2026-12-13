@@ -127,6 +127,8 @@ Each file belongs to exactly one App Designer definition, and its path identifie
   mainly as reference: when the code needs another definition changed or created, ask for it with
   `request_definition_work` (below) when it's available; otherwise describe it in
   `.docs/changes.md`, in the order it has to be done, listing the code files that depend on each change.
+- Only files you submit can be applied (`submit_changes`, below). Submit a file as soon as you're done
+  with it, not at the end of everything. Changing a submitted file takes it back until you submit it again.
 - New definitions in `.docs/changes.md` must have names within the limits under "Names" above.
 - PeopleCode for a definition that doesn't exist yet (an event on a record that hasn't been created,
   a method of a class not created in its package yet) waits until that definition exists. When no
@@ -350,7 +352,7 @@ reference with `target` `type: iscript`, `iscript: WEBLIB_<X>.<FIELD>.FieldFormu
 
 While the developer's code assist session is open, AppRefiner offers MCP tools (server `apprefiner`,
 set up by `.mcp.json` here). None of them saves anything to the database: a submitted definition file
-is only applied when the developer clicks Apply.
+is only applied when the developer clicks Apply. Only files you submit can be applied.
 
 - `status`: the project, database and App Designer as AppRefiner sees them, and the files you have
   changed so far. Call it first.
@@ -378,12 +380,21 @@ is only applied when the developer clicks Apply.
   the project since. Use it when definitions may have changed without you knowing (the developer worked
   in App Designer). Your changes are kept. `conflicts` lists files you changed that were changed in the
   database too: your version would undo theirs, so tell the developer.
-- `submit_changes`: asks the developer to accept files you changed, with a short summary. It's refused
-  if `check_files` finds errors or someone saved the file in App Designer since your baseline (it then
-  gives you the saved version to merge). Otherwise it waits up to a minute for the answer: accepted,
-  accepted with changes (re-read the file) or declined with a reason. The developer watches your changes
-  in AppRefiner's review window while you work, so submit each piece as soon as it's ready (files that
-  belong together in one call) rather than everything at the end, and carry on with the next piece.
+- `submit_changes`: asks the developer to accept files you changed, with a short summary. Only files you
+  submit can be applied, so submit a file as soon as you're done with it (files that belong together in
+  one call) rather than everything at the end, and carry on with the next piece. Changing a submitted
+  file takes it back until you submit it again. It's refused if `check_files` finds errors, a definition
+  file can't be applied as written, or someone saved the file in App Designer since your baseline (it
+  then gives you the saved version to merge). Otherwise it waits up to a minute for the answer: accepted,
+  accepted with changes (re-read the file) or declined with a reason.
+  - A file that fails to apply comes back once in `returnedFiles` with the error: fix it and submit it
+    again. If it fails again, the developer fixes it.
+  - If you can't fix an error, submit with `developerFix` explaining what you tried: the files that fail
+    a check are handed to the developer (`handedToDeveloper`), who fixes them in App Designer.
+  - While the developer is fixing a file, submitting it is refused. Don't edit it: you'll get their fix
+    when they save.
+- `report_progress`: use it to say what you're working on (optional): a short note (at most 200
+  characters) for the files you're starting on. The developer sees it in review until you submit them.
 - `request_definition_work`: asks the developer for App Designer work you can't do in files (a change
   a file refuses, adding a definition to the project). The kinds AppRefiner applies are files: change
   those instead. Write ordered steps a
@@ -392,7 +403,7 @@ is only applied when the developer clicks Apply.
   The developer answers done (AppRefiner checks the database and re-syncs those definitions, listing
   the files to re-read), later, or declined. Ask before writing the code that needs it, and don't
   submit that code until the request is done.
-- `list_tickets`: your submissions and requests still open, and recent answers.
+- `list_tickets`: your submissions and requests still open (with any files sent back), and recent answers.
 - `format_sql`: lays out `.sql` files the way SQL is synced, rewriting them in place. Run it on SQL you
   changed before submitting it, then re-read the file.
 - `layout_page`: gives the controls of a page file that have no `at` their position and size (labels
@@ -404,9 +415,10 @@ is only applied when the developer clicks Apply.
 Every answer lists `changedByAppRefiner`: files AppRefiner changed since your last call (a program
 saved in App Designer and read back, a change the developer rejected), and `ticketsClosed`: your
 submissions and requests the developer answered (`ticketsDeferred`, when present, lists requests put
-off until later). Each answer is reported once: a ticket `list_tickets` already showed doesn't come
-again in `ticketsClosed`. Read changed files again before working on them. If the tools
-aren't available, carry on without them.
+off until later). `returnedFiles`, when present, lists submitted files that failed to apply, each with
+its ticket, path and error: fix them and submit them again. Each answer is reported once: a ticket
+`list_tickets` already showed doesn't come again in `ticketsClosed`. Read changed files again before
+working on them. If the tools aren't available, carry on without them.
 """;
 
         /// <summary>Written once if there's no CLAUDE.md; Claude Code reads CLAUDE.md, not AGENTS.md, and follows the import.</summary>

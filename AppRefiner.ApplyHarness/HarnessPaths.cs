@@ -12,6 +12,9 @@ static class HarnessPaths
     /// <summary>The repo's AppRefiner/ProjectSync/Schemas folder, found by walking up from the executable.</summary>
     public static string Schemas => Path.Combine(RepoRoot, "AppRefiner", "ProjectSync", "Schemas");
 
+    /// <summary>The MCP server's tool descriptions, read as text (the harness doesn't reference that project).</summary>
+    public static string McpConnectorTools => Path.Combine(RepoRoot, "AppRefiner.Mcp", "ConnectorTools.cs");
+
     static string RepoRoot
     {
         get

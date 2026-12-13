@@ -237,17 +237,25 @@ namespace AppRefiner.CodeAssist.Connector
         }
 
         /// <summary>How long submit_changes waits for the developer before answering "waiting".</summary>
-        public static readonly TimeSpan SubmitWait = TimeSpan.FromSeconds(60);
+        internal static TimeSpan SubmitWait { get; set; } = TimeSpan.FromSeconds(60);
 
         public const int MaxSummaryLength = 2000;
+        public const int MaxDeveloperFixLength = 1000;
+        public const int MaxProgressNoteLength = 200;
+
+        private const string DeveloperFixHint = " If you can't tell how to fix it, submit it again with developerFix explaining what you tried: " +
+                                                "the developer fixes it in App Designer.";
 
         /// <summary>
         /// Asks the developer to accept changed files: checks them (PeopleCode errors refuse the
-        /// submission), checks nobody saved them in App Designer since the baseline, opens a ticket and
-        /// brings review forward, then waits a while for the answer. Nothing is saved to the database here.
+        /// submission), checks nobody saved them in App Designer since the baseline, opens a ticket with each
+        /// file's hash (review applies only that content) and brings review forward, then waits a while for the
+        /// answer. A file the developer is fixing refuses the call. With <paramref name="developerFix"/> (what the
+        /// agent tried), the files that fail a check aren't refused: they're handed to the developer (a hold in the
+        /// session ledger) and the call answers at once. Nothing is saved to the database here.
         /// </summary>
         public async Task<JsonObject> SubmitChangesAsync(CodeAssistSession session, IReadOnlyList<string> files, string summary,
-            CancellationToken cancellation)
+            string? developerFix, CancellationToken cancellation)
         {
             if (files.Count == 0) throw new ConnectorRefusal("'files' is empty.", ConnectorProtocol.ErrorInvalid);
             summary = summary.Trim();
@@ -256,6 +264,10 @@ namespace AppRefiner.CodeAssist.Connector
                     ConnectorProtocol.ErrorInvalid);
             if (summary.Length > MaxSummaryLength)
                 throw new ConnectorRefusal($"'summary' is too long ({summary.Length} characters, at most {MaxSummaryLength}).", ConnectorProtocol.ErrorInvalid);
+            developerFix = string.IsNullOrWhiteSpace(developerFix) ? null : developerFix.Trim();
+            if (developerFix?.Length > MaxDeveloperFixLength)
+                throw new ConnectorRefusal($"'developerFix' is too long ({developerFix.Length} characters, at most {MaxDeveloperFixLength}).",
+                    ConnectorProtocol.ErrorInvalid);
 
             var paths = new List<string>();
             foreach (string file in files)
@@ -265,13 +277,35 @@ namespace AppRefiner.CodeAssist.Connector
             }
             paths = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
+            // The developer took the file over (a failed Apply, Fix It Myself): it isn't the agent's to submit until that's settled.
+            if (paths.FirstOrDefault(p => session.Ledger.HoldFor(p) is { HandedOffByAgent: false }) is { } held)
+            {
+                return new JsonObject
+                {
+                    ["submitted"] = false,
+                    ["why"] = $"The developer is fixing {held} in App Designer. Don't edit it: you'll get their fix when they save.",
+                };
+            }
+
             var changes = session.Repository.Changes();
             var changed = paths.Select(p => changes.FirstOrDefault(c => string.Equals(c.Path, p, StringComparison.OrdinalIgnoreCase))
                                              ?? throw new ConnectorRefusal($"{p} doesn't differ from the baseline: there's nothing to submit.",
                                                  ConnectorProtocol.ErrorInvalid)).ToList();
+
+            // Each file's hash before it's checked: the ticket may only record content the checks below saw.
+            var checkedHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in paths)
+            {
+                if (HashOrBusy(session, path) is not { } hash) return ChangedWhileChecked(path);
+                checkedHashes[path] = hash;
+            }
+
             var items = ReviewPlanner.Plan(session, changed);
             if (items.FirstOrDefault(i => i.IsReference) is { } reference)
                 throw new ConnectorRefusal($"{reference.Path} is in .refs/, which is read-only context and never applied.", ConnectorProtocol.ErrorInvalid);
+
+            // Files that fail a check: refused, or with developerFix handed to the developer.
+            var failing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // Definition files AppRefiner applies itself (record.yaml...): refuse what Apply couldn't do.
             var definitionProblems = new JsonArray();
@@ -279,18 +313,20 @@ namespace AppRefiner.CodeAssist.Connector
             foreach (var item in items.Where(i => i.Managed != null))
             {
                 var plan = item.Managed!;
+                int before = definitionProblems.Count;
                 foreach (string problem in plan.Problems)
                     definitionProblems.Add(new JsonObject { ["file"] = item.Path, ["problem"] = problem });
                 foreach (var waiting in plan.Waiting.Where(w => w.SatisfiedBy == null || !changedPaths.Contains(w.SatisfiedBy)))
                     definitionProblems.Add(new JsonObject { ["file"] = item.Path, ["problem"] = waiting.Message +
                         (waiting.SatisfiedBy != null ? $" Write {waiting.SatisfiedBy} and submit it too." : "") });
+                if (definitionProblems.Count > before) failing.Add(item.Path);
             }
-            if (definitionProblems.Count > 0)
+            if (definitionProblems.Count > 0 && developerFix == null)
             {
                 return new JsonObject
                 {
                     ["submitted"] = false,
-                    ["why"] = "These definition changes can't be applied as written. Fix them, then submit again.",
+                    ["why"] = "These definition changes can't be applied as written. Fix them, then submit again." + DeveloperFixHint,
                     ["problems"] = definitionProblems,
                 };
             }
@@ -300,19 +336,21 @@ namespace AppRefiner.CodeAssist.Connector
             if (peopleCode.Count > 0)
             {
                 var check = CodeChecker.Check(session, peopleCode);
-                if (!check.Passes)
+                if (!check.Passes && developerFix == null)
                 {
                     var refused = CheckJson(check);
                     refused["submitted"] = false;
-                    refused["why"] = "check_files finds errors in these files. Fix them (warnings are fine), then submit again.";
+                    refused["why"] = "check_files finds errors in these files. Fix them (warnings are fine), then submit again." + DeveloperFixHint;
                     return refused;
                 }
+                foreach (var file in check.Files.Where(f => !f.Passes)) failing.Add(file.Path);
             }
+            var handed = paths.Where(failing.Contains).ToList();
 
             // Saved in App Designer since the baseline? Then the agent's change was made on an old version.
             var conflicts = new JsonArray();
             string? conflictNote = null;
-            var dataManager = session.AppDesigner.DataManager;
+            var dataManager = session.AppDesigner?.DataManager;
             if (dataManager?.IsConnected == true)
             {
                 await session.ResyncLock.WaitAsync(cancellation).ConfigureAwait(false);
@@ -347,44 +385,126 @@ namespace AppRefiner.CodeAssist.Connector
                 };
             }
 
-            // Each file's hash as submitted: review applies only that content.
+            // Each file's hash as submitted: review applies only that content. It must still be what was checked.
             var submitted = new List<(string Path, string Sha256)>();
+            var handedText = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
             foreach (string path in paths)
             {
-                try { submitted.Add((path, ReviewState.HashOf(session.Root, path))); }
-                catch (AgentFileBusyException)
+                try
                 {
-                    throw new ConnectorRefusal($"{path} is still being written. Submit again once it's written.", ConnectorProtocol.ErrorBusy);
+                    // What the agent wrote, for the developer who takes it over (read before the hash that vouches for it).
+                    if (handed.Contains(path))
+                        handedText[path] = AgentFiles.ReadBytes(SyncPaths.Absolute(session.Root, path)) is { } bytes ? ReviewPlanner.Decode(bytes) : null;
                 }
+                catch (AgentFileBusyException) { return ChangedWhileChecked(path); }
+                if (HashOrBusy(session, path) is not { } hash || hash != checkedHashes[path]) return ChangedWhileChecked(path);
+                submitted.Add((path, hash));
             }
-            var ticket = session.Tickets.Create(summary, submitted);
-            Debug.Log($"Connector: ticket {ticket.Id} for {session.ProjectName}: {string.Join(", ", paths)}");
-            session.ShowSubmission(ticket);
-            // Only waiting from here (ticket state is locked on its own): the agent's other calls run meanwhile.
-            ConnectorTurn.Release();
-            var answered = await session.Tickets.WaitAsync(ticket.Id, SubmitWait, cancellation).ConfigureAwait(false);
-            if (!answered.IsOpen) session.Tickets.MarkReported(answered.Id);
-            else session.Tickets.MarkFilesReported(answered.Id);
 
-            var result = TicketJson(answered);
-            result["submitted"] = true;
-            result["files"] = Array(answered.Files.Select(f =>
+            // Holds first: a file handed to the developer never shows as the agent's submitted file in between.
+            var now = DateTime.UtcNow;
+            foreach (string path in handed)
+                session.Ledger.SetHold(path, new SessionLedger.Hold(developerFix!, handedText[path], now, HandedOffByAgent: true));
+            var ticket = session.Tickets.Create(summary, submitted);
+            foreach (string path in paths)
+            {
+                // Handed off before and submitted again without a hand-off (the agent fixed it after all): the agent's again.
+                if (!handed.Contains(path) && session.Ledger.HoldFor(path) is { HandedOffByAgent: true }) session.Ledger.ReleaseHold(path);
+                session.Ledger.ClearProgress(path);
+            }
+            Debug.Log($"Connector: ticket {ticket.Id} for {session.ProjectName}: {string.Join(", ", paths)}" +
+                      (handed.Count > 0 ? $"; handed to the developer: {string.Join(", ", handed)}" : ""));
+            session.ShowSubmission(ticket);
+
+            JsonArray FilesJson(Ticket of) => Array(of.Files.Select(f =>
             {
                 var json = TicketFileJson(f);
                 var item = items.First(i => string.Equals(i.Path, f.Path, StringComparison.OrdinalIgnoreCase));
-                json["review"] = item.Target != null ? $"{item.ReadinessText}{(item.Reason != null ? ": " + item.Reason : "")}"
+                json["review"] = handed.Contains(f.Path, StringComparer.OrdinalIgnoreCase) ? "handed to the developer, who fixes it in App Designer"
+                    : item.Target != null ? $"{item.ReadinessText}{(item.Reason != null ? ": " + item.Reason : "")}"
                     : item.Managed != null ? $"applied to the database by AppRefiner when the developer clicks Apply ({item.ReadinessText}" +
                                              $"{(item.Managed.Waiting.Count > 0 ? ": waits for " + string.Join(", ", item.Managed.Waiting.Select(w => w.Name)) : "")})" +
                                              (item.Managed.AfterApply != null ? $"; then: {item.Managed.AfterApply}" : "")
                     : item.Category == ReviewCategory.Definition ? "made by hand in App Designer, then marked done" : "kept as you wrote it when marked done";
                 return json;
             }));
-            result["note"] = answered.IsOpen
-                ? $"The developer hasn't answered within {SubmitWait.TotalSeconds:F0} seconds. Carry on with other work; the answer comes " +
-                  "in ticketsClosed on a later call (or ask list_tickets). Don't change these files meanwhile: submit again if you must."
-                : null;
+
+            if (handed.Count > 0)
+            {
+                // Handed over: the developer's fix takes as long as it takes, so there's no answer to wait for.
+                var handedResult = TicketJson(ticket);
+                handedResult["submitted"] = true;
+                handedResult["files"] = FilesJson(ticket);
+                handedResult["handedToDeveloper"] = Array(handed);
+                handedResult["note"] = "The developer fixes the files in handedToDeveloper in App Designer. Don't edit them: you'll get their fix when " +
+                                       "they save. The answer comes in ticketsClosed on a later call (or ask list_tickets)." +
+                                       (handed.Count < paths.Count ? " The other files were submitted as usual." : "");
+                if (conflictNote != null) handedResult["checkNote"] = conflictNote;
+                return handedResult;
+            }
+
+            // Only waiting from here (ticket state is locked on its own): the agent's other calls run meanwhile.
+            ConnectorTurn.Release();
+            var answered = await session.Tickets.WaitAsync(ticket.Id, SubmitWait, cancellation).ConfigureAwait(false);
+            // This call reports its own ticket's returned files: taken in one step, so a call running meanwhile doesn't too.
+            var returned = session.Tickets.TakeReturnedFor(answered.Id);
+            if (!answered.IsOpen) session.Tickets.MarkReported(answered.Id);
+
+            var result = TicketJson(answered);
+            result["submitted"] = true;
+            result["files"] = FilesJson(answered);
+            if (returned.Count > 0) result["returnedFiles"] = Array(returned.Select(f => (JsonNode?)ReturnedFileJson(answered.Id, f)));
+            var back = answered.Files.Where(f => f.Outcome == TicketOutcome.Returned).ToList();
+            string? note = back.Count > 0
+                ? "Sent back to you, because applying failed: " + string.Join("; ", back.Take(MaxListed).Select(f => $"{f.Path}: {f.Detail}")) +
+                  ". Fix and submit again." + (answered.IsOpen ? " The other files in this ticket still wait for the developer." : "")
+                : answered.IsOpen
+                    ? $"The developer hasn't answered within {SubmitWait.TotalSeconds:F0} seconds. Carry on with other work; the answer comes " +
+                      "in ticketsClosed on a later call (or ask list_tickets). Changing one of these files takes it back until you submit it again."
+                    : null;
+            if (developerFix != null) note = "developerFix was ignored: no file fails a check." + (note != null ? " " + note : "");
+            result["note"] = note;
             if (conflictNote != null) result["checkNote"] = conflictNote;
             return result;
+        }
+
+        /// <summary>The file's hash (<see cref="ReviewState.HashOf"/>), or null while the agent is still writing it.</summary>
+        private static string? HashOrBusy(CodeAssistSession session, string path)
+        {
+            try { return ReviewState.HashOf(session.Root, path); }
+            catch (AgentFileBusyException) { return null; }
+        }
+
+        /// <summary>The file wasn't the same from the checks to the ticket: nothing is submitted.</summary>
+        private static JsonObject ChangedWhileChecked(string path) => new()
+        {
+            ["submitted"] = false,
+            ["why"] = $"{path} changed (or is still being written) while AppRefiner checked it; submit again when you're done writing it.",
+        };
+
+        /// <summary>
+        /// Stores a short note on what the agent is working on, per file: review shows it as "Agent working: note" until the
+        /// file is submitted or settled. Optional for the agent; changes no file.
+        /// </summary>
+        public Task<JsonObject> ReportProgressAsync(CodeAssistSession session, IReadOnlyList<string> files, string note, CancellationToken cancellation)
+        {
+            if (files.Count == 0) throw new ConnectorRefusal("'files' is empty.", ConnectorProtocol.ErrorInvalid);
+            note = note.Trim();
+            if (note.Length == 0)
+                throw new ConnectorRefusal("'note' is required: a few words on what you're doing with these files.", ConnectorProtocol.ErrorInvalid);
+            if (note.Length > MaxProgressNoteLength)
+                throw new ConnectorRefusal($"'note' is too long ({note.Length} characters, at most {MaxProgressNoteLength}).", ConnectorProtocol.ErrorInvalid);
+
+            var paths = new List<string>();
+            foreach (string file in files)
+            {
+                try { paths.Add(SessionPaths.Relative(session.Root, file)); }
+                catch (ArgumentException ex) { throw new ConnectorRefusal(ex.Message, ConnectorProtocol.ErrorInvalid); }
+            }
+            paths = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            // The review window restamps on the ledger's Changed.
+            session.Ledger.SetProgress(paths, note);
+            return Task.FromResult(new JsonObject { ["recorded"] = paths.Count });
         }
 
         public const int MaxTitleLength = 200;
@@ -851,6 +971,8 @@ namespace AppRefiner.CodeAssist.Connector
         {
             var (open, closed) = session.Tickets.List();
             foreach (var ticket in closed.Where(t => !t.Reported)) session.Tickets.MarkReported(ticket.Id);
+            // Files sent back show here with their error: they don't come again in returnedFiles.
+            foreach (var ticket in open.Concat(closed).Where(t => t.AnyReturned)) session.Tickets.MarkFilesReported(ticket.Id);
             return Task.FromResult(new JsonObject
             {
                 ["open"] = Array(open.Select(TicketJson)),
@@ -904,7 +1026,9 @@ namespace AppRefiner.CodeAssist.Connector
                 ["kind"] = ticket.Request == null ? "changes" : "definition work",
                 ["summary"] = ticket.Summary,
                 ["state"] = !ticket.IsOpen ? "closed"
-                    : ticket.Request?.Answer == RequestAnswer.Deferred ? "deferred by the developer" : "waiting for the developer",
+                    : ticket.Request?.Answer == RequestAnswer.Deferred ? "deferred by the developer"
+                    : ticket.AnyReturned ? "files sent back to you (outcome returned); the rest waiting for the developer"
+                    : "waiting for the developer",
                 ["submitted"] = ticket.SubmittedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
                 ["closed"] = ticket.ClosedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
             };
@@ -937,6 +1061,14 @@ namespace AppRefiner.CodeAssist.Connector
                 _ => "waiting",
             },
             ["detail"] = file.Detail,
+        };
+
+        /// <summary>A file sent back to the agent, as returnedFiles lists it: its ticket, path and what went wrong.</summary>
+        internal static JsonObject ReturnedFileJson(int ticketId, TicketFile file) => new()
+        {
+            ["ticket"] = ticketId,
+            ["path"] = file.Path,
+            ["error"] = file.Detail,
         };
 
         /// <summary>A check's result as check_files (and a submit_changes that failed it) return it.</summary>

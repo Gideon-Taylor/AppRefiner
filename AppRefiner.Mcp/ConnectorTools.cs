@@ -26,7 +26,9 @@ namespace AppRefiner.Mcp
             " Every answer carries changedByAppRefiner: files AppRefiner changed in the session folder since your last call " +
             "(saved in App Designer and re-read, rejected in review...), each with why. Re-read those before working on them. " +
             "It also carries ticketsClosed: submit_changes and request_definition_work tickets the developer answered since your last call " +
-            "(and ticketsDeferred, when present: definition requests the developer put off until later). Each answer is reported once: " +
+            "(and ticketsDeferred, when present: definition requests the developer put off until later). " +
+            "returnedFiles, when present, lists submitted files that failed to apply, each with its ticket, path and error: fix them and " +
+            "submit them again. Each answer is reported once: " +
             "a ticket already shown in a call's own result or in list_tickets doesn't appear in ticketsClosed again.";
 
         private static readonly JsonSerializerOptions Pretty = new()
@@ -188,27 +190,53 @@ namespace AppRefiner.Mcp
         }
 
         [McpServerTool(Name = ConnectorProtocol.SubmitChanges),
-         Description("Ask the developer to accept changed files. A field's fields/FIELD.yaml or a record's records/REC/record.yaml (created, " +
+         Description("Ask the developer to accept changed files. Only files you submit can be applied: submit a file as soon as you're " +
+                     "done with it, and know that changing a submitted file takes it back until you submit it again. " +
+                     "A field's fields/FIELD.yaml or a record's records/REC/record.yaml (created, " +
                      "edited or deleted) is applied to the database by AppRefiner when the developer clicks Apply; a change it can't apply is " +
                      "refused, with why. Submit a new field with the record that uses it. " +
                      "AppRefiner checks them first: PeopleCode errors (as check_files) " +
                      "or a save in App Designer since your baseline refuse the submission, with what to fix (submitted: false). " +
+                     "If you can't fix an error, submit with developerFix explaining what you tried: the files that fail a check are " +
+                     "handed to the developer (handedToDeveloper), who fixes them in App Designer, and the call answers at once. " +
+                     "While the developer is fixing a file, submitting it is refused: don't edit it, you'll get their fix when they save. " +
                      "Otherwise it opens a ticket and shows the change in the developer's review window, then waits up to a minute. " +
                      "The answer per file: accepted (saved in App Designer as you wrote it, or marked done), accepted with changes " +
                      "(saved differently: re-read the file), or declined (with the developer's reason if given). If the developer " +
                      "hasn't answered in time, the ticket is 'waiting for the developer' and the answer arrives in ticketsClosed " +
-                     "on a later call. The developer watches your changes in AppRefiner's review window as you work: submit each " +
+                     "on a later call. A file that fails to apply comes back once in returnedFiles with the error (outcome 'returned'): " +
+                     "fix it and submit it again; if it fails again, the developer fixes it. The developer watches your changes in AppRefiner's review window as you work: submit each " +
                      "piece of code (.pcode, SQL, HTML) as soon as it's ready, files that belong together in one call, rather than " +
                      "everything at the end, and carry on with the next piece. " +
                      "Nothing is saved to the database by this tool: the developer saves in App Designer." + ChangedNote)]
         public Task<string> SubmitChanges(
             [Description("Paths of the changed files to submit, relative to the session folder.")] string[] files,
             [Description("What the change does and why, in a sentence or two, for the developer reviewing it.")] string summary,
-            CancellationToken cancellation = default) =>
-            Forward(ConnectorProtocol.SubmitChanges, new JsonObject
+            [Description("Only when you can't fix an error in these files: what's wrong and what you tried (at most 1000 characters). " +
+                         "The files that fail a check go to the developer to fix in App Designer instead of being refused.")] string? developerFix = null,
+            CancellationToken cancellation = default)
+        {
+            var args = new JsonObject
             {
                 ["files"] = new JsonArray(files.Select(f => (JsonNode?)f).ToArray()),
                 ["summary"] = summary,
+            };
+            if (developerFix != null) args["developerFix"] = developerFix;
+            return Forward(ConnectorProtocol.SubmitChanges, args, ShortCall, cancellation);
+        }
+
+        [McpServerTool(Name = ConnectorProtocol.ReportProgress, Idempotent = true),
+         Description("Say what you're working on (optional): a short note for the files you're starting on. The developer sees it in " +
+                     "AppRefiner's review window as 'Agent working: <note>' until you submit those files. A new note replaces the old one. " +
+                     "Changes no files and saves nothing to the database." + ChangedNote)]
+        public Task<string> ReportProgress(
+            [Description("Paths of the files you're working on, relative to the session folder.")] string[] files,
+            [Description("What you're doing with them, in a few words (at most 200 characters).")] string note,
+            CancellationToken cancellation = default) =>
+            Forward(ConnectorProtocol.ReportProgress, new JsonObject
+            {
+                ["files"] = new JsonArray(files.Select(f => (JsonNode?)f).ToArray()),
+                ["note"] = note,
             }, ShortCall, cancellation);
 
         [McpServerTool(Name = ConnectorProtocol.FormatSql, Idempotent = true),
@@ -255,8 +283,9 @@ namespace AppRefiner.Mcp
 
         [McpServerTool(Name = ConnectorProtocol.ListTickets, ReadOnly = true, Idempotent = true),
          Description("Your submit_changes and request_definition_work tickets: those still open (waiting, or deferred), and recently closed ones with the outcome " +
-                     "for each file (accepted, accepted with changes, declined with a reason, superseded), or the answer to each request. " +
-                     "Changes no files; tickets listed here count as reported and won't come again in ticketsClosed." + ChangedNote)]
+                     "for each file (accepted, accepted with changes, declined with a reason, superseded, or returned to you with the error), " +
+                     "or the answer to each request. " +
+                     "Changes no files; tickets listed here count as reported and won't come again in ticketsClosed (nor their returned files in returnedFiles)." + ChangedNote)]
         public Task<string> ListTickets(CancellationToken cancellation) =>
             Forward(ConnectorProtocol.ListTickets, null, ShortCall, cancellation);
 

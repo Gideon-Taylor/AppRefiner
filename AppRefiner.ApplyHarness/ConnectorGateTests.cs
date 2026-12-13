@@ -1,0 +1,303 @@
+using AppRefiner.CodeAssist;
+using AppRefiner.CodeAssist.Connector;
+using AppRefiner.ProjectSync;
+using System.Diagnostics;
+using System.Reflection;
+using System.Text.Json.Nodes;
+
+// The agent's side of submit gating: report_progress, submit_changes (held files, hand-off to the developer with
+// developerFix, hashes, returned files) and returnedFiles on every result. No App Designer, no database.
+static class ConnectorGateTests
+{
+    static int fails;
+    static void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) fails++; }
+
+    const string Doc = ".docs/x.md";
+    const string Doc2 = ".docs/y.md";
+    const string Bad = "app_packages/ZZ_P/Bad.pcode";
+    const string BadText = "class Bad\n   method Run(;;;\nend-class\n";
+    const string GoodText = "class Bad\n   method Run();\nend-class;\n\nmethod Run\nend-method;\n";
+
+    public static int Run()
+    {
+        fails = 0;
+        Console.WriteLine("==== ConnectorGateTests");
+        var wait = SubmitWait;
+        try
+        {
+            SubmitWait = TimeSpan.FromMilliseconds(200);
+            WithSession(ReportProgressRecords);
+            WithSession(ReportProgressRefusesLongNote);
+            WithSession(SubmitClearsProgressAndStoresHash);
+            WithSession(HeldByDeveloperRefuses);
+            WithSession(ErrorsPointAtDeveloperFix);
+            WithSession(DeveloperFixHoldsAndReturns);
+            WithSession(DeveloperFixHoldsOnlyFailingFiles);
+            WithSession(DeveloperFixIgnoredWhenNothingFails);
+            WithSession(ResubmitReleasesHandOff);
+            WithSession(ReturnedFilesRideOnNextCall);
+            WithSession(ReturnedWakesSubmit);
+            WithSession(ListTicketsMarksReturnedReported);
+            WithSession(BusyFileRefused);
+            Protocol();
+        }
+        finally { SubmitWait = wait; }
+        return fails;
+    }
+
+    // ---- internals, by reflection (the harness has no InternalsVisibleTo)
+
+    static readonly PropertyInfo SubmitWaitProperty =
+        typeof(ConnectorTools).GetProperty("SubmitWait", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
+
+    static TimeSpan SubmitWait
+    {
+        get => (TimeSpan)SubmitWaitProperty.GetValue(null)!;
+        set => SubmitWaitProperty.SetValue(null, value);
+    }
+
+    static JsonObject News(CodeAssistSession session)
+    {
+        var result = new JsonObject();
+        typeof(ConnectorDispatcher).GetMethod("AttachSessionNews", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!
+            .Invoke(null, new object[] { session, result });
+        return result;
+    }
+
+    // ---- fixture
+
+    static void WithSession(Action<CodeAssistSession, ConnectorTools> test)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "ar-cgate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var session = new CodeAssistSession(root, "ZZ_CG", null!);
+            session.Repository.Ensure();
+            Write(root, "readme.txt", "baseline");
+            session.Repository.CommitBaseline("baseline");
+            Write(root, Doc, "notes");
+            test(session, new ConnectorTools());
+        }
+        catch (Exception ex) { Check(false, $"{test.Method.Name} threw {ex.GetType().Name}: {ex.Message}"); }
+        finally
+        {
+            try
+            {
+                foreach (var f in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+                Directory.Delete(root, true);
+            }
+            catch { }
+        }
+    }
+
+    static void Write(string root, string path, string text)
+    {
+        string full = SyncPaths.Absolute(root, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, text);
+    }
+
+    static JsonObject Submit(ConnectorTools tools, CodeAssistSession session, string? developerFix, params string[] files) =>
+        tools.SubmitChangesAsync(session, files, "what and why", developerFix, CancellationToken.None).GetAwaiter().GetResult();
+
+    static bool Has(JsonNode? array, string value) => array is JsonArray a && a.Any(n => n?.ToString() == value);
+
+    // ---- report_progress
+
+    static void ReportProgressRecords(CodeAssistSession session, ConnectorTools tools)
+    {
+        var result = tools.ReportProgressAsync(session, new[] { "a.md", Path.Combine(session.Root, "b.md") }, "  doing a  ", CancellationToken.None)
+            .GetAwaiter().GetResult();
+        Check(session.Ledger.ProgressFor("a.md")?.Note == "doing a" && session.Ledger.ProgressFor("b.md")?.Note == "doing a"
+              && result["recorded"]?.GetValue<int>() == 2,
+            "report_progress records the note (trimmed, paths made relative)");
+    }
+
+    static void ReportProgressRefusesLongNote(CodeAssistSession session, ConnectorTools tools)
+    {
+        string? kind = null;
+        try { tools.ReportProgressAsync(session, new[] { "a.md" }, new string('x', 201), CancellationToken.None).GetAwaiter().GetResult(); }
+        catch (ConnectorRefusal refusal) { kind = refusal.Kind; }
+        Check(kind == ConnectorProtocol.ErrorInvalid && session.Ledger.ProgressFor("a.md") == null, "report_progress refuses a long note");
+        tools.ReportProgressAsync(session, new[] { "a.md" }, new string('x', 200), CancellationToken.None).GetAwaiter().GetResult();
+        Check(session.Ledger.ProgressFor("a.md") != null, "report_progress takes a 200 character note");
+    }
+
+    // ---- submit_changes
+
+    static void SubmitClearsProgressAndStoresHash(CodeAssistSession session, ConnectorTools tools)
+    {
+        session.Ledger.SetProgress(new[] { Doc }, "writing notes");
+        var result = Submit(tools, session, null, Doc);
+        var latest = session.Tickets.LatestFor(Doc);
+        Check(result["submitted"]?.GetValue<bool>() == true && latest is { } l && l.File.Sha256 == ReviewState.HashOf(session.Root, Doc)
+              && l.Ticket.Origin == TicketOrigin.Agent && session.Ledger.ProgressFor(Doc) == null,
+            "submit clears progress and stores hash");
+        Check(result["state"]?.ToString() == "waiting for the developer" && (result["note"]?.ToString() ?? "").Contains("hasn't answered"),
+            "submit: unanswered after the wait, the ticket is waiting for the developer");
+        Check(SubmissionGate.Evaluate(session, Doc) == Submission.Submitted, "submit: the file counts as submitted");
+    }
+
+    static void HeldByDeveloperRefuses(CodeAssistSession session, ConnectorTools tools)
+    {
+        session.Ledger.SetHold(Doc, new SessionLedger.Hold("x", null, DateTime.UtcNow, false));
+        var result = Submit(tools, session, null, Doc);
+        Check(result["submitted"]?.GetValue<bool>() == false
+              && (result["why"]?.ToString() ?? "").Contains($"The developer is fixing {Doc} in App Designer")
+              && session.Tickets.LatestFor(Doc) == null,
+            "held by developer refuses submit: " + result["why"]);
+    }
+
+    static void ErrorsPointAtDeveloperFix(CodeAssistSession session, ConnectorTools tools)
+    {
+        Write(session.Root, Bad, BadText);
+        var result = Submit(tools, session, null, Bad);
+        Check(result["submitted"]?.GetValue<bool>() == false && (result["why"]?.ToString() ?? "").Contains("submit it again with developerFix")
+              && session.Tickets.LatestFor(Bad) == null && session.Ledger.HoldFor(Bad) == null,
+            "errors without developerFix refuse, and the refusal says developerFix: " + result["why"]);
+        string? kind = null;
+        try { Submit(tools, session, new string('x', 1001), Bad); }
+        catch (ConnectorRefusal refusal) { kind = refusal.Kind; }
+        Check(kind == ConnectorProtocol.ErrorInvalid, "developerFix over 1000 characters is refused");
+    }
+
+    static void DeveloperFixHoldsAndReturns(CodeAssistSession session, ConnectorTools tools)
+    {
+        Write(session.Root, Bad, BadText);
+        SubmitWait = TimeSpan.FromSeconds(20);
+        var clock = Stopwatch.StartNew();
+        JsonObject result;
+        try { result = Submit(tools, session, " I tried x and y ", Bad); }
+        finally { SubmitWait = TimeSpan.FromMilliseconds(200); }
+        var hold = session.Ledger.HoldFor(Bad);
+        Check(result["submitted"]?.GetValue<bool>() == true && Has(result["handedToDeveloper"], Bad)
+              && hold is { HandedOffByAgent: true, Reason: "I tried x and y" } && hold.AgentText == BadText
+              && clock.Elapsed < TimeSpan.FromSeconds(10),
+            $"developerFix holds and returns immediately ({clock.ElapsedMilliseconds} ms)");
+        Check(session.Tickets.OpenFor(Bad) is { Origin: TicketOrigin.Agent } ticket
+              && ticket.Files[0].Sha256 == ReviewState.HashOf(session.Root, Bad)
+              && SubmissionGate.Evaluate(session, Bad) == Submission.Held,
+            "developerFix: a ticket holds the file's hash, and the file is held");
+    }
+
+    static void DeveloperFixHoldsOnlyFailingFiles(CodeAssistSession session, ConnectorTools tools)
+    {
+        Write(session.Root, Bad, BadText);
+        var result = Submit(tools, session, "can't fix it", Bad, Doc);
+        Check(result["submitted"]?.GetValue<bool>() == true && Has(result["handedToDeveloper"], Bad) && !Has(result["handedToDeveloper"], Doc)
+              && session.Ledger.HoldFor(Bad) != null && session.Ledger.HoldFor(Doc) == null
+              && SubmissionGate.Evaluate(session, Doc) == Submission.Submitted,
+            "developerFix holds only the files that fail a check; the others are submitted");
+    }
+
+    static void DeveloperFixIgnoredWhenNothingFails(CodeAssistSession session, ConnectorTools tools)
+    {
+        var result = Submit(tools, session, "can't fix it", Doc);
+        Check(result["submitted"]?.GetValue<bool>() == true && result["handedToDeveloper"] == null && session.Ledger.HoldFor(Doc) == null
+              && (result["note"]?.ToString() ?? "").Contains("developerFix was ignored"),
+            "developerFix with no failing file is ignored, and the note says so: " + result["note"]);
+    }
+
+    static void ResubmitReleasesHandOff(CodeAssistSession session, ConnectorTools tools)
+    {
+        Write(session.Root, Bad, BadText);
+        Submit(tools, session, "can't fix it", Bad);
+        Write(session.Root, Bad, GoodText);
+        var result = Submit(tools, session, null, Bad);
+        Check(result["submitted"]?.GetValue<bool>() == true && session.Ledger.HoldFor(Bad) == null
+              && SubmissionGate.Evaluate(session, Bad) == Submission.Submitted,
+            "resubmitting a handed-off file without developerFix releases the hold: " + (result["why"] ?? result["note"]));
+    }
+
+    // ---- returned files
+
+    static void ReturnedFilesRideOnNextCall(CodeAssistSession session, ConnectorTools tools)
+    {
+        Write(session.Root, Doc2, "more");
+        var submitted = Submit(tools, session, null, Doc, Doc2);
+        session.Tickets.Settle(Doc, TicketOutcome.Returned, "boom");
+        var first = News(session);
+        var returned = first["returnedFiles"] as JsonArray;
+        Check(returned is { Count: 1 } && returned[0]!["error"]?.ToString() == "boom" && returned[0]!["path"]?.ToString() == Doc
+              && returned[0]!["ticket"]?.GetValue<int>() == submitted["ticket"]?.GetValue<int>(),
+            "returnedFiles rides on the next call");
+        Check(first["changedByAppRefiner"] is JsonArray && first["ticketsClosed"] is JsonArray { Count: 0 },
+            "session news still carries changedByAppRefiner and ticketsClosed");
+        Check(News(session)["returnedFiles"] == null, "returnedFiles: reported once, then omitted");
+    }
+
+    static void ReturnedWakesSubmit(CodeAssistSession session, ConnectorTools tools)
+    {
+        Write(session.Root, Doc2, "more");
+        SubmitWait = TimeSpan.FromSeconds(20);
+        var clock = Stopwatch.StartNew();
+        JsonObject result;
+        try
+        {
+            Task.Run(async () =>
+            {
+                while (session.Tickets.OpenFor(Doc) == null) await Task.Delay(20);
+                await Task.Delay(100);
+                session.Tickets.Settle(Doc, TicketOutcome.Returned, "boom");
+            });
+            result = Submit(tools, session, null, Doc, Doc2);
+        }
+        finally { SubmitWait = TimeSpan.FromMilliseconds(200); }
+        string note = result["note"]?.ToString() ?? "";
+        string state = result["state"]?.ToString() ?? "";
+        Check(clock.Elapsed < TimeSpan.FromSeconds(10) && !note.Contains("hasn't answered") && !note.Contains("Don't change these files")
+              && note.Contains(Doc) && note.Contains("boom") && note.Contains("submit") && state != "waiting for the developer" && state.Contains("sent back"),
+            $"a returned file wakes submit_changes: the note says which came back and to fix and submit it again ({state}: {note})");
+        var returned = result["returnedFiles"] as JsonArray;
+        Check(returned is { Count: 1 } && returned[0]!["error"]?.ToString() == "boom" && returned[0]!["path"]?.ToString() == Doc,
+            "a returned file wakes submit_changes: its own result carries returnedFiles");
+        var news = News(session);
+        Check(news["returnedFiles"] == null, "a return submit_changes reported itself isn't reported again");
+        // The rest of the session news must not drop what the tool put in its result.
+        var own = new JsonObject { ["returnedFiles"] = new JsonArray(new JsonObject { ["path"] = "kept" }) };
+        session.Tickets.Settle(Doc2, TicketOutcome.Returned, "bang");
+        var extra = session.Tickets.Create("again", new[] { (Doc, "h"), (Doc2, "h2") });
+        session.Tickets.Settle(Doc, TicketOutcome.Returned, "later");
+        typeof(ConnectorDispatcher).GetMethod("AttachSessionNews", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!
+            .Invoke(null, new object[] { session, own });
+        Check(own["returnedFiles"] is JsonArray { Count: 2 } merged && merged[0]!["path"]?.ToString() == "kept" && merged[1]!["error"]?.ToString() == "later"
+              && merged[1]!["ticket"]?.GetValue<int>() == extra.Id,
+            "session news adds to returnedFiles a tool already reported (a closed ticket's returns go in ticketsClosed)");
+    }
+
+    static void ListTicketsMarksReturnedReported(CodeAssistSession session, ConnectorTools tools)
+    {
+        Write(session.Root, Doc2, "more");
+        Submit(tools, session, null, Doc, Doc2);
+        session.Tickets.Settle(Doc, TicketOutcome.Returned, "boom");
+        var list = tools.ListTicketsAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        string state = (list["open"] as JsonArray)?[0]?["state"]?.ToString() ?? "";
+        Check(News(session)["returnedFiles"] == null && state.Contains("sent back"), $"list_tickets marks returned files reported ({state})");
+    }
+
+    static void BusyFileRefused(CodeAssistSession session, ConnectorTools tools)
+    {
+        JsonObject result;
+        using (new FileStream(SyncPaths.Absolute(session.Root, Doc), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            result = Submit(tools, session, null, Doc);
+        Check(result["submitted"]?.GetValue<bool>() == false
+              && (result["why"]?.ToString() ?? "").Contains($"{Doc} changed (or is still being written) while AppRefiner checked it")
+              && session.Tickets.LatestFor(Doc) == null,
+            "submit_changes refuses a busy file: " + result["why"]);
+    }
+
+    // ---- protocol
+
+    static void Protocol()
+    {
+        Check(ConnectorProtocol.ReportProgress == "report_progress" && ConnectorProtocol.Tools.Contains(ConnectorProtocol.ReportProgress),
+            "protocol: report_progress is a tool");
+        var known = (Dictionary<string, string[]>)typeof(ConnectorDispatcher)
+            .GetField("KnownArgs", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        Check(known.TryGetValue("report_progress", out var progress) && progress.SequenceEqual(new[] { "files", "note" })
+              && known["submit_changes"].Contains("developerFix"),
+            "dispatcher: report_progress takes files and note, submit_changes takes developerFix");
+        Check(ConnectorProtocol.Tools.All(known.ContainsKey), "dispatcher: every tool has its arguments listed");
+    }
+}
