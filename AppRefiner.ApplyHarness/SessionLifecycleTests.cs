@@ -17,6 +17,8 @@ static class SessionLifecycleTests
         WithRoot(ActiveStartFresh);
         WithRoot(ActiveCancel);
         WithRoot(EndClearsHistory);
+        WithRoot(BeginReplacesActive);
+        EndConfirmation();
         Wording();
         OnSta(DialogLayout);
         return fails;
@@ -110,6 +112,32 @@ static class SessionLifecycleTests
             "End clears history (and stays cleared after a reload)");
         ledger.Begin("def");
         Check(ledger.IsActive && ledger.StartCommit == "def" && ledger.History().Count == 0, "Begin after End starts empty at the new commit");
+    }
+
+    // Start fresh doesn't End first: Begin after the baseline replaces the state, so a cancelled sync keeps the old session.
+    static void BeginReplacesActive(string root)
+    {
+        var ledger = Active(root);
+        ledger.SetProgress(new[] { "b.pcode" }, "working");
+        ledger.RecordFailure("b.pcode");
+        ledger.SetHold("b.pcode", new SessionLedger.Hold("compile error", null, DateTime.UtcNow, false));
+        ledger.Begin("fresh");
+        var reloaded = new SessionLedger(root);
+        Check(ledger.IsActive && ledger.StartCommit == "fresh" && ledger.History().Count == 0 && ledger.ProgressFor("b.pcode") == null
+              && ledger.FailureCount("b.pcode") == 0 && ledger.HoldFor("b.pcode") == null
+              && reloaded.StartCommit == "fresh" && reloaded.History().Count == 0,
+            "Begin over an active session replaces it: new start commit, no history, notes, failures or holds (also after a reload)");
+    }
+
+    static void EndConfirmation()
+    {
+        string? applied = SessionLifecycle.EndConfirmText(unreviewed: 0, applied: 2);
+        Check(applied == "End this session? This also clears the list of what was applied in this session.",
+            $"End Session with only applied history asks: {applied}");
+        string? open = SessionLifecycle.EndConfirmText(unreviewed: 3, applied: 0);
+        Check(open != null && open.Contains("3 change(s)") && open.Contains("haven't been reviewed") && open.Contains(SessionLifecycle.EndClearsApplied),
+            $"End Session with unreviewed changes names them and says it clears the applied list: {open}");
+        Check(SessionLifecycle.EndConfirmText(0, 0) == null, "End Session with nothing unreviewed and nothing applied doesn't ask");
     }
 
     static void Wording()

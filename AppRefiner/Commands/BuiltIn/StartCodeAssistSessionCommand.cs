@@ -88,15 +88,23 @@ namespace AppRefiner.Commands.BuiltIn
                 Debug.Log($"CodeAssist: start session for {projectName}: {choice}");
                 if (choice == SessionStartChoice.Cancel) return;
                 asked = choice != SessionStartChoice.New;
-                if (choice == SessionStartChoice.StartFresh) current.End();
-                // New and fresh begin below (after the baseline, or at HEAD over leftovers); a continued one is kept as it is.
+                // New and fresh begin below (after the baseline, or at HEAD over leftovers): Begin replaces the old state, so
+                // a fresh start that's cancelled or fails before then keeps the old session whole. A continued one is kept.
                 ledger = choice == SessionStartChoice.Continue ? null : current;
-                if (asked && waiting.Count > 0)
+                if (asked)
                 {
-                    // A sync can't run over them, whichever was chosen: review them first. Started fresh, at the current HEAD.
-                    if (ledger != null && repository.BaselineId is { } head) ledger.Begin(head);
-                    if (mainForm != null) ShowLeftovers(appDesigner, mainForm, target.Root, projectName, waiting.Count);
-                    return;
+                    // The agent may have changed files while the question was up: what's there now decides.
+                    waiting = LeftoverChanges(repository);
+                    if (waiting.Count > 0)
+                    {
+                        // A sync can't run over them, whichever was chosen: review them first. Started fresh, at the current HEAD.
+                        if (mainForm != null)
+                        {
+                            if (ledger != null && repository.BaselineId is { } head) ledger.Begin(head);
+                            ShowLeftovers(appDesigner, mainForm, target.Root, projectName, waiting.Count);
+                        }
+                        return;
+                    }
                 }
             }
 

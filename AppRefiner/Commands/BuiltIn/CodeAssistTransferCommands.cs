@@ -156,17 +156,21 @@ namespace AppRefiner.Commands.BuiltIn
         /// <summary>
         /// The import starts a session if none is going (at the folder's HEAD, before its tickets are made); one still going
         /// is continued or started fresh, as Start Session asks (without the leftover wording). False: cancelled, import
-        /// nothing. An open session's own ledger is used, so its window sees the change.
+        /// nothing. With the session's window open it's continued without asking (its own ledger, so the window sees any change).
         /// </summary>
         private static bool BeginOrContinue(AppDesignerProcess appDesigner, string root, string projectName)
         {
-            var ledger = CodeAssistSession.Find(root)?.Ledger ?? new SessionLedger(root);
-            var choice = SessionLifecycle.Decide(ledger,
-                () => StartCodeAssistSessionCommand.AskContinue(appDesigner, Title, projectName, ledger, 0, leftovers: false));
-            Debug.Log($"CodeAssist: import for {projectName}: {choice}");
+            // An open session window is the session the developer is in: the import joins it, without asking.
+            var live = CodeAssistSession.Find(root);
+            var ledger = live?.Ledger ?? new SessionLedger(root);
+            var choice = live != null
+                ? (ledger.IsActive ? SessionStartChoice.Continue : SessionStartChoice.New)
+                : SessionLifecycle.Decide(ledger,
+                    () => StartCodeAssistSessionCommand.AskContinue(appDesigner, Title, projectName, ledger, 0, leftovers: false));
+            Debug.Log($"CodeAssist: import for {projectName}: {choice}{(live != null ? " (session open)" : "")}");
             if (choice == SessionStartChoice.Cancel) return false;
             if (choice == SessionStartChoice.Continue) return true;
-            if (choice == SessionStartChoice.StartFresh) ledger.End();
+            // New, or fresh: Begin replaces whatever the ledger held.
             if (new SessionRepository(root).BaselineId is { } head) ledger.Begin(head);
             else Debug.Log($"CodeAssist: {root} has no commit to begin the session at");
             return true;
