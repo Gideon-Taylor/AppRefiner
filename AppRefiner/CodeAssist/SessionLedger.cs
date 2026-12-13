@@ -183,11 +183,14 @@ namespace AppRefiner.CodeAssist
             return FileChange.Modified;
         }
 
-        /// <summary>Drops holds, failure counts and progress notes for files that aren't changes any more. History stays.</summary>
+        /// <summary>
+        /// Drops holds and failure counts for files that aren't changes any more. History stays, and so do progress notes:
+        /// the agent reports progress on files it is only starting on (submitting and settling clear those).
+        /// </summary>
         public void Prune(IEnumerable<string> changedPaths)
         {
             var keep = new HashSet<string>(changedPaths.Select(Key), StringComparer.OrdinalIgnoreCase);
-            Update(() => RemoveExcept(state.Progress, keep) | RemoveExcept(state.Failures, keep) | RemoveExcept(state.Holds, keep));
+            Update(() => RemoveExcept(state.Failures, keep) | RemoveExcept(state.Holds, keep));
         }
 
         // ---- Plumbing

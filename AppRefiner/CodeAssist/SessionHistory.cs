@@ -22,6 +22,9 @@ namespace AppRefiner.CodeAssist
         /// <summary>The most diff lines a notice carries.</summary>
         public const int MaxDiffLines = 200;
 
+        /// <summary>The most characters of diff a notice carries (it rides on every kind of tool result).</summary>
+        public const int MaxDiffChars = 8000;
+
         /// <summary>
         /// Commits <paramref name="paths"/> as they are on disk as the new baseline (<see cref="SessionRepository.CommitPaths"/>)
         /// and records each as settled (<see cref="Settled"/>) with the outcome <paramref name="outcomeOf"/> gives it; null
@@ -42,7 +45,8 @@ namespace AppRefiner.CodeAssist
         /// baseline as it was before that. Records the settle in the history (a non-null <paramref name="outcome"/>, and
         /// only when the settle changed the file's baseline: a change undone before the save applied nothing), ends the
         /// file's hold, count and progress note (<see cref="Released"/>), and sends the agent the developer's fix as a diff
-        /// when the hold kept the agent's text and the saved text differs from it. Call it before the file's ticket is settled.
+        /// when the file was saved with changes (<see cref="TicketOutcome.AcceptedWithChanges"/>; not for the agent's own
+        /// version reformatted, or kept as written) and its hold kept the agent's text. Call it before the file's ticket is settled.
         /// </summary>
         public static void Settled(CodeAssistSession session, string path, string? beforeCommit, TicketOutcome? outcome)
         {
@@ -57,7 +61,7 @@ namespace AppRefiner.CodeAssist
             }
 
             var hold = Release(session, path);
-            if (hold?.AgentText is not { } agentText) return;
+            if (outcome != TicketOutcome.AcceptedWithChanges || hold?.AgentText is not { } agentText) return;
             string diff = UnifiedDiff(agentText, saved == null ? string.Empty : ReviewPlanner.Decode(saved));
             if (diff.Length > 0) session.Notice(new[] { new FileNotice(path, DeveloperFixNotice + diff) });
         }
@@ -81,7 +85,8 @@ namespace AppRefiner.CodeAssist
         /// <summary>
         /// The lines that differ, removed ones as "-line" and added ones as "+line", in file order (no context lines, no
         /// headers; line endings alone are no difference). Empty when nothing differs. At most <see cref="MaxDiffLines"/>
-        /// lines, then "… (N more lines)".
+        /// lines and <see cref="MaxDiffChars"/> characters (whole lines; a first line longer than that is cut), then
+        /// "… (N more lines)".
         /// </summary>
         public static string UnifiedDiff(string before, string after)
         {
@@ -89,8 +94,17 @@ namespace AppRefiner.CodeAssist
                 .Where(l => l.Type is ChangeType.Inserted or ChangeType.Deleted)
                 .Select(l => (l.Type == ChangeType.Inserted ? "+" : "-") + l.Text)
                 .ToList();
-            var text = new StringBuilder(string.Join("\n", changed.Take(MaxDiffLines)));
-            if (changed.Count > MaxDiffLines) text.Append($"\n… ({changed.Count - MaxDiffLines} more lines)");
+            var text = new StringBuilder();
+            int shown = 0;
+            foreach (string line in changed.Take(MaxDiffLines))
+            {
+                int length = text.Length + (shown > 0 ? 1 : 0) + line.Length;
+                if (length > MaxDiffChars && shown > 0) break;
+                if (shown > 0) text.Append('\n');
+                text.Append(length > MaxDiffChars ? line[..MaxDiffChars] + "…" : line);
+                shown++;
+            }
+            if (changed.Count > shown) text.Append($"\n… ({changed.Count - shown} more lines)");
             return text.ToString();
         }
 

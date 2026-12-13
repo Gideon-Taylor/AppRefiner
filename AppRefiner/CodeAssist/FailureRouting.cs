@@ -144,6 +144,9 @@ namespace AppRefiner.CodeAssist
         /// submit_changes refuses it) and tells the agent. A file the agent handed over (its own hold) becomes the
         /// developer's, keeping the agent's reason and text: from here on it is held whatever happens to the file, never sent
         /// back and never the agent's again. A hold that is already the developer's keeps its agent text and isn't announced twice.
+        /// With no agent text given or kept, the file's text on disk is kept as the agent's (it still is: nothing has gone
+        /// into the editor or been read back yet), so the developer's saved fix can go back to the agent as a diff
+        /// (<see cref="SessionHistory.Settled"/>).
         /// </summary>
         public static void HandToDeveloper(CodeAssistSession session, string path, string reason, string? agentText)
         {
@@ -151,9 +154,23 @@ namespace AppRefiner.CodeAssist
             var existing = session.Ledger.HoldFor(path);
             session.Ledger.SetHold(path, existing is { HandedOffByAgent: true }
                 ? existing with { HandedOffByAgent = false }
-                : new SessionLedger.Hold(reason, agentText ?? existing?.AgentText, DateTime.UtcNow, HandedOffByAgent: false));
+                : new SessionLedger.Hold(reason, agentText ?? existing?.AgentText ?? TextOnDisk(session, path), DateTime.UtcNow, HandedOffByAgent: false));
             if (existing is not { HandedOffByAgent: false })
                 session.Notice(new[] { new FileNotice(path, DeveloperFixingNotice) });
+        }
+
+        /// <summary>The file's text as it is on disk; null when it isn't there (the agent deleted it) or can't be read now.</summary>
+        private static string? TextOnDisk(CodeAssistSession session, string path)
+        {
+            try
+            {
+                return AgentFiles.ReadBytes(ProjectSync.SyncPaths.Absolute(session.Root, path)) is { } bytes ? ReviewPlanner.Decode(bytes) : null;
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: couldn't keep the agent's text of {path} for the hold: {ex.Message}");
+                return null;
+            }
         }
 
         /// <summary>

@@ -180,8 +180,8 @@ static class FailureRoutingTests
         var hold = session.Ledger.HoldFor(A);
         var notices = session.TakeNotices();
         Check(SubmissionGate.Evaluate(session, A) == Submission.Held && session.Ledger.FailureCount(A) == 2
-              && hold is { HandedOffByAgent: false, Reason: "still doesn't compile", AgentText: null },
-            "hand over: Evaluate is Held, FailureCount 2, a developer hold with the reason");
+              && hold is { HandedOffByAgent: false, Reason: "still doesn't compile", AgentText: "one" },
+            "hand over: Evaluate is Held, FailureCount 2, a developer hold with the reason and the agent's text as it was on disk");
         Check(notices.Count == 1 && notices[0].Path == A
               && notices[0].Why == "the developer is fixing this in App Designer after it failed to apply: don't edit it; you'll get their fix when they save",
             "hand over: the agent is told with a notice");
