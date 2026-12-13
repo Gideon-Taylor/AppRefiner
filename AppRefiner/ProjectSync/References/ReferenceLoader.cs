@@ -301,6 +301,8 @@ namespace AppRefiner.ProjectSync.References
             }
             if (TryReuse(node)) return;
 
+            // The filter's owner check and the fetch read the same definition: one read for both (this reference only).
+            using var sharedRead = GenericDefinitionReader.ShareReads();
             string? skipReason = filter.Reject(SubjectFor(reference), dataManager);
             if (skipReason != null)
             {

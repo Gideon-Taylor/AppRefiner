@@ -51,8 +51,10 @@ namespace AppRefiner.Database.Models
     /// <summary>
     /// Reads <see cref="GenericDefinition"/>s through <see cref="IDataManager.GetRecordsWithField"/>
     /// and <see cref="IDataManager.QueryRecordRows"/>. Which tables have which key column is
-    /// cached per data manager; definitions are cached for a few seconds so the filter's owner
-    /// check and the export share one read.
+    /// cached per data manager. Definitions are never kept between reads: every read goes to the
+    /// database, so a read after a save (an apply's read-back, a save resync) sees the save.
+    /// The one exception is opt-in: inside <see cref="ShareReads"/> a repeated read of the same
+    /// definition is answered from the first, so sync's owner check and export share one read.
     /// </summary>
     public static class GenericDefinitionReader
     {
@@ -60,22 +62,71 @@ namespace AppRefiner.Database.Models
 
         private static readonly Regex SafeName = new("^[A-Z0-9_#@$]+$", RegexOptions.Compiled);
         private static readonly ConditionalWeakTable<IDataManager, Dictionary<string, List<(string RecName, string SqlTableName)>>> FieldTables = new();
-        private static readonly object CacheLock = new();
-        private static (IDataManager DataManager, string Key, DateTime At, GenericDefinition? Definition)? cached;
+        private static readonly AsyncLocal<SharedRead?> Sharing = new();
 
-        /// <summary>Null if the main table has no row for <paramref name="keyValues"/>.</summary>
-        public static GenericDefinition? Read(IDataManager dataManager, GenericDefinitionSpec spec, IReadOnlyList<string> keyValues)
+        /// <summary>The last definition read inside one <see cref="ShareReads"/> scope.</summary>
+        private sealed class SharedRead : IDisposable
         {
-            string cacheKey = spec.Kind + "\u0001" + string.Join("\u0001", keyValues);
-            lock (CacheLock)
+            private readonly SharedRead? outer;
+            private bool closed;
+            private (IDataManager DataManager, string Key, GenericDefinition? Definition)? last;
+
+            public SharedRead(SharedRead? outer) => this.outer = outer;
+
+            public bool TryGet(IDataManager dataManager, string key, out GenericDefinition? definition)
             {
-                if (cached != null && ReferenceEquals(cached.Value.DataManager, dataManager) && cached.Value.Key == cacheKey
-                    && DateTime.UtcNow - cached.Value.At < TimeSpan.FromSeconds(30))
-                    return cached.Value.Definition;
+                lock (this)
+                {
+                    bool hit = !closed && last is { } l && ReferenceEquals(l.DataManager, dataManager) && l.Key == key;
+                    definition = hit ? last!.Value.Definition : null;
+                    return hit;
+                }
             }
 
+            public void Set(IDataManager dataManager, string key, GenericDefinition? definition)
+            {
+                lock (this) if (!closed) last = (dataManager, key, definition);
+            }
+
+            public void Dispose()
+            {
+                // Closed as well as unhooked: a task started inside the scope still holds this object.
+                lock (this) { closed = true; last = null; }
+                if (ReferenceEquals(Sharing.Value, this)) Sharing.Value = outer;
+            }
+        }
+
+        /// <summary>
+        /// Until the result is disposed, a <see cref="Read"/> of the definition this scope read last is
+        /// answered from that read instead of the database. For one item's owner check and export in a
+        /// sync pass, which read the same definition back to back; nothing is kept once the scope ends.
+        /// <para>
+        /// Never hold one across a database write, or across anything that waits for App Designer to
+        /// save: the read after it would get the rows from before. Outside a scope there is nothing to
+        /// go stale, which is why the apply, read-back, re-baseline and save-resync reads need no
+        /// invalidation.
+        /// </para>
+        /// </summary>
+        public static IDisposable ShareReads()
+        {
+            var scope = new SharedRead(Sharing.Value);
+            Sharing.Value = scope;
+            return scope;
+        }
+
+        /// <summary>
+        /// Null if the main table has no row for <paramref name="keyValues"/>. Read from the database
+        /// every time, except a repeat inside <see cref="ShareReads"/>.
+        /// </summary>
+        public static GenericDefinition? Read(IDataManager dataManager, GenericDefinitionSpec spec, IReadOnlyList<string> keyValues)
+        {
+            var scope = Sharing.Value;
+            if (scope == null) return ReadUncached(dataManager, spec, keyValues);
+
+            string key = spec.Kind + "\u0001" + string.Join("\u0001", keyValues);
+            if (scope.TryGet(dataManager, key, out var shared)) return shared;
             var definition = ReadUncached(dataManager, spec, keyValues);
-            lock (CacheLock) cached = (dataManager, cacheKey, DateTime.UtcNow, definition);
+            scope.Set(dataManager, key, definition);
             return definition;
         }
 
