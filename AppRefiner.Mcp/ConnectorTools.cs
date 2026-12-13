@@ -199,7 +199,8 @@ namespace AppRefiner.Mcp
                      "or a save in App Designer since your baseline refuse the submission, with what to fix (submitted: false). " +
                      "If you can't fix an error, submit with developerFix explaining what you tried: the files that fail a check are " +
                      "handed to the developer (handedToDeveloper), who fixes them in App Designer, and the call answers at once. " +
-                     "While the developer is fixing a file, submitting it is refused: don't edit it, you'll get their fix when they save. " +
+                     "To take a handed-off file back, fix it and submit it again without developerFix. " +
+                     "A file the developer took over after a failed apply is theirs: submitting it is refused, so don't edit it; you'll get their fix when they save. " +
                      "Otherwise it opens a ticket and shows the change in the developer's review window, then waits up to a minute. " +
                      "The answer per file: accepted (saved in App Designer as you wrote it, or marked done), accepted with changes " +
                      "(saved differently: re-read the file), or declined (with the developer's reason if given). If the developer " +

@@ -390,9 +390,10 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   - A file that fails to apply comes back once in `returnedFiles` with the error: fix it and submit it
     again. If it fails again, the developer fixes it.
   - If you can't fix an error, submit with `developerFix` explaining what you tried: the files that fail
-    a check are handed to the developer (`handedToDeveloper`), who fixes them in App Designer.
-  - While the developer is fixing a file, submitting it is refused. Don't edit it: you'll get their fix
-    when they save.
+    a check are handed to the developer (`handedToDeveloper`), who fixes them in App Designer. The
+    call answers at once. To take a handed-off file back, fix it and submit it again without `developerFix`.
+  - A file the developer took over after a failed apply is theirs: submitting it is refused. Don't edit
+    it: you'll get their fix when they save.
 - `report_progress`: use it to say what you're working on (optional): a short note (at most 200
   characters) for the files you're starting on. The developer sees it in review until you submit them.
 - `request_definition_work`: asks the developer for App Designer work you can't do in files (a change

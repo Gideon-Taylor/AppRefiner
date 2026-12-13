@@ -278,14 +278,7 @@ namespace AppRefiner.CodeAssist.Connector
             paths = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
             // The developer took the file over (a failed Apply, Fix It Myself): it isn't the agent's to submit until that's settled.
-            if (paths.FirstOrDefault(p => session.Ledger.HoldFor(p) is { HandedOffByAgent: false }) is { } held)
-            {
-                return new JsonObject
-                {
-                    ["submitted"] = false,
-                    ["why"] = $"The developer is fixing {held} in App Designer. Don't edit it: you'll get their fix when they save.",
-                };
-            }
+            if (DeveloperHeld(session, paths) is { } heldRefusal) return heldRefusal;
 
             var changes = session.Repository.Changes();
             var changed = paths.Select(p => changes.FirstOrDefault(c => string.Equals(c.Path, p, StringComparison.OrdinalIgnoreCase))
@@ -301,6 +294,8 @@ namespace AppRefiner.CodeAssist.Connector
             }
 
             var items = ReviewPlanner.Plan(session, changed);
+            // Busy while it was planned: the planner gave up on it, so none of the checks below would see it.
+            if (BeingWrittenPath(items) is { } unplanned) return ChangedWhileChecked(unplanned);
             if (items.FirstOrDefault(i => i.IsReference) is { } reference)
                 throw new ConnectorRefusal($"{reference.Path} is in .refs/, which is read-only context and never applied.", ConnectorProtocol.ErrorInvalid);
 
@@ -401,6 +396,9 @@ namespace AppRefiner.CodeAssist.Connector
                 submitted.Add((path, hash));
             }
 
+            // The developer may have taken a file over (Fix It Myself) while this call checked it.
+            if (DeveloperHeld(session, paths) is { } heldNow) return heldNow;
+
             // Holds first: a file handed to the developer never shows as the agent's submitted file in between.
             var now = DateTime.UtcNow;
             foreach (string path in handed)
@@ -436,8 +434,8 @@ namespace AppRefiner.CodeAssist.Connector
                 handedResult["submitted"] = true;
                 handedResult["files"] = FilesJson(ticket);
                 handedResult["handedToDeveloper"] = Array(handed);
-                handedResult["note"] = "The developer fixes the files in handedToDeveloper in App Designer. Don't edit them: you'll get their fix when " +
-                                       "they save. The answer comes in ticketsClosed on a later call (or ask list_tickets)." +
+                handedResult["note"] = "The developer fixes the files in handedToDeveloper in App Designer; the answer comes in ticketsClosed on a " +
+                                       "later call (or ask list_tickets). To take one back, fix it and submit it again without developerFix." +
                                        (handed.Count < paths.Count ? " The other files were submitted as usual." : "");
                 if (conflictNote != null) handedResult["checkNote"] = conflictNote;
                 return handedResult;
@@ -467,6 +465,19 @@ namespace AppRefiner.CodeAssist.Connector
             if (conflictNote != null) result["checkNote"] = conflictNote;
             return result;
         }
+
+        /// <summary>The refusal for the first of these files the developer took over (a hold the agent didn't hand off), else null.</summary>
+        private static JsonObject? DeveloperHeld(CodeAssistSession session, IEnumerable<string> paths) =>
+            paths.FirstOrDefault(p => session.Ledger.HoldFor(p) is { HandedOffByAgent: false }) is { } held
+                ? new JsonObject
+                {
+                    ["submitted"] = false,
+                    ["why"] = $"The developer is fixing {held} in App Designer. Don't edit it: you'll get their fix when they save.",
+                }
+                : null;
+
+        /// <summary>The first file the planner couldn't read because the agent was writing it (so it was never checked), else null.</summary>
+        internal static string? BeingWrittenPath(IEnumerable<ReviewItem> items) => items.FirstOrDefault(i => i.BeingWritten)?.Path;
 
         /// <summary>The file's hash (<see cref="ReviewState.HashOf"/>), or null while the agent is still writing it.</summary>
         private static string? HashOrBusy(CodeAssistSession session, string path)

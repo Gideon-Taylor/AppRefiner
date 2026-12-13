@@ -39,6 +39,8 @@ static class ConnectorGateTests
             WithSession(ReturnedWakesSubmit);
             WithSession(ListTicketsMarksReturnedReported);
             WithSession(BusyFileRefused);
+            WithSession(HandOffHoldsOnlyTheHandedContent);
+            BeingWrittenIsRefused();
             Protocol();
         }
         finally { SubmitWait = wait; }
@@ -285,6 +287,43 @@ static class ConnectorGateTests
               && (result["why"]?.ToString() ?? "").Contains($"{Doc} changed (or is still being written) while AppRefiner checked it")
               && session.Tickets.LatestFor(Doc) == null,
             "submit_changes refuses a busy file: " + result["why"]);
+    }
+
+    // The planner turns a file that's busy while it plans into an item with BeingWritten and no program or plan, which
+    // no check looks at. No file is read during planning without a database, so the lock can't be timed to land there:
+    // this proves the rule submit_changes applies to the planner's items (any BeingWritten item names the refused path),
+    // not the wiring after Plan. BusyFileRefused covers a file locked for the whole call (refused at the first hash).
+    static void BeingWrittenIsRefused()
+    {
+        var rule = typeof(ConnectorTools).GetMethod("BeingWrittenPath", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
+        var fine = new ReviewItem(new ChangedFile("a.pcode", FileChange.Modified), ReviewCategory.Code);
+        var busy = new ReviewItem(new ChangedFile("b.pcode", FileChange.Modified), ReviewCategory.Other) { BeingWritten = true };
+        Check((string?)rule.Invoke(null, new object[] { new[] { fine, busy } }) == "b.pcode"
+              && rule.Invoke(null, new object[] { new[] { fine } }) == null,
+            "a file the planner found busy (BeingWritten) is the one submit_changes refuses; none, none");
+    }
+
+    static void HandOffHoldsOnlyTheHandedContent(CodeAssistSession session, ConnectorTools tools)
+    {
+        Write(session.Root, Bad, BadText);
+        var handedOff = Submit(tools, session, "can't fix it", Bad);
+        Check(SubmissionGate.Evaluate(session, Bad) == Submission.Held && SubmissionGate.Allows(SubmissionGate.Evaluate(session, Bad)),
+            "hand-off: held as handed off");
+        Check((handedOff["note"]?.ToString() ?? "").Contains("submit it again without developerFix"), "hand-off: the note says how to take the file back");
+        Write(session.Root, Bad, BadText + "/* more */\n");
+        Check(SubmissionGate.Evaluate(session, Bad) == Submission.ChangedSinceSubmit && session.Ledger.HoldFor(Bad) != null,
+            "hand-off: edited after the hand-off, the file isn't appliable (ChangedSinceSubmit) though the hold stands");
+        Write(session.Root, Bad, BadText);
+        Check(SubmissionGate.Evaluate(session, Bad) == Submission.Held, "hand-off: back to the handed-off content, held again");
+        session.Tickets.Settle(Bad, TicketOutcome.Declined, "no");
+        Check(SubmissionGate.Evaluate(session, Bad) == Submission.ChangedSinceSubmit, "hand-off: with no open ticket, nothing vouches for the content");
+        // The developer took it over: theirs whatever the content.
+        session.Ledger.SetHold(Bad, new SessionLedger.Hold("x", null, DateTime.UtcNow, false));
+        Write(session.Root, Bad, "anything");
+        Check(SubmissionGate.Evaluate(session, Bad) == Submission.Held, "a hold the developer took stays Held whatever the content");
+        var refused = Submit(tools, session, "still can't", Bad);
+        Check(refused["submitted"]?.GetValue<bool>() == false && (refused["why"]?.ToString() ?? "").Contains("The developer is fixing"),
+            "a file the developer took over is refused even with developerFix");
     }
 
     // ---- protocol

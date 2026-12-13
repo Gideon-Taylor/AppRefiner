@@ -11,7 +11,10 @@ namespace AppRefiner.CodeAssist
         ChangedSinceSubmit,
         /// <summary>Sent back to the agent, and not touched since.</summary>
         Returned,
-        /// <summary>The developer is fixing it (a hold in the session ledger): theirs to apply, whatever the tickets say.</summary>
+        /// <summary>
+        /// The developer is fixing it (a hold in the session ledger). A file the developer took over is theirs to apply,
+        /// whatever the tickets say; one the agent handed off (developerFix) only while it's still what the agent handed off.
+        /// </summary>
         Held,
     }
 
@@ -23,7 +26,8 @@ namespace AppRefiner.CodeAssist
     {
         public static Submission Evaluate(CodeAssistSession session, string path)
         {
-            if (session.Ledger.HoldFor(path) != null) return Submission.Held;
+            var hold = session.Ledger.HoldFor(path);
+            if (hold is { HandedOffByAgent: false }) return Submission.Held;
             string hash;
             // The agent is writing it: whatever was submitted, this isn't it (yet).
             try { hash = ReviewState.HashOf(session.Root, path); }
@@ -32,8 +36,12 @@ namespace AppRefiner.CodeAssist
             {
                 var entry = open.Files.FirstOrDefault(f => f.Outcome == null && TicketStore.SamePath(f.Path, path));
                 // No hash: a ticket from before hashes were recorded, which can't vouch for the content.
-                return entry?.Sha256 != null && entry.Sha256 == hash ? Submission.Submitted : Submission.ChangedSinceSubmit;
+                // Handed off by the agent: held only as the content its ticket vouches for. Edited since, it's the agent's again.
+                return entry?.Sha256 == null || entry.Sha256 != hash ? Submission.ChangedSinceSubmit
+                    : hold != null ? Submission.Held : Submission.Submitted;
             }
+            // A hand-off with no open ticket has nothing to vouch for the content.
+            if (hold != null) return Submission.ChangedSinceSubmit;
             if (session.Tickets.LatestFor(path) is { } latest && latest.File.Outcome == TicketOutcome.Returned && latest.File.Sha256 == hash)
                 return Submission.Returned;
             return Submission.NotSubmitted;
