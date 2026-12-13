@@ -414,7 +414,8 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   (overlaps, outside the page, labels running into controls) listed. Changes nothing.
 
 Every answer lists `changedByAppRefiner`: files AppRefiner changed since your last call (a program
-saved in App Designer and read back, a change the developer rejected), and `ticketsClosed`: your
+saved in App Designer and read back, a change the developer rejected) or that it has something to
+tell you about (the developer is fixing a file: leave it alone), each with why, and `ticketsClosed`: your
 submissions and requests the developer answered (`ticketsDeferred`, when present, lists requests put
 off until later). `returnedFiles`, when present, lists submitted files that failed to apply, each with
 its ticket, path and error: fix them and submit them again. Each answer is reported once: a ticket

@@ -1037,8 +1037,10 @@ namespace AppRefiner.Dialogs
                         return true;
                     }
                     if (!inCycle) messages.Add(result.Message);
-                    messages.Add(item.Program != null
-                        ? $"{display}: yours to fix. Fix It Myself (right-click it) puts it into App Designer's editor."
+                    // A class that was created but whose code wasn't saved: its message says to apply it again, which still stands.
+                    bool applyAgain = !inCycle && result.ChangedDatabase && !result.SelfCommitted && item.Program != null;
+                    messages.Add(applyAgain ? $"{display}: it's yours now (the agent is told to leave it). Apply it again, or use Fix It Myself (right-click it) to put it into App Designer's editor."
+                        : item.Program != null ? $"{display}: yours to fix. Fix It Myself (right-click it) puts it into App Designer's editor."
                         : $"{display}: yours to fix in App Designer, then Mark Done");
                     return true;
                 default:
@@ -1222,13 +1224,20 @@ namespace AppRefiner.Dialogs
                                 // Members saved in full stay applied; the rest failed (what depends on them isn't attempted).
                                 failed.UnionWith(members.Where(m => !memberResults.Any(r => r.Path.Equals(m.Path, StringComparison.OrdinalIgnoreCase) && r.Result.Applied))
                                     .Select(m => m.Path));
-                                // Each member that failed goes to the agent or the developer by its own cause (a member with no
-                                // result of its own, or one the environment failed, goes nowhere: the cycle's message says it).
+                                // The member whose step failed goes to the agent or the developer by its own cause; the others only
+                                // when the cycle left the database partly changed, and then only those left saved or stubbed.
+                                var routes = FailureRouting.CycleFailures(cycleResult);
+                                foreach (var (path, memberResult, partly) in routes)
+                                {
+                                    var member = members.FirstOrDefault(m => m.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+                                    if (member != null) reload |= await RouteFailedApplyAsync(member, memberResult, partly, messages, inCycle: true);
+                                }
+                                // Never left out of the editor by routing alone: a compile error that wasn't routed (no outcome) goes in as before.
                                 foreach (var (path, memberResult) in memberResults)
                                 {
-                                    if (memberResult.Applied) continue;
+                                    if (memberResult.Compile is not { } memberCompile || routes.Any(r => r.Path.Equals(path, StringComparison.OrdinalIgnoreCase))) continue;
                                     var member = members.FirstOrDefault(m => m.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
-                                    if (member != null) reload |= await RouteFailedApplyAsync(member, memberResult, cycleResult.ChangedDatabase, messages, inCycle: true);
+                                    if (member != null) messages.Add(await ApplyToEditorAfterCompileErrorAsync(member, memberResult, memberCompile));
                                 }
                             }
                             continue;

@@ -18,6 +18,9 @@ static class FailureRoutingTests
         DescribeCompile();
         OutcomeCauses();
         CanFixMyself();
+        CycleFailures();
+        WithRoot(CycleRestoredGoesBackToTheAgent);
+        WithRoot(CycleLeftPartlyChangedIsTheDevelopers);
         WithRoot(SendBackThenHandOver);
         WithRoot(HandOffHoldBecomesDevelopers);
         WithRoot(HandleRoutes);
@@ -267,5 +270,95 @@ static class FailureRoutingTests
         var held = FailureRouting.Handle(session, A, Failed("No database connection. Connect, then apply again."), false);
         Check(held.Route == FailureRoute.None && session.Ledger.FailureCount(A) == 0 && session.Ledger.HoldFor(A) == handOff,
             "an environment failure of a held file leaves the hold as it is (a hand-off stays the agent's hand-off)");
+    }
+
+    const string CA = "app_packages/ZZ_P/A.pcode", CB = "app_packages/ZZ_P/B.pcode", CC = "app_packages/ZZ_P/C.pcode";
+
+    // A stub-route cycle: B and C stubbed, A's full save didn't compile. The cycle committed on the way (ChangedDatabase).
+    static ManagedApplyResult Cycle(CycleOutcome? outcome, bool bApplied = false, string aText = "class A\n   method M()\nend-class;\n")
+    {
+        var a = new ManagedApplyResult(false, "A doesn't compile: Expecting ;. It's in the editor to fix.")
+            { Compile = new CompileError("Expecting ;", 12, 17), SubmittedText = aText, ChangedDatabase = true };
+        var b = bApplied ? new ManagedApplyResult(true, "Applied: B.")
+            : new ManagedApplyResult(false, "B not applied: it can only be saved together with the others in its cycle.") { ChangedDatabase = true };
+        var c = new ManagedApplyResult(false, "C not applied: it can only be saved together with the others in its cycle.") { ChangedDatabase = true };
+        return new ManagedApplyResult(false, "A, B, C: ... A didn't compile.")
+            { ChangedDatabase = true, Members = new[] { (CA, a), (CB, b), (CC, c) }, Cycle = outcome };
+    }
+
+    static void CycleFailures()
+    {
+        var restored = FailureRouting.CycleFailures(Cycle(new CycleOutcome(CA, false, Array.Empty<string>(), Array.Empty<string>())));
+        Check(restored.Count == 1 && restored[0].Path == CA && !restored[0].CycleChangedDatabase
+              && FailureRouting.Classify(restored[0].Result, restored[0].CycleChangedDatabase) == ApplyFailureCause.Content,
+            "cycle, everything put back: only the member that failed is routed, by its own cause (Content)");
+
+        var runFailed = new ManagedApplyResult(false, "x") { Cycle = new CycleOutcome(CA, false, Array.Empty<string>(), Array.Empty<string>()),
+            ChangedDatabase = true, Members = new[] { (CA, new ManagedApplyResult(false, "A not applied: the run failed at Execute (Timeout).") { ChangedDatabase = true }) } };
+        var env = FailureRouting.CycleFailures(runFailed);
+        Check(env.Count == 1 && FailureRouting.Classify(env[0].Result, env[0].CycleChangedDatabase) == ApplyFailureCause.Environment,
+            "cycle, everything put back: the failed member's ChangedDatabase (stubs on the way) doesn't make it Partial");
+
+        var leftStub = FailureRouting.CycleFailures(Cycle(new CycleOutcome(CA, true, Array.Empty<string>(), new[] { CC })));
+        Check(leftStub.Select(r => r.Path).SequenceEqual(new[] { CA, CC }) && leftStub.All(r => r.CycleChangedDatabase)
+              && leftStub.All(r => FailureRouting.Classify(r.Result, r.CycleChangedDatabase) == ApplyFailureCause.Partial),
+            "cycle, a stub left: the failed member and the member left a stub are Partial; the member put back isn't routed");
+
+        var leftSaved = FailureRouting.CycleFailures(Cycle(new CycleOutcome(CA, true, new[] { CB }, Array.Empty<string>()), bApplied: true));
+        Check(leftSaved.Select(r => r.Path).SequenceEqual(new[] { CA }) && leftSaved[0].CycleChangedDatabase,
+            "cycle, a member saved in full: the failed member is Partial; the applied member is settled, not held; the third isn't routed");
+
+        var failedIsStub = FailureRouting.CycleFailures(Cycle(new CycleOutcome(CA, true, Array.Empty<string>(), new[] { CA, CC })));
+        Check(failedIsStub.Select(r => r.Path).SequenceEqual(new[] { CA, CC }), "cycle: a failed member that is also left a stub is routed once");
+
+        Check(FailureRouting.CycleFailures(Cycle(null)).Count == 0
+              && FailureRouting.CycleFailures(new ManagedApplyResult(false, "No database connection. Connect, then apply again.")).Count == 0,
+            "cycle refused before it ran (no outcome): nobody is routed");
+
+        var problems = new ManagedApplyResult(false, "B can't be applied: bad. None of A, B was applied.")
+        {
+            Cycle = new CycleOutcome(CB, false, Array.Empty<string>(), Array.Empty<string>()),
+            Members = new[] { (CB, new ManagedApplyResult(false, "B can't be applied: bad") { Cause = ApplyFailureCause.Content }) },
+        };
+        var pre = FailureRouting.CycleFailures(problems);
+        Check(pre.Count == 1 && pre[0].Path == CB && FailureRouting.Classify(pre[0].Result, pre[0].CycleChangedDatabase) == ApplyFailureCause.Content,
+            "cycle pre-check: only the member whose plan has problems is routed (Content)");
+    }
+
+    static FailureDecision[] RouteCycle(CodeAssistSession session, ManagedApplyResult cycle) =>
+        FailureRouting.CycleFailures(cycle).Select(r => FailureRouting.Handle(session, r.Path, r.Result, r.CycleChangedDatabase)).ToArray();
+
+    // The review finding: a stub-route cycle whose stubs were all put back, with a compile error in the agent's code.
+    static void CycleRestoredGoesBackToTheAgent(string root)
+    {
+        var session = Session(root);
+        Write(root, CA, "class A\n   method M()\nend-class;\n");
+        Write(root, CB, "b");
+        Write(root, CC, "c");
+        session.Tickets.Create("s", new[] { CA, CB, CC }.Select(p => (p, ReviewState.HashOf(root, p))).ToList());
+        var decisions = RouteCycle(session, Cycle(new CycleOutcome(CA, false, Array.Empty<string>(), Array.Empty<string>())));
+        Check(decisions.Length == 1 && decisions[0].Route == FailureRoute.Agent && decisions[0].Error == "line 2: Expecting ;\n   method M()"
+              && SubmissionGate.Evaluate(session, CA) == Submission.Returned,
+            "stub-route cycle put back, compile error in the agent's code: sent back to the agent with the line");
+        Check(new[] { CB, CC }.All(p => SubmissionGate.Evaluate(session, p) == Submission.Submitted && session.Ledger.HoldFor(p) == null
+                                         && session.Ledger.FailureCount(p) == 0)
+              && session.Ledger.HoldFor(CA) == null && session.TakeNotices().Count == 0,
+            "the other members aren't touched: no hold, no count, no notice");
+    }
+
+    static void CycleLeftPartlyChangedIsTheDevelopers(string root)
+    {
+        var session = Session(root);
+        Write(root, CA, "class A\n   method M()\nend-class;\n");
+        Write(root, CB, "b");
+        Write(root, CC, "c");
+        session.Tickets.Create("s", new[] { CA, CB, CC }.Select(p => (p, ReviewState.HashOf(root, p))).ToList());
+        var decisions = RouteCycle(session, Cycle(new CycleOutcome(CA, true, Array.Empty<string>(), new[] { CC })));
+        Check(decisions.Length == 2 && decisions.All(d => d.Route == FailureRoute.Developer)
+              && session.Ledger.HoldFor(CA) is { HandedOffByAgent: false } && session.Ledger.HoldFor(CC) is { HandedOffByAgent: false },
+            "cycle left partly changed: the failed member and the one left a stub are the developer's");
+        Check(session.Ledger.HoldFor(CB) == null && session.Ledger.FailureCount(CB) == 0 && SubmissionGate.Evaluate(session, CB) == Submission.Submitted
+              && session.TakeNotices().Select(n => n.Path).OrderBy(p => p).SequenceEqual(new[] { CA, CC }),
+            "the member that was put back isn't held, counted or announced");
     }
 }

@@ -330,6 +330,9 @@ namespace AppRefiner.CodeAssist.Managed
             string? failedPath = null;
             ManagedApplyResult? failedResult = null;
             bool changed = false;
+            // What the failure left behind (CycleOutcome): stubs not put back, and whether a step threw after an earlier commit.
+            var leftStubbed = new List<string>();
+            bool threwAfterChange = false, restoreFailed = false;
 
             await session.ResyncLock.WaitAsync().ConfigureAwait(false);
             try
@@ -353,6 +356,7 @@ namespace AppRefiner.CodeAssist.Managed
                         // Problems are in what the agent wrote in this member: it alone carries that (the others aren't at fault).
                         return plan.Problems.Count == 0 ? refused : refused with
                         {
+                            Cycle = new CycleOutcome(item.Path, false, Array.Empty<string>(), Array.Empty<string>()),
                             Members = new[] { (item.Path, new ManagedApplyResult(false, $"{plan.Display} can't be applied: {string.Join(" ", plan.Problems)}")
                                 { Cause = ApplyFailureCause.Content }) },
                         };
@@ -499,6 +503,7 @@ namespace AppRefiner.CodeAssist.Managed
                         logs.Add($"Run {n} ({step.Kind} {p.Plan.Name}): failed: {ex.Message}");
                         // Whether this run committed is unknown: count it as a change (review plans again), and put a stub
                         // that may have been saved back too (saving the old text again, or deleting a missing program, is harmless).
+                        threwAfterChange = changed;
                         changed = true;
                         if (step.Kind == StepKind.Stub) stubbed.Add(step.Path);
                         (failedPath, failedResult) = (step.Path, new ManagedApplyResult(false, $"{display} not applied: running it failed ({ex.Message})."));
@@ -515,10 +520,12 @@ namespace AppRefiner.CodeAssist.Managed
                     catch (Exception ex)
                     {
                         Debug.LogException(ex, "CodeAssist: putting the cycle's stubs back failed");
+                        restoreFailed = true;
                         var left = RestorePlan(members, stubbed, fullSaved).Where(r => !restored.Contains(r.Path, Paths)).Select(r => byPath[r.Path].Plan.Display).ToList();
                         restoreNotes.Add($"Putting the stubs back failed ({ex.Message})." +
                             (left.Count > 0 ? $" Still a stub in the database: {string.Join(", ", left)}. Fix {(left.Count == 1 ? "it" : "them")} in App Designer (the old version is the synced file)." : ""));
                     }
+                    leftStubbed.AddRange(RestorePlan(members, stubbed, fullSaved).Where(r => !restored.Contains(r.Path, Paths)).Select(r => r.Path));
                 }
             }
             finally
@@ -548,7 +555,9 @@ namespace AppRefiner.CodeAssist.Managed
             }
             if (failedPath != null && failedResult != null) results[failedPath] = failedResult with { ChangedDatabase = changed };
             foreach (var p in prepared.Where(p => !results.ContainsKey(p.Member.Path)))
-                results[p.Member.Path] = new ManagedApplyResult(false, $"{p.Plan.Display} not applied: it can only be saved together with the others in its cycle.") { ChangedDatabase = changed };
+                results[p.Member.Path] = new ManagedApplyResult(false, leftStubbed.Contains(p.Member.Path, Paths)
+                    ? $"{p.Plan.Display} not applied, and it is left as a stub in the database: fix it in App Designer (its old version is the synced file)."
+                    : $"{p.Plan.Display} not applied: it can only be saved together with the others in its cycle.") { ChangedDatabase = changed };
 
             string log = string.Join("\n\n", logs);
             string why = Why(prepared.Count > 0 ? prepared.Select(p => (ProgramKeys?)p.Keys) : cycle.Select(i => i.Program));
@@ -574,7 +583,13 @@ namespace AppRefiner.CodeAssist.Managed
             foreach (string gap in DeclarationGaps(prepared.Select(p => p.Member).ToList(), fullSaved)) message.Append(gap).Append(' ');
             var notApplied = ordered.Where(o => !o.Item2.Applied && !Paths.Equals(o.Path, failedPath)).Select(o => Find(prepared, o.Path).Plan.Name).ToList();
             if (notApplied.Count > 0) message.Append($"Not applied: {string.Join(", ", notApplied)}.");
-            return new ManagedApplyResult(false, message.ToString().Trim(), log) { ChangedDatabase = changed, Members = ordered };
+            bool leftPartlyChanged = fullSaved.Count > 0 || leftStubbed.Count > 0 || restoreFailed || threwAfterChange;
+            return new ManagedApplyResult(false, message.ToString().Trim(), log)
+            {
+                ChangedDatabase = changed,
+                Members = ordered,
+                Cycle = new CycleOutcome(failedPath, leftPartlyChanged, fullSaved.ToList(), leftStubbed),
+            };
         }
 
         private static Prepared Find(List<Prepared> prepared, string path) => prepared.First(p => Paths.Equals(p.Member.Path, path));
