@@ -347,8 +347,16 @@ namespace AppRefiner.CodeAssist.Managed
                     if (plan == null) return new ManagedApplyResult(false, $"AppRefiner can't apply {item.Path}, so none of {names} was applied.");
                     var outside = plan.Waiting.Where(w => w.SatisfiedBy == null || !inCycle.Contains(w.SatisfiedBy)).ToList();
                     if (plan.Problems.Count > 0 || outside.Count > 0)
-                        return new ManagedApplyResult(false, $"{plan.Display} can't be applied: " +
+                    {
+                        var refused = new ManagedApplyResult(false, $"{plan.Display} can't be applied: " +
                             string.Join(" ", plan.Problems.Concat(outside.Select(w => w.Message))) + $" None of {names} was applied.");
+                        // Problems are in what the agent wrote in this member: it alone carries that (the others aren't at fault).
+                        return plan.Problems.Count == 0 ? refused : refused with
+                        {
+                            Members = new[] { (item.Path, new ManagedApplyResult(false, $"{plan.Display} can't be applied: {string.Join(" ", plan.Problems)}")
+                                { Cause = ApplyFailureCause.Content }) },
+                        };
+                    }
                     if (plan.Program == null || plan.SavesProgram is not { } keys || plan.SubmittedText == null || !PeopleCodeChanges.Supports(keys))
                         return new ManagedApplyResult(false, $"{plan.Display} isn't a program AppRefiner can save, so none of {names} was applied.");
                     bool isClass = AppClassChanges.Supports(keys);
@@ -412,7 +420,8 @@ namespace AppRefiner.CodeAssist.Managed
                             logs.Add($"Run {n} (create {p.Plan.Name}):\n{created.Log}");
                             if (!created.Ok)
                             {
-                                (failedPath, failedResult) = (step.Path, new ManagedApplyResult(false, $"{display} not applied: creating the class failed ({created.Why}).", created.Log));
+                                (failedPath, failedResult) = (step.Path, new ManagedApplyResult(false, $"{display} not applied: creating the class failed ({created.Why}).", created.Log)
+                                    { Cause = ManagedApplier.CauseOf(created) });
                                 break;
                             }
                             changed = true;
@@ -479,7 +488,7 @@ namespace AppRefiner.CodeAssist.Managed
                         else if (PeopleCodeSave.IsAlreadyExists(saved.Log))
                             failedResult = new ManagedApplyResult(false, $"{display} not applied: it already exists in the database (created since review " +
                                 "checked it). Get it (get_definition) and edit that instead.", saved.Log);
-                        else failedResult = new ManagedApplyResult(false, $"{display} not applied: {saved.Why}.", saved.Log);
+                        else failedResult = new ManagedApplyResult(false, $"{display} not applied: {saved.Why}.", saved.Log) { Cause = ManagedApplier.CauseOf(saved) };
                         failedPath = step.Path;
                         break;
                     }

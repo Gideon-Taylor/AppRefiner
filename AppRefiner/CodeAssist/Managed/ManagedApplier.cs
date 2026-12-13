@@ -6,8 +6,28 @@ using AppRefiner.Metadata;
 
 namespace AppRefiner.CodeAssist.Managed
 {
+    /// <summary>What caused a failed Apply (<see cref="FailureRouting"/> decides who gets the file from it).</summary>
+    public enum ApplyFailureCause
+    {
+        /// <summary>
+        /// Not the change's fault: no database or proxy, the definition saved since the sync or open in App Designer, a
+        /// wait, an "already exists" conflict, a run that failed at a stage or wasn't committed, an exception. Not counted.
+        /// </summary>
+        Environment = 0,
+        /// <summary>The agent's content: the plan has problems, a %Metadata step didn't return OK, the code doesn't compile.</summary>
+        Content,
+        /// <summary>Something was committed although the change isn't applied.</summary>
+        Partial,
+    }
+
     public sealed record ManagedApplyResult(bool Applied, string Message, string? Log = null)
     {
+        /// <summary>
+        /// Why it failed, as the applier knows it where it fails (the default is <see cref="ApplyFailureCause.Environment"/>).
+        /// <see cref="FailureRouting.Classify"/> gives the cause to act on: a compile error or a database change counts first.
+        /// </summary>
+        public ApplyFailureCause Cause { get; init; }
+
         /// <summary>A PeopleCode save that didn't compile: nothing was saved; the code goes into the editor with this range selected.</summary>
         public CompileError? Compile { get; init; }
 
@@ -30,7 +50,10 @@ namespace AppRefiner.CodeAssist.Managed
         /// </summary>
         public bool SelfCommitted { get; init; }
 
-        /// <summary>A cycle (<see cref="CycleApplier"/>): each member's own result, in path order.</summary>
+        /// <summary>
+        /// A cycle (<see cref="CycleApplier"/>): each member's own result, in path order. A cycle refused before anything ran
+        /// because one member's plan has problems carries just that member's (its <see cref="Cause"/> is Content).
+        /// </summary>
         public IReadOnlyList<(string Path, ManagedApplyResult Result)>? Members { get; init; }
 
         /// <summary>
@@ -81,9 +104,11 @@ namespace AppRefiner.CodeAssist.Managed
                 // So must the other files whose content the plan saves (a view's view.sql): read by the plan, checked after it.
                 if (SubmissionGate.RefuseUnlessContentSubmitted(session, plan.Display, plan.ContentFiles) is { } contentNotSubmitted)
                     return new ManagedApplyResult(false, contentNotSubmitted);
+                // Problems are in what the agent wrote; a wait alone is for something that isn't there yet (not its fault).
                 if (plan.Problems.Count > 0 || plan.Waiting.Count > 0)
                     return new ManagedApplyResult(false, $"{plan.Display} can't be applied: " +
-                        string.Join(" ", plan.Problems.Concat(plan.Waiting.Select(w => w.Message))));
+                        string.Join(" ", plan.Problems.Concat(plan.Waiting.Select(w => w.Message))))
+                    { Cause = plan.Problems.Count > 0 ? ApplyFailureCause.Content : ApplyFailureCause.Environment };
                 if (plan.Program == null)
                     return new ManagedApplyResult(false, $"Nothing in {plan.Display} changes in the database (only keys that aren't applied). Mark it done or reject it.");
 
@@ -456,6 +481,14 @@ namespace AppRefiner.CodeAssist.Managed
         /// </summary>
         public sealed record RunOutcome(bool Ok, string Why, string Log, bool StepsRan = true, bool CommitFailed = false);
 
+        /// <summary>
+        /// What a failed run says about the change: its steps ran and one didn't return OK, so %Metadata refused what the
+        /// file asks for (<see cref="ApplyFailureCause.Content"/>). A run that failed at a stage (compile of the generated
+        /// program, execute, time-out, proxy) or whose steps all returned OK but that wasn't committed says nothing about it.
+        /// </summary>
+        public static ApplyFailureCause CauseOf(RunOutcome failedRun) =>
+            !failedRun.Ok && failedRun.StepsRan && !failedRun.CommitFailed ? ApplyFailureCause.Content : ApplyFailureCause.Environment;
+
         /// <summary>The run whose failure the result reports: the first, unless it committed and a second run failed.</summary>
         public static RunOutcome FailedRun(RunOutcome first, RunOutcome? second) => first.Ok && second != null ? second : first;
 
@@ -557,10 +590,10 @@ namespace AppRefiner.CodeAssist.Managed
             if (!twoRuns && !first.Ok && PeopleCodeSave.IsAlreadyExists(first.Log))
                 return new ManagedApplyResult(false, $"{display} not applied: it already exists in the database (created since review checked it). " +
                     "Get it (get_definition) and edit that instead.", log);
-            if (!first.Ok) return new ManagedApplyResult(false, $"{display} not applied: {first.Why}.", log);
+            if (!first.Ok) return new ManagedApplyResult(false, $"{display} not applied: {first.Why}.", log) { Cause = CauseOf(first) };
             if (twoRuns && second is { Ok: false })
                 return new ManagedApplyResult(false, $"{display} not applied: {second.Why}. The class was created, but its code wasn't saved: " +
-                    "apply it again (it's now a change to an existing class).", log) { ChangedDatabase = true };
+                    "apply it again (it's now a change to an existing class).", log) { ChangedDatabase = true, Cause = CauseOf(second) };
             return null;
         }
 
