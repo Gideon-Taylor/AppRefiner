@@ -208,6 +208,7 @@ indexes:
         fails += TicketStoreTests.Run();
         fails += SessionLedgerTests.Run();
         fails += SubmitGateTests.Run();
+        fails += ReviewPinTests.Run();
         fails += ConnectorGateTests.Run();
         fails += TreatAsSubmittedTests.Run();
         fails += FailureRoutingTests.Run();

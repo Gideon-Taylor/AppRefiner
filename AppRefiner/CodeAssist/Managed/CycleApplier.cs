@@ -309,9 +309,12 @@ namespace AppRefiner.CodeAssist.Managed
         /// Applies the cycle; runs off the UI thread. One result for the whole cycle (Applied only if every member was saved),
         /// with each member's own result in <see cref="ManagedApplyResult.Members"/>: a member that didn't compile carries
         /// <see cref="ManagedApplyResult.Compile"/> (with <see cref="ManagedApplyResult.NoSelection"/> when it was its stub).
+        /// <paramref name="reviewedOf"/>: the content the developer confirmed for a member, when the members were planned
+        /// again since (a later round of one Apply); else each member's own stamp (<see cref="ReviewItem.Reviewed"/>).
         /// </summary>
-        public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, IReadOnlyList<ReviewItem> cycle)
+        public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, IReadOnlyList<ReviewItem> cycle, Func<ReviewItem, ReviewPin>? reviewedOf = null)
         {
+            reviewedOf ??= i => i.Reviewed;
             var dataManager = session.AppDesigner.DataManager;
             if (dataManager?.IsConnected != true)
                 return new ManagedApplyResult(false, "No database connection. Connect, then apply again.");
@@ -337,9 +340,10 @@ namespace AppRefiner.CodeAssist.Managed
             await session.ResyncLock.WaitAsync().ConfigureAwait(false);
             try
             {
-                // Every member must still be what the agent submitted (or held): review's own check may be a moment old.
+                // Every member must still be what the agent submitted (or held), and the content review showed: review's own
+                // check may be a moment old.
                 string? NotSubmitted() => cycle.OrderBy(i => i.Path, Paths)
-                    .Select(i => SubmissionGate.RefuseUnlessSubmitted(session, i.Path, i.Managed?.Display)).FirstOrDefault(r => r != null);
+                    .Select(i => SubmissionGate.RefuseUnlessSubmitted(session, i.Path, i.Managed?.Display, reviewedOf(i))).FirstOrDefault(r => r != null);
                 if (NotSubmitted() is { } notSubmitted)
                     return new ManagedApplyResult(false, $"{notSubmitted}. None of {names} was applied.");
 
@@ -392,7 +396,7 @@ namespace AppRefiner.CodeAssist.Managed
                     return new ManagedApplyResult(false, $"{changedMeanwhile}. None of {names} was applied.");
                 // So must the other files whose content a member's plan saves (none for programs today).
                 foreach (var p in prepared)
-                    if (SubmissionGate.RefuseUnlessContentSubmitted(session, p.Plan.Display, p.Plan.ContentFiles) is { } contentNotSubmitted)
+                    if (SubmissionGate.RefuseUnlessContentSubmitted(session, p.Plan.Display, p.Plan.ContentFiles, reviewedOf(p.Item)) is { } contentNotSubmitted)
                         return new ManagedApplyResult(false, $"{contentNotSubmitted} None of {names} was applied.");
                 // What each function program declares from the others decides whether a stub is needed at all.
                 var memberPaths = prepared.Select(p => p.Member.Path).ToList();
