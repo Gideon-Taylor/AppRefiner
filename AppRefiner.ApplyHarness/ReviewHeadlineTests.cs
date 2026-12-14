@@ -78,6 +78,23 @@ static class ReviewHeadlineTests
         var stamped = Make(Submission.ChangedSinceSubmit);
         stamped.Hold = new SessionLedger.Hold("x", null, Now, true);
         Check(For(stamped).Text == "The agent is still working on this", "a hold on a file that isn't Held doesn't make it You're fixing this");
+
+        // The developer's own hold on a file that changed since they took it: not theirs to apply unseen, and theirs to decide.
+        foreach (var s in new[] { Submission.NotSubmitted, Submission.ChangedSinceSubmit })
+        {
+            var changed = Make(s);
+            changed.Hold = new SessionLedger.Hold("Didn't compile: line 3", null, Now, false, "hash");
+            h = For(changed, new Ticket { Id = 4, Summary = "s" });
+            Check(h.Text == "This changed since you took it over" && h.Tone == HeadlineTone.Working, $"held, changed since ({s}): says so, Working ({Show(h)})");
+            Check(h.Lines.SequenceEqual(new[] { "Didn't compile: line 3", "It isn't applied as it is now: look at the diff. Fix It Myself takes it as it is now; the agent can't submit it while it's yours." }),
+                $"held, changed since ({s}): the hold's reason, then what to do ({Show(h)})");
+            Check(Links(h) == "fixItMyself,treatAsSubmitted,fullPlan" && h.Links[0].Text == "Fix It Myself", $"held, changed since ({s}): Fix It Myself and Treat as Submitted, ticket or not ({Links(h)})");
+            Check(!changed.CanApply && RN.StatusKind(changed) == RN.Working && changed.StatusText == "Agent working…", $"held, changed since ({s}): listed as the agent working, not appliable");
+        }
+        var beingWritten = Make(Submission.NotSubmitted);
+        beingWritten.Hold = new SessionLedger.Hold("x", null, Now, false, "hash");
+        beingWritten.BeingWritten = true;
+        Check(Links(For(beingWritten)) == "fixItMyself,fullPlan", "held, changed since, being written: no Treat as Submitted yet");
     }
 
     static void Returned()
@@ -314,18 +331,18 @@ static class ReviewHeadlineTests
         }
     }
 
-    /// <summary>A held change that is ready: Apply All Ready takes it, and the summary counts it once, as yours to fix.</summary>
+    /// <summary>A held change that is ready: applied on its own, never by Apply All Ready; the summary counts it once, as yours to fix.</summary>
     static void HeldAndApplyAllReady()
     {
         var held = Make(Submission.Held);
-        var ready = Make(Submission.Submitted);
-        var working = Make(Submission.NotSubmitted);
+        var ready = Make(Submission.Submitted, path: "records/R/G.FieldChange.pcode");
+        var working = Make(Submission.NotSubmitted, path: "records/R/H.FieldChange.pcode");
         var items = new[] { held, ready, working };
         Check(held.CanApply && RN.StatusKind(held) == RN.Fixing, "a held change that is ready can be applied, and is yours to fix");
-        Check(RN.ApplyAllReady(items).SequenceEqual(new[] { held, ready }), "Apply All Ready takes the ready changes and the held ones that are ready");
-        held.Status = ReviewStatus.Applied;
-        Check(RN.ApplyAllReady(items).SequenceEqual(new[] { ready }), "Apply All Ready leaves out what is already in the editor");
-        held.Status = ReviewStatus.Pending;
+        Check(RN.ApplyAllReady(items).SequenceEqual(new[] { ready }), "Apply All Ready takes the ready changes, not a held one that is ready");
+        ready.Status = ReviewStatus.Applied;
+        Check(RN.ApplyAllReady(items).Count == 0, "Apply All Ready leaves out what is already in the editor");
+        ready.Status = ReviewStatus.Pending;
         string summary = RN.Summary(items.Select(RN.StatusKind));
         Check(summary == "3 changes · 1 ready to apply · 1 the agent is still working on · 1 yours to fix", $"the summary counts a held change once, as yours to fix ({summary})");
     }

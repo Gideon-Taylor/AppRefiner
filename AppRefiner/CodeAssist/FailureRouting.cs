@@ -142,21 +142,38 @@ namespace AppRefiner.CodeAssist
         /// <summary>
         /// The developer takes the file over: counts the failure, holds the file for the developer ("You're fixing this";
         /// submit_changes refuses it) and tells the agent. A file the agent handed over (its own hold) becomes the
-        /// developer's, keeping the agent's reason and text: from here on it is held whatever happens to the file, never sent
-        /// back and never the agent's again. A hold that is already the developer's keeps its agent text and isn't announced twice.
+        /// developer's, keeping the agent's reason and text: from here on it is never sent back, and the agent can't submit it. A hold that is already the developer's keeps its agent text and isn't announced twice.
         /// With no agent text given or kept, the file's text on disk is kept as the agent's (it still is: nothing has gone
         /// into the editor or been read back yet), so the developer's saved fix can go back to the agent as a diff
         /// (<see cref="SessionHistory.Settled"/>).
+        /// The hold vouches for the file's content as it is taken (<see cref="SessionLedger.Hold.Sha256"/>):
+        /// <paramref name="sha256"/>, the content review showed, else the file as it is on disk now. A file written after
+        /// that isn't the developer's to apply until they take it again (<see cref="TakeAsItIs"/>).
         /// </summary>
-        public static void HandToDeveloper(CodeAssistSession session, string path, string reason, string? agentText)
+        public static void HandToDeveloper(CodeAssistSession session, string path, string reason, string? agentText, string? sha256 = null)
         {
             session.Ledger.RecordFailure(path);
             var existing = session.Ledger.HoldFor(path);
+            // Sha256 null: SetHold takes the file's hash now.
             session.Ledger.SetHold(path, existing is { HandedOffByAgent: true }
-                ? existing with { HandedOffByAgent = false }
-                : new SessionLedger.Hold(reason, agentText ?? existing?.AgentText ?? TextOnDisk(session, path), DateTime.UtcNow, HandedOffByAgent: false));
+                ? existing with { HandedOffByAgent = false, Sha256 = sha256 }
+                : new SessionLedger.Hold(reason, agentText ?? existing?.AgentText ?? TextOnDisk(session, path), DateTime.UtcNow, HandedOffByAgent: false, sha256));
             if (existing is not { HandedOffByAgent: false })
                 session.Notice(new[] { new FileNotice(path, DeveloperFixingNotice) });
+        }
+
+        /// <summary>
+        /// The developer takes a file they already hold as it is now, after it changed under the hold
+        /// (<see cref="ReviewItem.HoldChanged"/>): the hold vouches for this content from here on, and keeps the text as the
+        /// agent's (what their saved fix is diffed against). Not a failed Apply: nothing is counted or announced.
+        /// <paramref name="sha256"/>: the content review showed (<see cref="ReviewPin.Sha256"/>), so a file that moved on
+        /// again before the click isn't vouched for; null takes the file as it is on disk. No-op without a developer's hold.
+        /// </summary>
+        public static void TakeAsItIs(CodeAssistSession session, string path, string? sha256)
+        {
+            if (session.Ledger.HoldFor(path) is not { HandedOffByAgent: false } existing) return;
+            session.Ledger.SetHold(path, existing with { Sha256 = sha256, AgentText = TextOnDisk(session, path) ?? existing.AgentText });
+            Debug.Log($"CodeAssist: the developer took {path} as it is now (it changed under their hold)");
         }
 
         /// <summary>The file's text as it is on disk; null when it isn't there (the agent deleted it) or can't be read now.</summary>
@@ -174,12 +191,13 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>
-        /// Whether Fix It Myself applies: a file sent back to the agent (the developer takes it over instead of waiting), or
-        /// a held program that isn't in App Designer's editor yet (it's put there).
+        /// Whether Fix It Myself applies: a file sent back to the agent (the developer takes it over instead of waiting), a
+        /// held program that isn't in App Designer's editor yet (it's put there), or a file the developer holds that changed
+        /// since they took it (<see cref="ReviewItem.HoldChanged"/>: they take it as it is now).
         /// </summary>
         public static bool CanFixMyself(ReviewItem item) =>
             item.Status != ReviewStatus.Done &&
-            (item.Submission == Submission.Returned ||
+            (item.Submission == Submission.Returned || item.HoldChanged ||
              (item.Submission == Submission.Held && item.Program != null && item.Status != ReviewStatus.Applied));
     }
 }

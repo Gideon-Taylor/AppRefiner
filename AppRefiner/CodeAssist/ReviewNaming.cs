@@ -272,11 +272,15 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>
         /// What Apply All Ready takes (and counts on its button): every change that can be applied and isn't in the editor
-        /// yet. That includes a ready one the developer is fixing (<see cref="Submission.Held"/>), which the summary counts
-        /// as yours to fix, not as ready to apply: each change is counted once there, by its status.
+        /// yet, except one the developer is fixing (<see cref="Submission.Held"/>: applied on its own, with Apply on its
+        /// row) and a cycle that has one (<see cref="ApplyOrder.HeldOut"/>). The summary counts a held one as yours to fix.
         /// </summary>
-        public static List<ReviewItem> ApplyAllReady(IEnumerable<ReviewItem> items) =>
-            items.Where(i => i.CanApply && i.Status == ReviewStatus.Pending).ToList();
+        public static List<ReviewItem> ApplyAllReady(IEnumerable<ReviewItem> items)
+        {
+            var list = items as IReadOnlyList<ReviewItem> ?? items.ToList();
+            var heldOut = ApplyOrder.HeldOut(list);
+            return list.Where(i => i.CanApply && i.Status == ReviewStatus.Pending && !heldOut.Contains(i.Path)).ToList();
+        }
 
         /// <summary>The counts by kind, in the order they're shown: (ready, waiting, working, fixing, in editor, applied, to read).</summary>
         private static int[] Count(IReadOnlyCollection<string> kinds) => new[]
