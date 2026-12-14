@@ -826,11 +826,17 @@ namespace AppRefiner.CodeAssist.Connector
         /// For a tool about to rewrite the agent's file (format_sql, layout_page): when an open ticket holds the file, what
         /// the tool's result says, since the rewritten file isn't the content that was submitted any more (review shows it as
         /// the agent working on it until it's submitted again). Null when no open ticket holds it. Call it before the write.
+        /// A file the developer took over (<see cref="DeveloperHeld"/>) can't be submitted again, so for one the note says
+        /// that instead: the developer is fixing it, and the agent gets their fix when they save.
         /// </summary>
-        internal static string? SubmitAgainNote(CodeAssistSession session, string path) =>
-            session.Tickets.OpenFor(path) is { } ticket
-                ? $"{path} was submitted (ticket {ticket.Id}); it changed, so submit it again (submit_changes) when you're done."
-                : null;
+        internal static string? SubmitAgainNote(CodeAssistSession session, string path)
+        {
+            if (session.Tickets.OpenFor(path) is not { } ticket) return null;
+            return session.Ledger.HoldFor(path) is { HandedOffByAgent: false }
+                ? $"{path} was submitted (ticket {ticket.Id}) and has changed, but the developer is fixing it in App Designer: " +
+                  "don't submit it again (submit_changes refuses it) and don't edit it. You'll get their fix when they save."
+                : $"{path} was submitted (ticket {ticket.Id}); it changed, so submit it again (submit_changes) when you're done.";
+        }
 
         /// <summary>
         /// A picture of a page file as Apply would place it (<see cref="PageLayoutHelper.PlaceLikeApply"/>), PNG as base64 in

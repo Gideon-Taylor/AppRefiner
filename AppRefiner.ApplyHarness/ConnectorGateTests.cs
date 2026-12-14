@@ -42,6 +42,7 @@ static class ConnectorGateTests
             WithSession(HandOffHoldsOnlyTheHandedContent);
             WithSession(FormatSqlSaysToSubmitAgain);
             WithSession(LayoutPageSaysToSubmitAgain);
+            WithSession(HeldFileIsNotToldToSubmitAgain);
             WithSession(SubmitResultSaysOnlySubmittedFilesApply);
             WithSession(ProgressReminderShownOncePerFile);
             WithSession(ProgressReminderSkipsNotedAndSubmitted);
@@ -323,6 +324,38 @@ static class ConnectorGateTests
         Check(files[0]?["result"]?.ToString() == "already formatted" && files[0]?["submitAgain"] == null && !(result["note"]?.ToString() ?? "").Contains("submit it again")
               && SubmissionGate.Evaluate(session, Sql) == Submission.Submitted && again.IsOpen,
             "format_sql: an already formatted file stays submitted, and nothing is said");
+    }
+
+    // BF-4 item 3: submit_changes refuses a file the developer is fixing, so a tool that rewrites one mustn't say "submit it again".
+    static void HeldFileIsNotToldToSubmitAgain(CodeAssistSession session, ConnectorTools tools)
+    {
+        const string Sql = "sql/ZZ_HELD.sql", Page = "pages/ZZ_H_PG/page.yaml", Handed = "sql/ZZ_HANDED.sql";
+        Write(session.Root, Sql, "select a from b where c = 1");
+        Write(session.Root, Page, "page: ZZ_H_PG\ncontrols:\n- push_button: ZZ_X_WRK.ZZ_X_BTN\n  label: Say Hello\n");
+        Write(session.Root, Handed, "select a from b where c = 2");
+        var ticket = session.Tickets.Create("s", new[] { (Sql, ReviewState.HashOf(session.Root, Sql)), (Page, ReviewState.HashOf(session.Root, Page)), (Handed, ReviewState.HashOf(session.Root, Handed)) });
+        session.Ledger.SetHold(Sql, new SessionLedger.Hold("compile error", null, DateTime.UtcNow, false));
+        session.Ledger.SetHold(Page, new SessionLedger.Hold("taken over by the developer", null, DateTime.UtcNow, false));
+        session.Ledger.SetHold(Handed, new SessionLedger.Hold("couldn't fix it", "tried twice", DateTime.UtcNow, true));
+        string Held(string path) => $"{path} was submitted (ticket {ticket.Id}) and has changed, but the developer is fixing it in App Designer: " +
+                                    "don't submit it again (submit_changes refuses it) and don't edit it. You'll get their fix when they save.";
+
+        var result = tools.FormatSqlAsync(session, new[] { Sql, Handed }, CancellationToken.None).GetAwaiter().GetResult();
+        var files = (JsonArray)result["files"]!;
+        string? note = files[0]?["submitAgain"]?.ToString();
+        Check(files[0]?["result"]?.ToString() == "formatted" && note == Held(Sql), $"format_sql on a file the developer is fixing: says they're fixing it ({note})");
+        Check(note != null && !note.Contains("submit it again (submit_changes) when you're done") && (result["note"]?.ToString() ?? "").Contains(Held(Sql)),
+            $"format_sql on a file the developer is fixing: nothing tells the agent to submit it again ({result["note"]})");
+        var refused = Submit(tools, session, null, Sql);
+        Check(refused["submitted"]?.GetValue<bool>() == false && (refused["why"]?.ToString() ?? "").StartsWith("The developer is fixing " + Sql),
+            "…and submit_changes does refuse it, as the note says");
+        // Handed off by the agent (developerFix): submit_changes takes that file again, so the note still says to.
+        Check(files[1]?["submitAgain"]?.ToString() == $"{Handed} was submitted (ticket {ticket.Id}); it changed, so submit it again (submit_changes) when you're done.",
+            $"format_sql on a file the agent handed off: still says to submit it again ({files[1]?["submitAgain"]})");
+
+        result = tools.LayoutPageAsync(session, Page, CancellationToken.None).GetAwaiter().GetResult();
+        Check(result["submitAgain"]?.ToString() == Held(Page) && (result["result"]?.ToString() ?? "").EndsWith(Held(Page)),
+            $"layout_page on a file the developer is fixing: says they're fixing it ({result["submitAgain"]})");
     }
 
     static void LayoutPageSaysToSubmitAgain(CodeAssistSession session, ConnectorTools tools)
