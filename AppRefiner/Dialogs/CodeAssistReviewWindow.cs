@@ -13,7 +13,7 @@ namespace AppRefiner.Dialogs
     /// Review of a code assist session's changes, non-modal and owned by App Designer: the changed files
     /// grouped by type of definition under readable names (<see cref="ReviewNaming"/>), each one's status
     /// (ready, waiting, the agent still working on it...), and a diff against the baseline. The changes
-    /// review settled this session stay listed as Applied, with their diffs (Show applied).
+    /// review settled this session are listed on the Applied tab, with their diffs; the In Review tab has the rest.
     /// Apply puts code into an App Designer editor (unsaved) and marks it applied; saving it there reads
     /// it back (<see cref="SaveResync"/>) and it leaves the list. Mark Done settles what was handled by
     /// hand at once (<see cref="ReviewResolver"/>). Reject puts a file back as synced. Nothing needs
@@ -24,7 +24,16 @@ namespace AppRefiner.Dialogs
         private readonly CodeAssistSession session;
         private readonly IntPtr owner;
         private readonly Label summaryLabel = new();
-        private readonly ListView list = new();
+        private readonly TabControl listTabs = new();
+        private readonly TabPage reviewTab = new();
+        private readonly TabPage appliedTab = new();
+        /// <summary>The changes still in review (in progress, ready, waiting...): the In Review tab.</summary>
+        private readonly ListView reviewList = new();
+        /// <summary>What review settled this session (<see cref="SettledRows"/>): the Applied tab.</summary>
+        private readonly ListView appliedList = new();
+        /// <summary>The list on the tab that's showing: selection, the menu and the buttons all go by it.</summary>
+        private ListView list => listTabs.SelectedTab == appliedTab ? appliedList : reviewList;
+        private IEnumerable<ListView> Lists => new[] { reviewList, appliedList };
         private readonly ReviewDetailsPanel detailsPanel = new();
         private readonly CheckBox fullFileCheck = new();
         private readonly NumericUpDown contextLines = new();
@@ -50,7 +59,6 @@ namespace AppRefiner.Dialogs
         private readonly Button requestsButton = new();
         private readonly Button agentButton = new();
         private readonly Button copyListButton = new();
-        private readonly CheckBox showAppliedCheck = new();
         private Font? italicFont;
 
         // Status colours (spec 7.3). To read keeps the list's own text colour.
@@ -171,40 +179,42 @@ namespace AppRefiner.Dialogs
             summaryLabel.Text = "Checking the agent's changes...";
             summaryLabel.AutoEllipsis = true;
             summaryLabel.Margin = Padding.Empty;
-            showAppliedCheck.Text = "Show applied";
-            showAppliedCheck.AutoSize = true;
-            showAppliedCheck.Anchor = AnchorStyles.Right;
-            showAppliedCheck.Margin = new Padding(12, 0, 0, 0);
-            showAppliedCheck.Checked = Settings.Default.CodeAssistShowApplied;
-            showAppliedCheck.CheckedChanged += (s, e) =>
-            {
-                Settings.Default.CodeAssistShowApplied = showAppliedCheck.Checked;
-                Settings.Default.Save();
-                UpdateCopyListTip();
-                Populate(SelectedPath);
-            };
-            toolTip.SetToolTip(showAppliedCheck, "List the changes review settled this session (saved in App Designer and read back, or marked done), with their diffs");
-            var top = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
-            top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            top.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            top.Controls.Add(summaryLabel, 0, 0);
-            top.Controls.Add(showAppliedCheck, 1, 0);
-            layout.Controls.Add(top, 0, 0);
-            layout.SetColumnSpan(top, 2);
+            layout.Controls.Add(summaryLabel, 0, 0);
+            layout.SetColumnSpan(summaryLabel, 2);
 
-            list.Dock = DockStyle.Fill;
-            list.View = View.Details;
-            list.FullRowSelect = true;
-            list.HideSelection = false;
-            list.MultiSelect = true;
-            list.ShowGroups = true;
-            list.ShowItemToolTips = true;
-            // The groups (one per type of definition that has rows) are made as the list is filled: Populate.
-            list.Columns.Add("Name", NameColumnWidth);
-            list.Columns.Add("Status", StatusColumnWidth);
-            list.ClientSizeChanged += (s, e) => SizeNameColumn();
-            list.SelectedIndexChanged += (s, e) => ShowSelected();
+            foreach (var each in Lists)
+            {
+                each.Dock = DockStyle.Fill;
+                each.View = View.Details;
+                each.FullRowSelect = true;
+                each.HideSelection = false;
+                each.MultiSelect = true;
+                each.ShowGroups = true;
+                each.ShowItemToolTips = true;
+                each.BorderStyle = BorderStyle.None;
+                // The groups (one per type of definition that has rows) are made as the list is filled: Populate.
+                each.Columns.Add("Name", NameColumnWidth);
+                each.Columns.Add("Status", StatusColumnWidth);
+                var sized = each;
+                each.ClientSizeChanged += (s, e) => SizeNameColumn(sized);
+                // Only the showing list's selection is the one the window acts on.
+                each.SelectedIndexChanged += (s, e) => { if (s == list) ShowSelected(); };
+            }
+            // Applied rows are nice to have but get noisy on a big task: they have a tab of their own.
+            reviewTab.Text = "In Review";
+            appliedTab.Text = "Applied";
+            reviewTab.Controls.Add(reviewList);
+            appliedTab.Controls.Add(appliedList);
+            listTabs.TabPages.AddRange(new[] { reviewTab, appliedTab });
+            listTabs.Dock = DockStyle.Fill;
+            listTabs.Margin = new Padding(3);
+            listTabs.SelectedIndexChanged += (s, e) =>
+            {
+                UpdateCopyListTip();
+                SizeNameColumn(list);
+                ShowSelected();
+            };
+            toolTip.SetToolTip(listTabs, "In Review: the changes still to settle. Applied: what review settled this session (saved in App Designer and read back, or marked done), with their diffs");
             var menu = new ContextMenuStrip();
             var selectGroup = new ToolStripMenuItem("Select All in This Group");
             var selectAll = new ToolStripMenuItem("Select All", null, (s, e) => SelectRows(list.Items.Cast<ListViewItem>()));
@@ -233,11 +243,14 @@ namespace AppRefiner.Dialogs
                 treatSubmitted.Enabled = !Blocked && unsubmitted > 0;
                 treatSubmitted.Text = unsubmitted > 1 ? $"Treat as Submitted ({unsubmitted})" : "Treat as Submitted";
             };
-            list.ContextMenuStrip = menu;
-            // Double-click opens the row in App Designer, as the menu does (when there's something to open).
-            // With nothing to open, the result line says why (OpenInAppDesignerAsync).
-            list.DoubleClick += async (s, e) => { if (!Blocked && list.SelectedItems.Count == 1) await OpenInAppDesignerAsync(); };
-            layout.Controls.Add(list, 0, 1);
+            foreach (var each in Lists)
+            {
+                each.ContextMenuStrip = menu;
+                // Double-click opens the row in App Designer, as the menu does (when there's something to open).
+                // With nothing to open, the result line says why (OpenInAppDesignerAsync).
+                each.DoubleClick += async (s, e) => { if (!Blocked && list.SelectedItems.Count == 1) await OpenInAppDesignerAsync(); };
+            }
+            layout.Controls.Add(listTabs, 0, 1);
 
             var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(8, 0, 0, 0) };
             // The details pane is as tall as its headline needs, from ReviewDetailsPanel.MinHeight to MaxHeight (it says
@@ -441,14 +454,14 @@ namespace AppRefiner.Dialogs
         private string? SelectedPath => list.SelectedItems.Count == 1 ? RowPath(list.SelectedItems[0]) : null;
 
         /// <summary>The Name column takes the width the Status column leaves, so the list needs no horizontal scroll bar.</summary>
-        private void SizeNameColumn()
+        private void SizeNameColumn(ListView view)
         {
-            if (sizingColumns || list.Columns.Count < 2) return;
+            if (sizingColumns || view.Columns.Count < 2) return;
             sizingColumns = true;
             try
             {
-                int width = Math.Max(120, list.ClientSize.Width - list.Columns[1].Width);
-                if (list.Columns[0].Width != width) list.Columns[0].Width = width;
+                int width = Math.Max(120, view.ClientSize.Width - view.Columns[1].Width);
+                if (view.Columns[0].Width != width) view.Columns[0].Width = width;
             }
             finally { sizingColumns = false; }
         }
@@ -740,78 +753,94 @@ namespace AppRefiner.Dialogs
 
         private void Populate(string? selectPath)
         {
-            var settled = showAppliedCheck.Checked ? SettledRows().ToList() : new List<HistoryRow>();
+            var settled = SettledRows().ToList();
             var described = items.Select(item => (Item: item, Named: ReviewNaming.Describe(item.Path, item, null), Kind: ReviewNaming.StatusKind(item))).ToList();
-            list.BeginUpdate();
-            // Groups are rebuilt with the rows (only those that have any): one the developer collapsed stays collapsed.
-            var collapsed = list.Groups.Cast<ListViewGroup>().Where(g => g.CollapsedState == ListViewGroupCollapsedState.Collapsed && g.Tag is ReviewGroup)
-                .Select(g => (ReviewGroup)g.Tag!).ToHashSet();
-            list.Items.Clear();
-            list.Groups.Clear();
-            var groups = new Dictionary<ReviewGroup, ListViewGroup>();
-            foreach (var group in Enum.GetValues<ReviewGroup>())
+
+            var reviewRows = described.Select(d =>
             {
-                var kinds = described.Where(d => d.Named.Group == group).Select(d => d.Kind)
-                    .Concat(settled.Where(h => h.Group == group).Select(_ => ReviewNaming.Applied)).ToList();
-                if (kinds.Count == 0) continue;
-                var listGroup = new ListViewGroup(group.ToString(), ReviewNaming.GroupHeader(group, kinds))
-                {
-                    Tag = group,
-                    CollapsedState = collapsed.Contains(group) ? ListViewGroupCollapsedState.Collapsed : ListViewGroupCollapsedState.Expanded,
-                };
-                list.Groups.Add(listGroup);
-                groups[group] = listGroup;
-            }
-            foreach (var (item, named, kind) in described)
-            {
-                string change = item.File.Change switch { FileChange.Added => " (new)", FileChange.Deleted => " (deleted)", _ => "" };
+                var (item, named, kind) = d;
                 var row = new ListViewItem(new[] { named.Name, item.StatusText })
                 {
                     Tag = item,
-                    Group = groups[named.Group],
                     UseItemStyleForSubItems = false,
-                    ToolTipText = item.Path + change,
+                    ToolTipText = item.Path + ChangeSuffix(item.File.Change),
                 };
                 row.SubItems[1].ForeColor = StatusColor(kind);
                 if (kind == ReviewNaming.Working)
                 {
                     // The agent's to finish: nothing for the developer to do yet, so the whole row steps back.
-                    italicFont ??= new Font(list.Font, FontStyle.Italic);
+                    italicFont ??= new Font(reviewList.Font, FontStyle.Italic);
                     row.ForeColor = AgentColor;
                     row.Font = row.SubItems[1].Font = italicFont;
                 }
-                list.Items.Add(row);
-            }
-            // After its group's changes: what review settled this session.
-            foreach (var settledRow in settled)
+                return (named.Group, kind, row);
+            }).ToList();
+            var appliedRows = settled.Select(h =>
             {
-                string change = settledRow.Change switch { FileChange.Added => " (new)", FileChange.Deleted => " (deleted)", _ => "" };
-                var row = new ListViewItem(new[] { settledRow.Name, "Applied" })
+                var row = new ListViewItem(new[] { h.Name, "Applied" })
                 {
-                    Tag = settledRow.Entry,
-                    Group = groups[settledRow.Group],
+                    Tag = h.Entry,
                     UseItemStyleForSubItems = false,
-                    ToolTipText = settledRow.Entry.Path + change,
+                    ToolTipText = h.Entry.Path + ChangeSuffix(h.Change),
                 };
                 row.SubItems[1].ForeColor = AppliedColor;
-                list.Items.Add(row);
+                return (h.Group, kind: ReviewNaming.Applied, row);
+            }).ToList();
+
+            Fill(reviewList, reviewRows, selectPath);
+            Fill(appliedList, appliedRows, selectPath);
+            reviewTab.Text = reviewRows.Count == 0 ? "In Review" : $"In Review ({reviewRows.Count})";
+            appliedTab.Text = appliedRows.Count == 0 ? "Applied" : $"Applied ({appliedRows.Count})";
+
+            summaryLabel.Text = ReviewNaming.Summary(described.Select(d => d.Kind).Concat(settled.Select(_ => ReviewNaming.Applied)));
+            ShowSelected();
+            session.Window?.RequestRefresh();
+        }
+
+        /// <summary>
+        /// Fills one tab's list with its rows, grouped by type of definition (only the groups that have rows; one the
+        /// developer collapsed stays collapsed), and selects <paramref name="selectPath"/> when it's there, else the first row.
+        /// </summary>
+        private void Fill(ListView view, List<(ReviewGroup Group, string Kind, ListViewItem Row)> rows, string? selectPath)
+        {
+            view.BeginUpdate();
+            try
+            {
+                var collapsed = view.Groups.Cast<ListViewGroup>().Where(g => g.CollapsedState == ListViewGroupCollapsedState.Collapsed && g.Tag is ReviewGroup)
+                    .Select(g => (ReviewGroup)g.Tag!).ToHashSet();
+                view.Items.Clear();
+                view.Groups.Clear();
+                var groups = new Dictionary<ReviewGroup, ListViewGroup>();
+                foreach (var group in Enum.GetValues<ReviewGroup>())
+                {
+                    var kinds = rows.Where(r => r.Group == group).Select(r => r.Kind).ToList();
+                    if (kinds.Count == 0) continue;
+                    var listGroup = new ListViewGroup(group.ToString(), ReviewNaming.GroupHeader(group, kinds))
+                    {
+                        Tag = group,
+                        CollapsedState = collapsed.Contains(group) ? ListViewGroupCollapsedState.Collapsed : ListViewGroupCollapsedState.Expanded,
+                    };
+                    view.Groups.Add(listGroup);
+                    groups[group] = listGroup;
+                }
+                foreach (var (group, _, row) in rows)
+                {
+                    row.Group = groups[group];
+                    view.Items.Add(row);
+                }
             }
-            list.EndUpdate();
-            SizeNameColumn();
-
-            // Every settled change counts, shown or not: the count says what Show applied would list.
-            summaryLabel.Text = ReviewNaming.Summary(described.Select(d => d.Kind).Concat(SettledRows().Select(_ => ReviewNaming.Applied)));
-
-            var select = (selectPath == null ? null : list.Items.Cast<ListViewItem>().FirstOrDefault(r => RowPath(r) is { } path && TicketStore.SamePath(path, selectPath)))
-                         ?? (list.Items.Count > 0 ? list.Items[0] : null);
+            finally
+            {
+                view.EndUpdate();
+            }
+            SizeNameColumn(view);
+            var select = (selectPath == null ? null : view.Items.Cast<ListViewItem>().FirstOrDefault(r => RowPath(r) is { } path && TicketStore.SamePath(path, selectPath)))
+                         ?? (view.Items.Count > 0 ? view.Items[0] : null);
             if (select != null)
             {
                 select.Selected = true;
                 select.EnsureVisible();
             }
-            else ShowSelected();
-            UpdateButtons();
-            session.Window?.RequestRefresh();
         }
 
         /// <summary>The Status column's colour for a kind of status (<see cref="ReviewNaming.StatusKind"/>).</summary>
@@ -854,13 +883,12 @@ namespace AppRefiner.Dialogs
             applyAllButton.Enabled = !Blocked && allReady > 0;
             applyAllButton.Text = allReady > 0 ? $"Apply All Ready ({allReady})" : "Apply All Ready";
             copyListButton.Enabled = !Blocked;
-            showAppliedCheck.Enabled = !Blocked;
             refreshButton.Enabled = !Blocked;
             tablespaceLabel.Enabled = tablespaceBox.Enabled = !Blocked;
             int openRequests = session.Tickets.OpenRequests().Count;
             requestsButton.Text = openRequests == 0 ? "Requests" : $"Requests ({openRequests})";
             requestsButton.BackColor = openRequests == 0 ? Color.FromArgb(100, 100, 100) : Color.FromArgb(200, 120, 0);
-            list.Enabled = !Blocked;
+            foreach (var each in Lists) each.Enabled = !Blocked;
         }
 
         private void SetBusy(bool value, string? text)
@@ -971,7 +999,12 @@ namespace AppRefiner.Dialogs
                             dialog.ShowDialog(this);
                         break;
                     case ReviewHeadline.Select:
-                        if (!Blocked && link.Argument != null) Populate(link.Argument);
+                        if (!Blocked && link.Argument != null)
+                        {
+                            // A link names a change in review: show its tab.
+                            listTabs.SelectedTab = reviewTab;
+                            Populate(link.Argument);
+                        }
                         break;
                     case ReviewHeadline.FixItMyself:
                         if (item != null) await FixItMyselfAsync(item);
@@ -1965,16 +1998,16 @@ namespace AppRefiner.Dialogs
             if (!IsDisposed) resultLabel.Text = message;
         }
 
-        /// <summary>Whether Copy List also takes the changes still in review: when the applied ones aren't listed.</summary>
-        private bool CopyListTakesPending => !showAppliedCheck.Checked;
+        /// <summary>Whether Copy List also takes the changes still in review: from the In Review tab; the Applied tab copies those only.</summary>
+        private bool CopyListTakesPending => listTabs.SelectedTab != appliedTab;
 
         private void UpdateCopyListTip() => toolTip.SetToolTip(copyListButton, CopyListTakesPending
-            ? "Copy this session's applied changes and the ones still in review as text, grouped by type, each as new, changed or deleted (with Show applied ticked: the applied ones only)"
-            : "Copy this session's applied changes as text, grouped by type, each as new, changed or deleted (with Show applied unticked: the ones still in review too)");
+            ? "Copy this session's applied changes and the ones still in review as text, grouped by type, each as new, changed or deleted (from the Applied tab: the applied ones only)"
+            : "Copy this session's applied changes as text, grouped by type, each as new, changed or deleted (from the In Review tab: the ones still in review too)");
 
         /// <summary>
-        /// What Copy List copies: every change review settled this session, and the ones still in review too when Show
-        /// applied is off. A settled file the agent has changed again is still an object that was changed in the database:
+        /// What Copy List copies: every change review settled this session, and the ones still in review too from the
+        /// In Review tab. A settled file the agent has changed again is still an object that was changed in the database:
         /// it's listed as settled (the list itself shows it once, as the change it is now), and not a second time as pending.
         /// </summary>
         private List<(ReviewGroup Group, string Name, FileChange Change)> CopyListRows()
@@ -1997,7 +2030,7 @@ namespace AppRefiner.Dialogs
             if (rows.Count == 0)
             {
                 resultLabel.Text = CopyListTakesPending ? "Nothing to copy: there are no changes."
-                    : "Nothing to copy: nothing has been applied this session yet (untick Show applied to copy the changes still in review).";
+                    : "Nothing to copy: nothing has been applied this session yet (copy from the In Review tab to take the changes still in review).";
                 return;
             }
             try

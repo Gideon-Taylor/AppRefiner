@@ -354,12 +354,16 @@ static class ReviewNamingTests
 
         using var window = new AppRefiner.Dialogs.CodeAssistReviewWindow(session, IntPtr.Zero);
         // The setting is the harness's own (user settings are per executable); it's put back all the same.
-        var show = Field<CheckBox>(window, "showAppliedCheck");
-        bool showApplied = show.Checked;
-        show.Checked = true;
+        var tabs = Field<TabControl>(window, "listTabs");
+        var reviewTab = Field<TabPage>(window, "reviewTab");
+        var appliedTab = Field<TabPage>(window, "appliedTab");
+        var reviewList = Field<ListView>(window, "reviewList");
+        var appliedList = Field<ListView>(window, "appliedList");
         try
         {
-            var list = Field<ListView>(window, "list");
+            // The tab that's showing decides which list the window acts on.
+            ListView list = reviewList;
+            void ShowTab(TabPage page) { tabs.SelectedTab = page; list = page == appliedTab ? appliedList : reviewList; Application.DoEvents(); }
             var summary = Field<Label>(window, "summaryLabel");
             var diff = Field<RichTextBox>(window, "diffBox");
             var details = Field<AppRefiner.Dialogs.ReviewDetailsPanel>(window, "detailsPanel");
@@ -389,7 +393,8 @@ static class ReviewNamingTests
             var copy = Field<Button>(window, "copyListButton");
             Check(list.Columns.Count == 2 && list.Columns[0].Text == "Name" && list.Columns[1].Text == "Status" && list.Columns[1].Width == 150,
                 $"window: the list has Name and Status columns ({string.Join(", ", list.Columns.Cast<ColumnHeader>().Select(c => $"{c.Text} {c.Width}"))})");
-            Check(show.Parent != null && show.Parent == summary.Parent && copy.Parent == applyAll.Parent, "window: Show applied sits in the summary row; Copy List with the other buttons");
+            Check(tabs.TabPages.Count == 2 && reviewList.Parent == reviewTab && appliedList.Parent == appliedTab && copy.Parent == applyAll.Parent,
+                "window: the lists are on In Review and Applied tabs; Copy List with the other buttons");
 
             // Not shown (it would take the focus on every run): its handles are made all the same, so the list selects.
             typeof(Control).GetMethod("CreateControl", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, new[] { typeof(bool) })!
@@ -403,14 +408,19 @@ static class ReviewNamingTests
             Pump(() => load.IsCompleted);
             Check(load.IsCompletedSuccessfully, $"window: the changes load ({load.Exception?.GetBaseException().Message})");
 
-            string Rows() => string.Join(" | ", list.Items.Cast<ListViewItem>().Select(r => $"{r.Group?.Header} / {r.Text} / {r.SubItems[1].Text}"));
-            var headers = list.Groups.Cast<ListViewGroup>().Select(g => g.Header).ToList();
-            Check(headers.SequenceEqual(new[] { "App Classes · 2 · 1 working · 1 applied", "Record PeopleCode · 1 · 1 waiting", "Fields · 1 · 1 waiting", "Notes · 1 · 1 to read" }),
-                $"window: a group per type that has rows, in order, with its counts ({string.Join(" | ", headers)})");
-            Check(list.Groups.Cast<ListViewGroup>().All(g => g.CollapsedState == ListViewGroupCollapsedState.Expanded), "window: the groups can be collapsed, and start expanded");
-            ListViewItem Row(string name) => list.Items.Cast<ListViewItem>().First(r => r.Text == name);
-            var names = list.Items.Cast<ListViewItem>().Select(r => r.Text).ToList();
-            Check(names.SequenceEqual(new[] { "PKG:New", "REC.FIELD  FieldChange", "ZZ_F", "plan.md", "PKG:Old" }), $"window: readable names, the applied row after the changes ({Rows()})");
+            string Rows() => string.Join(" | ", reviewList.Items.Cast<ListViewItem>().Concat(appliedList.Items.Cast<ListViewItem>()).Select(r => $"{r.Group?.Header} / {r.Text} / {r.SubItems[1].Text}"));
+            var headers = reviewList.Groups.Cast<ListViewGroup>().Select(g => g.Header).ToList();
+            Check(headers.SequenceEqual(new[] { "App Classes · 1 · 1 working", "Record PeopleCode · 1 · 1 waiting", "Fields · 1 · 1 waiting", "Notes · 1 · 1 to read" }),
+                $"window: In Review has a group per type that has rows, in order, with its counts ({string.Join(" | ", headers)})");
+            var appliedHeaders = appliedList.Groups.Cast<ListViewGroup>().Select(g => g.Header).ToList();
+            Check(appliedHeaders.SequenceEqual(new[] { "App Classes · 1 · 1 applied" }), $"window: Applied has the same grouping ({string.Join(" | ", appliedHeaders)})");
+            Check(reviewList.Groups.Cast<ListViewGroup>().Concat(appliedList.Groups.Cast<ListViewGroup>()).All(g => g.CollapsedState == ListViewGroupCollapsedState.Expanded),
+                "window: the groups can be collapsed, and start expanded");
+            Check(reviewTab.Text == "In Review (4)" && appliedTab.Text == "Applied (1)" && tabs.SelectedTab == reviewTab, $"window: the tabs count their rows, In Review first ({reviewTab.Text}, {appliedTab.Text})");
+            ListViewItem Row(string name) => reviewList.Items.Cast<ListViewItem>().Concat(appliedList.Items.Cast<ListViewItem>()).First(r => r.Text == name);
+            var names = reviewList.Items.Cast<ListViewItem>().Select(r => r.Text).ToList();
+            Check(names.SequenceEqual(new[] { "PKG:New", "REC.FIELD  FieldChange", "ZZ_F", "plan.md" }) && appliedList.Items.Count == 1,
+                $"window: readable names; the applied row is on its own tab ({Rows()})");
             var working = Row("PKG:New");
             Check(working.SubItems[1].Text == "Agent working…" && working.ForeColor == Color.FromArgb(95, 99, 104) && working.Font.Italic && working.SubItems[1].Font.Italic &&
                   working.ToolTipText == NewClass + " (new)", $"window: a file the agent is working on is grey and italic, its tooltip the path ({working.SubItems[1].Text}, {working.ToolTipText})");
@@ -425,6 +435,7 @@ static class ReviewNamingTests
             Check(applyAll.Text == "Apply All Ready" && !applyAll.Enabled, $"window: nothing ready, so Apply All Ready has no count ({applyAll.Text})");
 
             // The applied row: its diff, and nothing to apply, reject or mark done.
+            ShowTab(appliedTab);
             list.SelectedItems.Clear();
             applied.Selected = true;
             Pump(() => diff.Text.Contains("method Added"), 5000);
@@ -446,6 +457,7 @@ static class ReviewNamingTests
                 $"window: the menu starts with Open in App Designer and Open Containing Folder, then a separator ({string.Join(", ", menuTexts)})");
             string MenuFor(params string[] rows)
             {
+                ShowTab(rows.All(r => r == "PKG:Old") ? appliedTab : reviewTab);
                 list.SelectedItems.Clear();
                 foreach (string r in rows) Row(r).Selected = true;
                 Application.DoEvents();
@@ -457,10 +469,7 @@ static class ReviewNamingTests
             Check(MenuFor("PKG:New") == "- folder", $"window menu: a new class not applied yet: only its folder ({MenuFor("PKG:New")})");
             Check(MenuFor("REC.FIELD  FieldChange") == "open folder", $"window menu: a changed program that's in the database opens ({MenuFor("REC.FIELD  FieldChange")})");
             Check(MenuFor("plan.md") == "- folder", $"window menu: a note: only its folder ({MenuFor("plan.md")})");
-            Check(MenuFor("PKG:Old", "REC.FIELD  FieldChange") == "- -", $"window menu: two rows: neither ({MenuFor("PKG:Old", "REC.FIELD  FieldChange")})");
-            list.SelectedItems.Clear();
-            applied.Selected = true;
-            Application.DoEvents();
+            Check(MenuFor("plan.md", "REC.FIELD  FieldChange") == "- -", $"window menu: two rows: neither ({MenuFor("plan.md", "REC.FIELD  FieldChange")})");
 
             // One headline per state, the old details behind Full plan.
             list.SelectedItems.Clear();
@@ -493,19 +502,12 @@ static class ReviewNamingTests
             Check(FullPlan(waiting.Tag!).Contains("Submitted by the agent (ticket "), "window: its full plan has the ticket too");
             Check(PaneFault() == null, $"window: the details pane fits a waiting change's headline ({PaneFault()})");
 
-            // Everything selected: the applied row isn't counted for Apply or Mark Done.
+            // Everything on In Review selected: every row is a change.
             foreach (ListViewItem r in list.Items) r.Selected = true;
             Application.DoEvents();
-            Check(apply.Text == "Apply (0)" && done.Text == "Mark Done (4)" && !reject.Enabled, $"window: a selection's counts leave the applied row out ({apply.Text}, {done.Text})");
-
-            // Hidden with Show applied off; still in the summary.
-            show.Checked = false;
-            Application.DoEvents();
-            Check(list.Items.Count == 4 && list.Items.Cast<ListViewItem>().All(r => r.Tag is ReviewItem) && list.Groups[0].Header == "App Classes · 1 · 1 working" &&
-                  summary.Text.Contains("1 applied"), $"window: Show applied off hides the applied rows ({Rows()})");
-            show.Checked = true;
-            Application.DoEvents();
-            Check(list.Items.Count == 5, "window: Show applied on lists them again");
+            Check(apply.Text == "Apply (0)" && done.Text == "Mark Done (4)" && !reject.Enabled, $"window: a selection's counts ({apply.Text}, {done.Text})");
+            Check(reviewList.Items.Cast<ListViewItem>().All(r => r.Tag is ReviewItem) && summary.Text.Contains("1 applied"),
+                $"window: In Review has no applied rows; the summary still counts them ({Rows()})");
 
             // Layout, at the default size and at the smallest: nothing overlaps, nothing is cut off, no horizontal scroll bar.
             foreach (var size in new[] { window.ClientSize, window.MinimumSize })
@@ -517,8 +519,7 @@ static class ReviewNamingTests
                 var overlap = (from a in buttons from b in buttons where a != b && a.Bounds.IntersectsWith(b.Bounds) select $"{a.Text}/{b.Text}").FirstOrDefault();
                 bool inside = buttons.All(b => b.Left >= 0 && b.Right <= applyAll.Parent.ClientSize.Width);
                 Check(buttons.Count == 9 && overlap == null && inside, $"window {window.Width}x{window.Height}: the bottom buttons don't overlap or run off ({overlap}, {string.Join(" ", buttons.Select(b => $"{b.Left}-{b.Right}"))})");
-                Check(show.Width > 0 && show.Right <= show.Parent!.ClientSize.Width && summary.Right <= show.Left && summary.Width > 200,
-                    $"window {window.Width}x{window.Height}: the summary and Show applied share the top row (summary 0-{summary.Right}, check {show.Left}-{show.Right} of {show.Parent.ClientSize.Width})");
+                Check(summary.Width > 200, $"window {window.Width}x{window.Height}: the summary has the top row ({summary.Width})");
                 Check(list.Columns[0].Width + list.Columns[1].Width <= list.ClientSize.Width && list.Columns[0].Width >= 120,
                     $"window {window.Width}x{window.Height}: the columns fit the list ({list.Columns[0].Width}+{list.Columns[1].Width} in {list.ClientSize.Width})");
                 // The details pane: as tall as its headline needs, from 84 to 200; the diff keeps the rest.
@@ -544,22 +545,21 @@ static class ReviewNamingTests
                 Check(details.Height == 84 && !details.Controls.Cast<Control>().Any(Shown) && !details.VerticalScroll.Visible, $"window {window.Width}x{window.Height}: nothing selected, an empty pane ({details.Height})");
             }
 
-            // Copy List: the applied changes; with Show applied off, the ones in review too.
+            // Copy List: from the Applied tab the applied changes; from In Review, the ones in review too.
+            ShowTab(appliedTab);
             string copied = CopyListText();
             Check(copied == "App Classes\r\n  changed  PKG:Old\r\n", $"window: Copy List copies the applied changes ({copied.Replace("\r\n", "|")})");
-            show.Checked = false;
+            ShowTab(reviewTab);
             copied = CopyListText();
             Check(copied == "App Classes\r\n  changed  PKG:Old\r\n  new  PKG:New\r\n\r\nRecord PeopleCode\r\n  changed  REC.FIELD  FieldChange\r\n\r\nFields\r\n  new  ZZ_F\r\n\r\nNotes\r\n  new  plan.md\r\n",
-                $"window: with Show applied off, Copy List takes the changes in review too ({copied.Replace("\r\n", "|")})");
+                $"window: from In Review, Copy List takes the changes in review too ({copied.Replace("\r\n", "|")})");
 
-            // Only applied rows selected: not counted as changes.
-            show.Checked = true;
-            Application.DoEvents();
+            // Two changes selected: the headline counts them.
             list.SelectedItems.Clear();
-            foreach (ListViewItem r in list.Items) r.Selected = r.Tag is SessionLedger.SettledEntry || r.Text == "plan.md";
+            foreach (ListViewItem r in list.Items) r.Selected = r.Text is "plan.md" or "ZZ_F";
             Application.DoEvents();
-            Check(details.Current is { Text: "1 change selected", Tone: HeadlineTone.Neutral, Links.Count: 0, TypeTag: "" } && details.Current.Lines.Count == 1,
-                $"window: a selection's headline counts changes, not applied rows ({Headline()})");
+            Check(details.Current is { Text: "2 changes selected", Tone: HeadlineTone.Neutral, Links.Count: 0, TypeTag: "" } && details.Current.Lines.Count == 1,
+                $"window: a selection's headline counts the changes ({Headline()})");
             HeadlineLink? clicked = null;
             details.LinkClicked += l => clicked = l;
             details.Show(new Headline("", "", null, "x", HeadlineTone.Neutral, Array.Empty<string>(), null, new[] { new HeadlineLink("Nothing", "noSuchAction", null) }));
@@ -572,19 +572,19 @@ static class ReviewNamingTests
             Write(session, OldClass, "class Old\n   method Added();\n   method More();\nend-class;\n");
             load = window.LoadAsync();
             Pump(() => load.IsCompleted);
-            var old = list.Items.Cast<ListViewItem>().Where(r => r.Text == "PKG:Old").ToList();
-            Check(old.Count == 1 && old[0].Tag is ReviewItem && !list.Items.Cast<ListViewItem>().Any(r => r.Tag is SessionLedger.SettledEntry),
+            var old = reviewList.Items.Cast<ListViewItem>().Concat(appliedList.Items.Cast<ListViewItem>()).Where(r => r.Text == "PKG:Old").ToList();
+            Check(old.Count == 1 && old[0].Tag is ReviewItem && appliedList.Items.Count == 0 && appliedTab.Text == "Applied",
                 $"window: a settled file the agent changed again shows once, as the change ({Rows()})");
+            ShowTab(appliedTab);
             copied = CopyListText();
             Check(copied == "App Classes\r\n  changed  PKG:Old\r\n", $"window: Copy List keeps a settled object the agent has changed again ({copied.Replace("\r\n", "|")})");
-            show.Checked = false;
+            ShowTab(reviewTab);
             copied = CopyListText();
             Check(copied.Split("PKG:Old").Length == 2 && copied.StartsWith("App Classes\r\n  changed  PKG:Old\r\n  new  PKG:New\r\n"),
                 $"window: with the changes in review too, it's listed once ({copied.Replace("\r\n", "|")})");
         }
         finally
         {
-            show.Checked = showApplied;
             window.CloseForSessionEnd();
         }
     }
