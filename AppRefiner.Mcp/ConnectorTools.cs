@@ -231,8 +231,8 @@ namespace AppRefiner.Mcp
         }
 
         [McpServerTool(Name = ConnectorProtocol.ReportProgress, Idempotent = true),
-         Description("Say what you're working on (optional): a short note for the files you're starting on. The developer sees it in " +
-                     "AppRefiner's review window as 'Agent working: <note>' until you submit those files. A new note replaces the old one. " +
+         Description("Call this before you start editing a set of files, and again when you move to others: a short note " +
+                     "(at most 200 characters) the developer sees in review as 'Agent working: <note>' until you submit them. A new note replaces the old one. " +
                      "Changes no files and saves nothing to the database." + ChangedNote)]
         public Task<string> ReportProgress(
             [Description("Paths of the files you're working on, relative to the session folder.")] string[] files,

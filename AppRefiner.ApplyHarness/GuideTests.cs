@@ -60,6 +60,20 @@ static class GuideTests
         Check(OneLine(Description("SubmitChanges").Replace("\" +", "").Replace("\"", "")).Contains("only submitted files can be applied", StringComparison.OrdinalIgnoreCase),
             "final I-4 (T4 wording): MCP submit_changes says only submitted files can be applied");
 
+        // ---- UX-2: report_progress isn't optional; Changing things says to call it before editing, and again on moving on.
+        string reportProgress = OneLine(Description("ReportProgress").Replace("\" +", "").Replace("\"", ""));
+        Check(reportProgress.Contains("Call this before you start editing a set of files, and again when you move to others: a short note " +
+                                      "(at most 200 characters) the developer sees in review as 'Agent working: <note>' until you submit them."),
+            $"UX-2: MCP report_progress says to call it before editing and again on moving on ({reportProgress})");
+        Check(!reportProgress.Contains("optional", StringComparison.OrdinalIgnoreCase), "UX-2: MCP report_progress isn't called optional");
+        int changing = guide.IndexOf("## Changing things", StringComparison.Ordinal);
+        int changingEnd = changing < 0 ? -1 : guide.IndexOf("\n## ", changing + 5, StringComparison.Ordinal);
+        string changingSection = changing < 0 ? "" : changingEnd < 0 ? guide[changing..] : guide[changing..changingEnd];
+        var bullets = OneLine(changingSection).Split(" - ").Skip(1).ToList();
+        int progressBullet = bullets.FindIndex(b => b.StartsWith("Before you edit files, call `report_progress` with them and a few words on what you're doing; call it again when you move to other files."));
+        Check(progressBullet >= 0 && progressBullet <= 2, $"UX-2: Changing things says, near the top, to call report_progress before editing (bullet {progressBullet})");
+        Check(!Regex.IsMatch(flat, "`report_progress`[^.]*optional"), "UX-2: the guide doesn't call report_progress optional");
+
         // ---- Every path the recipe names is applied by the kind it belongs to.
         var samples = new Dictionary<string, string>
         {

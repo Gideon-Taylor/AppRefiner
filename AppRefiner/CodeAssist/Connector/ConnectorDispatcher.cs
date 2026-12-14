@@ -111,6 +111,7 @@ namespace AppRefiner.CodeAssist.Connector
                 };
 
                 AttachSessionNews(session, result);
+                if (ProgressReminderTools.Contains(request.Tool!)) AttachProgressReminder(session, result);
                 Debug.Log($"Connector: {request.Tool} from {who} for {session.ProjectName}: ok");
                 return ConnectorResponse.Success(request.Id, result);
             }
@@ -145,6 +146,55 @@ namespace AppRefiner.CodeAssist.Connector
                 if (result["returnedFiles"] is not JsonArray list) result["returnedFiles"] = list = new JsonArray();
                 foreach (var (ticketId, file) in returned) list.Add(ConnectorTools.ReturnedFileJson(ticketId, file));
             }
+        }
+
+        /// <summary>The tools whose results remind the agent of report_progress (not report_progress's own).</summary>
+        internal static readonly IReadOnlyCollection<string> ProgressReminderTools = new HashSet<string>(StringComparer.Ordinal)
+        {
+            ConnectorProtocol.Status, ConnectorProtocol.CheckFiles, ConnectorProtocol.SubmitChanges,
+        };
+
+        private const int MaxReminderPaths = 10;
+
+        /// <summary>
+        /// <c>progressReminder</c>, when the agent changed files that are neither submitted (as they are now) nor covered
+        /// by a progress note: "N changed files have no progress note (a, b): call report_progress ...", naming up to
+        /// <see cref="MaxReminderPaths"/>. Once per file: a file it was shown for isn't counted again this session.
+        /// Leaves out .docs/, .refs/ and the rest of the dot folders (AppRefiner's bookkeeping), the guide files
+        /// AppRefiner writes at the root, temp files (not changes at all), and files the developer holds.
+        /// </summary>
+        internal static void AttachProgressReminder(CodeAssistSession session, JsonObject result)
+        {
+            List<string> unnoted;
+            try
+            {
+                unnoted = session.Repository.Changes().Select(c => c.Path)
+                    .Where(p => !NotTheAgentsWork(p) && session.Ledger.ProgressFor(p) == null && session.Ledger.HoldFor(p) is not { HandedOffByAgent: false })
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"Connector: progress reminder skipped: {ex.Message}");
+                return;
+            }
+            // Submitted as it is now (or sent back, or the developer's): not the agent's unreported work. Asked only of
+            // files not reminded of yet (it hashes the file).
+            var fresh = session.TakeUnremindedOfProgress(unnoted,
+                p => SubmissionGate.Evaluate(session, p) is Submission.NotSubmitted or Submission.ChangedSinceSubmit);
+            if (fresh.Count == 0) return;
+            string listed = string.Join(", ", fresh.Take(MaxReminderPaths));
+            if (fresh.Count > MaxReminderPaths) listed += $", and {fresh.Count - MaxReminderPaths} more";
+            result["progressReminder"] = $"{fresh.Count} changed file{(fresh.Count == 1 ? " has" : "s have")} no progress note ({listed}): " +
+                "call report_progress with what you're doing (see AGENTS.md).";
+        }
+
+        /// <summary>A path the progress reminder leaves out: under a dot folder (.docs/, .refs/, .apprefiner/...), a root dot file, or AppRefiner's guide files.</summary>
+        private static bool NotTheAgentsWork(string path)
+        {
+            string normal = path.Replace('\\', '/');
+            return normal.StartsWith('.') || AgentFiles.IsTempFile(normal)
+                || normal.Equals(ProjectSync.SyncPaths.AgentsFile, StringComparison.OrdinalIgnoreCase)
+                || normal.Equals(ProjectSync.SyncPaths.ClaudeFile, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>A required string argument.</summary>
