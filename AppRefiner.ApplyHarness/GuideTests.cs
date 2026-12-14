@@ -47,6 +47,19 @@ static class GuideTests
         Check(Description("ReportProgress").Contains("string note"), "MCP has a report_progress tool");
         Check(mcp.Contains("returnedFiles") && Description("SubmitChanges").Contains("returnedFiles"), "MCP descriptions mention returnedFiles");
 
+        // ---- Final fix I-4: tools that rewrite a file take a submitted one back; list_tickets and returnedFiles.
+        string OneLine(string s) => Regex.Replace(s, "\\s+", " ");
+        string flat = OneLine(guide);
+        Check(flat.Contains("`format_sql` and `layout_page` rewrite your file: one you had submitted isn't submitted any more (the result says so), so submit it again"),
+            "final I-4: the guide says format_sql and layout_page take a submitted file back");
+        foreach (string tool in new[] { "FormatSql", "LayoutPage" })
+            Check(OneLine(Description(tool).Replace("\" +", "").Replace("\"", "")).Contains("a file you had submitted isn't submitted any more: the result says so (submitAgain), and you submit it again"),
+                $"final I-4: MCP {tool} says a rewritten submitted file must be submitted again");
+        Check(flat.Contains("nor a sent-back file in `returnedFiles`") && flat.Contains("`list_tickets` shows them all again"),
+            "final I-4 (T4 wording): the guide says list_tickets counts as told for returnedFiles, and lists them again");
+        Check(OneLine(Description("SubmitChanges").Replace("\" +", "").Replace("\"", "")).Contains("only submitted files can be applied", StringComparison.OrdinalIgnoreCase),
+            "final I-4 (T4 wording): MCP submit_changes says only submitted files can be applied");
+
         // ---- Every path the recipe names is applied by the kind it belongs to.
         var samples = new Dictionary<string, string>
         {

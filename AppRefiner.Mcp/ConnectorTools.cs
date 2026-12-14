@@ -140,6 +140,7 @@ namespace AppRefiner.Mcp
                      "on App Designer's 4 px grid, push buttons on their own row, group boxes sized to hold what they contain. A missing " +
                      "'size' is filled as Apply would (an edit box's width from the field's length). AppRefiner adds only the at / size " +
                      "keys to your file in place (a normal pending change; comments and order are kept): re-read it before editing further. " +
+                     "Rewritten, a file you had submitted isn't submitted any more: the result says so (submitAgain), and you submit it again. " +
                      "Returns what it did, the layout problems left (overlaps, outside the page...) and a text sketch. To move a control, " +
                      "change its at, or delete its at / size and call this again. preview_page shows a picture." + ChangedNote)]
         public Task<string> LayoutPage(
@@ -210,7 +211,8 @@ namespace AppRefiner.Mcp
                      "on a later call. A file that fails to apply comes back once in returnedFiles with the error (outcome 'returned'): " +
                      "fix it and submit it again; if it fails again, the developer fixes it. The developer watches your changes in AppRefiner's review window as you work: submit each " +
                      "piece of code (.pcode, SQL, HTML) as soon as it's ready, files that belong together in one call, rather than " +
-                     "everything at the end, and carry on with the next piece. " +
+                     "everything at the end, and carry on with the next piece. Only submitted files can be applied, and only " +
+                     "as they were submitted (the result's 'applies' says so): changing one takes it back until you submit it again. " +
                      "Nothing is saved to the database by this tool: the developer saves in App Designer." + ChangedNote)]
         public Task<string> SubmitChanges(
             [Description("Paths of the changed files to submit, relative to the session folder.")] string[] files,
@@ -246,7 +248,8 @@ namespace AppRefiner.Mcp
          Description("Lay out .sql files the way the project's SQL is synced (keywords upper case, one clause per line, " +
                      "meta-SQL such as %DateOut and :1 binds understood). AppRefiner rewrites the files in place: you don't " +
                      "write the result yourself, and you re-read a file before editing it further. Run it on SQL you changed " +
-                     "before submit_changes, so the developer's diff shows only your change." + ChangedNote)]
+                     "before submit_changes, so the developer's diff shows only your change. Rewritten, a file you had submitted " +
+                     "isn't submitted any more: the result says so (submitAgain), and you submit it again." + ChangedNote)]
         public Task<string> FormatSql(
             [Description("Paths of .sql files in the session folder.")] string[] files,
             CancellationToken cancellation = default) =>

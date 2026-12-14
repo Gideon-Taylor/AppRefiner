@@ -40,6 +40,9 @@ static class ConnectorGateTests
             WithSession(ListTicketsMarksReturnedReported);
             WithSession(BusyFileRefused);
             WithSession(HandOffHoldsOnlyTheHandedContent);
+            WithSession(FormatSqlSaysToSubmitAgain);
+            WithSession(LayoutPageSaysToSubmitAgain);
+            WithSession(SubmitResultSaysOnlySubmittedFilesApply);
             BeingWrittenIsRefused();
             Protocol();
         }
@@ -293,6 +296,63 @@ static class ConnectorGateTests
     // no check looks at. No file is read during planning without a database, so the lock can't be timed to land there:
     // this proves the rule submit_changes applies to the planner's items (any BeingWritten item names the refused path),
     // not the wiring after Plan. BusyFileRefused covers a file locked for the whole call (refused at the first hash).
+    // format_sql rewrites the agent's file: a submitted one isn't what was submitted any more, and the result says so.
+    static void FormatSqlSaysToSubmitAgain(CodeAssistSession session, ConnectorTools tools)
+    {
+        const string Sql = "sql/ZZ_Q.sql", Other = "sql/ZZ_OTHER.sql";
+        Write(session.Root, Sql, "select a from b where c = 1");
+        Write(session.Root, Other, "select x from y where z = 1");
+        var ticket = session.Tickets.Create("s", new[] { (Sql, ReviewState.HashOf(session.Root, Sql)) });
+        var result = tools.FormatSqlAsync(session, new[] { Sql, Other }, CancellationToken.None).GetAwaiter().GetResult();
+        var files = (JsonArray)result["files"]!;
+        string expected = $"{Sql} was submitted (ticket {ticket.Id}); it changed, so submit it again (submit_changes) when you're done.";
+        Check(files[0]?["result"]?.ToString() == "formatted" && SubmissionGate.Evaluate(session, Sql) == Submission.ChangedSinceSubmit,
+            "format_sql: a submitted file it rewrites isn't submitted any more");
+        Check(files[0]?["submitAgain"]?.ToString() == expected, $"format_sql: the file's result says to submit it again ({files[0]?["submitAgain"]})");
+        Check((result["note"]?.ToString() ?? "").Contains(expected), $"format_sql: the note says so too ({result["note"]})");
+        Check(files[1]?["result"]?.ToString() == "formatted" && files[1]?["submitAgain"] == null, "format_sql: a file that wasn't submitted has nothing to submit again");
+
+        // Already formatted: nothing is rewritten, so it stays submitted and nothing is said.
+        var again = session.Tickets.Create("s", new[] { (Sql, ReviewState.HashOf(session.Root, Sql)) });
+        result = tools.FormatSqlAsync(session, new[] { Sql }, CancellationToken.None).GetAwaiter().GetResult();
+        files = (JsonArray)result["files"]!;
+        Check(files[0]?["result"]?.ToString() == "already formatted" && files[0]?["submitAgain"] == null && !(result["note"]?.ToString() ?? "").Contains("submit it again")
+              && SubmissionGate.Evaluate(session, Sql) == Submission.Submitted && again.IsOpen,
+            "format_sql: an already formatted file stays submitted, and nothing is said");
+    }
+
+    static void LayoutPageSaysToSubmitAgain(CodeAssistSession session, ConnectorTools tools)
+    {
+        const string Page = "pages/ZZ_X_PG/page.yaml";
+        Write(session.Root, Page, "page: ZZ_X_PG\ncontrols:\n- edit_box: ZZ_X_WRK.ZZ_X_GREETING\n- push_button: ZZ_X_WRK.ZZ_X_BTN\n  label: Say Hello\n");
+        var ticket = session.Tickets.Create("s", new[] { (Page, ReviewState.HashOf(session.Root, Page)) });
+        var result = tools.LayoutPageAsync(session, Page, CancellationToken.None).GetAwaiter().GetResult();
+        string expected = $"{Page} was submitted (ticket {ticket.Id}); it changed, so submit it again (submit_changes) when you're done.";
+        Check(SubmissionGate.Evaluate(session, Page) == Submission.ChangedSinceSubmit && result["submitAgain"]?.ToString() == expected
+              && (result["result"]?.ToString() ?? "").EndsWith(expected),
+            $"layout_page: a submitted file it rewrites says to submit it again ({result["submitAgain"]}; {result["result"]})");
+        // Laid out already: nothing written, nothing said.
+        session.Tickets.Create("s", new[] { (Page, ReviewState.HashOf(session.Root, Page)) });
+        result = tools.LayoutPageAsync(session, Page, CancellationToken.None).GetAwaiter().GetResult();
+        Check(result["submitAgain"] == null && SubmissionGate.Evaluate(session, Page) == Submission.Submitted, "layout_page: nothing rewritten, nothing to submit again");
+        // Not submitted: nothing to say.
+        const string Page2 = "pages/ZZ_Y_PG/page.yaml";
+        Write(session.Root, Page2, "page: ZZ_Y_PG\ncontrols:\n- push_button: ZZ_X_WRK.ZZ_X_BTN\n  label: Say Hello\n");
+        result = tools.LayoutPageAsync(session, Page2, CancellationToken.None).GetAwaiter().GetResult();
+        Check(result["submitAgain"] == null && (result["result"]?.ToString() ?? "").Contains("rewritten in place"), "layout_page: a file that wasn't submitted has nothing to submit again");
+    }
+
+    static void SubmitResultSaysOnlySubmittedFilesApply(CodeAssistSession session, ConnectorTools tools)
+    {
+        var result = Submit(tools, session, null, Doc);
+        string applies = result["applies"]?.ToString() ?? "";
+        Check(applies.Contains("Only submitted files can be applied") && applies.Contains("submit it again"),
+            $"submit_changes: the result says only submitted files can be applied, as submitted ({applies})");
+        Write(session.Root, Bad, BadText);
+        var handed = Submit(tools, session, "can't fix it", Bad);
+        Check((handed["applies"]?.ToString() ?? "").Contains("Only submitted files can be applied"), "submit_changes: a hand-off's result says it too");
+    }
+
     static void BeingWrittenIsRefused()
     {
         var rule = typeof(ConnectorTools).GetMethod("BeingWrittenPath", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;

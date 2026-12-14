@@ -435,6 +435,7 @@ namespace AppRefiner.CodeAssist.Connector
                 var handedResult = TicketJson(ticket);
                 handedResult["submitted"] = true;
                 handedResult["files"] = FilesJson(ticket);
+                handedResult["applies"] = AppliesNote;
                 handedResult["handedToDeveloper"] = Array(handed);
                 handedResult["note"] = "The developer fixes the files in handedToDeveloper in App Designer; the answer comes in ticketsClosed on a " +
                                        "later call (or ask list_tickets). To take one back, fix it and submit it again without developerFix." +
@@ -464,9 +465,15 @@ namespace AppRefiner.CodeAssist.Connector
                     : null;
             if (developerFix != null) note = "developerFix was ignored: no file fails a check." + (note != null ? " " + note : "");
             result["note"] = note;
+            result["applies"] = AppliesNote;
             if (conflictNote != null) result["checkNote"] = conflictNote;
             return result;
         }
+
+        /// <summary>What every submit_changes result that opened a ticket says about what the developer can apply.</summary>
+        internal const string AppliesNote =
+            "Only submitted files can be applied, and only as they were when you submitted them: a file you change after this " +
+            "(or that format_sql or layout_page rewrites) is taken back until you submit it again.";
 
         /// <summary>The refusal for the first of these files the developer took over (a hold the agent didn't hand off), else null.</summary>
         private static JsonObject? DeveloperHeld(CodeAssistSession session, IEnumerable<string> paths) =>
@@ -784,22 +791,25 @@ namespace AppRefiner.CodeAssist.Connector
                 throw new ConnectorRefusal($"{page.Path} doesn't read as YAML: {ex.Message}", ConnectorProtocol.ErrorInvalid);
             }
             bool changed = filled > 0 && text != page.Text;
+            string? submitAgain = null;
             if (changed)
             {
+                // Before the write: the ticket that holds the file as it was submitted.
+                submitAgain = SubmitAgainNote(session, page.Path);
                 File.WriteAllBytes(page.FullPath, page.Encoding.GetPreamble().Concat(page.Encoding.GetBytes(text)).ToArray());
                 session.RefreshWindow();
-                Debug.Log($"Connector: layout_page placed {filled} controls in {page.Path}");
+                Debug.Log($"Connector: layout_page placed {filled} controls in {page.Path}" + (submitAgain != null ? " (it was submitted: to submit again)" : ""));
             }
             int notWritten = CountMissing(ParseWritten(text) ?? laidOut) - CountMissing(laidOut);
             string flowNote = $"{notWritten} control(s) without at are written as flow mappings ({{edit_box: ...}}) and were left as they are: " +
                               "write them as block mappings and call layout_page again.";
             var problems = PageLayoutHelper.Check(laidOut, width, lookups.FieldLength);
-            return Task.FromResult(new JsonObject
+            var laidOutResult = new JsonObject
             {
                 ["path"] = page.Path,
                 ["result"] = changed
                     ? $"{filled} control(s) given at and/or size; {page.Path} was rewritten in place (only those keys added). Read it again before editing it further." +
-                      (notWritten > 0 ? " " + flowNote : "")
+                      (notWritten > 0 ? " " + flowNote : "") + (submitAgain != null ? " " + submitAgain : "")
                     : notWritten > 0 ? "Nothing written. " + flowNote
                     : "Every control already has at and size: nothing changed.",
                 ["problems"] = Array(problems),
@@ -807,8 +817,20 @@ namespace AppRefiner.CodeAssist.Connector
                 ["note"] = "Controls that already had at keep it; to move one, change its at, or delete its at / size and call layout_page again. " +
                            "Text is measured in MS Sans Serif 8 pt (the style sheet's font isn't read); a control without label: is measured with its field's label. " +
                            "preview_page shows a picture.",
-            });
+            };
+            if (submitAgain != null) laidOutResult["submitAgain"] = submitAgain;
+            return Task.FromResult(laidOutResult);
         }
+
+        /// <summary>
+        /// For a tool about to rewrite the agent's file (format_sql, layout_page): when an open ticket holds the file, what
+        /// the tool's result says, since the rewritten file isn't the content that was submitted any more (review shows it as
+        /// the agent working on it until it's submitted again). Null when no open ticket holds it. Call it before the write.
+        /// </summary>
+        internal static string? SubmitAgainNote(CodeAssistSession session, string path) =>
+            session.Tickets.OpenFor(path) is { } ticket
+                ? $"{path} was submitted (ticket {ticket.Id}); it changed, so submit it again (submit_changes) when you're done."
+                : null;
 
         /// <summary>
         /// A picture of a page file as Apply would place it (<see cref="PageLayoutHelper.PlaceLikeApply"/>), PNG as base64 in
@@ -951,6 +973,7 @@ namespace AppRefiner.CodeAssist.Connector
         {
             if (files.Count == 0) throw new ConnectorRefusal("'files' is empty.", ConnectorProtocol.ErrorInvalid);
             var results = new JsonArray();
+            var submitAgain = new List<string>();
             foreach (string file in files)
             {
                 string path;
@@ -980,13 +1003,23 @@ namespace AppRefiner.CodeAssist.Connector
                 }
                 byte[] bytes = new System.Text.UTF8Encoding(false).GetBytes(SyncPaths.NormalizeLineEndings(formatted));
                 bool changed = !File.ReadAllBytes(full).AsSpan().SequenceEqual(bytes);
+                // Before the write: the ticket that holds the file as it was submitted.
+                string? again = changed ? SubmitAgainNote(session, path) : null;
                 if (changed) File.WriteAllBytes(full, bytes);
-                results.Add(new JsonObject { ["path"] = path, ["result"] = changed ? "formatted" : "already formatted" });
+                var entry = new JsonObject { ["path"] = path, ["result"] = changed ? "formatted" : "already formatted" };
+                if (again != null)
+                {
+                    entry["submitAgain"] = again;
+                    submitAgain.Add(again);
+                }
+                results.Add(entry);
             }
+            if (submitAgain.Count > 0) session.RefreshWindow();
             return Task.FromResult(new JsonObject
             {
                 ["files"] = results,
-                ["note"] = "Formatted files were rewritten in place: read them again before editing further.",
+                ["note"] = "Formatted files were rewritten in place: read them again before editing further." +
+                           (submitAgain.Count > 0 ? " " + string.Join(" ", submitAgain) : ""),
             });
         }
 
