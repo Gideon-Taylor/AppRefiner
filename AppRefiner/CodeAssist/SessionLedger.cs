@@ -8,7 +8,8 @@ namespace AppRefiner.CodeAssist
     /// A code assist session's own state, kept until End Session (across AppRefiner and App Designer restarts):
     /// the commit it started from, the agent's progress notes, failed-Apply counts, files the developer has taken
     /// over (holds), and what review settled this session (the Applied history). Paths compare as
-    /// <see cref="TicketStore.SamePath"/> does. Saved on every change; thread-safe.
+    /// <see cref="TicketStore.SamePath"/> does. Saved on every change (to a file beside it, then swapped in); a file that
+    /// can't be read is never saved over (<see cref="IsReadOnly"/>). Thread-safe.
     /// </summary>
     public sealed class SessionLedger
     {
@@ -58,7 +59,8 @@ namespace AppRefiner.CodeAssist
         public SessionLedger(string root)
         {
             this.root = root;
-            state = Load(root);
+            state = Load(root, out bool readOnly);
+            IsReadOnly = readOnly;
             StampOldHolds();
         }
 
@@ -88,6 +90,13 @@ namespace AppRefiner.CodeAssist
                 return string.Empty;
             }
         }
+
+        /// <summary>
+        /// session.json exists but couldn't be read when this ledger loaded (locked, or it doesn't parse and couldn't be
+        /// moved aside): the ledger works in memory, starting empty, and never saves over the file (its history and holds).
+        /// The next load reads it again.
+        /// </summary>
+        public bool IsReadOnly { get; }
 
         /// <summary>Raised (any thread) after every change is saved, for the windows.</summary>
         public event Action? Changed;
@@ -268,22 +277,21 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>
         /// Reads the saved state. A file that doesn't parse is moved aside to <c>session.json.corrupt</c> (replacing an
-        /// older one) so the next save can't destroy it, and the session starts empty.
+        /// older one) so the next save can't destroy it, and the session starts empty. A file that can't be read (locked)
+        /// after a few tries: empty too, but <paramref name="readOnly"/>, so nothing is saved over the history and holds it has.
         /// </summary>
-        private static State Load(string root)
+        private static State Load(string root, out bool readOnly)
         {
+            readOnly = false;
             string path = SyncPaths.Absolute(root, FileName);
-            string text;
-            try
+            string? text = StateFiles.Read(path, out bool unreadable);
+            if (unreadable)
             {
-                if (!File.Exists(path)) return new State();
-                text = File.ReadAllText(path);
-            }
-            catch (Exception ex)
-            {
-                Debug.Log($"CodeAssist: couldn't read {FileName}: {ex.Message}");
+                readOnly = true;
+                Debug.Log($"CodeAssist: {FileName} can't be read now: the session's state isn't saved until it's loaded again (nothing is written over it)");
                 return new State();
             }
+            if (text == null) return new State();
             try
             {
                 var loaded = JsonSerializer.Deserialize<State>(text, JsonOptions) ?? new State();
@@ -296,30 +304,27 @@ namespace AppRefiner.CodeAssist
             }
             catch (Exception ex)
             {
-                string aside = path + ".corrupt";
-                try
-                {
-                    File.Move(path, aside, overwrite: true);
-                    Debug.Log($"CodeAssist: {FileName} doesn't parse ({ex.Message}); moved it to {aside} and started an empty session state");
-                }
-                catch (Exception moveEx)
-                {
-                    Debug.Log($"CodeAssist: {FileName} doesn't parse ({ex.Message}) and couldn't be moved aside: {moveEx.Message}");
-                }
+                // Not moved aside: saving would destroy the only copy.
+                if (!StateFiles.MoveAside(path, ex.Message)) readOnly = true;
                 return new State();
             }
         }
 
+        private bool saveSkippedLogged;
+
         private void SaveLocked()
         {
+            if (IsReadOnly)
+            {
+                // The file couldn't be read when this ledger loaded: what it holds isn't in memory, so it isn't replaced.
+                if (!saveSkippedLogged) Debug.Log($"CodeAssist: {FileName} not saved: it couldn't be read when the session loaded (kept as it is)");
+                saveSkippedLogged = true;
+                return;
+            }
             try
             {
-                string path = SyncPaths.Absolute(root, FileName);
-                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
-                // Write aside, then swap in: a crash mid-write leaves the old file whole.
-                string temp = path + ".tmp";
-                File.WriteAllText(temp, JsonSerializer.Serialize(state, JsonOptions));
-                File.Move(temp, path, overwrite: true);
+                // Written beside it, then swapped in: a crash mid-write leaves the old file whole.
+                StateFiles.WriteAtomic(SyncPaths.Absolute(root, FileName), JsonSerializer.Serialize(state, JsonOptions));
             }
             catch (Exception ex)
             {

@@ -112,7 +112,9 @@ namespace AppRefiner.CodeAssist
     }
 
     /// <summary>
-    /// A session's tickets, in .apprefiner/tickets.json (so they survive closing AppRefiner). A ticket
+    /// A session's tickets, in .apprefiner/tickets.json (so they survive closing AppRefiner, and a crash: saved to a file
+    /// beside it and swapped in; one that doesn't parse is kept as tickets.json.corrupt; one that can't be read is never
+    /// saved over, <see cref="IsReadOnly"/>). Ticket ids are never handed out twice, whatever happened to the file. A ticket
     /// closes when every file in it is settled: read back after a save, marked done, rejected, sent
     /// back to the agent, or submitted again. Closed tickets the agent hasn't been told about go out with its next call.
     /// Thread-safe.
@@ -142,8 +144,15 @@ namespace AppRefiner.CodeAssist
         public TicketStore(string root)
         {
             this.root = root;
-            state = Load(root);
+            state = Load(root, out bool readOnly);
+            IsReadOnly = readOnly;
         }
+
+        /// <summary>
+        /// tickets.json exists but couldn't be read when this store loaded (locked, or it doesn't parse and couldn't be moved
+        /// aside): the store works in memory, starting empty, and never saves over the file. The next load reads it again.
+        /// </summary>
+        public bool IsReadOnly { get; }
 
         /// <summary>Raised (any thread) when tickets open or close, for the windows.</summary>
         public event Action? Changed;
@@ -441,31 +450,95 @@ namespace AppRefiner.CodeAssist
         internal static bool SamePath(string a, string b) =>
             string.Equals(NormalizePath(a), NormalizePath(b), StringComparison.OrdinalIgnoreCase);
 
-        private static State Load(string root)
+        /// <summary>
+        /// Reads the saved tickets. No file: empty. A file that doesn't parse (cut off by a crash mid-write, from before saves
+        /// were atomic) is moved aside to <c>tickets.json.corrupt</c> and the store starts empty. A file that can't be read
+        /// (locked) after a few tries: empty too, but <paramref name="readOnly"/>, so nothing is saved over what it holds.
+        /// Starting empty never starts the ids over: see <see cref="NextIdWhenStartingEmpty"/>.
+        /// </summary>
+        private static State Load(string root, out bool readOnly)
         {
+            readOnly = false;
+            string path = SyncPaths.Absolute(root, FileName);
+            string? text = StateFiles.Read(path, out bool unreadable);
+            if (unreadable)
+            {
+                readOnly = true;
+                Debug.Log($"CodeAssist: {FileName} can't be read now: tickets aren't saved until it's loaded again (nothing is written over it)");
+                return new State { NextId = NextIdWhenStartingEmpty(root, null) };
+            }
+            if (text == null) return new State { NextId = NextIdWhenStartingEmpty(root, null) };
             try
             {
-                string path = SyncPaths.Absolute(root, FileName);
-                if (!File.Exists(path)) return new State();
-                return JsonSerializer.Deserialize<State>(File.ReadAllText(path), JsonOptions) ?? new State();
+                var loaded = JsonSerializer.Deserialize<State>(text, JsonOptions) ?? new State();
+                loaded.Tickets ??= new();
+                // Never at or below an id it holds (a hand-edited or half-merged file).
+                if (loaded.Tickets.Count > 0) loaded.NextId = Math.Max(loaded.NextId, loaded.Tickets.Max(t => t.Id) + 1);
+                if (loaded.NextId < 1) loaded.NextId = 1;
+                return loaded;
             }
             catch (Exception ex)
             {
-                Debug.Log($"CodeAssist: couldn't read {FileName}: {ex.Message}");
-                return new State();
+                // Not moved aside: saving would destroy the only copy.
+                if (!StateFiles.MoveAside(path, ex.Message)) readOnly = true;
+                return new State { NextId = NextIdWhenStartingEmpty(root, text) };
             }
         }
+
+        private static readonly System.Text.RegularExpressions.Regex IdInText =
+            new("\"(?:NextId|Id|TicketId)\"\\s*:\\s*(\\d{1,9})", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>
+        /// The first id of a store that starts empty: above every id that can still be found, so a ticket id the session's
+        /// history (session.json: <see cref="SessionLedger.SettledEntry.TicketId"/>) or the agent refers to never comes to mean
+        /// another ticket. Looks at what is left of a tickets.json that didn't parse (<paramref name="corruptText"/>: its
+        /// "NextId" and every "Id") and at the ticket ids in session.json, as text (no parse: it may be damaged too).
+        /// </summary>
+        private static int NextIdWhenStartingEmpty(string root, string? corruptText)
+        {
+            int next = 1;
+            void Scan(string? text, bool idsAreNext)
+            {
+                if (string.IsNullOrEmpty(text)) return;
+                foreach (System.Text.RegularExpressions.Match m in IdInText.Matches(text))
+                {
+                    if (!int.TryParse(m.Groups[1].Value, out int id)) continue;
+                    // "NextId" is already one past the last id; an "Id" or "TicketId" is an id in use.
+                    bool isNext = idsAreNext && m.Value.StartsWith("\"NextId\"", StringComparison.Ordinal);
+                    next = Math.Max(next, isNext ? id : id + 1);
+                }
+            }
+            Scan(corruptText, idsAreNext: true);
+            try
+            {
+                Scan(StateFiles.Read(SyncPaths.Absolute(root, SessionLedger.FileName), out _), idsAreNext: false);
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"CodeAssist: couldn't look for ticket ids in {SessionLedger.FileName}: {ex.Message}");
+            }
+            if (next > 1) Debug.Log($"CodeAssist: {FileName} starts empty; ticket ids carry on from {next}");
+            return next;
+        }
+
+        private bool saveSkippedLogged;
 
         private void SaveLocked()
         {
             // Keep every open ticket and the most recent closed ones.
             var closed = state.Tickets.Where(t => !t.IsOpen).OrderByDescending(t => t.ClosedUtc).Skip(KeepClosed).Where(t => t.Reported).ToHashSet();
             if (closed.Count > 0) state.Tickets.RemoveAll(closed.Contains);
+            if (IsReadOnly)
+            {
+                // The file couldn't be read when this store loaded: what it holds isn't in memory, so it isn't replaced.
+                if (!saveSkippedLogged) Debug.Log($"CodeAssist: {FileName} not saved: it couldn't be read when the session loaded (kept as it is)");
+                saveSkippedLogged = true;
+                return;
+            }
             try
             {
-                string path = SyncPaths.Absolute(root, FileName);
-                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
-                File.WriteAllText(path, JsonSerializer.Serialize(state, JsonOptions));
+                // Written beside it, then swapped in: a crash mid-write leaves the old file whole.
+                StateFiles.WriteAtomic(SyncPaths.Absolute(root, FileName), JsonSerializer.Serialize(state, JsonOptions));
             }
             catch (Exception ex)
             {

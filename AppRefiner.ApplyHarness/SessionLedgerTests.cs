@@ -22,6 +22,7 @@ static class SessionLedgerTests
         WithRoot(ChangedRaised);
         WithRoot(NoOpsDontSave);
         WithRoot(CorruptFileMovedAside);
+        WithRoot(LockedFileIsNotOverwritten);
         WithRoot(RepositoryReads);
         WithRoot(ChangeKinds);
         return fails;
@@ -207,6 +208,35 @@ static class SessionLedgerTests
         Check(empty && aside && File.ReadAllText(file + ".corrupt") == garbage && new SessionLedger(root).StartCommit == "s"
               && !File.Exists(file + ".tmp"),
             "corrupt session.json loads empty and is kept as session.json.corrupt");
+    }
+
+    // A session.json that can't be read right now (locked) isn't an empty session: its history and holds aren't saved over.
+    static void LockedFileIsNotOverwritten(string root)
+    {
+        string file = SyncPaths.Absolute(root, SessionLedger.FileName);
+        var first = new SessionLedger(root);
+        first.Begin("abc");
+        first.RecordSettled("a.pcode", null, "c1", TicketOutcome.Accepted, 1);
+        first.SetHold("b.pcode", SampleHold());
+        string before = File.ReadAllText(file);
+        SessionLedger ledger;
+        using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            ledger = new SessionLedger(root);
+        Check(ledger.IsReadOnly && !ledger.IsActive, "locked session.json: the ledger is read-only for this load (and empty)");
+        ledger.Begin("other"); // the lock is gone: a save would go through
+        ledger.RecordFailure("c.pcode");
+        ledger.End();
+        Check(File.ReadAllText(file) == before && !File.Exists(file + ".corrupt") && !File.Exists(file + ".tmp"),
+            "locked session.json: nothing is saved over it, and it isn't moved aside");
+        var reloaded = new SessionLedger(root);
+        Check(!reloaded.IsReadOnly && reloaded.StartCommit == "abc" && reloaded.History().Count == 1 && reloaded.HoldFor("b.pcode") != null,
+            "locked session.json: the next load has the history and holds it had");
+
+        var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var release = Task.Run(async () => { await Task.Delay(150); held.Dispose(); });
+        var patient = new SessionLedger(root);
+        release.Wait();
+        Check(!patient.IsReadOnly && patient.StartCommit == "abc", "briefly locked session.json: read on a retry");
     }
 
     static void RepositoryReads(string root)
