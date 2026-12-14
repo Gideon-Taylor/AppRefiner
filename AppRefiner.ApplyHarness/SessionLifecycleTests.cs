@@ -19,6 +19,9 @@ static class SessionLifecycleTests
         WithRoot(EndClearsHistory);
         WithRoot(BeginReplacesActive);
         WithRoot(ImportBeginsOnlyAfterItSucceeds);
+        WithRoot(UnreadStoresAreSaid);
+        WithRoot(UnreadLedgerIsNotEnded);
+        WithRoot(UnreadLedgerIsNotStartedOver);
         EndConfirmation();
         Wording();
         OnSta(DialogLayout);
@@ -113,6 +116,76 @@ static class SessionLifecycleTests
             "End clears history (and stays cleared after a reload)");
         ledger.Begin("def");
         Check(ledger.IsActive && ledger.StartCommit == "def" && ledger.History().Count == 0, "Begin after End starts empty at the new commit");
+    }
+
+    const string TicketsNotice = "AppRefiner couldn't read .apprefiner/tickets.json (it was locked): submissions and history aren't saved this session. " +
+                                 "Close whatever has it open and reopen the session.";
+    const string LedgerNotice = "AppRefiner couldn't read .apprefiner/session.json (it was locked): the Applied list, holds and progress notes aren't saved this session. " +
+                                "Close whatever has it open and reopen the session.";
+
+    static string StateFile(string root, string name) => Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar));
+
+    /// <summary>A ledger loaded while session.json (an active session with one applied change) was locked.</summary>
+    static SessionLedger UnreadLedger(string root)
+    {
+        Active(root);
+        using (new FileStream(StateFile(root, SessionLedger.FileName), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            return new SessionLedger(root);
+    }
+
+    // BF-4 item 2: a store that couldn't be read works in memory and saves nothing; the developer is told.
+    static void UnreadStoresAreSaid(string root)
+    {
+        var tickets = new TicketStore(root);
+        tickets.Create("s", new List<(string, string)> { ("a.pcode", "h") });
+        var ledger = Active(root);
+        Check(SessionLifecycle.ReadOnlyNotice(tickets, ledger) == null, "both stores read: nothing to say");
+
+        TicketStore unreadTickets;
+        using (new FileStream(StateFile(root, TicketStore.FileName), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            unreadTickets = new TicketStore(root);
+        string? notice = SessionLifecycle.ReadOnlyNotice(unreadTickets, ledger);
+        Check(unreadTickets.IsReadOnly && notice == TicketsNotice, $"tickets.json locked at load: the notice names it ({notice})");
+
+        var unreadLedger = UnreadLedger(root);
+        notice = SessionLifecycle.ReadOnlyNotice(tickets, unreadLedger);
+        Check(unreadLedger.IsReadOnly && notice == LedgerNotice, $"session.json locked at load: the notice names it ({notice})");
+        Check(SessionLifecycle.ReadOnlyNotice(unreadTickets, unreadLedger) == TicketsNotice + " " + LedgerNotice, "both locked: both are named");
+    }
+
+    static void UnreadLedgerIsNotEnded(string root)
+    {
+        var unread = UnreadLedger(root);
+        unread.Begin("in memory"); // what the session did meanwhile, in memory only
+        string? refusal = SessionLifecycle.RefuseEnd(unread);
+        Check(refusal != null && refusal.StartsWith(LedgerNotice, StringComparison.Ordinal) && refusal.Contains("wasn't ended"), $"End Session on an unread ledger: refused with the notice ({refusal})");
+        string? ended = SessionLifecycle.End(unread);
+        var reloaded = new SessionLedger(root);
+        Check(ended == refusal && unread.IsActive && unread.StartCommit == "in memory", "End on an unread ledger does nothing to it");
+        Check(reloaded.IsActive && reloaded.StartCommit == "abc" && reloaded.History().Count == 1, "End on an unread ledger: session.json still has the session and its Applied list");
+
+        var readable = Active(root);
+        Check(SessionLifecycle.RefuseEnd(readable) == null && SessionLifecycle.End(readable) == null && !readable.IsActive && !new SessionLedger(root).IsActive,
+            "End on a ledger that was read: ends it, as before");
+    }
+
+    static void UnreadLedgerIsNotStartedOver(string root)
+    {
+        var unread = UnreadLedger(root);
+        int asked = 0;
+        var choice = SessionLifecycle.Decide(unread, () => { asked++; return false; });
+        // Read empty, it looks like no session at all: New would begin over one that is still going.
+        Check(choice == SessionStartChoice.Cancel && asked == 0, $"Start Session on an unread ledger: Cancel, without asking ({choice}, asked {asked})");
+        string? refusal = SessionLifecycle.RefuseStart(unread);
+        Check(refusal != null && refusal.Contains(".apprefiner/session.json") && refusal.Contains("it was locked") && SessionLifecycle.RefuseStart(Active(root)) == null,
+            $"Start Session on an unread ledger: says why ({refusal})");
+
+        bool imported = false;
+        foreach (var fresh in new[] { SessionStartChoice.New, SessionStartChoice.StartFresh })
+            SessionLifecycle.ImportThenBegin(unread, fresh, "head", () => { imported = true; return 1; });
+        var reloaded = new SessionLedger(root);
+        Check(!imported && !unread.IsActive && reloaded.StartCommit == "abc" && reloaded.History().Count == 1,
+            "an import that would begin a session on an unread ledger imports nothing and begins nothing");
     }
 
     // Final fix M-1: a zip import that fails (a file locked, the zip unreadable) must not have cleared the old session first.

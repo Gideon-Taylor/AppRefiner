@@ -83,6 +83,13 @@ namespace AppRefiner.Commands.BuiltIn
             if (TracksSession)
             {
                 var current = new SessionLedger(target.Root);
+                // Locked just now: read empty it would pass for "no session", and a sync would begin over one still going.
+                if (SessionLifecycle.RefuseStart(current) is { } unread)
+                {
+                    Debug.Log($"CodeAssist: start session for {projectName} refused: {SessionLedger.FileName} couldn't be read");
+                    DebugProjectUi.ShowText(appDesigner, Title, unread);
+                    return;
+                }
                 var waiting = LeftoverChanges(repository);
                 var choice = SessionLifecycle.Decide(current, () => AskContinue(appDesigner, Title, projectName, current, waiting.Count, leftovers: true));
                 Debug.Log($"CodeAssist: start session for {projectName}: {choice}");
