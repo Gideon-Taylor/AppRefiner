@@ -34,6 +34,24 @@ namespace AppRefiner.CodeAssist
             };
         }
 
+        /// <summary>
+        /// A zip import under the choice <see cref="Decide"/> made: runs <paramref name="import"/> (writing the zip's files
+        /// into the folder), and only once that succeeded begins the session, for a new one or a fresh start
+        /// (<see cref="SessionLedger.Begin"/> replaces whatever the ledger held, at <paramref name="head"/>: the folder's
+        /// commit, read before the import). An import that throws leaves the old session whole (its Applied history, holds
+        /// and counts), as Start Session does with a sync that fails. Continue changes nothing; Cancel imports nothing
+        /// (the default value comes back). Begin comes before the import's tickets are made: the caller makes those after this.
+        /// </summary>
+        public static T? ImportThenBegin<T>(SessionLedger ledger, SessionStartChoice choice, string? head, Func<T> import)
+        {
+            if (choice == SessionStartChoice.Cancel) return default;
+            T result = import();
+            if (choice == SessionStartChoice.Continue) return result;
+            if (head != null) ledger.Begin(head);
+            else Debug.Log("CodeAssist: the folder has no commit to begin the session at");
+            return result;
+        }
+
         /// <summary>What End Session's confirmation says: ending clears the session's Applied history.</summary>
         public const string EndClearsApplied = "This also clears the list of what was applied in this session.";
 

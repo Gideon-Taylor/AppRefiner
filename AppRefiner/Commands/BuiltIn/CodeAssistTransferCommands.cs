@@ -134,7 +134,10 @@ namespace AppRefiner.Commands.BuiltIn
                 // Nothing new; if an earlier import is still waiting, that's what they want to look at.
                 if (plan.AlreadyThere > 0 && DebugProjectUi.Confirm(appDesigner, Title, report, "Review"))
                 {
-                    if (!BeginOrContinue(appDesigner, root, projectName)) return;
+                    var (reviewChoice, reviewLedger) = DecideSession(appDesigner, root, projectName);
+                    if (reviewChoice == SessionStartChoice.Cancel) return;
+                    // Nothing to write: the session begins (a new one, or fresh) before the tickets are made.
+                    SessionLifecycle.ImportThenBegin(reviewLedger, reviewChoice, new SessionRepository(root).BaselineId, () => 0);
                     TicketImport(root, plan, zipPath);
                     StartCodeAssistSessionCommand.ShowWindow(appDesigner, mainForm, root, projectName,
                         $"Changes from {Path.GetFileName(zipPath)}.", openReview: true);
@@ -145,8 +148,23 @@ namespace AppRefiner.Commands.BuiltIn
             }
 
             if (!DebugProjectUi.Confirm(appDesigner, Title, report, "Import and Review")) return;
-            if (!BeginOrContinue(appDesigner, root, projectName)) return;
-            int imported = SessionTransfer.Apply(root, plan);
+            var (choice, ledger) = DecideSession(appDesigner, root, projectName);
+            if (choice == SessionStartChoice.Cancel) return;
+            // The files first: a fresh start clears the old session only once the import is in (an import that fails keeps
+            // it whole). Then the session begins, at the commit the folder had before the import, and the tickets are made.
+            string? head = new SessionRepository(root).BaselineId;
+            int imported;
+            try
+            {
+                imported = SessionLifecycle.ImportThenBegin(ledger, choice, head, () => SessionTransfer.Apply(root, plan));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Debug.LogException(ex, $"CodeAssist: importing {zipPath} into {root} failed");
+                DebugProjectUi.ShowText(appDesigner, Title,
+                    $"The import failed partway: {ex.Message}\r\n\r\nThe session is as it was (nothing was cleared). Files already written stay in the folder as changes; import the zip again to get the rest.");
+                return;
+            }
             TicketImport(root, plan, zipPath);
             string note = $"Imported {imported} change(s) from {Path.GetFileName(zipPath)}." +
                           (conflicts.Count > 0 ? $" {conflicts.Count} not imported (changed here since the export)." : "");
@@ -154,11 +172,12 @@ namespace AppRefiner.Commands.BuiltIn
         }
 
         /// <summary>
-        /// The import starts a session if none is going (at the folder's HEAD, before its tickets are made); one still going
-        /// is continued or started fresh, as Start Session asks (without the leftover wording). False: cancelled, import
-        /// nothing. With the session's window open it's continued without asking (its own ledger, so the window sees any change).
+        /// What the import does with the session: it starts one if none is going; one still going is continued or started
+        /// fresh, as Start Session asks (without the leftover wording); Cancel: import nothing. With the session's window
+        /// open it's continued without asking (its own ledger, so the window sees any change). Changes nothing: the session
+        /// begins once the import is in (<see cref="SessionLifecycle.ImportThenBegin"/>), on the ledger returned.
         /// </summary>
-        private static bool BeginOrContinue(AppDesignerProcess appDesigner, string root, string projectName)
+        private static (SessionStartChoice Choice, SessionLedger Ledger) DecideSession(AppDesignerProcess appDesigner, string root, string projectName)
         {
             // An open session window is the session the developer is in: the import joins it, without asking.
             var live = CodeAssistSession.Find(root);
@@ -168,12 +187,7 @@ namespace AppRefiner.Commands.BuiltIn
                 : SessionLifecycle.Decide(ledger,
                     () => StartCodeAssistSessionCommand.AskContinue(appDesigner, Title, projectName, ledger, 0, leftovers: false));
             Debug.Log($"CodeAssist: import for {projectName}: {choice}{(live != null ? " (session open)" : "")}");
-            if (choice == SessionStartChoice.Cancel) return false;
-            if (choice == SessionStartChoice.Continue) return true;
-            // New, or fresh: Begin replaces whatever the ledger held.
-            if (new SessionRepository(root).BaselineId is { } head) ledger.Begin(head);
-            else Debug.Log($"CodeAssist: {root} has no commit to begin the session at");
-            return true;
+            return (choice, ledger);
         }
 
         /// <summary>
