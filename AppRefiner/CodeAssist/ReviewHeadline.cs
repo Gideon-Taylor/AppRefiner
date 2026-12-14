@@ -106,6 +106,14 @@ namespace AppRefiner.CodeAssist
                 tone = HeadlineTone.Neutral;
                 lines.Add("Mark Pending, then Mark Done to read it back, or Reject.");
             }
+            else if (item.PlanStale)
+            {
+                // Review plans it again by itself; this shows only until that's done, or when it failed.
+                text = "This changed since it was checked";
+                tone = HeadlineTone.Waiting;
+                lines.Add("The agent changed the file and submitted it again. It can be applied once it's checked again.");
+                links.Add(new HeadlineLink("Check again", CheckAgain, null));
+            }
             else if (item.WaitingOnEditor && item.Readiness == Readiness.Waiting)
             {
                 (text, tone) = Reasoned(item.Reason, "It's open in App Designer", lines, HeadlineTone.Waiting);

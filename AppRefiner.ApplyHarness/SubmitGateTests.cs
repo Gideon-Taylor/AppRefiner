@@ -356,6 +356,9 @@ static class SubmitGateTests
         Check(ReviewPlanner.Restamp(session, items) && a.Submission == Submission.Returned && a.ReturnedDetail == "doesn't compile: line 3" && !a.CanApply,
             "restamp: sent back, with why");
 
+        // The file moved under the item (one, two, one): its plan is stale until review plans it again (BF-4), as it does here.
+        Check(a.PlanStale, "restamp: an item whose file moved has a stale plan");
+        a.PlanStale = false;
         session.Ledger.SetHold(A, SampleHold());
         Check(ReviewPlanner.Restamp(session, items) && a.Submission == Submission.Held && a.Hold?.Reason == "compile error" && a.CanApply,
             "restamp: a held file, with its hold");
@@ -427,6 +430,9 @@ static class SubmitGateTests
         Check(byHand && review && rec.StatusText == "Waiting", "unsubmitted sibling: By hand and Review keep their text; Ready with warnings reads Waiting");
         rec.Readiness = Readiness.Ready;
 
+        // view.sql moved under record.yaml's plan: stale until review plans it again (BF-4), as it does here.
+        Check(rec.PlanStale, "view.sql edited after submit: record.yaml's plan is stale");
+        rec.PlanStale = false;
         session.Ledger.SetHold(Sql, SampleHold());
         Check(ReviewPlanner.Restamp(session, items) && rec.CanApply && SubmissionGate.RefuseUnlessContentSubmitted(session, "Record ZZ_VW", plan.ContentFiles, changed.Contains) == null,
             "view.sql held by the developer: record.yaml appliable");

@@ -209,6 +209,7 @@ indexes:
         fails += SessionLedgerTests.Run();
         fails += SubmitGateTests.Run();
         fails += ReviewPinTests.Run();
+        fails += PlanCurrencyTests.Run();
         fails += ConnectorGateTests.Run();
         fails += TreatAsSubmittedTests.Run();
         fails += FailureRoutingTests.Run();
