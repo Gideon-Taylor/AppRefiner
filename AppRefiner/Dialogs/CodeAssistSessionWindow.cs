@@ -15,6 +15,7 @@ namespace AppRefiner.Dialogs
         private readonly Panel headerPanel = new();
         private readonly Label statusLabel = new();
         private readonly Label noteLabel = new();
+        private readonly ToolTip noteToolTip = new();
         private readonly ListBox changesList = new();
         private readonly Button launchButton = new();
         private readonly Button reviewButton = new();
@@ -100,7 +101,16 @@ namespace AppRefiner.Dialogs
             noteLabel.Size = new Size(width - 40, 34);
             noteLabel.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular, GraphicsUnit.Point);
             noteLabel.ForeColor = SystemColors.GrayText;
-            noteLabel.Text = note;
+            // A state file that couldn't be read comes first: nothing of this session is saved.
+            if (SessionLifecycle.ReadOnlyNotice(session.Tickets, session.Ledger) is { } unread)
+            {
+                Debug.Log($"CodeAssist: session window for {session.ProjectName}: {unread}");
+                noteLabel.Text = unread;
+                noteLabel.ForeColor = Color.FromArgb(180, 95, 0);
+                noteLabel.AutoEllipsis = true;
+                noteToolTip.SetToolTip(noteLabel, unread);
+            }
+            else noteLabel.Text = note;
 
             statusLabel.Location = new Point(20, 124);
             statusLabel.Size = new Size(width - 40, 22);
@@ -337,6 +347,16 @@ namespace AppRefiner.Dialogs
 
         private void EndSession()
         {
+            // A ledger that couldn't be read isn't ended (its file holds a session nobody has seen): the window closes, as
+            // closing review does, and the next Start Session reads the file again.
+            if (SessionLifecycle.RefuseEnd(session.Ledger) is { } refusal)
+            {
+                Debug.Log($"CodeAssist: End Session for {session.ProjectName} refused (session.json wasn't read); closing keeps the ledger");
+                ShowNote(refusal);
+                using var told = new MessageBoxDialog(refusal + "\r\n\r\nClose this session's window now?", "End Code Assist Session", MessageBoxButtons.YesNo, Handle);
+                if (told.ShowDialog(this) == DialogResult.Yes) Close();
+                return;
+            }
             // Unreviewed changes, or only an Applied list that ending clears: ask first. Neither: end as always.
             if (SessionLifecycle.EndConfirmText(changes.Count, session.Ledger.History().Count) is { } question)
             {
@@ -344,8 +364,8 @@ namespace AppRefiner.Dialogs
                 if (confirm.ShowDialog(this) != DialogResult.Yes) return;
             }
             // Only an explicit End Session ends the ledger; closing otherwise keeps it for the next Start Session to continue.
-            session.Ledger.End();
-            Debug.Log($"CodeAssist: session for {session.ProjectName} ended by End Session (ledger cleared)");
+            if (SessionLifecycle.End(session.Ledger) == null)
+                Debug.Log($"CodeAssist: session for {session.ProjectName} ended by End Session (ledger cleared)");
             Close();
         }
 
@@ -366,6 +386,7 @@ namespace AppRefiner.Dialogs
         {
             closing = true;
             base.OnFormClosed(e);
+            noteToolTip.Dispose();
             if (review != null && !review.IsDisposed) review.CloseForSessionEnd();
             if (requests != null && !requests.IsDisposed) requests.Close();
             refreshTimer.Stop();

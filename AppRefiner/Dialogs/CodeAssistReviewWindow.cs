@@ -104,6 +104,11 @@ namespace AppRefiner.Dialogs
         private readonly SemaphoreSlim showLock = new(1, 1);
         private string? initialSelection;
         private string? initialNote;
+        /// <summary>
+        /// tickets.json or session.json couldn't be read when the session loaded (<see cref="SessionLifecycle.ReadOnlyNotice"/>):
+        /// shown on the status line whenever it has nothing else to say. Null when both were read.
+        /// </summary>
+        private readonly string? storeNotice;
 
         public CodeAssistReviewWindow(CodeAssistSession session, IntPtr owner, string? select = null, string? note = null)
         {
@@ -112,6 +117,13 @@ namespace AppRefiner.Dialogs
             initialSelection = select;
             initialNote = note;
             InitializeComponent();
+            storeNotice = SessionLifecycle.ReadOnlyNotice(session.Tickets, session.Ledger);
+            if (storeNotice != null)
+            {
+                Debug.Log($"CodeAssist: review for {session.ProjectName}: {storeNotice}");
+                // The line is one row high: the whole notice on hover.
+                toolTip.SetToolTip(resultLabel, storeNotice);
+            }
         }
 
         private void InitializeComponent()
@@ -340,6 +352,15 @@ namespace AppRefiner.Dialogs
             };
             closeButton.Click += (s, e) =>
             {
+                // A ledger that couldn't be read isn't ended: say so, and offer to close review (which keeps it).
+                if (SessionLifecycle.RefuseEnd(session.Ledger) is { } refusal)
+                {
+                    Debug.Log($"CodeAssist: End Session for {session.ProjectName} refused (session.json wasn't read); closing keeps the ledger");
+                    resultLabel.Text = refusal;
+                    if (Blocked || !Confirm(refusal + "\r\n\r\nClose review now?")) return;
+                    Close();
+                    return;
+                }
                 endRequested = true;
                 Close();
             };
@@ -444,7 +465,7 @@ namespace AppRefiner.Dialogs
             session.Tickets.Changed += OnSubmissionChanged;
             await LoadAsync(initialSelection);
             initialSelection = null;
-            if (!string.IsNullOrEmpty(initialNote) && !IsDisposed) resultLabel.Text = initialNote;
+            if (!string.IsNullOrEmpty(initialNote) && !IsDisposed) resultLabel.Text = storeNotice == null ? initialNote : $"{storeNotice} {initialNote}";
             initialNote = null;
         }
 
@@ -497,7 +518,8 @@ namespace AppRefiner.Dialogs
                     var planned = ReviewPlanner.Plan(session, changes);
                     return (planned, ReadTablespaceChoices(planned), ReadHistory());
                 });
-                resultLabel.Text = "";
+                // Nothing else to say: a state file that couldn't be read stays on the status line.
+                resultLabel.Text = storeNotice ?? "";
             }
             catch (Exception ex)
             {
@@ -2085,11 +2107,9 @@ namespace AppRefiner.Dialogs
         {
             // Before FormClosed closes the session window. Unsubscribed first: this window is going, it needn't reload.
             session.Ledger.Changed -= OnSubmissionChanged;
-            if (endRequested)
-            {
-                session.Ledger.End();
+            // End refuses a ledger that couldn't be read (the button already said so; this is the last check).
+            if (endRequested && SessionLifecycle.End(session.Ledger) == null)
                 Debug.Log($"CodeAssist: session for {session.ProjectName} ended by End Session (ledger cleared)");
-            }
             base.OnFormClosed(e);
             session.Tickets.Changed -= OnSubmissionChanged;
             toolTip.Dispose();

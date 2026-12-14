@@ -480,6 +480,10 @@ Rulings from the final whole-branch review (binding):
   follow-on rounds (7.1, 7.2).
 - `tickets.json` and `session.json` are saved atomically; a file that doesn't parse is kept as
   `.corrupt` and ticket ids aren't reused; a file that can't be read is never saved over.
+  The developer is told when that happens: the session window and review's status line say which file
+  couldn't be read and that this session's submissions (or its Applied list, holds and notes) aren't
+  saved. End Session doesn't end a ledger that couldn't be read (the window can still be closed, which
+  keeps it), and Start Session, a fresh start and a zip import are refused until it can be read.
 - App Engines are their own group, PeopleCode included (7.3). Editor-apply failures aren't routed (7.2).
 
 ## 10. Left to the builder

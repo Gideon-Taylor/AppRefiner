@@ -22,9 +22,11 @@ namespace AppRefiner.CodeAssist
         /// <summary>
         /// New if the ledger isn't active; otherwise asks once: <paramref name="askContinue"/> returns true to continue,
         /// false to start fresh, null to cancel. Doesn't change the ledger: the caller ends it on StartFresh.
+        /// A ledger that couldn't be read is Cancel, without asking: the caller says why first (<see cref="RefuseStart"/>).
         /// </summary>
         public static SessionStartChoice Decide(SessionLedger ledger, Func<bool?> askContinue)
         {
+            if (ledger.IsReadOnly) return SessionStartChoice.Cancel;
             if (!ledger.IsActive) return SessionStartChoice.New;
             return askContinue() switch
             {
@@ -45,11 +47,67 @@ namespace AppRefiner.CodeAssist
         public static T? ImportThenBegin<T>(SessionLedger ledger, SessionStartChoice choice, string? head, Func<T> import)
         {
             if (choice == SessionStartChoice.Cancel) return default;
+            // Beginning on a ledger that couldn't be read isn't saved, and may be over a session still going: as Cancel.
+            if (choice != SessionStartChoice.Continue && ledger.IsReadOnly)
+            {
+                Debug.Log($"CodeAssist: nothing imported: {SessionLedger.FileName} couldn't be read, so no session can begin");
+                return default;
+            }
             T result = import();
             if (choice == SessionStartChoice.Continue) return result;
             if (head != null) ledger.Begin(head);
             else Debug.Log("CodeAssist: the folder has no commit to begin the session at");
             return result;
+        }
+
+        private const string Reopen = "Close whatever has it open and reopen the session.";
+
+        private static readonly string TicketsUnread =
+            $"AppRefiner couldn't read {TicketStore.FileName} (it was locked): submissions and history aren't saved this session. {Reopen}";
+
+        private static readonly string LedgerUnread =
+            $"AppRefiner couldn't read {SessionLedger.FileName} (it was locked): the Applied list, holds and progress notes aren't saved this session. {Reopen}";
+
+        /// <summary>
+        /// What the session window and review's status line say when a state file couldn't be read as the session loaded
+        /// (<see cref="TicketStore.IsReadOnly"/>, <see cref="SessionLedger.IsReadOnly"/>): the store works in memory and
+        /// saves nothing, so what happens this session is gone when it closes. Null when both were read.
+        /// </summary>
+        public static string? ReadOnlyNotice(TicketStore tickets, SessionLedger ledger)
+        {
+            var notices = new List<string>(2);
+            if (tickets.IsReadOnly) notices.Add(TicketsUnread);
+            if (ledger.IsReadOnly) notices.Add(LedgerUnread);
+            return notices.Count == 0 ? null : string.Join(" ", notices);
+        }
+
+        /// <summary>
+        /// Why End Session doesn't end this ledger, or null: one that couldn't be read (<see cref="SessionLedger.IsReadOnly"/>)
+        /// holds a session nobody has seen; ending it would only clear the copy in memory and say the session was over.
+        /// </summary>
+        public static string? RefuseEnd(SessionLedger ledger) =>
+            ledger.IsReadOnly ? $"{LedgerUnread} The session wasn't ended: closing the window keeps it as it is." : null;
+
+        /// <summary>
+        /// Why a session can't be started (or started fresh, or imported into) on this ledger, or null: read empty because
+        /// its file was locked, it looks like no session at all, and beginning one wouldn't be saved.
+        /// </summary>
+        public static string? RefuseStart(SessionLedger ledger) =>
+            ledger.IsReadOnly
+                ? $"AppRefiner couldn't read {SessionLedger.FileName} (it was locked), so it can't tell whether a session is still going, " +
+                  "and a new one wouldn't be saved. Close whatever has it open, then try again."
+                : null;
+
+        /// <summary>End Session: ends the ledger, unless it couldn't be read (<see cref="RefuseEnd"/>, returned; nothing changes).</summary>
+        public static string? End(SessionLedger ledger)
+        {
+            if (RefuseEnd(ledger) is { } refusal)
+            {
+                Debug.Log($"CodeAssist: End Session refused: {SessionLedger.FileName} couldn't be read when the session loaded");
+                return refusal;
+            }
+            ledger.End();
+            return null;
         }
 
         /// <summary>What End Session's confirmation says: ending clears the session's Applied history.</summary>

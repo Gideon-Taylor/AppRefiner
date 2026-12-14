@@ -182,6 +182,13 @@ namespace AppRefiner.Commands.BuiltIn
             // An open session window is the session the developer is in: the import joins it, without asking.
             var live = CodeAssistSession.Find(root);
             var ledger = live?.Ledger ?? new SessionLedger(root);
+            // Couldn't be read (locked): a session begun on it isn't saved, and may be over one still going. Import nothing.
+            if (SessionLifecycle.RefuseStart(ledger) is { } unread)
+            {
+                Debug.Log($"CodeAssist: import for {projectName} refused: {SessionLedger.FileName} couldn't be read");
+                DebugProjectUi.ShowText(appDesigner, Title, unread);
+                return (SessionStartChoice.Cancel, ledger);
+            }
             var choice = live != null
                 ? (ledger.IsActive ? SessionStartChoice.Continue : SessionStartChoice.New)
                 : SessionLifecycle.Decide(ledger,
