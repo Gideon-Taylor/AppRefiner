@@ -123,6 +123,19 @@ namespace AppRefiner.Dialogs
                 Debug.Log($"CodeAssist: review for {session.ProjectName}: {storeNotice}");
                 // The line is one row high: the whole notice on hover.
                 toolTip.SetToolTip(resultLabel, storeNotice);
+                // It stays on the status line whatever else is said there: alone in full, else in brief before the message.
+                string? brief = SessionLifecycle.ReadOnlyBrief(session.Tickets, session.Ledger);
+                bool keeping = false;
+                resultLabel.TextChanged += (s, e) =>
+                {
+                    if (keeping) return;
+                    string kept = SessionLifecycle.WithNotice(storeNotice, brief, resultLabel.Text);
+                    if (kept == resultLabel.Text) return;
+                    keeping = true;
+                    try { resultLabel.Text = kept; }
+                    finally { keeping = false; }
+                };
+                resultLabel.Text = storeNotice;
             }
         }
 
@@ -465,7 +478,7 @@ namespace AppRefiner.Dialogs
             session.Tickets.Changed += OnSubmissionChanged;
             await LoadAsync(initialSelection);
             initialSelection = null;
-            if (!string.IsNullOrEmpty(initialNote) && !IsDisposed) resultLabel.Text = storeNotice == null ? initialNote : $"{storeNotice} {initialNote}";
+            if (!string.IsNullOrEmpty(initialNote) && !IsDisposed) resultLabel.Text = initialNote;
             initialNote = null;
         }
 
@@ -474,7 +487,7 @@ namespace AppRefiner.Dialogs
         {
             base.OnActivated(e);
             if (!Blocked && (DateTime.UtcNow - lastPlanned).TotalSeconds >= 1 &&
-                (items.Any(i => i.Status != ReviewStatus.Done && i.WaitingOnEditor) || ReviewPlanner.HasStalePlan(items)))
+                (items.Any(i => i.Status != ReviewStatus.Done && i.WaitingOnEditor) || ReviewPlanner.NeedsReplan(items)))
                 _ = LoadAsync();
         }
 
@@ -518,8 +531,7 @@ namespace AppRefiner.Dialogs
                     var planned = ReviewPlanner.Plan(session, changes);
                     return (planned, ReadTablespaceChoices(planned), ReadHistory());
                 });
-                // Nothing else to say: a state file that couldn't be read stays on the status line.
-                resultLabel.Text = storeNotice ?? "";
+                resultLabel.Text = ""; // a state file that couldn't be read stays (the label's TextChanged)
             }
             catch (Exception ex)
             {
@@ -588,9 +600,10 @@ namespace AppRefiner.Dialogs
         /// hashes, off the UI thread; no database) and redraws the list, keeping the selection, when any changed: a file the
         /// agent edits after submitting it stops being appliable, one it submits becomes appliable. Not while planning or an
         /// Apply is under way (Apply checks each file again itself): it runs once that ends.
-        /// A change whose reviewed content moved (the agent edited it and submitted it again) has a plan made from the older
-        /// file (<see cref="ReviewItem.PlanStale"/>): the list is planned again straight away, in the same turn as the stamp,
-        /// so its details, its diff and any Apply confirmation are the new file's.
+        /// A change whose reviewed content moved has a plan made from the older file (<see cref="ReviewItem.PlanStale"/>).
+        /// Once it is submitted (or held) the list is planned again straight away, in the same turn as the stamp, so its
+        /// details, its diff and any Apply confirmation are the new file's. While the agent is still working on it nothing
+        /// is planned (every save would otherwise read the database and redraw the list): it can't be applied anyway.
         /// </summary>
         private async Task RestampAsync()
         {
@@ -614,7 +627,9 @@ namespace AppRefiner.Dialogs
                         if (!ReferenceEquals(planned, items)) continue; // planned again meanwhile: those stamps are newer
                         if (Blocked) { restampPending = true; return; }
                         bool changed = ReviewPlanner.ApplyStamps(planned, stamps);
-                        bool stale = ReviewPlanner.HasStalePlan(planned);
+                        // Only for a stale change that could otherwise be applied (submitted or held). One the agent is
+                        // still working on waits: its submit changes the tickets, which stamps again and lands here.
+                        bool stale = ReviewPlanner.NeedsReplan(planned);
                         if (!changed && !stale) continue;
                         var selected = list.SelectedItems.Cast<ListViewItem>().Select(RowPath).Where(p => p != null).Select(p => p!)
                             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -701,12 +716,13 @@ namespace AppRefiner.Dialogs
             // Runs on the UI thread from the session window's refresh: nothing here may reach the unhandled-exception handler.
             try
             {
-                if (Blocked) return;
+                // Not now (planning, or an Apply): what this refresh would have stamped is stamped once that ends.
+                if (Blocked) { restampPending = true; return; }
                 var now = changes.Select(c => $"{c.Change}:{c.Path}").ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var shown = items.Select(i => $"{i.File.Change}:{i.Path}").ToHashSet(StringComparer.OrdinalIgnoreCase);
-                // A change planned while the agent was still writing it is planned again now; so is one whose file moved
-                // on since it was planned (a plan that failed to refresh, or a file written while it was planned).
-                if (!now.SetEquals(shown) || items.Any(i => i.BeingWritten) || ReviewPlanner.HasStalePlan(items)) _ = LoadAsync();
+                // A change planned while the agent was still writing it is planned again now; so is a submitted one whose
+                // file moved on since it was planned (a plan that failed to refresh, or a file written while it was planned).
+                if (!now.SetEquals(shown) || items.Any(i => i.BeingWritten) || ReviewPlanner.NeedsReplan(items)) _ = LoadAsync();
                 else
                 {
                     // A change's content may have moved on; a settled one's diff is between two commits and doesn't.
@@ -1562,7 +1578,7 @@ namespace AppRefiner.Dialogs
             question.Append($"\n\nThis saves {(total == 1 ? "it" : "them")} (it isn't an unsaved editor change).");
             if (readyNow.Concat(follow).Any(i => i.Managed!.SavesProgram != null)) question.Append(" PeopleCode that doesn't compile goes into the editor instead.");
             question.Append(" Open App Designer windows on them show the old version: close them first.");
-            // What the question lists: Apply builds each plan again, and saves only one that does the same.
+            // What the question lists: before anything runs, each plan is built again and must do the same (Preflight).
             var confirmedPlans = readyNow.ToDictionary(i => i.Path, i => i.Managed!.Fingerprint, StringComparer.OrdinalIgnoreCase);
             if (!Confirm(question.ToString())) return;
             // Frozen: every round applies only what the developer just confirmed (a change that becomes Ready for some other
@@ -1578,6 +1594,43 @@ namespace AppRefiner.Dialogs
             var waitingBefore = items.Where(i => i.Managed != null && i.Readiness == Readiness.Waiting).Select(i => i.Path).ToHashSet();
             string selectPath = readyNow[0].Path;
             int n = 0;
+
+            // Once, before the first change runs: is each listed plan still what Apply would do? Not later: within a round
+            // nothing is planned again, so a change's own Apply builds its plan after the earlier ones changed the database.
+            SetBusy(true, "Checking the changes again before applying...");
+            Dictionary<string, string> refused;
+            try
+            {
+                var listed = readyNow.ToList();
+                var pins = listed.ToDictionary(i => i, PinOf);
+                refused = await Task.Run(() => ManagedApplier.Preflight(session, listed,
+                    i => confirmedPlans.TryGetValue(i.Path, out string? plan) ? plan : null, i => pins.TryGetValue(i, out var pin) ? pin : i.Reviewed));
+            }
+            catch (Exception ex)
+            {
+                // Each change's own Apply still checks its file; only this comparison is lost.
+                Debug.LogException(ex, "CodeAssist: checking the confirmed plans before applying failed");
+                refused = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
+            if (IsDisposed) return;
+            foreach (var (path, why) in refused)
+            {
+                Debug.Log($"CodeAssist: {path} not applied: {why}");
+                messages.Add(why);
+                failed.Add(path);
+                attempted.Add(path);
+                // A cycle goes whole or not at all.
+                if (readyNow.FirstOrDefault(i => i.Path.Equals(path, StringComparison.OrdinalIgnoreCase))?.Managed is { CycleWith.Count: > 0 } cyclePlan)
+                    foreach (string member in cyclePlan.CycleWith) { failed.Add(member); attempted.Add(member); }
+            }
+            // The list shows an older plan for those: plan again, so it shows what would be saved now. The rest go ahead.
+            if (refused.Count > 0) await LoadCoreAsync(selectPath);
+            if (IsDisposed) return;
+
             while (true)
             {
                 var round = ApplyOrder.NextRound(items, confirmed, failed).Where(i => !attempted.Contains(i.Path)).ToList();
@@ -1600,7 +1653,7 @@ namespace AppRefiner.Dialogs
                             ManagedApplyResult cycleResult;
                             try
                             {
-                                cycleResult = await ApplyCycleAsync(members, confirmedPlans);
+                                cycleResult = await ApplyCycleAsync(members);
                             }
                             catch (Exception ex)
                             {
@@ -1609,8 +1662,7 @@ namespace AppRefiner.Dialogs
                             }
                             Debug.Log($"CodeAssist: apply cycle {names}: {cycleResult.Applied} {cycleResult.Message}");
                             var memberResults = cycleResult.Members ?? Array.Empty<(string Path, ManagedApplyResult Result)>();
-                            // PlanChanged: refused because the list shows an older plan, so it's planned again.
-                            reload |= cycleResult.Applied || cycleResult.ChangedDatabase || cycleResult.PlanChanged || memberResults.Any(r => r.Result.Applied || r.Result.Compile != null);
+                            reload |= cycleResult.Applied || cycleResult.ChangedDatabase || memberResults.Any(r => r.Result.Applied || r.Result.Compile != null);
                             if (!cycleResult.Applied && cycleResult.Log is { Length: > 0 } cycleLog) logs.Add($"{names}:\r\n{cycleLog.Replace("\n", "\r\n")}");
                             messages.Add(cycleResult.Message);
                             if (!cycleResult.Applied)
@@ -1645,8 +1697,7 @@ namespace AppRefiner.Dialogs
                         try
                         {
                             var reviewed = PinOf(item);
-                            string? confirmedPlan = confirmedPlans.TryGetValue(item.Path, out string? listed) ? listed : null;
-                            result = await Task.Run(() => ManagedApplier.ApplyAsync(session, item, reviewed, confirmedPlan));
+                            result = await Task.Run(() => ManagedApplier.ApplyAsync(session, item, reviewed));
                         }
                         catch (Exception ex)
                         {
@@ -1681,7 +1732,7 @@ namespace AppRefiner.Dialogs
                                 selfCommittedSettled = true; // can't tell: nothing is held
                             }
                         }
-                        reload |= result.Applied || result.ChangedDatabase || result.Compile != null || result.PlanChanged;
+                        reload |= result.Applied || result.ChangedDatabase || result.Compile != null;
                         if (!result.Applied && result.Log is { Length: > 0 } log) logs.Add($"{item.Managed.Display}:\r\n{log.Replace("\n", "\r\n")}");
                         if (!result.Applied) failed.Add(item.Path); // what depends on it isn't attempted; the rest goes ahead
                         if (result.Applied || selfCommittedSettled) messages.Add(result.Message);
@@ -1716,11 +1767,10 @@ namespace AppRefiner.Dialogs
         /// Classes that import each other (<see cref="ApplyOrder.MarkCycles"/>), applied as one unit by <see cref="CycleApplier"/>
         /// (off the UI thread): new classes created empty, all but one saved as a stub, then each in full.
         /// </summary>
-        private Task<ManagedApplyResult> ApplyCycleAsync(IReadOnlyList<ReviewItem> members, IReadOnlyDictionary<string, string> confirmedPlans)
+        private Task<ManagedApplyResult> ApplyCycleAsync(IReadOnlyList<ReviewItem> members)
         {
             var pins = members.ToDictionary(m => m, PinOf);
-            return Task.Run(() => CycleApplier.ApplyAsync(session, members, m => pins.TryGetValue(m, out var pin) ? pin : m.Reviewed,
-                m => confirmedPlans.TryGetValue(m.Path, out string? listed) ? listed : null));
+            return Task.Run(() => CycleApplier.ApplyAsync(session, members, m => pins.TryGetValue(m, out var pin) ? pin : m.Reviewed));
         }
 
         private void Reject()

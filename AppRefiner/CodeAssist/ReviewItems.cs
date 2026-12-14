@@ -147,8 +147,8 @@ namespace AppRefiner.CodeAssist
         /// <summary>
         /// The file (or one whose content its plan saves) isn't the content this item was planned from any more: what it
         /// shows (the plan's operations, its readiness and warnings) describes an older file. It isn't applied
-        /// (<see cref="CanApply"/>) until review plans it again, which it does as soon as it sees this
-        /// (<see cref="ReviewPlanner.HasStalePlan"/>). Set when a stamp moves <see cref="Reviewed"/>
+        /// (<see cref="CanApply"/>) until review plans it again, which it does by itself once the change is submitted or
+        /// held (<see cref="ReviewPlanner.NeedsReplan"/>). Set when a stamp moves <see cref="Reviewed"/>
         /// (<see cref="ReviewPlanner.ApplyStamps"/>), or when the file changed while it was being planned.
         /// </summary>
         public bool PlanStale { get; set; }
@@ -348,7 +348,7 @@ namespace AppRefiner.CodeAssist
         /// Each item's <see cref="ReviewItem.Reviewed"/> is brought up to date too (the content Apply is pinned to). A pin
         /// that moves (the agent edited the file, or one its plan saves, and submitted it again) leaves the item with a plan
         /// made from the older content: it is marked <see cref="ReviewItem.PlanStale"/>, which counts as a change, and the
-        /// caller plans again (<see cref="HasStalePlan"/>) before it shows or applies anything of it.
+        /// caller plans again once it could otherwise be applied (<see cref="NeedsReplan"/>).
         /// Reads the tickets, the session ledger and the files only (no database, no App Designer), so it can run on every
         /// folder change: the agent edits and submits while review is open.
         /// </summary>
@@ -356,9 +356,16 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>
         /// Whether any of these was planned from content its file doesn't have any more (<see cref="ReviewItem.PlanStale"/>):
-        /// review plans again before it shows or applies anything of it.
+        /// none of those is applied until it's planned again. See <see cref="NeedsReplan"/> for when review does that itself.
         /// </summary>
         public static bool HasStalePlan(IEnumerable<ReviewItem> items) => items.Any(i => i.PlanStale);
+
+        /// <summary>
+        /// Whether review should plan again by itself: a stale plan on a change that could otherwise be applied (submitted,
+        /// or held). One the agent is still working on is stale too, but can't be applied, and every save of it would plan
+        /// the whole list against the database: it waits until it's submitted, which stamps again.
+        /// </summary>
+        public static bool NeedsReplan(IEnumerable<ReviewItem> items) => items.Any(i => i.PlanStale && i.IsSubmitted);
 
         /// <summary>
         /// Each changed file's content hash (by normalized path; null for one that can't be read: it's being written),

@@ -311,12 +311,10 @@ namespace AppRefiner.CodeAssist.Managed
         /// <see cref="ManagedApplyResult.Compile"/> (with <see cref="ManagedApplyResult.NoSelection"/> when it was its stub).
         /// <paramref name="reviewedOf"/>: the content the developer confirmed for a member, when the members were planned
         /// again since (a later round of one Apply); else each member's own stamp (<see cref="ReviewItem.Reviewed"/>).
-        /// <paramref name="confirmedPlanOf"/>: the fingerprint of the plan the developer confirmed for a member (null: none
-        /// was listed for it); a member whose plan here isn't that one refuses the whole cycle before anything runs
-        /// (<see cref="ManagedApplier.RefuseUnlessConfirmed"/>).
+        /// The members' plans aren't compared with the confirmed ones here, though all are built before any runs: changes
+        /// applied earlier in the same round may have changed the database by now (<see cref="ManagedApplier.Preflight"/>).
         /// </summary>
-        public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, IReadOnlyList<ReviewItem> cycle, Func<ReviewItem, ReviewPin>? reviewedOf = null,
-            Func<ReviewItem, string?>? confirmedPlanOf = null)
+        public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, IReadOnlyList<ReviewItem> cycle, Func<ReviewItem, ReviewPin>? reviewedOf = null)
         {
             reviewedOf ??= i => i.Reviewed;
             var dataManager = session.AppDesigner.DataManager;
@@ -356,8 +354,6 @@ namespace AppRefiner.CodeAssist.Managed
                 {
                     var plan = ManagedDefinitions.Plan(session, item.File, dataManager);
                     if (plan == null) return new ManagedApplyResult(false, $"AppRefiner can't apply {item.Path}, so none of {names} was applied.");
-                    if (ManagedApplier.RefuseUnlessConfirmed(plan, confirmedPlanOf?.Invoke(item)) is { } planChanged)
-                        return new ManagedApplyResult(false, $"{planChanged} None of {names} was applied.") { PlanChanged = true };
                     var outside = plan.Waiting.Where(w => w.SatisfiedBy == null || !inCycle.Contains(w.SatisfiedBy)).ToList();
                     if (plan.Problems.Count > 0 || outside.Count > 0)
                     {

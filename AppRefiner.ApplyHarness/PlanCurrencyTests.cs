@@ -21,6 +21,10 @@ static class PlanCurrencyTests
         WithRoot(CycleMemberAndEditorItemGoStaleToo);
         WithRoot(FileWrittenWhilePlannedIsStale);
         BuiltPlanMustBeTheConfirmedOne();
+        WithRoot(OnlyASubmittedStaleChangeIsPlannedAgain);
+        PreflightTwoCreatesInANewPackage();
+        PreflightPackageEmptiedByItsLastDelete();
+        PreflightRefusesWhatChanged();
         return fails;
     }
 
@@ -230,7 +234,159 @@ static class PlanCurrencyTests
         Check(!current[0].PlanStale && current[0].CanApply, "a file that didn't move while it was planned: current");
     }
 
-    // The backstop at Apply: the plan built from the files and the database as they are then must be the confirmed one.
+    // Fix round 1, Important 2: every save of a file the agent is still working on must not re-plan the whole list.
+    static void OnlyASubmittedStaleChangeIsPlannedAgain(string root)
+    {
+        const string A = "fields/ZZ_A.yaml";
+        var session = new CodeAssistSession(root, "ZZ_PC", null!);
+        Write(root, A, "field: ZZ_A\n");
+        var a = Managed(A, new FieldDefinitionChanges(), "ZZ_A");
+        var items = new List<ReviewItem> { a };
+        Submit(session, A);
+        ReviewPlanner.Restamp(session, items);
+        Check(!ReviewPlanner.NeedsReplan(items), "current: nothing to plan again");
+        Write(root, A, "field: ZZ_A\nlength: 4\n"); // the agent saves, and hasn't submitted
+        ReviewPlanner.Restamp(session, items);
+        Check(a.PlanStale && a.Submission == Submission.ChangedSinceSubmit && !a.CanApply, "saved, not submitted: stale all the same, and not appliable");
+        Check(!ReviewPlanner.NeedsReplan(items), "saved, not submitted: review doesn't plan again for it (it can't be applied anyway)");
+        Write(root, A, "field: ZZ_A\nlength: 5\n"); // and saves again
+        ReviewPlanner.Restamp(session, items);
+        Check(a.PlanStale && !ReviewPlanner.NeedsReplan(items), "saved again: still nothing planned");
+        Submit(session, A);
+        bool changed = ReviewPlanner.Restamp(session, items);
+        Check(changed && a.PlanStale && a.IsSubmitted && !a.CanApply && ReviewPlanner.NeedsReplan(items), "submitted: now review plans again, before it can be applied");
+
+        var held = Managed(A, new FieldDefinitionChanges(), "ZZ_A");
+        held.PlanStale = true;
+        held.Submission = Submission.Held;
+        Check(ReviewPlanner.NeedsReplan(new[] { held }), "a stale change the developer holds is planned again too (it could be applied)");
+    }
+
+    // ---- The pre-flight: confirmed plans are compared once, before the Apply changes anything.
+
+    static Dictionary<string, string> R(params string[] kv)
+    {
+        var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < kv.Length; i += 2) d[kv[i]] = kv[i + 1];
+        return d;
+    }
+
+    static string ClassPath(string package, string cls) => $"app_packages/{package}/{cls}.pcode";
+
+    /// <summary>The plan of a class file against <paramref name="db"/>, as ManagedDefinitions.Plan builds it (<paramref name="disk"/>: the .pcode files in the folder).</summary>
+    static ManagedPlan ClassPlan(IDataManager db, ISet<string> disk, string package, string cls, bool delete)
+    {
+        var keys = new ProgramKeys(new[] { (PSCLASSID.APPLICATION_PACKAGE, package), (PSCLASSID.APPLICATION_CLASS, cls), (PSCLASSID.METHOD, "OnExecute") });
+        return new AppClassChanges(keys).Plan(new ManagedContext(ClassPath(package, cls), delete ? "class X\nend-class;\n" : null, delete ? null : "class X\nend-class;\n",
+            db, _ => null, _ => false, folder => disk.Where(f => f.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase)).ToList()));
+    }
+
+    static ReviewItem ClassItem(ManagedPlan plan, string package, string cls, bool delete) =>
+        new(new ChangedFile(ClassPath(package, cls), delete ? FileChange.Deleted : FileChange.Added), ReviewCategory.Code)
+        { Managed = plan, Readiness = Readiness.Ready, Status = ReviewStatus.Pending, Submission = Submission.Submitted };
+
+    // The review's Critical: two new classes in one new package. Both plans list "Create application package"; once the
+    // first is applied the second's plan, built again by its own Apply, doesn't. Compared there, it was refused.
+    static void PreflightTwoCreatesInANewPackage()
+    {
+        var tables = new Dictionary<string, List<Dictionary<string, string>>> { ["PSPACKAGEDEFN"] = new(), ["PSAPPCLASSDEFN"] = new(), ["PSPCMPROG"] = new() };
+        var db = FakeDb.Create(tables);
+        var disk = new HashSet<string>(new[] { ClassPath("ZZ_NP", "A"), ClassPath("ZZ_NP", "B") }, StringComparer.OrdinalIgnoreCase);
+        ManagedPlan Build(ReviewItem i) => ClassPlan(db, disk, "ZZ_NP", Path.GetFileNameWithoutExtension(i.Path), delete: false);
+        var a = ClassItem(ClassPlan(db, disk, "ZZ_NP", "A", false), "ZZ_NP", "A", false);
+        var b = ClassItem(ClassPlan(db, disk, "ZZ_NP", "B", false), "ZZ_NP", "B", false);
+        Console.WriteLine("  confirmed B: " + string.Join(" | ", b.Managed!.Operations));
+        Check(a.Managed!.Operations.Contains("Create application package ZZ_NP") && b.Managed.Operations.Contains("Create application package ZZ_NP"),
+            "two new classes in a new package: the confirmation lists the package under both");
+        var confirmed = new[] { a, b }.ToDictionary(i => i.Path, i => i.Managed!.Fingerprint, StringComparer.OrdinalIgnoreCase);
+        string? Confirmed(ReviewItem i) => confirmed.TryGetValue(i.Path, out string? f) ? f : null;
+
+        var refused = ManagedApplier.Preflight(new[] { a, b }, Confirmed, _ => null, Build);
+        Check(refused.Count == 0, $"pre-flight, before anything ran: both plans are the confirmed ones ({string.Join("; ", refused.Values)})");
+
+        // Round 1 applies A: the package and the class exist now.
+        tables["PSPACKAGEDEFN"].Add(R("PACKAGEROOT", "ZZ_NP", "PACKAGEID", "ZZ_NP", "QUALIFYPATH", ".", "PACKAGELEVEL", "0"));
+        tables["PSAPPCLASSDEFN"].Add(R("PACKAGEROOT", "ZZ_NP", "QUALIFYPATH", ":", "APPCLASSID", "A"));
+        var rebuilt = Build(b);
+        Console.WriteLine("  B after A:   " + string.Join(" | ", rebuilt.Operations));
+        Check(rebuilt.CanApply && rebuilt.Operations.SequenceEqual(new[] { "Create class ZZ_NP:B" }), "after the first class: the second's plan no longer creates the package");
+        Check(ManagedApplier.RefuseUnlessConfirmed(rebuilt, confirmed[b.Path]) != null, "…so comparing it now would refuse a change nobody touched (why the comparison isn't made here)");
+        Check(!AppliersTakeAConfirmedPlan(), "the appliers take no confirmed plan: nothing is compared once the Apply has begun");
+    }
+
+    /// <summary>Whether ManagedApplier.ApplyAsync or CycleApplier.ApplyAsync still has a parameter for a confirmed plan.</summary>
+    static bool AppliersTakeAConfirmedPlan() =>
+        new[] { typeof(ManagedApplier), typeof(CycleApplier) }
+            .SelectMany(t => t.GetMethods().Where(m => m.Name == "ApplyAsync"))
+            .SelectMany(m => m.GetParameters())
+            .Any(p => p.Name!.Contains("confirmed", StringComparison.OrdinalIgnoreCase));
+
+    // The other half: every class of a package deleted. Only the last one's plan, built once the others are gone, deletes the package.
+    static void PreflightPackageEmptiedByItsLastDelete()
+    {
+        var tables = new Dictionary<string, List<Dictionary<string, string>>>
+        {
+            ["PSPACKAGEDEFN"] = new() { R("PACKAGEROOT", "ZZ_OLD", "PACKAGEID", "ZZ_OLD", "QUALIFYPATH", ".", "PACKAGELEVEL", "0") },
+            ["PSAPPCLASSDEFN"] = new()
+            {
+                R("PACKAGEROOT", "ZZ_OLD", "QUALIFYPATH", ":", "APPCLASSID", "X"),
+                R("PACKAGEROOT", "ZZ_OLD", "QUALIFYPATH", ":", "APPCLASSID", "Y"),
+            },
+            ["PSPCMPROG"] = new(),
+        };
+        var db = FakeDb.Create(tables);
+        var disk = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // the agent deleted both files
+        ManagedPlan Build(ReviewItem i) => ClassPlan(db, disk, "ZZ_OLD", Path.GetFileNameWithoutExtension(i.Path), delete: true);
+        var x = ClassItem(ClassPlan(db, disk, "ZZ_OLD", "X", true), "ZZ_OLD", "X", true);
+        var y = ClassItem(ClassPlan(db, disk, "ZZ_OLD", "Y", true), "ZZ_OLD", "Y", true);
+        Console.WriteLine("  confirmed Y: " + string.Join(" | ", y.Managed!.Operations));
+        Check(x.Managed!.CanApply && y.Managed.CanApply && !x.Managed.Operations.Concat(y.Managed.Operations).Any(o => o.Contains("left empty")),
+            "both classes of a package deleted: neither confirmed plan deletes the package (the other class is still there)");
+        var confirmed = new[] { x, y }.ToDictionary(i => i.Path, i => i.Managed!.Fingerprint, StringComparer.OrdinalIgnoreCase);
+
+        var refused = ManagedApplier.Preflight(new[] { x, y }, i => confirmed[i.Path], _ => null, Build);
+        Check(refused.Count == 0, $"pre-flight, before anything ran: both plans are the confirmed ones ({string.Join("; ", refused.Values)})");
+
+        tables["PSAPPCLASSDEFN"].RemoveAll(r => r["APPCLASSID"] == "X"); // round 1 deletes X
+        var rebuilt = Build(y);
+        Console.WriteLine("  Y after X:   " + string.Join(" | ", rebuilt.Operations));
+        Check(rebuilt.CanApply && rebuilt.Operations.Contains("Delete application package ZZ_OLD (left empty)"), "after the first delete: the last class's plan also deletes the package");
+        Check(ManagedApplier.RefuseUnlessConfirmed(rebuilt, confirmed[y.Path]) != null, "…so comparing it now would refuse it");
+    }
+
+    // What the pre-flight is for: a plan that isn't the confirmed one before anything ran.
+    static void PreflightRefusesWhatChanged()
+    {
+        var tables = new Dictionary<string, List<Dictionary<string, string>>> { ["PSPACKAGEDEFN"] = new(), ["PSAPPCLASSDEFN"] = new(), ["PSPCMPROG"] = new() };
+        var db = FakeDb.Create(tables);
+        var disk = new HashSet<string>(new[] { ClassPath("ZZ_NP", "A"), ClassPath("ZZ_NP", "B") }, StringComparer.OrdinalIgnoreCase);
+        ManagedPlan Build(ReviewItem i) => ClassPlan(db, disk, "ZZ_NP", Path.GetFileNameWithoutExtension(i.Path), delete: false);
+        var a = ClassItem(ClassPlan(db, disk, "ZZ_NP", "A", false), "ZZ_NP", "A", false);
+        var b = ClassItem(ClassPlan(db, disk, "ZZ_NP", "B", false), "ZZ_NP", "B", false);
+        var follows = ClassItem(ClassPlan(db, disk, "ZZ_NP", "C", false), "ZZ_NP", "C", false); // named in the confirmation, not listed with operations
+        var confirmed = new[] { a, b }.ToDictionary(i => i.Path, i => i.Managed!.Fingerprint, StringComparer.OrdinalIgnoreCase);
+        string? Confirmed(ReviewItem i) => confirmed.TryGetValue(i.Path, out string? f) ? f : null;
+
+        // While the confirmation was up, someone created the package in App Designer: the files didn't move.
+        tables["PSPACKAGEDEFN"].Add(R("PACKAGEROOT", "ZZ_NP", "PACKAGEID", "ZZ_NP", "QUALIFYPATH", ".", "PACKAGELEVEL", "0"));
+        var refused = ManagedApplier.Preflight(new[] { a, b, follows }, Confirmed, _ => null, Build);
+        Check(refused.Count == 2 && refused[a.Path] == "What applying Application class ZZ_NP:A would do has changed since you confirmed it: check it again before applying.",
+            $"the database moved under the confirmation: each listed change is refused, saying what it would do changed ({string.Join("; ", refused.Select(r => r.Key + " = " + r.Value))})");
+        Check(!refused.ContainsKey(follows.Path), "a change the confirmation only named has no confirmed plan: not compared");
+
+        // The file moved (the agent resubmitted it): that is what is said, and the plan isn't built at all.
+        int built = 0;
+        refused = ManagedApplier.Preflight(new[] { a }, Confirmed, i => SubmissionGate.ChangedSinceReview(i.Managed!.Display), i => { built++; return Build(i); });
+        Check(refused[a.Path] == "Application class ZZ_NP:A changed since you reviewed it: check it again before applying." && built == 0,
+            $"the file moved: refused as changed since it was reviewed ({refused[a.Path]})");
+
+        // A plan that can't be built is its own Apply's to report, and stops nothing else.
+        tables["PSPACKAGEDEFN"].Clear();
+        refused = ManagedApplier.Preflight(new[] { a, b }, Confirmed, _ => null, i => i == a ? throw new IOException("busy") : Build(i));
+        Check(refused.Count == 0, "a plan that can't be built before applying is left to its own Apply");
+    }
+
+    // The comparison itself: the plan built from the files and the database as they are must be the confirmed one.
     static void BuiltPlanMustBeTheConfirmedOne()
     {
         ManagedPlan Plan(params string[] operations)
@@ -245,7 +401,8 @@ static class PlanCurrencyTests
         Check(ManagedApplier.RefuseUnlessConfirmed(Plan("set length to 12", "set the long label of ZZ_PC_FLD to First Label"), confirmed.Fingerprint) == null,
             "the plan Apply builds does what was confirmed: applies");
         string? refusal = ManagedApplier.RefuseUnlessConfirmed(Plan("set length to 20", "set the long label of ZZ_PC_FLD to Second Label"), confirmed.Fingerprint);
-        Check(refusal == "Field ZZ_PC_FLD changed since you reviewed it: check it again before applying.", $"the plan Apply builds does something else: refused ({refusal})");
+        // The file is the reviewed one when plans are compared (its hash is checked first): the database moved, and the wording says so.
+        Check(refusal == "What applying Field ZZ_PC_FLD would do has changed since you confirmed it: check it again before applying.", $"the plan Apply builds does something else: refused ({refusal})");
         Check(ManagedApplier.RefuseUnlessConfirmed(Plan("set length to 12"), confirmed.Fingerprint) != null, "one operation fewer: refused");
         Check(ManagedApplier.RefuseUnlessConfirmed(Plan("set the long label of ZZ_PC_FLD to First Label", "set length to 12"), confirmed.Fingerprint) != null,
             "the same operations in another order: refused (they run in order)");

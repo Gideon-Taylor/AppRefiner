@@ -118,9 +118,9 @@ static class SessionLifecycleTests
         Check(ledger.IsActive && ledger.StartCommit == "def" && ledger.History().Count == 0, "Begin after End starts empty at the new commit");
     }
 
-    const string TicketsNotice = "AppRefiner couldn't read .apprefiner/tickets.json (it was locked): submissions and history aren't saved this session. " +
+    const string TicketsNotice = "AppRefiner couldn't read .apprefiner/tickets.json (it was locked or unreadable): submissions and history aren't saved this session. " +
                                  "Close whatever has it open and reopen the session.";
-    const string LedgerNotice = "AppRefiner couldn't read .apprefiner/session.json (it was locked): the Applied list, holds and progress notes aren't saved this session. " +
+    const string LedgerNotice = "AppRefiner couldn't read .apprefiner/session.json (it was locked or unreadable): the Applied list, holds and progress notes aren't saved this session. " +
                                 "Close whatever has it open and reopen the session.";
 
     static string StateFile(string root, string name) => Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar));
@@ -151,6 +151,20 @@ static class SessionLifecycleTests
         notice = SessionLifecycle.ReadOnlyNotice(tickets, unreadLedger);
         Check(unreadLedger.IsReadOnly && notice == LedgerNotice, $"session.json locked at load: the notice names it ({notice})");
         Check(SessionLifecycle.ReadOnlyNotice(unreadTickets, unreadLedger) == TicketsNotice + " " + LedgerNotice, "both locked: both are named");
+
+        // Fix round 1: the notice stays when the status line says something else.
+        string? brief = SessionLifecycle.ReadOnlyBrief(unreadTickets, ledger);
+        Check(SessionLifecycle.ReadOnlyBrief(tickets, ledger) == null && brief == "Not saved this session (.apprefiner/tickets.json couldn't be read).",
+            $"the brief form names the file ({brief})");
+        Check(SessionLifecycle.ReadOnlyBrief(unreadTickets, unreadLedger) == "Not saved this session (.apprefiner/tickets.json and .apprefiner/session.json couldn't be read).",
+            "the brief form names both files");
+        Check(SessionLifecycle.WithNotice(null, null, "Applied: Field ZZ_F.") == "Applied: Field ZZ_F." && SessionLifecycle.WithNotice(null, null, "") == "",
+            "no notice: a message is shown as it is");
+        Check(SessionLifecycle.WithNotice(TicketsNotice, brief, "") == TicketsNotice, "with nothing else to say, the status line is the whole notice");
+        Check(SessionLifecycle.WithNotice(TicketsNotice, brief, "Applied: Field ZZ_F.") == brief + " Applied: Field ZZ_F.", "another message comes after the brief notice, not instead of it");
+        Check(SessionLifecycle.WithNotice(TicketsNotice, brief, brief + " Applied: Field ZZ_F.") == brief + " Applied: Field ZZ_F." &&
+              SessionLifecycle.WithNotice(TicketsNotice, brief, TicketsNotice + " The session wasn't ended.") == TicketsNotice + " The session wasn't ended.",
+            "a message that already carries the notice isn't given it twice");
     }
 
     static void UnreadLedgerIsNotEnded(string root)
@@ -177,7 +191,7 @@ static class SessionLifecycleTests
         // Read empty, it looks like no session at all: New would begin over one that is still going.
         Check(choice == SessionStartChoice.Cancel && asked == 0, $"Start Session on an unread ledger: Cancel, without asking ({choice}, asked {asked})");
         string? refusal = SessionLifecycle.RefuseStart(unread);
-        Check(refusal != null && refusal.Contains(".apprefiner/session.json") && refusal.Contains("it was locked") && SessionLifecycle.RefuseStart(Active(root)) == null,
+        Check(refusal != null && refusal.Contains(".apprefiner/session.json") && refusal.Contains("(it was locked or unreadable)") && SessionLifecycle.RefuseStart(Active(root)) == null,
             $"Start Session on an unread ledger: says why ({refusal})");
 
         bool imported = false;

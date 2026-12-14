@@ -147,11 +147,17 @@ Every changed file in review is one of these:
   every round compares with the hashes captured when the Apply started, not with the re-planned items.
 - **The confirmation describes what will be saved** *(final review, residual)*. A change whose reviewed
   content moves while review is open (the agent edited it, or a file its Apply saves, and submitted it
-  again) has a plan made from the older file. Review plans it again at once, so its details, its diff and
-  any Apply confirmation are the new file's; until that plan is in it can't be applied and reads
-  "Changed: checking". The same goes for a file written while it was being planned. As a backstop, Apply
-  compares the plan it builds with the one the confirmation listed (action, name and operations) and
-  refuses a different one with the same message, then plans again.
+  again) has a plan made from the older file, and can't be applied until it is planned again. Review
+  does that at once for a change that is submitted or held, so its details, its diff and any Apply
+  confirmation are the new file's; until that plan is in it reads "Changed: checking". A change the agent
+  is still working on isn't planned again on every save: it waits until it's submitted. The same goes
+  for a file written while it was being planned. As a backstop, an Apply checks once, after the
+  confirmation and before its first change runs: each change the confirmation listed with its operations
+  is planned again, and one whose plan (action, name and operations) isn't the confirmed one is refused
+  ("What applying X would do has changed since you confirmed it: check it again before applying."; when
+  the file itself moved, the message above), then the list is planned again. Nothing is compared after
+  that: within a round the earlier changes alter the database, so later plans legitimately differ (the
+  second class of a new package no longer creates the package).
 - **A held item is applied on its own** *(ruling, final review I-2)*. A change the developer is fixing
   (7.2) is left out of Apply All Ready, and never follows as a later round of another Apply; selecting
   it and clicking Apply still works. A cycle with a held member is left out of Apply All Ready whole.
@@ -475,14 +481,14 @@ Rulings from the final whole-branch review (binding):
 
 - Apply is pinned to the content review showed, not only to "submitted now" (7.1).
 - A change whose reviewed content moves is planned again before it can be applied, and Apply refuses a
-  plan that isn't the one its confirmation listed (7.1).
+  plan that isn't the one its confirmation listed, checked once before the Apply changes anything (7.1).
 - A hold vouches for the content it was taken with; held items are left out of Apply All Ready and of
   follow-on rounds (7.1, 7.2).
 - `tickets.json` and `session.json` are saved atomically; a file that doesn't parse is kept as
   `.corrupt` and ticket ids aren't reused; a file that can't be read is never saved over.
   The developer is told when that happens: the session window and review's status line say which file
   couldn't be read and that this session's submissions (or its Applied list, holds and notes) aren't
-  saved. End Session doesn't end a ledger that couldn't be read (the window can still be closed, which
+  saved, and keep saying it (in brief, before any other message on the line). End Session doesn't end a ledger that couldn't be read (the window can still be closed, which
   keeps it), and Start Session, a fresh start and a zip import are refused until it can be read.
 - App Engines are their own group, PeopleCode included (7.3). Editor-apply failures aren't routed (7.2).
 

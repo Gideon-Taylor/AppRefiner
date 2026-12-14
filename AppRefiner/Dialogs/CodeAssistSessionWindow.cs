@@ -16,6 +16,8 @@ namespace AppRefiner.Dialogs
         private readonly Label statusLabel = new();
         private readonly Label noteLabel = new();
         private readonly ToolTip noteToolTip = new();
+        /// <summary>tickets.json or session.json couldn't be read when the session loaded (<see cref="SessionLifecycle.ReadOnlyNotice"/>); else null.</summary>
+        private string? storeNotice;
         private readonly ListBox changesList = new();
         private readonly Button launchButton = new();
         private readonly Button reviewButton = new();
@@ -102,15 +104,14 @@ namespace AppRefiner.Dialogs
             noteLabel.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular, GraphicsUnit.Point);
             noteLabel.ForeColor = SystemColors.GrayText;
             // A state file that couldn't be read comes first: nothing of this session is saved.
-            if (SessionLifecycle.ReadOnlyNotice(session.Tickets, session.Ledger) is { } unread)
+            storeNotice = SessionLifecycle.ReadOnlyNotice(session.Tickets, session.Ledger);
+            if (storeNotice != null)
             {
-                Debug.Log($"CodeAssist: session window for {session.ProjectName}: {unread}");
-                noteLabel.Text = unread;
+                Debug.Log($"CodeAssist: session window for {session.ProjectName}: {storeNotice}");
                 noteLabel.ForeColor = Color.FromArgb(180, 95, 0);
                 noteLabel.AutoEllipsis = true;
-                noteToolTip.SetToolTip(noteLabel, unread);
             }
-            else noteLabel.Text = note;
+            ShowNote(note);
 
             statusLabel.Location = new Point(20, 124);
             statusLabel.Size = new Size(width - 40, 22);
@@ -197,7 +198,12 @@ namespace AppRefiner.Dialogs
         }
 
         /// <summary>Shows a status line such as a launch error.</summary>
-        public void ShowNote(string text) => noteLabel.Text = text;
+        public void ShowNote(string text)
+        {
+            // A state file that couldn't be read stays in the note: alone in full, else in brief before the message.
+            noteLabel.Text = SessionLifecycle.WithNotice(storeNotice, SessionLifecycle.ReadOnlyBrief(session.Tickets, session.Ledger), text ?? "");
+            if (storeNotice != null) noteToolTip.SetToolTip(noteLabel, storeNotice + (string.IsNullOrEmpty(text) ? "" : "\r\n\r\n" + text));
+        }
 
         /// <summary>Recount the changes on the next tick (review committed or reverted files; .git isn't watched).</summary>
         public void RequestRefresh() => dirty = true;
