@@ -41,7 +41,7 @@ static class ReviewNamingTests
         var expected = new[]
         {
             "App Classes", "Record PeopleCode", "Component PeopleCode", "Page PeopleCode", "Other PeopleCode", "Records", "Fields", "SQL Objects", "App Engines",
-            "HTML", "Pages", "Components", "Menus", "Portal", "Permission Lists and Roles", "Integration Broker", "Other Definitions", "Notes",
+            "HTML", "Pages", "Components", "Menus", "Portal", "Permission Lists", "Roles", "Integration Broker", "Other Definitions", "Notes",
         };
         var groups = Enum.GetValues<ReviewGroup>();
         Check(groups.Length == expected.Length && groups.Select(RN.GroupTitle).SequenceEqual(expected),
@@ -76,8 +76,10 @@ static class ReviewNamingTests
         Is(root, "menus/MY_MENU/menu.yaml", ReviewGroup.Menus, "MY_MENU");
         Is(root, "portal_registry/EMPLOYEE/FOLDER_A/MY_CREF.yaml", ReviewGroup.Portal, "EMPLOYEE/MY_CREF");
         Is(root, "portal_registry/EMPLOYEE/FOLDER_A/_folder.yaml", ReviewGroup.Portal, "EMPLOYEE/FOLDER_A");
-        Is(root, "permission_lists/MY_PL.yaml", ReviewGroup.Security, "MY_PL");
-        Is(root, "roles/My Role.yaml", ReviewGroup.Security, "My Role");
+        Is(root, "permission_lists/MY_PL.yaml", ReviewGroup.PermissionLists, "MY_PL");
+        Is(root, "roles/My Role.yaml", ReviewGroup.Roles, "My Role");
+        // A role and a permission list often share a name: separate groups tell them apart.
+        Is(root, "roles/MY_PL.yaml", ReviewGroup.Roles, "MY_PL");
         Is(root, "integration_broker/service_operations/MY_OP.yaml", ReviewGroup.IntegrationBroker, "MY_OP");
         Is(root, "integration_broker/documents/PKG/DOC.v1.yaml", ReviewGroup.IntegrationBroker, "PKG/DOC.v1");
         Is(root, "style_sheets/MY_CSS.css", ReviewGroup.OtherDefinitions, "style sheet MY_CSS");
@@ -164,8 +166,8 @@ static class ReviewNamingTests
         Check(G(AppRefiner.CodeAssist.Managed.MenuChanges.PathFor("M")) == ReviewGroup.Menus, "MenuChanges.PathFor -> Menus");
         Check(G(AppRefiner.CodeAssist.Managed.SqlObjectChanges.PathFor("S")) == ReviewGroup.SqlObjects, "SqlObjectChanges.PathFor -> SQL Objects");
         Check(G(AppRefiner.CodeAssist.Managed.HtmlObjectChanges.PathFor("H")) == ReviewGroup.Html, "HtmlObjectChanges.PathFor -> HTML");
-        Check(G(RoleSyncHandler.PathFor("Role")) == ReviewGroup.Security && G(PermissionListSyncHandler.PathFor("PL")) == ReviewGroup.Security,
-            "RoleSyncHandler.PathFor and PermissionListSyncHandler.PathFor -> Permission Lists and Roles");
+        Check(G(RoleSyncHandler.PathFor("Role")) == ReviewGroup.Roles, "RoleSyncHandler.PathFor -> Roles");
+        Check(G(PermissionListSyncHandler.PathFor("PL")) == ReviewGroup.PermissionLists, "PermissionListSyncHandler.PathFor -> Permission Lists");
         Check(G(AppRefiner.CodeAssist.Managed.ContentReferenceChanges.PathFor("EMPLOYEE", new[] { "A" }, "CREF")) == ReviewGroup.Portal &&
               G(AppRefiner.CodeAssist.Managed.PortalFolderChanges.PathFor("EMPLOYEE", new[] { "A" }, "FOLDER")) == ReviewGroup.Portal, "content reference and portal folder paths -> Portal");
         var folder = RN.Describe(root, AppRefiner.CodeAssist.Managed.PortalFolderChanges.PathFor("EMPLOYEE", new[] { "A" }, "FOLDER"), null);
@@ -260,9 +262,12 @@ static class ReviewNamingTests
             (ReviewGroup.Html, "MY_HTML", FileChange.Modified),
             (ReviewGroup.AppEngines, "MY_AE", FileChange.Modified),
             (ReviewGroup.SqlObjects, "MY_SQL", FileChange.Added),
+            (ReviewGroup.Roles, "SAME", FileChange.Modified),
+            (ReviewGroup.PermissionLists, "SAME", FileChange.Added),
         });
         string expected = "App Classes\r\n  changed  PKG:B\r\n  new  PKG:A\r\n\r\nRecords\r\n  new  FOO\r\n  deleted  BAR\r\n" +
-            "\r\nSQL Objects\r\n  new  MY_SQL\r\n\r\nApp Engines\r\n  changed  MY_AE\r\n\r\nHTML\r\n  changed  MY_HTML\r\n";
+            "\r\nSQL Objects\r\n  new  MY_SQL\r\n\r\nApp Engines\r\n  changed  MY_AE\r\n\r\nHTML\r\n  changed  MY_HTML\r\n" +
+            "\r\nPermission Lists\r\n  new  SAME\r\n\r\nRoles\r\n  changed  SAME\r\n";
         Check(text == expected, $"copy list: a block per group in display order, rows in the order given ({text.Replace("\r\n", "|")})");
         Check(RN.CopyList(Array.Empty<(ReviewGroup, string, FileChange)>()) == "", "copy list: nothing gives an empty text");
     }
