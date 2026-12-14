@@ -131,6 +131,13 @@ namespace AppRefiner.CodeAssist
         public SessionLedger.Hold? Hold { get; set; }
 
         /// <summary>
+        /// The developer holds the file, but it isn't the content they took any more (<see cref="SessionLedger.Hold.Sha256"/>),
+        /// and no ticket vouches for it as it is now: listed as the agent working on it, and not applied until the developer
+        /// takes it as it is now (Fix It Myself) or treats it as submitted. The agent can't submit a file the developer holds.
+        /// </summary>
+        public bool HoldChanged => Hold is { HandedOffByAgent: false } && Submission is Submission.NotSubmitted or Submission.ChangedSinceSubmit;
+
+        /// <summary>
         /// The content review showed of this change: the file's hash when it was last stamped (and its plan's content files'),
         /// which Apply compares the files with (<see cref="ReviewPin"/>). A file the agent changed and submitted again in
         /// between isn't applied until it is stamped again, which is when review shows it.
@@ -150,7 +157,7 @@ namespace AppRefiner.CodeAssist
         /// </summary>
         internal bool CycleWaitsOnSubmission { get; set; }
 
-        /// <summary>Submitted by the agent as it is now, or held by the developer: the only changes review applies.</summary>
+        /// <summary>Submitted by the agent as it is now, or held by the developer as the content they took: the only changes review applies.</summary>
         public bool IsSubmitted => SubmissionGate.Allows(Submission);
 
         /// <summary>Can be put into App Designer (again, if already applied).</summary>

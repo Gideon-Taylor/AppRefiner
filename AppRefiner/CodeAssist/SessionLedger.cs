@@ -14,8 +14,15 @@ namespace AppRefiner.CodeAssist
     {
         public const string FileName = SyncPaths.MetaDir + "/session.json";
 
-        /// <summary>A file the developer is fixing: why, the agent's explanation if it handed the file over, and since when.</summary>
-        public sealed record Hold(string Reason, string? AgentText, DateTime SinceUtc, bool HandedOffByAgent);
+        /// <summary>
+        /// A file the developer is fixing: why, the agent's text if it handed the file over, and since when.
+        /// <see cref="Sha256"/>: the file's content hash (<see cref="ReviewState.HashOf"/>) when the hold was made or last
+        /// taken. A developer's hold vouches for that content only: a file written since isn't theirs to apply unseen
+        /// (<see cref="SubmissionGate.Evaluate(CodeAssistSession, string)"/>). <see cref="SetHold"/> fills it in when it's
+        /// left null; empty when the file couldn't be read then (it matches nothing). A session.json from before holds had
+        /// a hash gets one when it loads: the hold counts as matching the file as it is then.
+        /// </summary>
+        public sealed record Hold(string Reason, string? AgentText, DateTime SinceUtc, bool HandedOffByAgent, string? Sha256 = null);
 
         /// <summary>
         /// A file this session settled through review. <see cref="BeforeCommit"/> is the commit holding the file as it was
@@ -52,6 +59,34 @@ namespace AppRefiner.CodeAssist
         {
             this.root = root;
             state = Load(root);
+            StampOldHolds();
+        }
+
+        /// <summary>
+        /// Holds from before they kept a content hash: each takes the file's hash as it is now, the first time it loads
+        /// (saved, so a later load doesn't stamp it again with whatever the file is by then).
+        /// </summary>
+        private void StampOldHolds()
+        {
+            lock (sync)
+            {
+                var old = state.Holds.Where(h => h.Value.Sha256 == null).Select(h => h.Key).ToList();
+                if (old.Count == 0) return;
+                foreach (string key in old) state.Holds[key] = state.Holds[key] with { Sha256 = HashNow(key) };
+                Debug.Log($"CodeAssist: {old.Count} hold(s) from before holds kept a content hash now hold the file as it is: {string.Join(", ", old)}");
+                SaveLocked();
+            }
+        }
+
+        /// <summary>The file's content hash now; empty (it matches no content) when the file can't be read: the agent is writing it.</summary>
+        private string HashNow(string path)
+        {
+            try { return ReviewState.HashOf(root, path); }
+            catch (Exception ex) when (ex is AgentFileBusyException or IOException or UnauthorizedAccessException)
+            {
+                Debug.Log($"CodeAssist: the hold on {path} has no content hash: {ex.Message}");
+                return string.Empty;
+            }
         }
 
         /// <summary>Raised (any thread) after every change is saved, for the windows.</summary>
@@ -125,11 +160,16 @@ namespace AppRefiner.CodeAssist
 
         // ---- Developer holds
 
-        public void SetHold(string path, Hold hold) => Update(() =>
+        /// <summary>Holds the file. A hold given without a content hash takes the file's as it is now (<see cref="Hold.Sha256"/>).</summary>
+        public void SetHold(string path, Hold hold)
         {
-            state.Holds[Key(path)] = hold;
-            return true;
-        });
+            if (hold.Sha256 == null) hold = hold with { Sha256 = HashNow(path) };
+            Update(() =>
+            {
+                state.Holds[Key(path)] = hold;
+                return true;
+            });
+        }
 
         public Hold? HoldFor(string path)
         {

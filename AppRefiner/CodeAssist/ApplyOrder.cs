@@ -158,7 +158,8 @@ namespace AppRefiner.CodeAssist
         /// Waiting managed items in <paramref name="scope"/> that applying the scope's Ready items would make Ready: every
         /// change they wait on is in the scope and is Ready or itself will follow (members of the same cycle don't count
         /// against each other; a cycle is listed only when all its members are in the scope). Only changes the agent submitted
-        /// (or the developer holds) follow: one it is still working on stays behind, with whatever waits on it. For the
+        /// follow: one it is still working on stays behind, with whatever waits on it, and so does one the developer is fixing
+        /// (<see cref="Submission.Held"/>: it is applied on its own, when it's Ready and they select it). For the
         /// confirmation's "will follow" list.
         /// </summary>
         public static IReadOnlyList<ReviewItem> WillFollow(IReadOnlyList<ReviewItem> items, ISet<string> scope)
@@ -169,7 +170,7 @@ namespace AppRefiner.CodeAssist
             var cycleOf = new Dictionary<string, List<string>>(Paths);
             foreach (var group in Cycles(items))
                 foreach (string p in group) cycleOf[p] = group;
-            var candidates = inScope.Values.Where(i => i.Status != ReviewStatus.Done && i.Readiness == Readiness.Waiting && i.IsSubmitted && i.WaitsOnUnsubmitted == null &&
+            var candidates = inScope.Values.Where(i => i.Status != ReviewStatus.Done && i.Readiness == Readiness.Waiting && i.Submission == Submission.Submitted && i.WaitsOnUnsubmitted == null &&
                                                        !i.WaitingOnEditor && i.Managed!.Problems.Count == 0 && i.Managed.Waiting.Count > 0).ToList();
             var candidatePaths = new HashSet<string>(candidates.Select(c => c.Path), Paths);
             var follow = new List<ReviewItem>();
@@ -210,6 +211,35 @@ namespace AppRefiner.CodeAssist
             foreach (var group in Cycles(items))
                 if (group.Any(result.Contains)) result.UnionWith(group);
             return result;
+        }
+
+        /// <summary>
+        /// What Apply All Ready leaves alone: a change the developer is fixing (<see cref="Submission.Held"/>: applied on its
+        /// own, when they say so), and every member of a cycle that has one (a cycle goes whole or not at all).
+        /// </summary>
+        public static HashSet<string> HeldOut(IReadOnlyList<ReviewItem> items)
+        {
+            var held = new HashSet<string>(items.Where(i => i.Submission == Submission.Held).Select(i => i.Path), Paths);
+            foreach (var item in items.Where(i => i.Managed is { CycleWith.Count: > 0 }).ToList())
+                if (held.Contains(item.Path) || item.Managed!.CycleWith.Any(held.Contains))
+                {
+                    held.Add(item.Path);
+                    held.UnionWith(item.Managed!.CycleWith);
+                }
+            foreach (var group in Cycles(items))
+                if (group.Any(held.Contains)) held.UnionWith(group);
+            return held;
+        }
+
+        /// <summary>
+        /// The scope Apply All Ready's "will follow" list is worked out in: every pending managed change, with its cycles,
+        /// except what <see cref="HeldOut"/> leaves alone. A change that waits on a held one doesn't follow: the held one
+        /// isn't going.
+        /// </summary>
+        public static HashSet<string> ApplyAllScope(IReadOnlyList<ReviewItem> items)
+        {
+            var heldOut = HeldOut(items);
+            return WithCycles(items, items.Where(i => i.Managed != null && i.Status == ReviewStatus.Pending && !heldOut.Contains(i.Path)).Select(i => i.Path));
         }
 
         private static bool Contains(ISet<string> set, string path) => set.Contains(path) || set.Any(s => Paths.Equals(s, path));

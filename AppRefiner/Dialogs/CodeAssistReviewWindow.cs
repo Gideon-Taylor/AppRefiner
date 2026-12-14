@@ -353,7 +353,7 @@ namespace AppRefiner.Dialogs
             toolTip.SetToolTip(applyButton, "Open the program in App Designer and put the agent's version in its editor, unsaved");
             toolTip.SetToolTip(rejectButton, "Put the file back as it was synced (the agent's version is lost)");
             toolTip.SetToolTip(doneButton, "Handled in App Designer and saved: read it back from the database. Notes are kept as the agent wrote them");
-            toolTip.SetToolTip(applyAllButton, "Apply every ready change that isn't applied yet, the ready ones you're fixing included");
+            toolTip.SetToolTip(applyAllButton, "Apply every ready change that isn't applied yet. One you're fixing isn't included: apply it on its own.");
             toolTip.SetToolTip(closeButton, "Close review and end the code assist session (the agent's AppRefiner tools stop until the next session)");
             toolTip.SetToolTip(agentButton, "Open the coding agent on the session folder again (if you closed it)");
             toolTip.SetToolTip(refreshButton, "Look for changes and check readiness again (after creating a record a change is waiting for, say)");
@@ -799,7 +799,7 @@ namespace AppRefiner.Dialogs
                 doneButton.Enabled = !Blocked && item != null;
                 doneButton.Text = item?.Status == ReviewStatus.Done ? "Mark Pending" : "Mark Done";
             }
-            // Counted as it's applied: a ready change the developer is fixing is one of them (the summary has it as yours to fix).
+            // Counted as it's applied: a ready change the developer is fixing isn't one of them (it's applied on its own).
             int allReady = ReviewNaming.ApplyAllReady(items).Count;
             applyAllButton.Enabled = !Blocked && allReady > 0;
             applyAllButton.Text = allReady > 0 ? $"Apply All Ready ({allReady})" : "Apply All Ready";
@@ -1397,7 +1397,8 @@ namespace AppRefiner.Dialogs
         /// Fix It Myself (<see cref="FailureRouting.CanFixMyself"/>): the developer takes over a file that was sent back to the
         /// agent (<see cref="FailureRouting.HandToDeveloper"/>: held, the agent is told), and a program goes into App
         /// Designer's editor, recorded as Applied so a save reads it back. A definition is changed by hand, then Mark Done.
-        /// A file that is already held is only put into the editor: nothing is counted or announced again.
+        /// A file that is already held is only put into the editor: nothing is counted or announced again. One that changed
+        /// under the developer's hold (<see cref="ReviewItem.HoldChanged"/>) is taken as it is now (<see cref="FailureRouting.TakeAsItIs"/>).
         /// </summary>
         private async Task FixItMyselfAsync(ReviewItem item)
         {
@@ -1411,9 +1412,15 @@ namespace AppRefiner.Dialogs
             {
                 if (item.Submission != Submission.Held)
                 {
-                    string reason = item.ReturnedDetail is { Length: > 0 } detail ? detail : "taken over by the developer";
-                    string? agentText = item.Hold?.AgentText;
-                    await Task.Run(() => FailureRouting.HandToDeveloper(session, item.Path, reason, agentText));
+                    // The hold vouches for the content review showed: a file that moved on since isn't taken unseen.
+                    string? shown = PinOf(item).Sha256;
+                    if (item.HoldChanged) await Task.Run(() => FailureRouting.TakeAsItIs(session, item.Path, shown));
+                    else
+                    {
+                        string reason = item.ReturnedDetail is { Length: > 0 } detail ? detail : "taken over by the developer";
+                        string? agentText = item.Hold?.AgentText;
+                        await Task.Run(() => FailureRouting.HandToDeveloper(session, item.Path, reason, agentText, shown));
+                    }
                     item.Hold = session.Ledger.HoldFor(item.Path);
                 }
                 // Held from here on: the editor apply takes only what is submitted or held.
@@ -1485,7 +1492,7 @@ namespace AppRefiner.Dialogs
             // the editor after it didn't compile), so the confirmation lists every member.
             var scope = ApplyOrder.WithCycles(items, selected.Select(i => i.Path));
             IReadOnlyList<ReviewItem> follow = all
-                ? ApplyOrder.WillFollow(items, ApplyOrder.WithCycles(items, items.Where(i => i.Managed != null && i.Status == ReviewStatus.Pending).Select(i => i.Path)))
+                ? ApplyOrder.WillFollow(items, ApplyOrder.ApplyAllScope(items))
                 : ApplyOrder.WillFollow(items, scope);
             scope.UnionWith(follow.Select(i => i.Path));
             var readyNow = ApplyOrder.NextRound(items, scope, new HashSet<string>(StringComparer.OrdinalIgnoreCase));

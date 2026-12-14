@@ -20,6 +20,7 @@ static class SubmitGateTests
         WithRoot(DeletedFileSubmitted);
         WithRoot(Returned);
         WithRoot(Held);
+        WithRoot(OldLedgerHoldWithoutHash);
         WithRoot(BusyFile);
         WithRoot(RefusedAtApply);
         WithRoot(RestampStamps);
@@ -154,11 +155,60 @@ static class SubmitGateTests
         Write(root, A, "one");
         session.Ledger.SetHold(A, SampleHold());
         Check(SubmissionGate.Evaluate(session, A) == Submission.Held, "held → Held, even with no ticket");
+        Check(session.Ledger.HoldFor(A)?.Sha256 == ReviewState.HashOf(root, A), "a hold is created with the file's content hash");
+        var a = new ReviewItem(new ChangedFile(A, FileChange.Modified), ReviewCategory.Code) { Readiness = Readiness.Ready, Status = ReviewStatus.Pending };
+        var items = new List<ReviewItem> { a };
+        ReviewPlanner.Restamp(session, items);
+        Check(a.CanApply && SubmissionGate.RefuseUnlessSubmitted(session, A, "ZZ_P:A", a.Reviewed) == null,
+            "held, unchanged: a single Apply is allowed");
+        Check(ReviewNaming.ApplyAllReady(items).Count == 0, "held, unchanged: not in Apply All Ready");
+
+        // The agent edits the held file (its submit_changes is refused for it, so no ticket can vouch for the edit).
+        Write(root, A, "two");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.NotSubmitted, $"held, then edited: not Held ({SubmissionGate.Evaluate(session, A)})");
+        ReviewPlanner.Restamp(session, items);
+        Check(!a.CanApply && a.Hold != null && a.HoldChanged && a.StatusText == "Agent working…" && SubmissionGate.RefuseUnlessSubmitted(session, A, "ZZ_P:A", a.Reviewed) != null,
+            "held, then edited: not appliable, refused at Apply, the hold still stamped on it");
+        Write(root, A, "one");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Held, "held, back to the held content: Held again");
+
+        // With a ticket: an edit drops it to what the ticket says.
         Submit(session, A);
         Write(root, A, "two");
-        Check(SubmissionGate.Evaluate(session, A) == Submission.Held, "held → Held, even when edited after submit");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.ChangedSinceSubmit, "held and submitted, then edited: what the ticket says (ChangedSinceSubmit)");
+        // The developer acts: takes it as it is now (Fix It Myself), or treats it as submitted.
+        FailureRouting.TakeAsItIs(session, A, null);
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Held && session.Ledger.HoldFor(A)?.Sha256 == ReviewState.HashOf(root, A),
+            "held, edited, taken as it is now: Held again, with the new hash");
+        Write(root, A, "three");
+        SubmissionGate.TreatAsSubmitted(session.Tickets, root, new[] { A }, TicketOrigin.Developer, "mine");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Held, "held, edited, treated as submitted: appliable (Held: the hold stands)");
         session.Ledger.ReleaseHold(A);
-        Check(SubmissionGate.Evaluate(session, A) == Submission.ChangedSinceSubmit, "hold released: back to what the ticket says");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Submitted, "hold released: back to what the ticket says");
+    }
+
+    // A session.json from before holds kept a hash: the hold counts as matching the file as it is when the ledger loads.
+    static void OldLedgerHoldWithoutHash(string root)
+    {
+        Write(root, A, "one");
+        string file = AppRefiner.ProjectSync.SyncPaths.Absolute(root, SessionLedger.FileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, """
+            {
+              "StartCommit": "abc",
+              "Holds": {
+                "app_packages/ZZ_P/A.pcode": { "Reason": "compile error", "AgentText": null, "SinceUtc": "2026-12-01T10:00:00Z", "HandedOffByAgent": false }
+              }
+            }
+            """);
+        var session = Session(root);
+        var hold = session.Ledger.HoldFor(A);
+        Check(hold is { Reason: "compile error", HandedOffByAgent: false } && hold.Sha256 == ReviewState.HashOf(root, A),
+            $"old ledger: a hold without a hash is stamped with the file as it is at load ({hold?.Sha256})");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Held, "old ledger: Held at load");
+        Check(File.ReadAllText(file).Contains(hold!.Sha256!), "old ledger: the stamped hash is saved (a second load doesn't stamp again)");
+        Write(root, A, "two");
+        Check(SubmissionGate.Evaluate(new CodeAssistSession(root, "ZZ_G", null!), A) == Submission.NotSubmitted, "old ledger: edited after that load, not Held (on a later load either)");
     }
 
     static void BusyFile(string root)
@@ -194,6 +244,8 @@ static class SubmitGateTests
             "refusal names the path when there's no display name");
         session.Ledger.SetHold(A, SampleHold());
         Check(SubmissionGate.RefuseUnlessSubmitted(session, A) == null, "held (the developer is fixing it) is not refused at Apply");
+        Write(root, A, "three");
+        Check(SubmissionGate.RefuseUnlessSubmitted(session, A) != null, "held, but edited since the developer took it: refused at Apply");
     }
 
     static ReviewItem Item(string name, params string[] waitsOn)
@@ -255,7 +307,20 @@ static class SubmitGateTests
         bool with = ApplyOrder.WillFollow(items, scope).Contains(b);
         Check(without && with, $"WillFollow excludes unsubmitted ({without}, {with})");
         b.Submission = Submission.Held;
-        Check(ApplyOrder.WillFollow(items, scope).Contains(b), "WillFollow takes a held file");
+        Check(!ApplyOrder.WillFollow(items, scope).Contains(b), "WillFollow leaves out a held file (the developer applies it on its own)");
+        // A held change that is Ready and selected still goes, and what waits on it follows.
+        b.Submission = Submission.Submitted;
+        a.Submission = Submission.Held;
+        Check(ApplyOrder.NextRound(items, scope, new HashSet<string>()).Contains(a) && ApplyOrder.WillFollow(items, scope).Contains(b),
+            "a held change the developer selected is applied, and a submitted change waiting on it follows");
+        // Apply All Ready leaves the held change out, and so what waits on it.
+        var allScope = ApplyOrder.ApplyAllScope(items);
+        Check(!allScope.Contains(a.Path) && ApplyOrder.WillFollow(items, allScope).Count == 0 && ReviewNaming.ApplyAllReady(items).Count == 0,
+            "Apply All Ready: a held change is out of scope, and nothing follows it");
+        a.Submission = Submission.Submitted;
+        allScope = ApplyOrder.ApplyAllScope(items);
+        Check(allScope.Contains(a.Path) && ApplyOrder.WillFollow(items, allScope).Contains(b) && ReviewNaming.ApplyAllReady(items).SequenceEqual(new[] { a }),
+            "Apply All Ready: submitted changes are in scope, and what waits on them follows");
 
         // B is submitted, but what it waits on isn't: A doesn't go, so B doesn't follow.
         a.Submission = Submission.NotSubmitted;
@@ -416,6 +481,17 @@ static class SubmitGateTests
               a.Reason == null && b.Reason == null && a.CanApply && b.CanApply,
             "cycle: Ready together once every member is submitted");
         Check(ApplyOrder.NextRound(items, scope, new HashSet<string>()).Count == 2, "cycle: both go once submitted");
+
+        // A held member: the cycle can be applied (selected), but Apply All Ready leaves the whole cycle out.
+        session.Ledger.SetHold(B, SampleHold());
+        ReviewPlanner.Restamp(session, items);
+        Check(b.Submission == Submission.Held && a.CanApply && b.CanApply && ApplyOrder.NextRound(items, scope, new HashSet<string>()).Count == 2,
+            "cycle with a held member: selected, both go");
+        Check(ReviewNaming.ApplyAllReady(items).Count == 0 && ApplyOrder.ApplyAllScope(items).Count == 0,
+            "cycle with a held member: Apply All Ready leaves the whole cycle out");
+        session.Ledger.ReleaseHold(B);
+        ReviewPlanner.Restamp(session, items);
+        Check(ReviewNaming.ApplyAllReady(items).Count == 2, "cycle, hold released: Apply All Ready takes it again");
 
         Write(root, A, "two");
         Check(ReviewPlanner.Restamp(session, items) && a.Readiness == Readiness.Waiting && b.Readiness == Readiness.Waiting &&

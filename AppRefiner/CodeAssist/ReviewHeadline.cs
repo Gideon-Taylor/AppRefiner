@@ -72,6 +72,16 @@ namespace AppRefiner.CodeAssist
                 lines.Add("The agent gets one try to fix it. If it fails again, it comes to you.");
                 links.Add(new HeadlineLink("Fix It Myself", FixItMyself, null));
             }
+            else if (item.HoldChanged && item.Status != ReviewStatus.Done)
+            {
+                // The developer's hold, but not the content they took: nothing vouches for it, and the agent can't submit it.
+                text = "This changed since you took it over";
+                tone = HeadlineTone.Working;
+                if (item.Hold?.Reason is { Length: > 0 } reason) lines.Add(reason);
+                lines.Add("It isn't applied as it is now: look at the diff. Fix It Myself takes it as it is now; the agent can't submit it while it's yours.");
+                links.Add(new HeadlineLink("Fix It Myself", FixItMyself, null));
+                if (!item.BeingWritten) links.Add(new HeadlineLink("Treat as Submitted", TreatAsSubmitted, null));
+            }
             else if (item.Submission is Submission.NotSubmitted or Submission.ChangedSinceSubmit && item.Status != ReviewStatus.Done)
             {
                 text = "The agent is still working on this";

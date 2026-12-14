@@ -12,8 +12,11 @@ namespace AppRefiner.CodeAssist
         /// <summary>Sent back to the agent, and not touched since.</summary>
         Returned,
         /// <summary>
-        /// The developer is fixing it (a hold in the session ledger). A file the developer took over is theirs to apply,
-        /// whatever the tickets say; one the agent handed off (developerFix) only while it's still what the agent handed off.
+        /// The developer is fixing it (a hold in the session ledger), and the file is the content the hold vouches for: for
+        /// a file the developer took over, the content it had then (<see cref="SessionLedger.Hold.Sha256"/>), whatever the
+        /// tickets say; for one the agent handed off (developerFix), what its open ticket holds. A held file written since
+        /// isn't Held: it is whatever the tickets make it, until the developer takes it again or treats it as submitted.
+        /// Applied on its own, never by Apply All Ready.
         /// </summary>
         Held,
     }
@@ -34,15 +37,12 @@ namespace AppRefiner.CodeAssist
         {
             var hold = session.Ledger.HoldFor(path);
             hash = null;
-            if (hold is { HandedOffByAgent: false })
-            {
-                try { hash = ReviewState.HashOf(session.Root, path); }
-                catch (AgentFileBusyException) { }
-                return Submission.Held;
-            }
-            // The agent is writing it: whatever was submitted, this isn't it (yet).
+            // The agent is writing it: whatever was submitted (or held), this isn't it (yet).
             try { hash = ReviewState.HashOf(session.Root, path); }
             catch (AgentFileBusyException) { return Submission.NotSubmitted; }
+            // The developer's own hold: theirs to apply as the content they took. Written since (the agent can't submit a
+            // held file, so nothing vouches for an edit), it falls to what the tickets say.
+            if (hold is { HandedOffByAgent: false } && hold.Sha256 == hash) return Submission.Held;
             if (session.Tickets.OpenFor(path) is { } open)
             {
                 var entry = open.Files.FirstOrDefault(f => f.Outcome == null && TicketStore.SamePath(f.Path, path));
@@ -52,7 +52,7 @@ namespace AppRefiner.CodeAssist
                     : hold != null ? Submission.Held : Submission.Submitted;
             }
             // A hand-off with no open ticket has nothing to vouch for the content.
-            if (hold != null) return Submission.ChangedSinceSubmit;
+            if (hold is { HandedOffByAgent: true }) return Submission.ChangedSinceSubmit;
             if (session.Tickets.LatestFor(path) is { } latest && latest.File.Outcome == TicketOutcome.Returned && latest.File.Sha256 == hash)
                 return Submission.Returned;
             return Submission.NotSubmitted;

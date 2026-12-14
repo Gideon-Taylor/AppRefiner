@@ -317,10 +317,12 @@ static class ConnectorGateTests
         Check(SubmissionGate.Evaluate(session, Bad) == Submission.Held, "hand-off: back to the handed-off content, held again");
         session.Tickets.Settle(Bad, TicketOutcome.Declined, "no");
         Check(SubmissionGate.Evaluate(session, Bad) == Submission.ChangedSinceSubmit, "hand-off: with no open ticket, nothing vouches for the content");
-        // The developer took it over: theirs whatever the content.
+        // The developer took it over: theirs as the content it was then.
         session.Ledger.SetHold(Bad, new SessionLedger.Hold("x", null, DateTime.UtcNow, false));
+        Check(SubmissionGate.Evaluate(session, Bad) == Submission.Held, "a hold the developer took is Held as the content it was taken with");
         Write(session.Root, Bad, "anything");
-        Check(SubmissionGate.Evaluate(session, Bad) == Submission.Held, "a hold the developer took stays Held whatever the content");
+        Check(SubmissionGate.Evaluate(session, Bad) != Submission.Held && !SubmissionGate.Allows(SubmissionGate.Evaluate(session, Bad)),
+            "a hold the developer took doesn't vouch for content written since");
         var refused = Submit(tools, session, "still can't", Bad);
         Check(refused["submitted"]?.GetValue<bool>() == false && (refused["why"]?.ToString() ?? "").Contains("The developer is fixing"),
             "a file the developer took over is refused even with developerFix");

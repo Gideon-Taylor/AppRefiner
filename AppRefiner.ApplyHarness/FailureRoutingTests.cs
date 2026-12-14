@@ -158,6 +158,14 @@ static class FailureRoutingTests
         Check(!FailureRouting.CanFixMyself(Item(A, Submission.Submitted, true)) && !FailureRouting.CanFixMyself(Item(A, Submission.NotSubmitted, true))
               && !FailureRouting.CanFixMyself(Item(A, Submission.ChangedSinceSubmit, true)),
             "fix it myself: not a Submitted or agent-working item");
+        var changedHold = Item(A, Submission.NotSubmitted, true);
+        changedHold.Hold = new SessionLedger.Hold("x", null, DateTime.UtcNow, false, "hash");
+        var changedDefinition = Item("records/X/record.yaml", Submission.ChangedSinceSubmit, false);
+        changedDefinition.Hold = changedHold.Hold;
+        var handedOff = Item(A, Submission.ChangedSinceSubmit, true);
+        handedOff.Hold = new SessionLedger.Hold("x", null, DateTime.UtcNow, true, "hash");
+        Check(FailureRouting.CanFixMyself(changedHold) && FailureRouting.CanFixMyself(changedDefinition) && !FailureRouting.CanFixMyself(handedOff),
+            "fix it myself: a file the developer holds that changed since (program or definition: taken as it is now); not an agent's hand-off that changed");
     }
 
     static void SendBackThenHandOver(string root)
@@ -187,9 +195,23 @@ static class FailureRoutingTests
             "hand over: the agent is told with a notice");
         Check(ledgerChanges >= 2, "send back and hand over raise Ledger.Changed (review restamps)");
 
-        // Held whatever the agent does to the file next.
+        Check(hold?.Sha256 == ReviewState.HashOf(root, A), "hand over: the hold has the file's content hash");
+        // Held as that content: what the agent writes next isn't the developer's to apply unseen.
         Write(root, A, "edited by the agent anyway");
-        Check(SubmissionGate.Evaluate(session, A) == Submission.Held, "hand over: still Held after the file changes");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.NotSubmitted && session.Ledger.HoldFor(A) != null,
+            $"hand over: not Held after the file changes, though the hold stands ({SubmissionGate.Evaluate(session, A)})");
+        // Fix It Myself on it takes it as it is now: no failure counted, no second notice, the agent's text as it is now.
+        session.TakeNotices();
+        FailureRouting.TakeAsItIs(session, A, null);
+        var retaken = session.Ledger.HoldFor(A);
+        Check(SubmissionGate.Evaluate(session, A) == Submission.Held && retaken is { Reason: "still doesn't compile", AgentText: "edited by the agent anyway", HandedOffByAgent: false }
+              && session.Ledger.FailureCount(A) == 2 && session.TakeNotices().Count == 0,
+            "take as it is: Held again with the new content, same reason, nothing counted or announced");
+        // The hash review showed, when the file moved on again before the click: the hold is for what was shown.
+        string shown = ReviewState.HashOf(root, A);
+        Write(root, A, "and again");
+        FailureRouting.TakeAsItIs(session, A, shown);
+        Check(SubmissionGate.Evaluate(session, A) != Submission.Held, "take as it is, with the hash review showed: a file that moved on since isn't Held");
     }
 
     // Carried from the Task 4 review: an agent hand-off hold whose Apply fails becomes the developer's hold.
@@ -210,8 +232,10 @@ static class FailureRoutingTests
         Check(hold?.AgentText == "please add the field, then save" && hold?.Reason == "needs a record I can't create",
             "the developer's hold keeps the agent's text and reason");
         Check(session.Tickets.LatestFor(A)?.File.Outcome == null, "it is never Returned: the ticket entry stays open");
+        Check(hold?.Sha256 == ReviewState.HashOf(root, A), "the developer's hold has the content hash it was taken with");
         Write(root, A, "the agent edits it after all");
-        Check(SubmissionGate.Evaluate(session, A) == Submission.Held, "and never goes back to \"Agent working\": Held after an edit too");
+        Check(SubmissionGate.Evaluate(session, A) == Submission.ChangedSinceSubmit && session.Ledger.HoldFor(A) is { HandedOffByAgent: false },
+            "an edit after that isn't Held (nor Returned): the hold stays the developer's, the content isn't vouched for");
     }
 
     static void HandleRoutes(string root)
@@ -268,7 +292,7 @@ static class FailureRoutingTests
         var handOff = new SessionLedger.Hold("r", "t", DateTime.UtcNow, HandedOffByAgent: true);
         session.Ledger.SetHold(A, handOff);
         var held = FailureRouting.Handle(session, A, Failed("No database connection. Connect, then apply again."), false);
-        Check(held.Route == FailureRoute.None && session.Ledger.FailureCount(A) == 0 && session.Ledger.HoldFor(A) == handOff,
+        Check(held.Route == FailureRoute.None && session.Ledger.FailureCount(A) == 0 && session.Ledger.HoldFor(A) == handOff with { Sha256 = ReviewState.HashOf(root, A) },
             "an environment failure of a held file leaves the hold as it is (a hand-off stays the agent's hand-off)");
     }
 
