@@ -383,7 +383,8 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
 - `submit_changes`: asks the developer to accept files you changed, with a short summary. Only files you
   submit can be applied, so submit a file as soon as you're done with it (files that belong together in
   one call) rather than everything at the end, and carry on with the next piece. Changing a submitted
-  file takes it back until you submit it again. It's refused if `check_files` finds errors, a definition
+  file takes it back until you submit it again. `format_sql` and `layout_page` rewrite your file: one you
+  had submitted isn't submitted any more (the result says so), so submit it again. It's refused if `check_files` finds errors, a definition
   file can't be applied as written, or someone saved the file in App Designer since your baseline (it
   then gives you the saved version to merge). Otherwise it waits up to a minute for the answer: accepted,
   accepted with changes (re-read the file) or declined with a reason.
@@ -406,10 +407,11 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   submit that code until the request is done.
 - `list_tickets`: your submissions and requests still open (with any files sent back), and recent answers.
 - `format_sql`: lays out `.sql` files the way SQL is synced, rewriting them in place. Run it on SQL you
-  changed before submitting it, then re-read the file.
+  changed before submitting it, then re-read the file. (After submitting, it takes the file back: `submitAgain`.)
 - `layout_page`: gives the controls of a page file that have no `at` their position and size (labels
   measured, fields lined up after the widest label, group boxes sized to fit), writing only `at` / `size`
-  into your file. Controls you placed stay put. Re-read the file after it.
+  into your file. Controls you placed stay put. Re-read the file after it (and submit it again if you
+  had submitted it: `submitAgain`).
 - `preview_page`: a picture of a page file at App Designer's pixels, with its layout problems
   (overlaps, outside the page, labels running into controls) listed. Changes nothing.
 
@@ -420,7 +422,8 @@ why carries their changes to your version as a diff, `-` your lines and `+` thei
 submissions and requests the developer answered (`ticketsDeferred`, when present, lists requests put
 off until later). `returnedFiles`, when present, lists submitted files that failed to apply, each with
 its ticket, path and error: fix them and submit them again. Each answer is reported once: a ticket
-`list_tickets` already showed doesn't come again in `ticketsClosed`. Read changed files again before
+`list_tickets` already showed doesn't come again in `ticketsClosed`, nor a sent-back file in
+`returnedFiles` (`list_tickets` shows them all again whenever you ask). Read changed files again before
 working on them. If the tools aren't available, carry on without them.
 """;
 
