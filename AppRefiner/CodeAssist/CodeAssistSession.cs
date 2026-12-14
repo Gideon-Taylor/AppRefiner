@@ -156,6 +156,19 @@ namespace AppRefiner.CodeAssist
             }
         }
 
+        private readonly HashSet<string> progressReminded = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Of <paramref name="paths"/>, those the agent hasn't been reminded to report progress on yet and that
+        /// <paramref name="due"/> says need it (asked only of those not reminded of yet), in the order given; marks them
+        /// reminded. In memory only: a reopened session reminds again.
+        /// </summary>
+        internal List<string> TakeUnremindedOfProgress(IEnumerable<string> paths, Func<string, bool> due)
+        {
+            lock (progressReminded)
+                return paths.Where(p => !progressReminded.Contains(p) && due(p)).Where(p => progressReminded.Add(p)).ToList();
+        }
+
         public static CodeAssistSession? Find(string root)
         {
             lock (Sync) return Open.TryGetValue(root, out var session) ? session : null;

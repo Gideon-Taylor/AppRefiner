@@ -108,6 +108,8 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 
 ## Changing things
 
+- Before you edit files, call `report_progress` with them and a few words on what you're doing; call it
+  again when you move to other files. The developer sees your note in review until you submit them.
 - Edit files in place. A file that differs from what sync last wrote counts as a proposed change,
   and sync will not overwrite it.
 - Leave git alone: don't commit, stage, stash, reset or check out anything, and don't create a
@@ -395,8 +397,9 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
     call answers at once. To take a handed-off file back, fix it and submit it again without `developerFix`.
   - A file the developer took over after a failed apply is theirs: submitting it is refused. Don't edit
     it: you'll get their fix when they save.
-- `report_progress`: use it to say what you're working on (optional): a short note (at most 200
-  characters) for the files you're starting on. The developer sees it in review until you submit them.
+- `report_progress`: call it before you start editing a set of files, and again when you move to others:
+  a short note (at most 200 characters) for the files you're starting on. The developer sees it in review until you submit them.
+  `status`, `check_files` and `submit_changes` add `progressReminder` when files you changed have neither a note nor a submission.
 - `request_definition_work`: asks the developer for App Designer work you can't do in files (a change
   a file refuses, adding a definition to the project). The kinds AppRefiner applies are files: change
   those instead. Write ordered steps a

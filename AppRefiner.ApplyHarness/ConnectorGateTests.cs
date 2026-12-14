@@ -43,6 +43,10 @@ static class ConnectorGateTests
             WithSession(FormatSqlSaysToSubmitAgain);
             WithSession(LayoutPageSaysToSubmitAgain);
             WithSession(SubmitResultSaysOnlySubmittedFilesApply);
+            WithSession(ProgressReminderShownOncePerFile);
+            WithSession(ProgressReminderSkipsNotedAndSubmitted);
+            WithSession(ProgressReminderListsAtMostTen);
+            ProgressReminderTools();
             BeingWrittenIsRefused();
             Protocol();
         }
@@ -351,6 +355,74 @@ static class ConnectorGateTests
         Write(session.Root, Bad, BadText);
         var handed = Submit(tools, session, "can't fix it", Bad);
         Check((handed["applies"]?.ToString() ?? "").Contains("Only submitted files can be applied"), "submit_changes: a hand-off's result says it too");
+    }
+
+    // ---- progressReminder: changed files with no progress note and no submission, once per file
+
+    static string? Reminder(CodeAssistSession session)
+    {
+        var result = new JsonObject();
+        typeof(ConnectorDispatcher).GetMethod("AttachProgressReminder", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!
+            .Invoke(null, new object[] { session, result });
+        return result["progressReminder"]?.ToString();
+    }
+
+    static void ProgressReminderShownOncePerFile(CodeAssistSession session, ConnectorTools tools)
+    {
+        Write(session.Root, "fields/ZZ_A.yaml", "a");
+        Write(session.Root, "fields/ZZ_B.yaml", "b");
+        Write(session.Root, "fields/ZZ_B.yaml.tmp", "temp");
+        Write(session.Root, ".refs/fields/ZZ_R.yaml", "ref");
+        Write(session.Root, ".apprefiner/scratch.txt", "bookkeeping");
+        Write(session.Root, "AGENTS.md", "guide");
+        string first = Reminder(session) ?? "";
+        Check(first.StartsWith("2 changed files have no progress note") && first.Contains("fields/ZZ_A.yaml") && first.Contains("fields/ZZ_B.yaml")
+              && first.Contains("call report_progress") && first.Contains("AGENTS.md)"),
+            $"progressReminder: names the changed files with no note ({first})");
+        // The paths, in "(a, b): call report_progress...".
+        int open = first.IndexOf('('), close = first.IndexOf("): ", StringComparison.Ordinal);
+        var listed = open < 0 || close < open ? new List<string>() : first[(open + 1)..close].Split(", ").ToList();
+        Check(listed.Count == 2 && listed.Contains("fields/ZZ_A.yaml") && listed.Contains("fields/ZZ_B.yaml"),
+            $"progressReminder: leaves out .docs/, .refs/, temp files and AppRefiner's own files ({string.Join(" | ", listed)})");
+        Check(Reminder(session) == null, "progressReminder: not repeated for the same files");
+        Write(session.Root, "fields/ZZ_A.yaml", "a, changed again");
+        Check(Reminder(session) == null, "progressReminder: not repeated when a file it named changes again");
+        Write(session.Root, "fields/ZZ_C.yaml", "c");
+        string next = Reminder(session) ?? "";
+        Check(next.StartsWith("1 changed file has no progress note") && next.Contains("fields/ZZ_C.yaml") && !next.Contains("ZZ_A"),
+            $"progressReminder: shown again for a new file, naming only it ({next})");
+    }
+
+    static void ProgressReminderSkipsNotedAndSubmitted(CodeAssistSession session, ConnectorTools tools)
+    {
+        Write(session.Root, "fields/ZZ_N.yaml", "n");
+        tools.ReportProgressAsync(session, new[] { "fields/ZZ_N.yaml" }, "adding ZZ_N", CancellationToken.None).GetAwaiter().GetResult();
+        Write(session.Root, "fields/ZZ_S.yaml", "s");
+        session.Tickets.Create("s", new[] { ("fields/ZZ_S.yaml", ReviewState.HashOf(session.Root, "fields/ZZ_S.yaml")) });
+        Check(Reminder(session) == null, "progressReminder: absent when the file has a progress note or is submitted");
+        // Changed since it was submitted: not submitted as it is now, and it has no note.
+        Write(session.Root, "fields/ZZ_S.yaml", "s, changed since");
+        string changed = Reminder(session) ?? "";
+        Check(changed.StartsWith("1 changed file") && changed.Contains("fields/ZZ_S.yaml"), $"progressReminder: a file changed since it was submitted counts ({changed})");
+    }
+
+    static void ProgressReminderListsAtMostTen(CodeAssistSession session, ConnectorTools tools)
+    {
+        for (int i = 0; i < 12; i++) Write(session.Root, $"fields/ZZ_F{i:00}.yaml", "f");
+        string text = Reminder(session) ?? "";
+        int listed = Enumerable.Range(0, 12).Count(i => text.Contains($"fields/ZZ_F{i:00}.yaml"));
+        Check(text.StartsWith("12 changed files have no progress note") && listed == 10 && text.Contains("and 2 more"),
+            $"progressReminder: lists at most 10 paths ({listed} listed: {text})");
+        Check(Reminder(session) == null, "progressReminder: the files it counted but didn't list aren't reminded of again");
+    }
+
+    static void ProgressReminderTools()
+    {
+        var tools = (IReadOnlyCollection<string>)typeof(ConnectorDispatcher)
+            .GetField("ProgressReminderTools", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(null)!;
+        Check(tools.Count == 3 && tools.Contains(ConnectorProtocol.Status) && tools.Contains(ConnectorProtocol.CheckFiles)
+              && tools.Contains(ConnectorProtocol.SubmitChanges) && !tools.Contains(ConnectorProtocol.ReportProgress),
+            $"progressReminder: on status, check_files and submit_changes only ({string.Join(", ", tools)})");
     }
 
     static void BeingWrittenIsRefused()
