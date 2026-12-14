@@ -139,6 +139,15 @@ Every changed file in review is one of these:
 
 - Only a **Submitted** item (or one the developer has overridden, see below) can be Applied or included
   in Apply All Ready.
+- **Apply is pinned to the content review showed** *(ruling, final review I-1)*. Being submitted isn't
+  enough: each change carries the content hash it was last stamped with (and the hashes of the other
+  files its Apply saves, such as a view's `view.sql`), and Apply refuses a file that isn't that content
+  any more: "X changed since you reviewed it: check it again before applying." This covers the agent
+  editing and resubmitting a file while the confirmation is up, or between the rounds of one Apply:
+  every round compares with the hashes captured when the Apply started, not with the re-planned items.
+- **A held item is applied on its own** *(ruling, final review I-2)*. A change the developer is fixing
+  (7.2) is left out of Apply All Ready, and never follows as a later round of another Apply; selecting
+  it and clicking Apply still works. A cycle with a held member is left out of Apply All Ready whole.
 - Unsubmitted items still go through the planner, so their readiness and diff are available.
   But their status shows as Agent working…, not Ready.
 - Mark Done and Reject stay available on any item. They're the developer's own decisions.
@@ -204,6 +213,12 @@ Failures caused by the environment are **not** counted and don't go back to the 
 connection, App Designer busy, a definition open in App Designer. These stay as they are today, and the
 developer acts on them.
 
+*As built:* editor-apply failures aren't routed back to the agent. Putting text into an App Designer
+editor (unsaved) fails only for the environment's reasons (the editor didn't open, the text didn't
+stay, the developer declined to replace an edited editor); no editor-apply failure caused by the
+agent's content was found. The routing covers the managed Apply (`%Metadata`, PeopleCode saves and
+their compile errors). If such a failure turns up, it routes like the others.
+
 **First failure on a file in this session**
 
 1. Close its ticket entry with a new outcome, **Returned**, whose detail is the exact error. For
@@ -227,6 +242,15 @@ developer acts on them.
 4. The agent is told the developer has it. That's the ticket outcome or a notice; the builder picks
    the mechanism.
 5. The hold ends when the file is settled: read back after a save, Mark Done, or Reject.
+6. *(Ruling, final review I-2.)* A hold vouches only for the content the file had when the developer
+   took it (the hold stores that hash). If the file is written after that, it isn't "You're fixing
+   this" any more: it falls back to what the tickets say (shown as Agent working…, headline "This
+   changed since you took it over") and can't be applied. The agent can't submit a held file, so the
+   developer decides: Fix It Myself takes the file as it is now, Treat as Submitted vouches for it, or
+   the file goes back to the held content. No save read-back rewrites a held file and keeps the hold
+   (a read-back that changes the file settles it and ends the hold), so nothing re-stamps a hold
+   behind the developer's back. A hold saved before holds had a hash takes the file's hash the first
+   time its `session.json` loads.
 
 **A return reaches the agent straight away, per file** *(my call, from the builder check)*
 
@@ -282,10 +306,12 @@ the Status column or the details pane.
 - Record PeopleCode
 - Component PeopleCode
 - Page PeopleCode
-- other PeopleCode (App Engine, Message, Component Interface…)
+- other PeopleCode (Menu, Message, Component Interface…)
 - Records
 - Fields
 - SQL Objects
+- App Engines (every file under `app_engines/`: the program's definition, its SQL and its PeopleCode.
+  Tim's decision: an App Engine is reviewed as one thing, so its PeopleCode is not in "other PeopleCode")
 - HTML
 - Pages
 - Components
@@ -437,6 +463,15 @@ The diff toolbar and the diff stay as they are.
   self-committed failure, a cycle failure or a stub), go straight to the developer.
 - Each Applied entry stores its own "before". It isn't diffed against the session start.
 - Open tickets from before this change count as not submitted.
+
+Rulings from the final whole-branch review (binding):
+
+- Apply is pinned to the content review showed, not only to "submitted now" (7.1).
+- A hold vouches for the content it was taken with; held items are left out of Apply All Ready and of
+  follow-on rounds (7.1, 7.2).
+- `tickets.json` and `session.json` are saved atomically; a file that doesn't parse is kept as
+  `.corrupt` and ticket ids aren't reused; a file that can't be read is never saved over.
+- App Engines are their own group, PeopleCode included (7.3). Editor-apply failures aren't routed (7.2).
 
 ## 10. Left to the builder
 
