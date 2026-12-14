@@ -67,12 +67,6 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>A cycle that ran and failed: what it left behind (<see cref="CycleOutcome"/>). Null for anything else.</summary>
         public CycleOutcome? Cycle { get; init; }
-
-        /// <summary>
-        /// Refused before anything ran: the plan Apply built isn't the one the developer confirmed
-        /// (<see cref="ManagedApplier.RefuseUnlessConfirmed"/>). Review plans again, so the list shows what would be saved now.
-        /// </summary>
-        public bool PlanChanged { get; init; }
     }
 
     /// <summary>
@@ -92,11 +86,11 @@ namespace AppRefiner.CodeAssist.Managed
         /// (<see cref="ReviewOpen"/>). An open record, page, component or menu holds its PeopleCode
         /// (<see cref="OpenEditors.IsOpenIn"/>), so opening it would make a program on it that a later Apply saves wait on the editor.
         /// <paramref name="reviewed"/>: the content the developer confirmed, when the item was planned again since (a later
-        /// round of one Apply); else the item's own stamp. <paramref name="confirmedPlan"/>: the fingerprint of the plan the
-        /// developer confirmed (<see cref="ManagedPlan.Fingerprint"/>), when its operations were listed; the plan built here
-        /// must be that one (<see cref="RefuseUnlessConfirmed"/>).
+        /// round of one Apply); else the item's own stamp. The plan built here isn't compared with the one the developer
+        /// confirmed: by now earlier changes of the same Apply may have changed the database (the first class of a new
+        /// package created it), so that is checked once, before the first of them runs (<see cref="Preflight"/>).
         /// </summary>
-        public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, ReviewItem item, ReviewPin? reviewed = null, string? confirmedPlan = null)
+        public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, ReviewItem item, ReviewPin? reviewed = null)
         {
             reviewed ??= item.Reviewed;
             var dataManager = session.AppDesigner.DataManager;
@@ -122,10 +116,6 @@ namespace AppRefiner.CodeAssist.Managed
                 // So must the other files whose content the plan saves (a view's view.sql): read by the plan, checked after it.
                 if (SubmissionGate.RefuseUnlessContentSubmitted(session, plan.Display, plan.ContentFiles, reviewed) is { } contentNotSubmitted)
                     return new ManagedApplyResult(false, contentNotSubmitted);
-                // And it must do what the confirmation listed: the files are the reviewed ones, but the plan on screen may
-                // have been made from older ones (or the database moved on since).
-                if (RefuseUnlessConfirmed(plan, confirmedPlan) is { } planChanged)
-                    return new ManagedApplyResult(false, planChanged) { PlanChanged = true };
                 // Problems are in what the agent wrote; a wait alone is for something that isn't there yet (not its fault).
                 if (plan.Problems.Count > 0 || plan.Waiting.Count > 0)
                     return new ManagedApplyResult(false, $"{plan.Display} can't be applied: " +
@@ -214,18 +204,73 @@ namespace AppRefiner.CodeAssist.Managed
         }
 
         /// <summary>
-        /// The backstop behind review's own re-planning: null when <paramref name="built"/> (the plan Apply made from the
-        /// files and the database as they are now) does what the developer confirmed (<paramref name="confirmed"/>: the
-        /// <see cref="ManagedPlan.Fingerprint"/> of the plan the confirmation listed), else why it isn't applied. Null too
-        /// when nothing was confirmed for it (<paramref name="confirmed"/> null: a change that follows in a later round, whose
-        /// plan the confirmation only named).
+        /// Null when <paramref name="built"/> (a plan made from the files and the database as they are now) does what the
+        /// developer confirmed (<paramref name="confirmed"/>: the <see cref="ManagedPlan.Fingerprint"/> of the plan the
+        /// confirmation listed), else why it isn't applied. Null too when nothing was confirmed for it
+        /// (<paramref name="confirmed"/> null: a change that follows in a later round, whose plan the confirmation only named).
+        /// Only meaningful before the Apply has changed anything: see <see cref="Preflight"/>, its one caller.
         /// </summary>
         public static string? RefuseUnlessConfirmed(ManagedPlan built, string? confirmed)
         {
             if (confirmed == null || built.Fingerprint == confirmed) return null;
             Debug.Log($"CodeAssist: {built.Display} not applied: the plan built at Apply isn't the one that was confirmed.\n" +
                       $"confirmed: {confirmed.Replace('\u001e', '|')}\nbuilt:     {built.Fingerprint.Replace('\u001e', '|')}");
-            return SubmissionGate.ChangedSinceReview(built.Display);
+            return WouldDoChanged(built.Display);
+        }
+
+        /// <summary>
+        /// Why a change whose file is still the reviewed one isn't applied: the plan built from it now isn't the one the
+        /// confirmation listed, so the database (or another file the plan reads) moved on since.
+        /// </summary>
+        public static string WouldDoChanged(string display) =>
+            $"What applying {display} would do has changed since you confirmed it: check it again before applying.";
+
+        /// <summary>
+        /// The check behind review's own re-planning, made once per Apply: after the confirmation and before the first
+        /// change runs, every change whose operations the confirmation listed is planned again, and one whose plan isn't the
+        /// confirmed one is refused (its path, with why). It can't be made later: within a round nothing is planned again, so
+        /// by the time a change's own Apply builds its plan the earlier ones have changed the database, and plans
+        /// legitimately differ (the second class of a new package no longer creates the package; the last class deleted
+        /// from one also deletes the package). <paramref name="confirmedPlanOf"/>: the confirmed fingerprint, null for a
+        /// change that wasn't listed with its operations (not checked). <paramref name="fileRefusal"/>: why the file itself
+        /// can't be applied as reviewed (not submitted any more, or not the reviewed content), which is said instead.
+        /// <paramref name="build"/>: the plan now, null when no type applies the file. A plan that can't be built (a busy
+        /// file, a failed query) is left to the change's own Apply, which says so.
+        /// </summary>
+        public static Dictionary<string, string> Preflight(IEnumerable<ReviewItem> items, Func<ReviewItem, string?> confirmedPlanOf,
+            Func<ReviewItem, string?> fileRefusal, Func<ReviewItem, ManagedPlan?> build)
+        {
+            var refused = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items)
+            {
+                if (confirmedPlanOf(item) is not { } confirmed) continue;
+                try
+                {
+                    if (fileRefusal(item) is { } moved)
+                    {
+                        refused[item.Path] = moved;
+                        continue;
+                    }
+                    if (build(item) is { } plan && RefuseUnlessConfirmed(plan, confirmed) is { } changed) refused[item.Path] = changed;
+                }
+                catch (Exception ex)
+                {
+                    Debug.Log($"CodeAssist: couldn't plan {item.Path} before applying (left to its own Apply): {ex.Message}");
+                }
+            }
+            return refused;
+        }
+
+        /// <summary><see cref="Preflight(IEnumerable{ReviewItem}, Func{ReviewItem, string?}, Func{ReviewItem, string?}, Func{ReviewItem, ManagedPlan?})"/> against the session's files and database. Off the UI thread.</summary>
+        public static Dictionary<string, string> Preflight(CodeAssistSession session, IReadOnlyList<ReviewItem> items,
+            Func<ReviewItem, string?> confirmedPlanOf, Func<ReviewItem, ReviewPin> reviewedOf)
+        {
+            var dataManager = session.AppDesigner.DataManager;
+            // No database: every Apply says so itself.
+            if (dataManager?.IsConnected != true) return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            return Preflight(items, confirmedPlanOf,
+                item => SubmissionGate.RefuseUnlessSubmitted(session, item.Path, item.Managed?.Display, reviewedOf(item)),
+                item => ManagedDefinitions.Plan(session, item.File, dataManager));
         }
 
         /// <summary>What App Designer opens to show the plan's definition (Open in App Designer), or null (a delete, or a type with nothing to open).</summary>

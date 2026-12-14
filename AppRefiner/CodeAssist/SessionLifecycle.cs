@@ -63,10 +63,10 @@ namespace AppRefiner.CodeAssist
         private const string Reopen = "Close whatever has it open and reopen the session.";
 
         private static readonly string TicketsUnread =
-            $"AppRefiner couldn't read {TicketStore.FileName} (it was locked): submissions and history aren't saved this session. {Reopen}";
+            $"AppRefiner couldn't read {TicketStore.FileName} (it was locked or unreadable): submissions and history aren't saved this session. {Reopen}";
 
         private static readonly string LedgerUnread =
-            $"AppRefiner couldn't read {SessionLedger.FileName} (it was locked): the Applied list, holds and progress notes aren't saved this session. {Reopen}";
+            $"AppRefiner couldn't read {SessionLedger.FileName} (it was locked or unreadable): the Applied list, holds and progress notes aren't saved this session. {Reopen}";
 
         /// <summary>
         /// What the session window and review's status line say when a state file couldn't be read as the session loaded
@@ -82,6 +82,32 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>
+        /// <see cref="ReadOnlyNotice"/> in a few words, to go before another message on the same line: which file
+        /// couldn't be read. Null when both were read.
+        /// </summary>
+        public static string? ReadOnlyBrief(TicketStore tickets, SessionLedger ledger)
+        {
+            var files = new List<string>(2);
+            if (tickets.IsReadOnly) files.Add(TicketStore.FileName);
+            if (ledger.IsReadOnly) files.Add(SessionLedger.FileName);
+            return files.Count == 0 ? null : $"Not saved this session ({string.Join(" and ", files)} couldn't be read).";
+        }
+
+        /// <summary>
+        /// What a status line shows for <paramref name="text"/> while a state file is unread: the whole
+        /// <paramref name="notice"/> when there's nothing else to say, else <paramref name="brief"/> before the message
+        /// (one that carries either already is left as it is). So no later message takes the notice off the line.
+        /// With no notice, <paramref name="text"/> itself.
+        /// </summary>
+        public static string WithNotice(string? notice, string? brief, string text)
+        {
+            if (notice == null) return text;
+            if (text.Length == 0) return notice;
+            if (text.StartsWith(notice, StringComparison.Ordinal) || (brief != null && text.StartsWith(brief, StringComparison.Ordinal))) return text;
+            return $"{brief ?? notice} {text}";
+        }
+
+        /// <summary>
         /// Why End Session doesn't end this ledger, or null: one that couldn't be read (<see cref="SessionLedger.IsReadOnly"/>)
         /// holds a session nobody has seen; ending it would only clear the copy in memory and say the session was over.
         /// </summary>
@@ -94,7 +120,7 @@ namespace AppRefiner.CodeAssist
         /// </summary>
         public static string? RefuseStart(SessionLedger ledger) =>
             ledger.IsReadOnly
-                ? $"AppRefiner couldn't read {SessionLedger.FileName} (it was locked), so it can't tell whether a session is still going, " +
+                ? $"AppRefiner couldn't read {SessionLedger.FileName} (it was locked or unreadable), so it can't tell whether a session is still going, " +
                   "and a new one wouldn't be saved. Close whatever has it open, then try again."
                 : null;
 

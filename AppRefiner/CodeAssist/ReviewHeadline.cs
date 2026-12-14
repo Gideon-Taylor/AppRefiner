@@ -108,7 +108,8 @@ namespace AppRefiner.CodeAssist
             }
             else if (item.PlanStale)
             {
-                // Review plans it again by itself; this shows only until that's done, or when it failed.
+                // Submitted or held (the agent-working states come first): review plans it again by itself, so this shows
+                // only until that's done, or when it failed.
                 text = "This changed since it was checked";
                 tone = HeadlineTone.Waiting;
                 lines.Add("The agent changed the file and submitted it again. It can be applied once it's checked again.");
