@@ -86,6 +86,12 @@ namespace AppRefiner.Dialogs
         /// <see cref="busy"/> is false): nothing else plans or applies until it ends; its rounds plan through <see cref="LoadCoreAsync"/>.
         /// </summary>
         private bool applying;
+        /// <summary>
+        /// What review showed of every listed change when the Apply under way started (before its confirmation): each of its
+        /// rounds, and the editor applies after them, compare the files with this, not with the stamps of items planned again
+        /// in between. Null when no Apply is under way.
+        /// </summary>
+        private ReviewPins? applyPins;
         /// <summary>When the last plan finished: activation doesn't plan again straight after one (closing a dialog reactivates the window).</summary>
         private DateTime lastPlanned = DateTime.MinValue;
         private bool Blocked => busy || applying;
@@ -1168,6 +1174,8 @@ namespace AppRefiner.Dialogs
         {
             if (Blocked || toApply.Count == 0) return;
             applying = true;
+            // The stamps are frozen from here (no restamp while applying): this is what the confirmation is about.
+            applyPins = ReviewPins.Capture(items);
             UpdateButtons();
             try
             {
@@ -1176,6 +1184,7 @@ namespace AppRefiner.Dialogs
             finally
             {
                 applying = false;
+                applyPins = null;
                 if (!IsDisposed)
                 {
                     UpdateButtons();
@@ -1184,6 +1193,9 @@ namespace AppRefiner.Dialogs
                 }
             }
         }
+
+        /// <summary>The content an Apply under way compares <paramref name="item"/>'s file with: what was listed when it started, else the item's own stamp.</summary>
+        private ReviewPin PinOf(ReviewItem item) => applyPins?.For(item) ?? item.Reviewed;
 
         private async Task ApplyCoreAsync(IReadOnlyList<ReviewItem> toApply, bool all)
         {
@@ -1211,7 +1223,7 @@ namespace AppRefiner.Dialogs
                     ApplyResult result;
                     try
                     {
-                        result = await EditorApplier.ApplyAsync(session, item, Confirm);
+                        result = await EditorApplier.ApplyAsync(session, item, Confirm, PinOf(item));
                     }
                     catch (Exception ex)
                     {
@@ -1311,7 +1323,7 @@ namespace AppRefiner.Dialogs
             SetBusy(true, $"{display} doesn't compile: putting it into App Designer's editor...");
             try
             {
-                var editorResult = await EditorApplier.ApplyAsync(session, item, Confirm);
+                var editorResult = await EditorApplier.ApplyAsync(session, item, Confirm, PinOf(item));
                 Debug.Log($"CodeAssist: {item.Path} didn't compile; editor apply: {editorResult}");
                 if (!editorResult.Applied)
                     return $"{display} doesn't compile: {compile.Message}. Putting it into the editor failed: {editorResult.Message}";
@@ -1391,6 +1403,7 @@ namespace AppRefiner.Dialogs
         {
             if (Blocked || IsDisposed || !FailureRouting.CanFixMyself(item)) return;
             applying = true;
+            applyPins = ReviewPins.Capture(items);
             UpdateButtons();
             string display = item.Target?.Display ?? item.Managed?.Display ?? item.Path;
             string message;
@@ -1412,7 +1425,7 @@ namespace AppRefiner.Dialogs
                     ApplyResult result;
                     try
                     {
-                        result = await EditorApplier.ApplyAsync(session, item, Confirm);
+                        result = await EditorApplier.ApplyAsync(session, item, Confirm, PinOf(item));
                     }
                     catch (Exception ex)
                     {
@@ -1446,6 +1459,7 @@ namespace AppRefiner.Dialogs
             {
                 SetBusy(false, null);
                 applying = false;
+                applyPins = null;
                 if (!IsDisposed)
                 {
                     UpdateButtons();
@@ -1509,7 +1523,8 @@ namespace AppRefiner.Dialogs
             question.Append(" Open App Designer windows on them show the old version: close them first.");
             if (!Confirm(question.ToString())) return;
             // Frozen: every round applies only what the developer just confirmed (a change that becomes Ready for some other
-            // reason, or a cycle member outside it, waits for the next Apply).
+            // reason, or a cycle member outside it, waits for the next Apply), and only as the content it was then (PinOf):
+            // a round plans again, and a file the agent changed and submitted again meanwhile would pass as submitted.
             var confirmed = new HashSet<string>(readyNow.Concat(follow).Select(i => i.Path), StringComparer.OrdinalIgnoreCase);
 
             var messages = new List<string>();
@@ -1585,7 +1600,8 @@ namespace AppRefiner.Dialogs
                         ManagedApplyResult result;
                         try
                         {
-                            result = await Task.Run(() => ManagedApplier.ApplyAsync(session, item));
+                            var reviewed = PinOf(item);
+                            result = await Task.Run(() => ManagedApplier.ApplyAsync(session, item, reviewed));
                         }
                         catch (Exception ex)
                         {
@@ -1655,8 +1671,11 @@ namespace AppRefiner.Dialogs
         /// Classes that import each other (<see cref="ApplyOrder.MarkCycles"/>), applied as one unit by <see cref="CycleApplier"/>
         /// (off the UI thread): new classes created empty, all but one saved as a stub, then each in full.
         /// </summary>
-        private Task<ManagedApplyResult> ApplyCycleAsync(IReadOnlyList<ReviewItem> members) =>
-            Task.Run(() => CycleApplier.ApplyAsync(session, members));
+        private Task<ManagedApplyResult> ApplyCycleAsync(IReadOnlyList<ReviewItem> members)
+        {
+            var pins = members.ToDictionary(m => m, PinOf);
+            return Task.Run(() => CycleApplier.ApplyAsync(session, members, m => pins.TryGetValue(m, out var pin) ? pin : m.Reviewed));
+        }
 
         private void Reject()
         {

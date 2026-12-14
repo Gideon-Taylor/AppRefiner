@@ -75,7 +75,9 @@ namespace AppRefiner.CodeAssist.Managed
     /// since it was synced, runs the %Metadata program in App Designer (committed only if every step returned OK),
     /// adds a new definition to the open project, then reads the definition back so the change settles as Done.
     /// Only a file the agent submitted as it is now (or the developer holds) is applied: checked again here, since review's
-    /// own check may be a moment old (<see cref="SubmissionGate.RefuseUnlessSubmitted"/>).
+    /// own check may be a moment old, and only as the content review showed (<see cref="ReviewPin"/>): a file the agent
+    /// changed and submitted again since isn't applied until review shows it
+    /// (<see cref="SubmissionGate.RefuseUnlessSubmitted(CodeAssistSession, string, string?, ReviewPin)"/>).
     /// </summary>
     public static class ManagedApplier
     {
@@ -83,9 +85,12 @@ namespace AppRefiner.CodeAssist.Managed
         /// Runs off the UI thread. Doesn't open the applied definition: the developer opens it from review when they want to
         /// (<see cref="ReviewOpen"/>). An open record, page, component or menu holds its PeopleCode
         /// (<see cref="OpenEditors.IsOpenIn"/>), so opening it would make a program on it that a later Apply saves wait on the editor.
+        /// <paramref name="reviewed"/>: the content the developer confirmed, when the item was planned again since (a later
+        /// round of one Apply); else the item's own stamp.
         /// </summary>
-        public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, ReviewItem item)
+        public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, ReviewItem item, ReviewPin? reviewed = null)
         {
+            reviewed ??= item.Reviewed;
             var dataManager = session.AppDesigner.DataManager;
             if (dataManager?.IsConnected != true)
                 return new ManagedApplyResult(false, "No database connection. Connect, then apply again.");
@@ -99,15 +104,15 @@ namespace AppRefiner.CodeAssist.Managed
             try
             {
                 string? gateDisplay = item.Managed?.Display;
-                if (SubmissionGate.RefuseUnlessSubmitted(session, item.Path, gateDisplay) is { } notSubmitted)
+                if (SubmissionGate.RefuseUnlessSubmitted(session, item.Path, gateDisplay, reviewed) is { } notSubmitted)
                     return new ManagedApplyResult(false, notSubmitted);
                 plan = ManagedDefinitions.Plan(session, item.File, dataManager);
                 // Again now the plan has read the file: what it applies is then what was submitted, not an edit made in between.
-                if (SubmissionGate.RefuseUnlessSubmitted(session, item.Path, plan?.Display ?? gateDisplay) is { } changedMeanwhile)
+                if (SubmissionGate.RefuseUnlessSubmitted(session, item.Path, plan?.Display ?? gateDisplay, reviewed) is { } changedMeanwhile)
                     return new ManagedApplyResult(false, changedMeanwhile);
                 if (plan == null) return new ManagedApplyResult(false, $"AppRefiner can't apply {item.Path}.");
                 // So must the other files whose content the plan saves (a view's view.sql): read by the plan, checked after it.
-                if (SubmissionGate.RefuseUnlessContentSubmitted(session, plan.Display, plan.ContentFiles) is { } contentNotSubmitted)
+                if (SubmissionGate.RefuseUnlessContentSubmitted(session, plan.Display, plan.ContentFiles, reviewed) is { } contentNotSubmitted)
                     return new ManagedApplyResult(false, contentNotSubmitted);
                 // Problems are in what the agent wrote; a wait alone is for something that isn't there yet (not its fault).
                 if (plan.Problems.Count > 0 || plan.Waiting.Count > 0)

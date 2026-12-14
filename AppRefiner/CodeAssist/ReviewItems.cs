@@ -131,6 +131,13 @@ namespace AppRefiner.CodeAssist
         public SessionLedger.Hold? Hold { get; set; }
 
         /// <summary>
+        /// The content review showed of this change: the file's hash when it was last stamped (and its plan's content files'),
+        /// which Apply compares the files with (<see cref="ReviewPin"/>). A file the agent changed and submitted again in
+        /// between isn't applied until it is stamped again, which is when review shows it.
+        /// </summary>
+        public ReviewPin Reviewed { get; set; } = ReviewPin.None;
+
+        /// <summary>
         /// The first change this one needs that is in review but that the agent hasn't submitted: a file whose content its
         /// Apply saves too (<c>Managed.ContentFiles</c>: a view's view.sql), else one it waits on
         /// (<c>Managed.Waiting[i].SatisfiedBy</c>). It can't be applied, or follow, until that is submitted.
@@ -307,6 +314,8 @@ namespace AppRefiner.CodeAssist
         /// Brings each item's submission state up to date (<see cref="ReviewItem.Submission"/>, <see cref="ReviewItem.ProgressNote"/>,
         /// <see cref="ReviewItem.ReturnedDetail"/>, <see cref="ReviewItem.Hold"/>) and what follows from it
         /// (<see cref="ReviewItem.WaitsOnUnsubmitted"/>, a cycle with an unsubmitted member waiting); true if anything changed.
+        /// Each item's <see cref="ReviewItem.Reviewed"/> is brought up to date too (the content Apply is pinned to), which
+        /// alone doesn't count as a change: the list shows nothing of it.
         /// Reads the tickets, the session ledger and the files only (no database, no App Designer), so it can run on every
         /// folder change: the agent edits and submits while review is open.
         /// </summary>
@@ -324,7 +333,8 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>What <see cref="Restamp"/> stamps on one item.</summary>
-        public sealed record SubmissionStamp(Submission Submission, (string Note, DateTime AtUtc)? ProgressNote, string? ReturnedDetail, SessionLedger.Hold? Hold);
+        public sealed record SubmissionStamp(Submission Submission, (string Note, DateTime AtUtc)? ProgressNote, string? ReturnedDetail, SessionLedger.Hold? Hold,
+            ReviewPin Reviewed);
 
         /// <summary>
         /// The reading half of <see cref="Restamp"/> (file hashes: off the UI thread), each item with its stamp; it changes
@@ -337,17 +347,21 @@ namespace AppRefiner.CodeAssist
             foreach (var item in items)
             {
                 Submission submission;
-                try { submission = SubmissionGate.Evaluate(session, item.Path); }
+                // The hash the state was worked out from: what Apply is pinned to.
+                string? hash = null;
+                try { submission = SubmissionGate.Evaluate(session, item.Path, out hash); }
                 catch (Exception ex)
                 {
                     // Unreadable for some other reason: nothing vouches for it, so it isn't applied.
                     Debug.Log($"CodeAssist: couldn't check whether {item.Path} is submitted: {ex.Message}");
                     submission = Submission.NotSubmitted;
+                    hash = null;
                 }
+                var reviewed = ReviewPin.Read(session.Root, hash, item.Managed?.ContentFiles);
                 string? returned = session.Tickets.LatestFor(item.Path) is { } latest && latest.File.Outcome == TicketOutcome.Returned
                     ? latest.File.Detail ?? string.Empty
                     : null;
-                stamps.Add((item, new SubmissionStamp(submission, session.Ledger.ProgressFor(item.Path), returned, session.Ledger.HoldFor(item.Path))));
+                stamps.Add((item, new SubmissionStamp(submission, session.Ledger.ProgressFor(item.Path), returned, session.Ledger.HoldFor(item.Path), reviewed)));
             }
             return stamps;
         }
@@ -363,6 +377,8 @@ namespace AppRefiner.CodeAssist
             foreach (var (item, stamp) in stamps)
             {
                 if (!present.Contains(item)) continue;
+                // Always the newest: what Apply compares the file with. Not a change of its own (nothing the list shows).
+                item.Reviewed = stamp.Reviewed;
                 if (item.Submission == stamp.Submission && item.ProgressNote == stamp.ProgressNote &&
                     item.ReturnedDetail == stamp.ReturnedDetail && item.Hold == stamp.Hold) continue;
                 item.Submission = stamp.Submission;
