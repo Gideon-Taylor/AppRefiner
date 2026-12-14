@@ -18,6 +18,7 @@ static class SessionLifecycleTests
         WithRoot(ActiveCancel);
         WithRoot(EndClearsHistory);
         WithRoot(BeginReplacesActive);
+        WithRoot(ImportBeginsOnlyAfterItSucceeds);
         EndConfirmation();
         Wording();
         OnSta(DialogLayout);
@@ -112,6 +113,44 @@ static class SessionLifecycleTests
             "End clears history (and stays cleared after a reload)");
         ledger.Begin("def");
         Check(ledger.IsActive && ledger.StartCommit == "def" && ledger.History().Count == 0, "Begin after End starts empty at the new commit");
+    }
+
+    // Final fix M-1: a zip import that fails (a file locked, the zip unreadable) must not have cleared the old session first.
+    static void ImportBeginsOnlyAfterItSucceeds(string root)
+    {
+        var ledger = Active(root);
+        bool threw = false;
+        bool activeDuringImport = false;
+        try
+        {
+            SessionLifecycle.ImportThenBegin<int>(ledger, SessionStartChoice.StartFresh, "head", () =>
+            {
+                activeDuringImport = ledger.StartCommit == "abc" && ledger.History().Count == 1;
+                throw new IOException("the file is locked");
+            });
+        }
+        catch (IOException) { threw = true; }
+        var reloaded = new SessionLedger(root);
+        Check(threw && activeDuringImport && ledger.StartCommit == "abc" && ledger.History().Count == 1 && reloaded.StartCommit == "abc" && reloaded.History().Count == 1,
+            $"start fresh, the import fails: the old session is kept whole (threw {threw}, start {ledger.StartCommit}, history {ledger.History().Count})");
+
+        int imported = SessionLifecycle.ImportThenBegin(ledger, SessionStartChoice.StartFresh, "head", () => 3);
+        Check(imported == 3 && ledger.IsActive && ledger.StartCommit == "head" && ledger.History().Count == 0 && new SessionLedger(root).StartCommit == "head",
+            "start fresh, the import succeeds: the session begins at the folder's HEAD, the old one cleared");
+
+        ledger.RecordSettled("a.pcode", null, "c1", TicketOutcome.Accepted, 1);
+        SessionLifecycle.ImportThenBegin(ledger, SessionStartChoice.Continue, "other", () => 1);
+        Check(ledger.StartCommit == "head" && ledger.History().Count == 1, "continue: the import leaves the session as it is");
+
+        ledger.End();
+        SessionLifecycle.ImportThenBegin(ledger, SessionStartChoice.New, "new", () => 1);
+        Check(ledger.IsActive && ledger.StartCommit == "new", "no session going: the import begins one");
+        ledger.End();
+        SessionLifecycle.ImportThenBegin(ledger, SessionStartChoice.New, null, () => 1);
+        Check(!ledger.IsActive, "no commit to begin at: nothing begins (and nothing throws)");
+        bool ran = false;
+        SessionLifecycle.ImportThenBegin(ledger, SessionStartChoice.Cancel, "x", () => ran = true);
+        Check(!ran && !ledger.IsActive, "cancelled: nothing is imported and nothing begins");
     }
 
     // Start fresh doesn't End first: Begin after the baseline replaces the state, so a cancelled sync keeps the old session.
