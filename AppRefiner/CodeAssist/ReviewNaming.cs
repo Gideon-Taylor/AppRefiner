@@ -25,8 +25,9 @@ namespace AppRefiner.CodeAssist
         Menus,
         /// <summary>Content references and portal folders.</summary>
         Portal,
-        /// <summary>Permission lists and roles.</summary>
-        Security,
+        /// <summary>Permission lists: a group of their own, apart from roles, which often share their names.</summary>
+        PermissionLists,
+        Roles,
         IntegrationBroker,
         OtherDefinitions,
         /// <summary>.docs/ and anything else that isn't a definition's file.</summary>
@@ -78,7 +79,8 @@ namespace AppRefiner.CodeAssist
             ReviewGroup.Components => "Components",
             ReviewGroup.Menus => "Menus",
             ReviewGroup.Portal => "Portal",
-            ReviewGroup.Security => "Permission Lists and Roles",
+            ReviewGroup.PermissionLists => "Permission Lists",
+            ReviewGroup.Roles => "Roles",
             ReviewGroup.IntegrationBroker => "Integration Broker",
             ReviewGroup.OtherDefinitions => "Other Definitions",
             _ => "Notes",
@@ -133,8 +135,8 @@ namespace AppRefiner.CodeAssist
                 case "html": return ReviewGroup.Html;
                 case "app_engines": return ReviewGroup.AppEngines;
                 case "portal_registry": return ReviewGroup.Portal;
-                case "permission_lists":
-                case "roles": return ReviewGroup.Security;
+                case "permission_lists": return ReviewGroup.PermissionLists;
+                case "roles": return ReviewGroup.Roles;
                 case "integration_broker": return pcode ? ReviewGroup.OtherPeopleCode : ReviewGroup.IntegrationBroker;
                 default: return pcode ? ReviewGroup.OtherPeopleCode : ReviewGroup.OtherDefinitions;
             }
@@ -190,7 +192,8 @@ namespace AppRefiner.CodeAssist
                 case ReviewGroup.Fields:
                 case ReviewGroup.SqlObjects:
                 case ReviewGroup.Html:
-                case ReviewGroup.Security:
+                case ReviewGroup.PermissionLists:
+                case ReviewGroup.Roles:
                     return string.Join("/", segments.Skip(1).SkipLast(1).Append(stem));
 
                 case ReviewGroup.OtherDefinitions:
