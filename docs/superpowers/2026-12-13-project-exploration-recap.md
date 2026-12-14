@@ -37,17 +37,42 @@ Debug-only code was un-gated for release testing in `e36ce1b`. Check that before
 ### Windows
 
 - **Session window** (`Dialogs/CodeAssistSessionWindow.cs`). A small draggable panel with the
-  folder for the agent, a status line, **Review Changes...** and **End Session**.
-- **Review window** (`Dialogs/CodeAssistReviewWindow.cs`, about 1400 lines; the main UX surface):
-  - a file list with **File** and **Status** columns, grouped, multi-select, and
-    "Select All in This Group";
-  - a diff pane with **Full file**, **Context lines:**, **Previous** and **Next**;
-  - a **New tables in:** tablespace dropdown;
-  - Apply in dependency rounds, with a result label explaining why items wait.
+  folder for the agent, a status line, **Review Changes...** and **End Session**. It shows a notice when
+  `.apprefiner/tickets.json` or `session.json` couldn't be read (End Session / Start fresh are then refused).
+- **Session lifecycle** (`CodeAssist/SessionLifecycle.cs`, `SessionLedger.cs` → `.apprefiner/session.json`).
+  A session lasts until **End Session**: closing a window by X/Escape, or a crash, keeps it. Start Session
+  (and zip import) on a session that was never ended asks once: **Continue this session / Start fresh /
+  Cancel** (`Dialogs/SessionContinueDialog.cs`). End Session confirms when it would clear the Applied list.
+  Export never starts a session.
+- **Review window** (`Dialogs/CodeAssistReviewWindow.cs`; the main UX surface):
+  - **Gating:** only files the agent submitted (`submit_changes` ticket hash matches the file) can be
+    applied. Others show *Agent working…* (with the agent's `report_progress` note), *Sent back to the
+    agent*, or *You're fixing this* (developer hold). **Treat as Submitted** (right-click) is the
+    developer's override; zip-imported files arrive submitted.
+  - **Apply is pinned to what was reviewed:** a file (or its view.sql / page labels) that changed since it
+    was stamped, or whose re-built plan differs from the confirmed one, is refused "changed since you
+    reviewed it". A resubmitted definition is re-planned before it can be confirmed.
+  - **List:** grouped by type with readable names (`CodeAssist/ReviewNaming.cs`): Records, Fields, Pages,
+    Components, Menus, Portal, **Permission Lists**, **Roles**, Integration Broker, SQL Objects,
+    **App Engines** (programs, SQL steps and their PeopleCode), PeopleCode, other definitions, notes.
+    **Show applied** keeps this session's applied changes (from the ledger history, with their diffs);
+    **Copy list** copies names by type.
+  - **Details pane** (`CodeAssist/ReviewHeadline.cs`, `Dialogs/ReviewDetailsPanel.cs`): one headline per
+    state, a short explanation, links (Fix It Myself, Treat as Submitted, Open in App Designer, select the
+    item it waits on) and **Full plan** for the old full text.
+  - **Failures** (`CodeAssist/FailureRouting.cs`): a content failure goes back to the agent once
+    (`returnedFiles`), a second failure (or `developerFix`) hands it to the developer; environment
+    failures stay with the developer. **Fix It Myself** takes it over; the developer's saved fix goes back
+    to the agent as a diff.
+  - **Apply All Ready** applies submitted, ready items in dependency rounds (held items only by an
+    explicit Apply); confirmations list at most 12 items. Nothing opens in App Designer by itself:
+    right-click / double-click **Open in App Designer**, and **Open Containing Folder** (Explorer, inside
+    the session folder).
+  - Diff pane with **Full file**, **Context lines:**, **Previous** / **Next**; **New tables in:** dropdown.
 
-  It reviews submit tickets as the agent works, marks removed lines, and keeps applied marks until
-  the session closes. Logic behind it: `CodeAssist/ReviewItems.cs`, `ReviewState.cs`,
-  `ReviewResolver.cs`, `ApplyOrder.cs`, `Tickets.cs`.
+  Logic: `CodeAssist/SubmissionGate.cs`, `Tickets.cs`, `SessionLedger.cs`, `SessionHistory.cs`,
+  `ReviewItems.cs`, `ReviewState.cs`, `ReviewResolver.cs`, `ApplyOrder.cs`. Design:
+  `docs/superpowers/specs/2026-12-13-review-submit-gating-design.md`.
 - **Definition requests window** (`Dialogs/DefinitionRequestsWindow.cs`). This is App Designer
   work the agent asked for (`request_definition_work`) as steps; the developer does it and clicks
   Done, then AppRefiner re-checks and re-syncs.
@@ -74,9 +99,15 @@ The MCP server is `AppRefiner.Mcp/ConnectorTools.cs`. The app side is
 | `get_signature` | PeopleCode signatures for builtins, builtin types, app classes and record functions, used instead of an LSP. |
 | `layout_page` / `preview_page` | Lays out a classic page file; returns a 1:1 PNG of it. |
 | `check_files` | Parses and compile-checks `.pcode` files as App Designer would. |
-| `submit_changes` | Asks the developer to accept files, with a summary; it refuses files with compile errors. `list_tickets` shows the submits. |
+| `submit_changes` | Submits files for review, with a summary; only submitted files can be applied. Refuses files with compile errors, files being written and files the developer has taken over. `developerFix` hands failing files to the developer instead. `list_tickets` shows the submits and their outcomes. |
+| `report_progress` | A short note for the files the agent is starting on; shown in review as *Agent working: note* until they're submitted. |
 | `format_sql` | Formats SQL the way the project's SQL is synced. |
 | `request_definition_work` | Asks the developer for App Designer steps. |
+
+Every tool result can carry session news: `returnedFiles` (a failed apply sent back once, with the
+error; or the developer's fix as a diff) and, from `status` / `check_files` / `submit_changes`,
+`progressReminder` (changed files with no progress note, each named once). `format_sql` and
+`layout_page` say when they rewrote a submitted file (it must be submitted again).
 
 Concurrent tool calls queue one at a time for up to 60 seconds, then return "busy". A caller that
 disconnects is never run.
@@ -176,6 +207,17 @@ is git-ignored and lives in the developer's working tree only.
 - Huge record PeopleCode can hit the 500-row `RecordProgramKeys` cap and get a misleading refusal.
 - The `portal_folder` search has a 50,000 cap with no truncation signal.
 
+**Review gating (branch `review-submit-gating`)** — full list in that plan's ledger
+(`.superpowers/sdd/2026-12-13-review-submit-gating/progress.md`, git-ignored)
+
+- After a crash, continuing via "review the leftovers" (Project Recovery restored the project) applied
+  creates weren't added to the project. Cause not found yet (the project was open).
+- A lookup in flight when an Apply commits can re-cache a stale class answer (generation counter needed in
+  `AppClassCatalogCache` / `TypeCache`); the data managers' record field cache is a plain `Dictionary`.
+- Copy List with **Show applied** ticked copies applied items only (per spec; reads backwards).
+- Subpackage project Qualify Path at depth ≥ 2 is inferred from PSPACKAGEDEFN, not verified.
+- Harness `Program.cs` record tests need LF line endings in the working copy.
+
 **Hook**
 
 - PCMPROG leaks in `AppRefinerHook/PeopleCodeRunner.cpp`.
@@ -193,6 +235,12 @@ is git-ignored and lives in the developer's working tree only.
 - Payment-method translate values; format 6 on free-text fields; the PIA drop-down.
 - `get_signature` against the database.
 - Folder visibility for a non-admin user.
+- Review gating: a long agent run showing *Agent working…* until submitted; a compile failure that goes
+  back once and then to the developer; zip import applies; Treat as Submitted on leftovers; Show applied
+  and Copy list; restart mid-session and Continue; End Session vs X; an Update of a menu/component settles
+  right after Apply (read-back cache fix); a class created by an Apply is found by later checks; a
+  subpackage added to the project with Qualify Path `:`; Open in App Designer / Open Containing Folder;
+  a long Apply confirmation on a 125%+ display.
 - The HTML checklist: `.superpowers/sdd/2026-12-11-classic-ui-managed/html-report.md`.
 
 ## 7. Working rules for this repo
