@@ -145,6 +145,13 @@ Every changed file in review is one of these:
   any more: "X changed since you reviewed it: check it again before applying." This covers the agent
   editing and resubmitting a file while the confirmation is up, or between the rounds of one Apply:
   every round compares with the hashes captured when the Apply started, not with the re-planned items.
+- **The confirmation describes what will be saved** *(final review, residual)*. A change whose reviewed
+  content moves while review is open (the agent edited it, or a file its Apply saves, and submitted it
+  again) has a plan made from the older file. Review plans it again at once, so its details, its diff and
+  any Apply confirmation are the new file's; until that plan is in it can't be applied and reads
+  "Changed: checking". The same goes for a file written while it was being planned. As a backstop, Apply
+  compares the plan it builds with the one the confirmation listed (action, name and operations) and
+  refuses a different one with the same message, then plans again.
 - **A held item is applied on its own** *(ruling, final review I-2)*. A change the developer is fixing
   (7.2) is left out of Apply All Ready, and never follows as a later round of another Apply; selecting
   it and clicking Apply still works. A cycle with a held member is left out of Apply All Ready whole.
@@ -467,6 +474,8 @@ The diff toolbar and the diff stay as they are.
 Rulings from the final whole-branch review (binding):
 
 - Apply is pinned to the content review showed, not only to "submitted now" (7.1).
+- A change whose reviewed content moves is planned again before it can be applied, and Apply refuses a
+  plan that isn't the one its confirmation listed (7.1).
 - A hold vouches for the content it was taken with; held items are left out of Apply All Ready and of
   follow-on rounds (7.1, 7.2).
 - `tickets.json` and `session.json` are saved atomically; a file that doesn't parse is kept as

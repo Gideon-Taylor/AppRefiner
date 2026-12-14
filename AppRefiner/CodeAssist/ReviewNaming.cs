@@ -262,6 +262,7 @@ namespace AppRefiner.CodeAssist
                 Submission.Held => Fixing,
                 Submission.Returned => Returned,
                 Submission.NotSubmitted or Submission.ChangedSinceSubmit => Working,
+                _ when item.PlanStale && item.WaitsOnUnsubmitted == null && item.Readiness is Readiness.Ready or Readiness.ReadyWithWarnings => Waiting,
                 _ when item.WaitsOnUnsubmitted != null && item.Readiness is not (Readiness.Review or Readiness.Manual) => Waiting,
                 _ => item.Readiness switch
                 {

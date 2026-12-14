@@ -134,6 +134,13 @@ namespace AppRefiner.CodeAssist.Managed
         /// <summary>What Apply does, one line each, in order.</summary>
         public List<string> Operations { get; } = new();
 
+        /// <summary>
+        /// What the plan would do, as one text: its action, its name and <see cref="Operations"/> in order. Review's Apply
+        /// confirmation lists the operations; the plan Apply builds from the files and the database as they are then must
+        /// have the same fingerprint (<see cref="ManagedApplier.RefuseUnlessConfirmed"/>), or it isn't what was confirmed.
+        /// </summary>
+        public string Fingerprint => $"{Action} {Display}\u001e{string.Join("\u001e", Operations)}";
+
         /// <summary>Reasons it can't be applied as written; any one refuses the submission.</summary>
         public List<string> Problems { get; } = new();
 

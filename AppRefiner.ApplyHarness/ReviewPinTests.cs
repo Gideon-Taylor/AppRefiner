@@ -87,7 +87,8 @@ static class ReviewPinTests
         bool listChanged = ReviewPlanner.Restamp(session, items);
         Check(a.Submission == Submission.Submitted && a.Reviewed.Sha256 == ReviewState.HashOf(root, A) && a.Reviewed.Sha256 != before,
             "restamp: content resubmitted between two stamps moves the reviewed hash");
-        Check(!listChanged, "restamp: a moved hash alone is nothing the list shows (no redraw)");
+        // BF-4: the item's plan was made from the older content, so that is a change: review plans it again.
+        Check(listChanged && a.PlanStale && !a.CanApply, "restamp: a moved hash makes the item's plan stale (a change: it's planned again before it can be applied)");
     }
 
     // The I-1 hole: the agent edits and resubmits while the confirmation is up. The file is "submitted" again, but it isn't what review showed.

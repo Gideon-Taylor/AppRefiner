@@ -145,6 +145,21 @@ namespace AppRefiner.CodeAssist
         public ReviewPin Reviewed { get; set; } = ReviewPin.None;
 
         /// <summary>
+        /// The file (or one whose content its plan saves) isn't the content this item was planned from any more: what it
+        /// shows (the plan's operations, its readiness and warnings) describes an older file. It isn't applied
+        /// (<see cref="CanApply"/>) until review plans it again, which it does as soon as it sees this
+        /// (<see cref="ReviewPlanner.HasStalePlan"/>). Set when a stamp moves <see cref="Reviewed"/>
+        /// (<see cref="ReviewPlanner.ApplyStamps"/>), or when the file changed while it was being planned.
+        /// </summary>
+        public bool PlanStale { get; set; }
+
+        /// <summary>Stamped at least once (<see cref="ReviewPlanner.ApplyStamps"/>): from then on a stamp that differs is the file moving on.</summary>
+        internal bool Stamped { get; set; }
+
+        /// <summary>What a stale plan's details say (<see cref="PlanStale"/>): seen only if planning it again failed, or hasn't run yet.</summary>
+        public const string PlanStaleText = "The file changed since it was checked, so what's above describes an older version: Check Again before applying.";
+
+        /// <summary>
         /// The first change this one needs that is in review but that the agent hasn't submitted: a file whose content its
         /// Apply saves too (<c>Managed.ContentFiles</c>: a view's view.sql), else one it waits on
         /// (<c>Managed.Waiting[i].SatisfiedBy</c>). It can't be applied, or follow, until that is submitted.
@@ -161,7 +176,7 @@ namespace AppRefiner.CodeAssist
         public bool IsSubmitted => SubmissionGate.Allows(Submission);
 
         /// <summary>Can be put into App Designer (again, if already applied).</summary>
-        public bool CanApply => ReadyToApply && IsSubmitted && WaitsOnUnsubmitted == null;
+        public bool CanApply => ReadyToApply && IsSubmitted && WaitsOnUnsubmitted == null && !PlanStale;
 
         /// <summary>
         /// Something Apply would put into App Designer as far as the database goes, whether or not the agent has submitted
@@ -189,6 +204,8 @@ namespace AppRefiner.CodeAssist
                 Submission.Returned => "Sent back",
                 Submission.NotSubmitted or Submission.ChangedSinceSubmit =>
                     ProgressNote is { } progress && Shorten(progress.Note) is { Length: > 0 } note ? "Agent working: " + note : "Agent working…",
+                // Would read Ready, but it was planned from an older version of the file: review is about to plan it again.
+                _ when PlanStale && WaitsOnUnsubmitted == null && Readiness is Readiness.Ready or Readiness.ReadyWithWarnings => "Changed: checking",
                 // Ready itself, but a file it's applied with isn't submitted. (Review and By hand aren't applied: they keep their text.)
                 _ => WaitsOnUnsubmitted != null && Readiness is not (Readiness.Review or Readiness.Manual) ? "Waiting" : ReadinessText,
             },
@@ -228,6 +245,7 @@ namespace AppRefiner.CodeAssist
             }
             if (Reason != null) sb.AppendLine(Reason);
             if (WaitsOnUnsubmitted != null && IsSubmitted) sb.AppendLine($"Waiting: the agent is still working on {WaitsOnUnsubmitted}. It can be applied once the agent submits that.");
+            if (PlanStale) sb.AppendLine(PlanStaleText);
             foreach (var w in Warnings) sb.AppendLine("Warning: " + w);
             foreach (var n in Notes) sb.AppendLine(n);
             return sb.ToString().TrimEnd();
@@ -243,14 +261,19 @@ namespace AppRefiner.CodeAssist
     {
         private const int MaxReferenceChecks = 25;
 
-        public static List<ReviewItem> Plan(CodeAssistSession session, IReadOnlyList<ChangedFile> changes)
+        public static List<ReviewItem> Plan(CodeAssistSession session, IReadOnlyList<ChangedFile> changes) =>
+            Plan(session, changes, session.AppDesigner?.DataManager);
+
+        /// <summary><see cref="Plan(CodeAssistSession, IReadOnlyList{ChangedFile})"/> against this database (the session's own, unless a test brings one).</summary>
+        public static List<ReviewItem> Plan(CodeAssistSession session, IReadOnlyList<ChangedFile> changes, IDataManager? dataManager)
         {
             var paths = new ProgramPaths(session.Root);
-            var dataManager = session.AppDesigner?.DataManager;
             var state = ReviewState.Load(session.Root);
             var items = new List<ReviewItem>();
             var open = new Lazy<IReadOnlyList<AppRefiner.LiveProject.OpenDefinition>?>(() => OpenEditors.Read(session.AppDesigner));
             var changed = new HashSet<string>(changes.Select(c => c.Path), StringComparer.OrdinalIgnoreCase);
+            // Before any file is read for its plan: a file written while it's planned gets a plan older than its stamp.
+            var before = HashesBeforePlanning(session, changes);
             // Each database program read once for the whole pass (declared functions, the programs that declare them).
             using var pass = CodeAssist.Managed.DeclaredFunctions.Pass();
             var stubs = CodeAssist.Managed.StubJournal.Load(session.Root);
@@ -306,6 +329,7 @@ namespace AppRefiner.CodeAssist
             ApplyOrder.MarkCycles(items);
             // Only what the agent submitted can be applied (after the cycles: one with an unsubmitted member waits).
             Restamp(session, items);
+            MarkPlansOlderThan(items, before);
             foreach (var stub in stubs.Where(s => !changed.Contains(s.Path)))
                 Debug.Log($"CodeAssist: {stub.Path} is still a stub in the database from an interrupted Apply, and isn't among the changes");
             int marks = state.Marks.Count;
@@ -321,12 +345,60 @@ namespace AppRefiner.CodeAssist
         /// Brings each item's submission state up to date (<see cref="ReviewItem.Submission"/>, <see cref="ReviewItem.ProgressNote"/>,
         /// <see cref="ReviewItem.ReturnedDetail"/>, <see cref="ReviewItem.Hold"/>) and what follows from it
         /// (<see cref="ReviewItem.WaitsOnUnsubmitted"/>, a cycle with an unsubmitted member waiting); true if anything changed.
-        /// Each item's <see cref="ReviewItem.Reviewed"/> is brought up to date too (the content Apply is pinned to), which
-        /// alone doesn't count as a change: the list shows nothing of it.
+        /// Each item's <see cref="ReviewItem.Reviewed"/> is brought up to date too (the content Apply is pinned to). A pin
+        /// that moves (the agent edited the file, or one its plan saves, and submitted it again) leaves the item with a plan
+        /// made from the older content: it is marked <see cref="ReviewItem.PlanStale"/>, which counts as a change, and the
+        /// caller plans again (<see cref="HasStalePlan"/>) before it shows or applies anything of it.
         /// Reads the tickets, the session ledger and the files only (no database, no App Designer), so it can run on every
         /// folder change: the agent edits and submits while review is open.
         /// </summary>
         public static bool Restamp(CodeAssistSession session, IReadOnlyList<ReviewItem> items) => ApplyStamps(items, ReadStamps(session, items));
+
+        /// <summary>
+        /// Whether any of these was planned from content its file doesn't have any more (<see cref="ReviewItem.PlanStale"/>):
+        /// review plans again before it shows or applies anything of it.
+        /// </summary>
+        public static bool HasStalePlan(IEnumerable<ReviewItem> items) => items.Any(i => i.PlanStale);
+
+        /// <summary>
+        /// Each changed file's content hash (by normalized path; null for one that can't be read: it's being written),
+        /// taken before <see cref="Plan(CodeAssistSession, IReadOnlyList{ChangedFile}, IDataManager?)"/> reads any of them
+        /// for its plan. See <see cref="MarkPlansOlderThan"/>.
+        /// </summary>
+        public static IReadOnlyDictionary<string, string?> HashesBeforePlanning(CodeAssistSession session, IReadOnlyList<ChangedFile> changes)
+        {
+            var hashes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var change in changes)
+            {
+                string? hash = null;
+                try { hash = ReviewState.HashOf(session.Root, change.Path); }
+                catch (Exception ex) { Debug.Log($"CodeAssist: {change.Path} has no hash from before planning: {ex.Message}"); }
+                hashes[TicketStore.NormalizePath(change.Path)] = hash;
+            }
+            return hashes;
+        }
+
+        /// <summary>
+        /// Marks the items whose plan may be older than their stamp (<see cref="ReviewItem.PlanStale"/>): the file, or a
+        /// changed file its plan saves, wasn't the stamped content before planning began (<paramref name="before"/>:
+        /// <see cref="HashesBeforePlanning"/>), so it was written while the plan was being made. The stamp is the new
+        /// content's; no later restamp would see it move. One that couldn't be read then but could be stamped counts as
+        /// written. One whose stamp has no hash (it couldn't be read for the stamp) is left: the next stamp that reads it is
+        /// a move, and marks it. A content file that isn't among the changes is what was synced: nothing of the agent's to compare.
+        /// </summary>
+        public static void MarkPlansOlderThan(IReadOnlyList<ReviewItem> items, IReadOnlyDictionary<string, string?> before)
+        {
+            foreach (var item in items)
+            {
+                if (item.PlanStale) continue;
+                before.TryGetValue(TicketStore.NormalizePath(item.Path), out string? own);
+                bool moved = item.Reviewed.Sha256 != null && own != item.Reviewed.Sha256 ||
+                             item.Reviewed.Content.Any(c => before.TryGetValue(c.Key, out string? was) && was != c.Value);
+                if (!moved) continue;
+                item.PlanStale = true;
+                Debug.Log($"CodeAssist: {item.Path} was written while it was being planned: planned again on the next refresh");
+            }
+        }
 
         /// <summary>
         /// The first file <paramref name="item"/> needs submitted that is among <paramref name="byPath"/> and isn't: one whose
@@ -384,8 +456,16 @@ namespace AppRefiner.CodeAssist
             foreach (var (item, stamp) in stamps)
             {
                 if (!present.Contains(item)) continue;
-                // Always the newest: what Apply compares the file with. Not a change of its own (nothing the list shows).
+                // Always the newest: what Apply compares the file with. Moved (not an item's first stamp, which comes with
+                // its plan): the plan is the older content's, so the item isn't applied until it's planned again.
+                if (item.Stamped && !item.Reviewed.SameAs(stamp.Reviewed) && !item.PlanStale)
+                {
+                    item.PlanStale = true;
+                    changed = true;
+                    Debug.Log($"CodeAssist: {item.Path} changed since it was planned (its reviewed content moved): to be planned again");
+                }
                 item.Reviewed = stamp.Reviewed;
+                item.Stamped = true;
                 if (item.Submission == stamp.Submission && item.ProgressNote == stamp.ProgressNote &&
                     item.ReturnedDetail == stamp.ReturnedDetail && item.Hold == stamp.Hold) continue;
                 item.Submission = stamp.Submission;

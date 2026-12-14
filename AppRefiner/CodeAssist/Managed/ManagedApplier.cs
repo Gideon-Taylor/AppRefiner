@@ -67,6 +67,12 @@ namespace AppRefiner.CodeAssist.Managed
 
         /// <summary>A cycle that ran and failed: what it left behind (<see cref="CycleOutcome"/>). Null for anything else.</summary>
         public CycleOutcome? Cycle { get; init; }
+
+        /// <summary>
+        /// Refused before anything ran: the plan Apply built isn't the one the developer confirmed
+        /// (<see cref="ManagedApplier.RefuseUnlessConfirmed"/>). Review plans again, so the list shows what would be saved now.
+        /// </summary>
+        public bool PlanChanged { get; init; }
     }
 
     /// <summary>
@@ -86,9 +92,11 @@ namespace AppRefiner.CodeAssist.Managed
         /// (<see cref="ReviewOpen"/>). An open record, page, component or menu holds its PeopleCode
         /// (<see cref="OpenEditors.IsOpenIn"/>), so opening it would make a program on it that a later Apply saves wait on the editor.
         /// <paramref name="reviewed"/>: the content the developer confirmed, when the item was planned again since (a later
-        /// round of one Apply); else the item's own stamp.
+        /// round of one Apply); else the item's own stamp. <paramref name="confirmedPlan"/>: the fingerprint of the plan the
+        /// developer confirmed (<see cref="ManagedPlan.Fingerprint"/>), when its operations were listed; the plan built here
+        /// must be that one (<see cref="RefuseUnlessConfirmed"/>).
         /// </summary>
-        public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, ReviewItem item, ReviewPin? reviewed = null)
+        public static async Task<ManagedApplyResult> ApplyAsync(CodeAssistSession session, ReviewItem item, ReviewPin? reviewed = null, string? confirmedPlan = null)
         {
             reviewed ??= item.Reviewed;
             var dataManager = session.AppDesigner.DataManager;
@@ -114,6 +122,10 @@ namespace AppRefiner.CodeAssist.Managed
                 // So must the other files whose content the plan saves (a view's view.sql): read by the plan, checked after it.
                 if (SubmissionGate.RefuseUnlessContentSubmitted(session, plan.Display, plan.ContentFiles, reviewed) is { } contentNotSubmitted)
                     return new ManagedApplyResult(false, contentNotSubmitted);
+                // And it must do what the confirmation listed: the files are the reviewed ones, but the plan on screen may
+                // have been made from older ones (or the database moved on since).
+                if (RefuseUnlessConfirmed(plan, confirmedPlan) is { } planChanged)
+                    return new ManagedApplyResult(false, planChanged) { PlanChanged = true };
                 // Problems are in what the agent wrote; a wait alone is for something that isn't there yet (not its fault).
                 if (plan.Problems.Count > 0 || plan.Waiting.Count > 0)
                     return new ManagedApplyResult(false, $"{plan.Display} can't be applied: " +
@@ -199,6 +211,21 @@ namespace AppRefiner.CodeAssist.Managed
             }
             if (plan.AfterApply != null) notes.Add(plan.AfterApply);
             return new ManagedApplyResult(true, $"Applied: {plan.Display}. {string.Join(" ", notes)}".Trim(), log);
+        }
+
+        /// <summary>
+        /// The backstop behind review's own re-planning: null when <paramref name="built"/> (the plan Apply made from the
+        /// files and the database as they are now) does what the developer confirmed (<paramref name="confirmed"/>: the
+        /// <see cref="ManagedPlan.Fingerprint"/> of the plan the confirmation listed), else why it isn't applied. Null too
+        /// when nothing was confirmed for it (<paramref name="confirmed"/> null: a change that follows in a later round, whose
+        /// plan the confirmation only named).
+        /// </summary>
+        public static string? RefuseUnlessConfirmed(ManagedPlan built, string? confirmed)
+        {
+            if (confirmed == null || built.Fingerprint == confirmed) return null;
+            Debug.Log($"CodeAssist: {built.Display} not applied: the plan built at Apply isn't the one that was confirmed.\n" +
+                      $"confirmed: {confirmed.Replace('\u001e', '|')}\nbuilt:     {built.Fingerprint.Replace('\u001e', '|')}");
+            return SubmissionGate.ChangedSinceReview(built.Display);
         }
 
         /// <summary>What App Designer opens to show the plan's definition (Open in App Designer), or null (a delete, or a type with nothing to open).</summary>
