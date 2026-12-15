@@ -53,7 +53,15 @@ namespace AppRefiner.Dialogs
         private readonly Button applyButton = new();
         private readonly Button rejectButton = new();
         private readonly Button doneButton = new();
+        private readonly Button applyReadyButton = new();
         private readonly Button applyAllButton = new();
+
+        /// <summary>
+        /// What an Apply takes. Selected: the selected changes, and what follows them, after a confirmation. Ready: only
+        /// the changes ready now, in one go. All: the ready ones, then whatever that made ready, round after round, until
+        /// nothing more can be applied. Ready and All don't ask first: the button says what they do.
+        /// </summary>
+        private enum ApplyScope { Selected, Ready, All }
         private readonly Button refreshButton = new();
         private readonly Button closeButton = new();
         private readonly Button requestsButton = new();
@@ -152,9 +160,9 @@ namespace AppRefiner.Dialogs
             SuspendLayout();
             Text = $"Review Agent Changes: {session.ProjectName}";
             Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
-            ClientSize = new Size(1180, 720);
+            ClientSize = new Size(1260, 720);
             // Wide enough that the two rows of buttons at the bottom don't run into each other.
-            MinimumSize = new Size(1160, 460);
+            MinimumSize = new Size(1240, 460);
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
             MinimizeBox = false;
@@ -349,8 +357,12 @@ namespace AppRefiner.Dialogs
 
             int y = 32;
             Style(applyButton, "Apply", new Point(0, y), 100, Color.FromArgb(0, 120, 215));
-            Style(rejectButton, "Reject", new Point(108, y), 100, Color.FromArgb(100, 100, 100));
-            Style(doneButton, "Mark Done", new Point(216, y), 120, Color.FromArgb(100, 100, 100));
+            Style(applyReadyButton, "Apply Ready", new Point(108, y), 125, Color.FromArgb(0, 120, 215));
+            Style(applyAllButton, "Apply All", new Point(241, y), 110, Color.FromArgb(0, 120, 215));
+            Style(rejectButton, "Reject", new Point(359, y), 100, Color.FromArgb(100, 100, 100));
+            Style(doneButton, "Mark Done", new Point(467, y), 120, Color.FromArgb(100, 100, 100));
+            applyReadyButton.Click += async (s, e) => await ApplyAsync(ReviewNaming.ApplyAllReady(items), ApplyScope.Ready);
+            applyAllButton.Click += async (s, e) => await ApplyAsync(ReviewNaming.ApplyAllReady(items), ApplyScope.All);
             applyButton.Click += async (s, e) =>
             {
                 // Waiting managed changes come too: they follow the selected changes they wait on.
@@ -369,8 +381,6 @@ namespace AppRefiner.Dialogs
             Style(refreshButton, "Check Again", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
             Style(copyListButton, "Copy List", new Point(0, y), 90, Color.FromArgb(100, 100, 100));
             copyListButton.Click += (s, e) => CopyList();
-            Style(applyAllButton, "Apply All Ready", new Point(0, y), 160, Color.FromArgb(100, 100, 100));
-            applyAllButton.Click += async (s, e) => await ApplyAsync(ReviewNaming.ApplyAllReady(items), all: true);
             refreshButton.Click += async (s, e) =>
             {
                 session.ForgetTablespaces(); // Check Again reads the tablespace list again too
@@ -392,7 +402,7 @@ namespace AppRefiner.Dialogs
             };
             Style(requestsButton, "Requests", new Point(0, y), 110, Color.FromArgb(100, 100, 100));
             requestsButton.Click += (s, e) => session.Window?.OpenRequests();
-            bottom.Controls.AddRange(new Control[] { applyButton, rejectButton, doneButton, applyAllButton, copyListButton, refreshButton, requestsButton, agentButton, closeButton });
+            bottom.Controls.AddRange(new Control[] { applyButton, applyReadyButton, applyAllButton, rejectButton, doneButton, copyListButton, refreshButton, requestsButton, agentButton, closeButton });
             bottom.Resize += (s, e) => LayoutRightButtons(bottom);
             layout.Controls.Add(bottom, 0, 2);
             layout.SetColumnSpan(bottom, 2);
@@ -400,7 +410,8 @@ namespace AppRefiner.Dialogs
             toolTip.SetToolTip(applyButton, "Open the program in App Designer and put the agent's version in its editor, unsaved");
             toolTip.SetToolTip(rejectButton, "Put the file back as it was synced (the agent's version is lost)");
             toolTip.SetToolTip(doneButton, "Handled in App Designer and saved: read it back from the database. Notes are kept as the agent wrote them");
-            toolTip.SetToolTip(applyAllButton, "Apply every ready change that isn't applied yet. One you're fixing isn't included: apply it on its own.");
+            toolTip.SetToolTip(applyReadyButton, "Apply only the changes that are ready now, without asking. Nothing that waits on them is applied. One you're fixing isn't included: apply it on its own.");
+            toolTip.SetToolTip(applyAllButton, "Apply the ready changes, then whatever that makes ready, until nothing more can be applied, without asking. One you're fixing isn't included: apply it on its own.");
             toolTip.SetToolTip(closeButton, "Close review and end the code assist session (the agent's AppRefiner tools stop until the next session)");
             toolTip.SetToolTip(agentButton, "Open the coding agent on the session folder again (if you closed it)");
             toolTip.SetToolTip(refreshButton, "Look for changes and check readiness again (after creating a record a change is waiting for, say)");
@@ -414,7 +425,7 @@ namespace AppRefiner.Dialogs
         private void LayoutRightButtons(Panel bottom)
         {
             int x = bottom.ClientSize.Width;
-            foreach (var b in new[] { closeButton, agentButton, refreshButton, copyListButton, applyAllButton, requestsButton })
+            foreach (var b in new[] { closeButton, agentButton, refreshButton, copyListButton, requestsButton })
             {
                 x -= b.Width;
                 b.Left = x;
@@ -878,10 +889,14 @@ namespace AppRefiner.Dialogs
                 doneButton.Enabled = !Blocked && item != null;
                 doneButton.Text = item?.Status == ReviewStatus.Done ? "Mark Pending" : "Mark Done";
             }
-            // Counted as it's applied: a ready change the developer is fixing isn't one of them (it's applied on its own).
+            // Counted as they're applied: a ready change the developer is fixing isn't one of them (it's applied on its own).
+            // Apply All also counts what is expected to follow (what waits only on changes that are going).
             int allReady = ReviewNaming.ApplyAllReady(items).Count;
+            int allFollow = allReady == 0 ? 0 : allReady + ApplyOrder.WillFollow(items, ApplyOrder.ApplyAllScope(items)).Count;
+            applyReadyButton.Enabled = !Blocked && allReady > 0;
+            applyReadyButton.Text = allReady > 0 ? $"Apply Ready ({allReady})" : "Apply Ready";
             applyAllButton.Enabled = !Blocked && allReady > 0;
-            applyAllButton.Text = allReady > 0 ? $"Apply All Ready ({allReady})" : "Apply All Ready";
+            applyAllButton.Text = allReady > 0 ? $"Apply All ({allFollow})" : "Apply All";
             copyListButton.Enabled = !Blocked;
             refreshButton.Enabled = !Blocked;
             tablespaceLabel.Enabled = tablespaceBox.Enabled = !Blocked;
@@ -1250,10 +1265,9 @@ namespace AppRefiner.Dialogs
 
         /// <summary>
         /// Applies <paramref name="toApply"/>: managed changes in dependency rounds (a selected change that waits on another
-        /// selected change follows it), then editor-backed ones. <paramref name="all"/>: Apply All Ready, which also takes
-        /// every pending change that will follow.
+        /// selected change follows it), then editor-backed ones. <paramref name="scope"/>: see <see cref="ApplyScope"/>.
         /// </summary>
-        private async Task ApplyAsync(IReadOnlyList<ReviewItem> toApply, bool all = false)
+        private async Task ApplyAsync(IReadOnlyList<ReviewItem> toApply, ApplyScope scope = ApplyScope.Selected)
         {
             if (Blocked || toApply.Count == 0) return;
             applying = true;
@@ -1262,7 +1276,7 @@ namespace AppRefiner.Dialogs
             UpdateButtons();
             try
             {
-                await ApplyCoreAsync(toApply, all);
+                await ApplyCoreAsync(toApply, scope);
             }
             finally
             {
@@ -1280,15 +1294,18 @@ namespace AppRefiner.Dialogs
         /// <summary>The content an Apply under way compares <paramref name="item"/>'s file with: what was listed when it started, else the item's own stamp.</summary>
         private ReviewPin PinOf(ReviewItem item) => applyPins?.For(item) ?? item.Reviewed;
 
-        private async Task ApplyCoreAsync(IReadOnlyList<ReviewItem> toApply, bool all)
+        private async Task ApplyCoreAsync(IReadOnlyList<ReviewItem> toApply, ApplyScope scope)
         {
             if (toApply.Any(i => i.Managed != null))
             {
-                await ApplyManagedAsync(toApply.Where(i => i.Managed != null).ToList(), all);
+                await ApplyManagedAsync(toApply.Where(i => i.Managed != null).ToList(), scope);
+                if (IsDisposed) return;
                 // Definitions first: what the code goes into may only exist now, so plan the rest again.
                 var rest = toApply.Where(i => i.Managed == null).Select(i => i.Path).ToList();
-                if (rest.Count == 0) return;
-                toApply = items.Where(i => rest.Contains(i.Path) && i.CanApply).ToList();
+                // Apply All also takes code the definitions just made ready.
+                toApply = scope == ApplyScope.All
+                    ? ReviewNaming.ApplyAllReady(items).Where(i => i.Managed == null && applyPins?.Has(i.Path) == true).ToList()
+                    : items.Where(i => rest.Contains(i.Path) && i.CanApply).ToList();
                 if (toApply.Count == 0) return;
             }
             var applied = new List<string>();
@@ -1567,16 +1584,20 @@ namespace AppRefiner.Dialogs
         /// (<see cref="ApplyOrder"/>): what's Ready, plan again, what that made Ready, until a round is empty. A change whose
         /// dependency failed (or didn't compile) isn't attempted; anything independent still goes ahead. Classes that import
         /// each other go as one unit. These are saved changes, not editor changes: there's no undo in App Designer.
-        /// <paramref name="all"/>: Apply All Ready, so the scope also takes every pending change that will follow.
+        /// <paramref name="applyScope"/>: Selected asks first and takes what follows the selection; Ready takes only what is
+        /// ready now; All takes the ready ones and keeps going, round after round, while anything more becomes ready.
         /// </summary>
-        private async Task ApplyManagedAsync(List<ReviewItem> selected, bool all)
+        private async Task ApplyManagedAsync(List<ReviewItem> selected, ApplyScope applyScope)
         {
             // A cycle member can't go without the others: take the whole cycle (an applied member too, say one that went into
             // the editor after it didn't compile), so the confirmation lists every member.
             var scope = ApplyOrder.WithCycles(items, selected.Select(i => i.Path));
-            IReadOnlyList<ReviewItem> follow = all
-                ? ApplyOrder.WillFollow(items, ApplyOrder.ApplyAllScope(items))
-                : ApplyOrder.WillFollow(items, scope);
+            IReadOnlyList<ReviewItem> follow = applyScope switch
+            {
+                ApplyScope.All => ApplyOrder.WillFollow(items, ApplyOrder.ApplyAllScope(items)),
+                ApplyScope.Ready => Array.Empty<ReviewItem>(),
+                _ => ApplyOrder.WillFollow(items, scope),
+            };
             scope.UnionWith(follow.Select(i => i.Path));
             var readyNow = ApplyOrder.NextRound(items, scope, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
             if (readyNow.Count == 0)
@@ -1613,7 +1634,8 @@ namespace AppRefiner.Dialogs
             question.Append(" Open App Designer windows on them show the old version: close them first.");
             // What the question lists: before anything runs, each plan is built again and must do the same (Preflight).
             var confirmedPlans = readyNow.ToDictionary(i => i.Path, i => i.Managed!.Fingerprint, StringComparer.OrdinalIgnoreCase);
-            if (!Confirm(question.ToString())) return;
+            // Apply Ready and Apply All say on the button what they do: only a selection is asked about.
+            if (applyScope == ApplyScope.Selected && !Confirm(question.ToString())) return;
             // Frozen: every round applies only what the developer just confirmed (a change that becomes Ready for some other
             // reason, or a cycle member outside it, waits for the next Apply), and only as the content it was then (PinOf):
             // a round plans again, and a file the agent changed and submitted again meanwhile would pass as submitted.
@@ -1666,6 +1688,10 @@ namespace AppRefiner.Dialogs
 
             while (true)
             {
+                // Apply All goes on with whatever is ready now (not only what was expected to follow), as long as it's
+                // content review showed when the Apply started (PinOf): a change submitted since waits for the next Apply.
+                if (applyScope == ApplyScope.All)
+                    confirmed.UnionWith(ApplyOrder.ApplyAllScope(items).Where(p => items.FirstOrDefault(i => TicketStore.SamePath(i.Path, p)) is { } i && applyPins?.Has(i.Path) == true));
                 var round = ApplyOrder.NextRound(items, confirmed, failed).Where(i => !attempted.Contains(i.Path)).ToList();
                 if (round.Count == 0) break;
                 bool reload = false;
@@ -1789,7 +1815,8 @@ namespace AppRefiner.Dialogs
             if (skipped > 0 && failed.Count > 0)
                 messages.Add($"{skipped} change{(skipped == 1 ? "" : "s")} that depend{(skipped == 1 ? "s" : "")} on one that wasn't applied {(skipped == 1 ? "wasn't" : "weren't")} attempted.");
             resultLabel.Text = string.Join(" ", messages);
-            if (logs.Count > 0 || messages.Count > 1)
+            // Only when something didn't go: a clean Apply is said on the status line and the list.
+            if (failed.Count > 0 || logs.Count > 0)
             {
                 using var dialog = new TextViewDialog(string.Join("\r\n\r\n", messages.Concat(logs)), "Apply", Handle);
                 dialog.ShowDialog(this);

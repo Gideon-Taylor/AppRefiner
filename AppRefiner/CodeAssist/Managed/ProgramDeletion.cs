@@ -7,12 +7,14 @@ using System.Text;
 namespace AppRefiner.CodeAssist.Managed
 {
     /// <summary>
-    /// A record PeopleCode program file the agent deleted: Apply deletes the program with
-    /// PeopleCodeProgram_Manager.DeleteDefn (verified 2026-12-10 on EP92U058, rolled back: the program's
-    /// PSPCMPROG, PSPCMTXT and PSPCMNAME rows go, the record's other programs stay). Not path-owned like the
-    /// other managed types (an edited program is applied into its editor), so it isn't in
+    /// A record, page or component PeopleCode program file the agent deleted: Apply deletes the program with
+    /// PeopleCodeProgram_Manager.DeleteDefn (record PeopleCode verified 2026-12-10 on EP92U058, rolled back: the program's
+    /// PSPCMPROG, PSPCMTXT and PSPCMNAME rows go, the record's other programs stay; page (9 / 12) and component
+    /// (10 / 39 / 12 and 10 / 39 / 1 / 12) keys went through the same call in the live page and component deletes). Not
+    /// path-owned like the other managed types (an edited program is applied into its editor), so it isn't in
     /// <see cref="ManagedDefinitions.All"/>: <see cref="ManagedDefinitions.Plan"/> picks it for deleted program files.
-    /// Other program types (component, page, app class...) stay by hand until they're verified.
+    /// App classes go through <see cref="AppClassChanges"/>; menu, message, component interface and App Engine PeopleCode stay
+    /// by hand until they're verified.
     /// </summary>
     public sealed class ProgramDeletion : IManagedDefinition
     {
@@ -29,9 +31,13 @@ namespace AppRefiner.CodeAssist.Managed
 
         public LiveProjectItem? ItemFor(string path) => null;
 
-        /// <summary>Whether Apply can delete this program: record PeopleCode (record.field.event).</summary>
+        /// <summary>
+        /// Whether Apply can delete this program: record PeopleCode (record.field.event), page PeopleCode (page.event) or
+        /// component PeopleCode (component.market[.record[.field]].event).
+        /// </summary>
         public static bool Supports(ProgramKeys program) =>
-            program.Root == PSCLASSID.RECORD && program.Pairs.Count is > 0 and <= 7;
+            program.Pairs.Count is > 0 and <= 7 &&
+            program.Root is PSCLASSID.RECORD or PSCLASSID.PAGE or PSCLASSID.COMPONENT;
 
         public ManagedPlan Plan(ManagedContext context)
         {
@@ -83,7 +89,7 @@ namespace AppRefiner.CodeAssist.Managed
         /// <paramref name="missingIsOk"/>, a program that's already gone returns OK (another step took it).
         /// The program must import %metadata:PeopleCodeProgram.
         /// </summary>
-        internal static string DeleteFunction(string functionName, ProgramKeys program, string name, bool missingIsOk)
+        public static string DeleteFunction(string functionName, ProgramKeys program, string name, bool missingIsOk)
         {
             var where = new StringBuilder();
             var keyArgs = new List<string>();

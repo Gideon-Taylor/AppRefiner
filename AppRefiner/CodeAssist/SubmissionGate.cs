@@ -280,5 +280,8 @@ namespace AppRefiner.CodeAssist
         public ReviewPin For(ReviewItem item) => For(item.Path);
 
         public ReviewPin For(string path) => byPath.TryGetValue(TicketStore.NormalizePath(path), out var pin) ? pin : ReviewPin.None;
+
+        /// <summary>Whether the change at <paramref name="path"/> was listed when these were captured.</summary>
+        public bool Has(string path) => byPath.ContainsKey(TicketStore.NormalizePath(path));
     }
 }
