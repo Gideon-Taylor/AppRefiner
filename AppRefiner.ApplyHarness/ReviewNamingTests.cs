@@ -390,6 +390,7 @@ static class ReviewNamingTests
             var reject = Field<Button>(window, "rejectButton");
             var done = Field<Button>(window, "doneButton");
             var applyAll = Field<Button>(window, "applyAllButton");
+            var applyReady = Field<Button>(window, "applyReadyButton");
             var copy = Field<Button>(window, "copyListButton");
             Check(list.Columns.Count == 2 && list.Columns[0].Text == "Name" && list.Columns[1].Text == "Status" && list.Columns[1].Width == 150,
                 $"window: the list has Name and Status columns ({string.Join(", ", list.Columns.Cast<ColumnHeader>().Select(c => $"{c.Text} {c.Width}"))})");
@@ -432,7 +433,8 @@ static class ReviewNamingTests
             Check(applied.Tag is SessionLedger.SettledEntry && applied.SubItems[1].Text == "Applied" && applied.SubItems[1].ForeColor == Color.FromArgb(0, 90, 200) &&
                   applied.Group?.Header.StartsWith("App Classes") == true && applied.ToolTipText == OldClass, "window: a settled change is an Applied row (blue) in its group, tagged with its history entry");
             Check(summary.Text == "5 changes · 2 waiting · 1 the agent is still working on · 1 applied · 1 to read", $"window: the summary ({summary.Text})");
-            Check(applyAll.Text == "Apply All Ready" && !applyAll.Enabled, $"window: nothing ready, so Apply All Ready has no count ({applyAll.Text})");
+            Check(applyAll.Text == "Apply All" && !applyAll.Enabled && applyReady.Text == "Apply Ready" && !applyReady.Enabled,
+                $"window: nothing ready, so Apply Ready and Apply All have no count ({applyReady.Text}, {applyAll.Text})");
 
             // The applied row: its diff, and nothing to apply, reject or mark done.
             ShowTab(appliedTab);
@@ -518,7 +520,7 @@ static class ReviewNamingTests
                 var buttons = applyAll.Parent!.Controls.OfType<Button>().ToList();
                 var overlap = (from a in buttons from b in buttons where a != b && a.Bounds.IntersectsWith(b.Bounds) select $"{a.Text}/{b.Text}").FirstOrDefault();
                 bool inside = buttons.All(b => b.Left >= 0 && b.Right <= applyAll.Parent.ClientSize.Width);
-                Check(buttons.Count == 9 && overlap == null && inside, $"window {window.Width}x{window.Height}: the bottom buttons don't overlap or run off ({overlap}, {string.Join(" ", buttons.Select(b => $"{b.Left}-{b.Right}"))})");
+                Check(buttons.Count == 10 && overlap == null && inside, $"window {window.Width}x{window.Height}: the bottom buttons don't overlap or run off ({overlap}, {string.Join(" ", buttons.Select(b => $"{b.Left}-{b.Right}"))})");
                 Check(summary.Width > 200, $"window {window.Width}x{window.Height}: the summary has the top row ({summary.Width})");
                 Check(list.Columns[0].Width + list.Columns[1].Width <= list.ClientSize.Width && list.Columns[0].Width >= 120,
                     $"window {window.Width}x{window.Height}: the columns fit the list ({list.Columns[0].Width}+{list.Columns[1].Width} in {list.ClientSize.Width})");

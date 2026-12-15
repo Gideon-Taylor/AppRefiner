@@ -221,6 +221,8 @@ indexes:
         fails += ReadAfterWriteTests.Run();
         fails += DefinitionCacheTests.Run();
         fails += SessionLifecycleTests.Run();
+        fails += ProgramDeletionTests.Run();
+        if (Environment.GetEnvironmentVariable("PD_LIVE_DIR") is { } pddir) { LivePcDelGen.Run(pddir); return 0; }
         if (Environment.GetEnvironmentVariable("CT_LIVE_DIR") is { } ctdir) { LiveToolbarGen.Run(ctdir); return 0; }
         if (Environment.GetEnvironmentVariable("PF_LIVE_DIR") is { } pfdir) { LiveFolderGen.Run(pfdir); return 0; }
         if (Environment.GetEnvironmentVariable("HT_LIVE_DIR") is { } htdir) { LiveHtmlGen.Run(htdir); return 0; }

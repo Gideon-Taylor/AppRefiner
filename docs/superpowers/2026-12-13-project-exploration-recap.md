@@ -149,7 +149,9 @@ Most of these work by create, update and delete from the synced file shapes:
 
 - **PeopleCode** programs, saved through `%Metadata` with compile errors reported. Applies run in
   dependency rounds. Classes that import each other go in with a stub (`CycleApplier`,
-  `ClassStub`, `StubJournal`).
+  `ClassStub`, `StubJournal`). A deleted record, page or component program file deletes that one
+  program (`ProgramDeletion`); page and component single-program deletes still need their live check
+  (`LivePcDelGen`, `PD_LIVE_DIR`).
 - **Declare Function** ordering: a program waits on a pending program that defines the function
   (`DeclaredFunctions.cs`).
 - **Fields**, including translate values, format and owner id. **Records**, including tablespace;
