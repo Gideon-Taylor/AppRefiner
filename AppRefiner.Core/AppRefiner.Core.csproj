@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!-- AppRefiner's code that doesn't need App Designer's UI or WinForms: project sync, the live project model, the
+	     database layer (including the SAM SQL proxy client) and the log. AppRefiner, its plugins and headless hosts build on it. -->
+	<PropertyGroup>
+		<TargetFramework>net8.0-windows7.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<PlatformTarget>x64</PlatformTarget>
+		<AnalysisLevel>latest</AnalysisLevel>
+		<RootNamespace>AppRefiner</RootNamespace>
+		<SignAssembly>True</SignAssembly>
+		<AssemblyOriginatorKeyFile>D:\Work\AppRefinerStrongKey\AppRefiner.snk</AssemblyOriginatorKeyFile>
+		<Version>1.4.0</Version>
+		<FileVersion>1.4.0.0</FileVersion>
+	</PropertyGroup>
+
+	<!-- JSON Schemas for the YAML files project sync writes (see ProjectSync/SyncSchemas.cs) -->
+	<ItemGroup>
+		<EmbeddedResource Include="ProjectSync\Schemas\*.schema.json" LogicalName="ProjectSyncSchemas.%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Hogimn.Sql.Formatter" Version="2.0.2" />
+		<PackageReference Include="Oracle.ManagedDataAccess.Core" Version="23.26.100" />
+		<PackageReference Include="SqlParserCS" Version="0.6.5" />
+		<PackageReference Include="System.Data.Odbc" Version="10.0.2" />
+		<PackageReference Include="YamlDotNet" Version="16.3.0" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\PeopleCodeParser.SelfHosted\PeopleCodeParser.SelfHosted.csproj" />
+		<ProjectReference Include="..\PeopleCodeTypeInfo\PeopleCodeTypeInfo.csproj" />
+	</ItemGroup>
+
+</Project>

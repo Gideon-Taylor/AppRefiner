@@ -129,7 +129,7 @@ namespace AppRefiner.ProjectSync.Handlers
         // ------------------------------------------------------------------ controls
 
         // PSPNLFIELD.FIELDTYPE, from App Designer examples across a whole database.
-        internal static string TypeName(int type) => type switch
+        public static string TypeName(int type) => type switch
         {
             0 => "static_text",
             1 => "frame",

@@ -407,7 +407,7 @@ End-Function;
             }
 
             // ---- the guide names the tool
-            var guideType = typeof(ConnectorTools).Assembly.GetType("AppRefiner.ProjectSync.SyncGuide")!;
+            var guideType = typeof(AppRefiner.ProjectSync.SyncYaml).Assembly.GetType("AppRefiner.ProjectSync.SyncGuide")!;
             string guide = (string)guideType.GetProperty("Text", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(null)!;
             Check(guide.Contains("`get_signature`"), "guide: the tools section names get_signature");
 

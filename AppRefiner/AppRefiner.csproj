@@ -31,11 +31,6 @@
     <EmbeddedResource Include="Metadata\Templates\*.pcode" LogicalName="MetadataTemplates.%(Filename)%(Extension)" />
   </ItemGroup>
 
-  <!-- JSON Schemas for the YAML files project sync writes (see ProjectSync/SyncSchemas.cs) -->
-  <ItemGroup>
-    <EmbeddedResource Include="ProjectSync\Schemas\*.schema.json" LogicalName="ProjectSyncSchemas.%(Filename)%(Extension)" />
-  </ItemGroup>
-
   <ItemGroup>
     <PackageReference Include="Hogimn.Sql.Formatter" Version="2.0.2" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.2" />
@@ -50,6 +45,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\AppRefiner.Core\AppRefiner.Core.csproj" />
     <ProjectReference Include="..\PeopleCodeParser.SelfHosted\PeopleCodeParser.SelfHosted.csproj" />
     <ProjectReference Include="..\PeopleCodeTypeInfo\PeopleCodeTypeInfo.csproj" />
   </ItemGroup>

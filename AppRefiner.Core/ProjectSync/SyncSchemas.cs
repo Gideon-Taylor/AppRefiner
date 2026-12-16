@@ -12,7 +12,7 @@ namespace AppRefiner.ProjectSync
     /// to match the formats; sync checks each file it writes against its schema and reports any
     /// mismatch as a warning, which is how a format change that the schema missed shows up.
     /// </summary>
-    internal static class SyncSchemas
+    public static class SyncSchemas
     {
         public const string SchemaDir = SyncPaths.MetaDir + "/schemas";
 

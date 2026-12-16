@@ -327,7 +327,7 @@ namespace AppRefiner.ProjectSync
             return changes;
         }
 
-        internal static string Join(IEnumerable<string> values) => string.Join("\u001F", values);
+        public static string Join(IEnumerable<string> values) => string.Join("\u001F", values);
     }
 
     /// <summary>The definitions saved since the last sync, by table (see <see cref="DefinitionVersions.Since"/>).</summary>

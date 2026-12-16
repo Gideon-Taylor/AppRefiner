@@ -15,7 +15,7 @@ static class GuideTests
         int fails = 0;
         void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) fails++; }
         var asm = typeof(ManagedDefinitions).Assembly;
-        var guideType = asm.GetType("AppRefiner.ProjectSync.SyncGuide")!;
+        var guideType = typeof(AppRefiner.ProjectSync.SyncYaml).Assembly.GetType("AppRefiner.ProjectSync.SyncGuide")!;
         string guide = (string)guideType.GetProperty("Text", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(null)!;
 
         // ---- The section is there.
@@ -124,7 +124,7 @@ static class GuideTests
         Check(pcodeNamed, "recipe names the button's FieldChange program file");
 
         // ---- Schemas: every schema still parses, shipped and on disk.
-        var schemasType = asm.GetType("AppRefiner.ProjectSync.SyncSchemas")!;
+        var schemasType = typeof(AppRefiner.ProjectSync.SyncYaml).Assembly.GetType("AppRefiner.ProjectSync.SyncSchemas")!;
         var all = ((IEnumerable<(string FileName, string Text)>)schemasType.GetProperty("All", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(null)!).ToList();
         Check(all.Count >= 29, $"{all.Count} schemas embedded");
         foreach (var (file, text) in all)

@@ -13,7 +13,7 @@ namespace AppRefiner.ProjectSync.Handlers
     /// The folders come from each entry's PORTAL_PRNTOBJNAME chain up to the root folder, which
     /// isn't a level of its own. Moving an entry to another folder moves its file on the next sync.
     /// </summary>
-    internal static class PortalRegistryLayout
+    public static class PortalRegistryLayout
     {
         public const string RootDir = "portal_registry";
         public const string FolderFileName = "_folder.yaml";

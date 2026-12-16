@@ -29,7 +29,7 @@ namespace AppRefiner.LiveProject
     /// <summary>
     /// Wire format for WM_AR_PROJECT_OP requests and results; see AppRefinerHook/ProjectState.h.
     /// </summary>
-    internal static class ProjectOperationWire
+    public static class ProjectOperationWire
     {
         public const uint RequestMagic = 0x51505241; // 'ARPQ'
         public const uint RequestVersion = 3;

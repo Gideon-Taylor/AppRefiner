@@ -95,7 +95,7 @@ namespace AppRefiner.ProjectSync.Handlers
             return key.Value?.Trim() ?? string.Empty;
         }
 
-        internal static string RecordTypeName(int recType) => recType switch
+        public static string RecordTypeName(int recType) => recType switch
         {
             0 => "table",
             1 => "view",
@@ -188,7 +188,7 @@ namespace AppRefiner.ProjectSync.Handlers
         }
 
         /// <summary>PSRECFIELD.USEEDIT bits.</summary>
-        internal static class UseEdit
+        public static class UseEdit
         {
             public const int Key = 1;
             public const int DuplicateOrderKey = 2;
