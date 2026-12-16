@@ -2,14 +2,14 @@ using System.Diagnostics;
 
 namespace AppRefiner.CodeAssist
 {
-    /// <summary>The coding agent a code assist session opens its folder in (setting <c>CodeAssistAgent</c>).</summary>
+    /// <summary>The coding agent a code assist session opens its folder in (<see cref="CodeAssistSettings.Agent"/>).</summary>
     public enum CodingAgent
     {
         ClaudeCode,
         Codex,
         VSCode,
         Cursor,
-        /// <summary>The <c>CodeAssistCustomCommand</c> setting, with {folder} replaced.</summary>
+        /// <summary>The custom command setting (<see cref="CodeAssistSettings.CustomCommand"/>), with {folder} replaced.</summary>
         Custom,
         /// <summary>Don't launch anything; the user opens the folder themselves.</summary>
         None,
@@ -32,7 +32,7 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>The agent from settings (Claude Code if unset or unknown).</summary>
         public static CodingAgent FromSettings() =>
-            Enum.TryParse(Properties.Settings.Default.CodeAssistAgent, out CodingAgent agent) ? agent : CodingAgent.ClaudeCode;
+            Enum.TryParse(CodeAssistSettings.Agent, out CodingAgent agent) ? agent : CodingAgent.ClaudeCode;
 
         /// <summary>
         /// Starts <paramref name="agent"/> on <paramref name="folder"/>. Terminal agents (Claude Code,
@@ -55,7 +55,7 @@ namespace AppRefiner.CodeAssist
                     case CodingAgent.Cursor:
                         return Hidden(folder, $"cursor \"{folder}\"");
                     case CodingAgent.Custom:
-                        string command = (customCommand ?? Properties.Settings.Default.CodeAssistCustomCommand ?? string.Empty).Trim();
+                        string command = (customCommand ?? CodeAssistSettings.CustomCommand ?? string.Empty).Trim();
                         if (command.Length == 0) return "No custom command is set (Project Tools tab).";
                         return Terminal(folder, command.Replace("{folder}", $"\"{folder}\"", StringComparison.OrdinalIgnoreCase));
                     default:

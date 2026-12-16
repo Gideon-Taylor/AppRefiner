@@ -561,7 +561,7 @@ namespace AppRefiner.CodeAssist.Managed
         /// stub, save or restore), committed only if every step returned OK (plus patch mode for application package saves),
         /// logged as "apply {path}{what} ({action})". The caller holds <c>session.ResyncLock</c>.
         /// Every managed write goes through here, so this is where AppRefiner forgets what it cached about the plan's
-        /// definition (<see cref="DefinitionCaches.AfterManagedWrite(AppDesignerProcess, ManagedPlan)"/>): after the run,
+        /// definition (<see cref="ManagedWriteCaches.AfterManagedWrite(AppDesignerProcess, ManagedPlan)"/>): after the run,
         /// whatever came of it (a failed or thrown run may still have committed).
         /// </summary>
         internal static RunOutcome RunProgram(AppDesignerProcess appDesigner, SqlProxy proxy, ManagedPlan plan, string program, string path, string what, string action)
@@ -572,7 +572,7 @@ namespace AppRefiner.CodeAssist.Managed
             }
             finally
             {
-                DefinitionCaches.AfterManagedWrite(appDesigner, plan);
+                ManagedWriteCaches.AfterManagedWrite(appDesigner, plan);
             }
         }
 

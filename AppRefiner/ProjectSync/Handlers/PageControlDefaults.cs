@@ -1,4 +1,4 @@
-namespace AppRefiner.CodeAssist.Managed
+namespace AppRefiner.ProjectSync.Handlers
 {
     /// <summary>
     /// The property values a new page control gets, by page.yaml control type. Taken from the most common values on

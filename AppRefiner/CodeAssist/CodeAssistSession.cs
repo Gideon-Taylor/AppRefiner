@@ -10,6 +10,9 @@ namespace AppRefiner.CodeAssist
     /// </summary>
     public sealed class CodeAssistSession
     {
+        /// <summary>How the applied-change marks name code assist (<see cref="ScintillaEditor.RecordExternalChange"/>).</summary>
+        public const string ChangeSource = "the code assist session";
+
         private static readonly Dictionary<string, CodeAssistSession> Open = new(StringComparer.OrdinalIgnoreCase);
         private static readonly object Sync = new();
 
@@ -83,7 +86,7 @@ namespace AppRefiner.CodeAssist
         /// </summary>
         public (string Name, string DbName)? DefaultTablespace(Database.IDataManager dataManager) =>
             Managed.RecordTablespaces.Choose(Tablespaces(dataManager),
-                Managed.RecordTablespaces.Remembered(Properties.Settings.Default.CodeAssistTablespaces, AppDesigner.DBName ?? string.Empty));
+                Managed.RecordTablespaces.Remembered(CodeAssistSettings.Tablespaces, AppDesigner.DBName ?? string.Empty));
 
         /// <summary>Drops the cached tablespace list: the next use reads PSTBLSPCCAT again (review's Check Again).</summary>
         public void ForgetTablespaces()
@@ -100,9 +103,7 @@ namespace AppRefiner.CodeAssist
                 Debug.Log($"CodeAssist: tablespace {space} not remembered: App Designer's database name isn't known");
                 return;
             }
-            Properties.Settings.Default.CodeAssistTablespaces =
-                Managed.RecordTablespaces.Remember(Properties.Settings.Default.CodeAssistTablespaces, database, space);
-            Properties.Settings.Default.Save();
+            CodeAssistSettings.Tablespaces = Managed.RecordTablespaces.Remember(CodeAssistSettings.Tablespaces, database, space);
             Debug.Log($"CodeAssist: new tables go in tablespace {space} ({database})");
         }
 
@@ -206,13 +207,13 @@ namespace AppRefiner.CodeAssist
 
         /// <summary>
         /// Forgets what App Designer's editors held before changes were applied, so the applied-change
-        /// marks (CodeAssistAppliedStyler) go at the next restyle.
+        /// marks (ExternalChangeStyler) go at the next restyle.
         /// </summary>
         private static void ClearAppliedMarks(AppDesignerProcess appDesigner)
         {
             try
             {
-                foreach (var editor in appDesigner.Editors.Values.ToList()) editor.CodeAssistBaselines.Clear();
+                foreach (var editor in appDesigner.Editors.Values.ToList()) editor.ClearExternalChanges(ChangeSource);
             }
             catch (Exception ex)
             {

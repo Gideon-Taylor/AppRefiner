@@ -11,7 +11,7 @@ namespace AppRefiner.Commands.BuiltIn
     /// <see cref="DefinitionVersions"/>), commits the result as the git baseline, opens the coding agent on the folder and shows the
     /// session window, which tracks what the agent changes. All behind a progress dialog.
     /// Definitions outside the project are loaded up front into .refs/ only with the
-    /// <c>CodeAssistLoadReferences</c> setting on; otherwise the agent fetches what it needs with get_definition.
+    /// <see cref="CodeAssist.CodeAssistSettings.LoadReferences"/> setting on; otherwise the agent fetches what it needs with get_definition.
     /// </summary>
     public class StartCodeAssistSessionCommand : BaseCommand
     {
@@ -129,7 +129,7 @@ namespace AppRefiner.Commands.BuiltIn
             SyncReport? syncReport = null;
             string? extra = null;
             bool full = FullSync;
-            bool loadReferences = Properties.Settings.Default.CodeAssistLoadReferences;
+            bool loadReferences = CodeAssist.CodeAssistSettings.LoadReferences;
             string? referencesNote = null;
             var mainHandle = System.Diagnostics.Process.GetProcessById((int)appDesigner.ProcessId).MainWindowHandle;
 
@@ -172,7 +172,7 @@ namespace AppRefiner.Commands.BuiltIn
         }
 
         /// <summary>
-        /// Copies every definition the project's code uses into .refs/ (setting <c>CodeAssistLoadReferences</c>),
+        /// Copies every definition the project's code uses into .refs/ (<see cref="CodeAssist.CodeAssistSettings.LoadReferences"/>),
         /// before the baseline so they're part of it. A failure is noted, not fatal: the agent can still
         /// fetch what it needs with get_definition.
         /// </summary>

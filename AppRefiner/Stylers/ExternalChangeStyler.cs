@@ -6,14 +6,14 @@ using PeopleCodeParser.SelfHosted.Nodes;
 namespace AppRefiner.Stylers;
 
 /// <summary>
-/// Marks what a code assist apply changed: the editor's text compared with what it held before the
-/// agent's version went in (<see cref="ScintillaEditor.CodeAssistBaselines"/>), so the marks follow
+/// Marks what a feature changed from outside the editor (a plugin applying a change): the editor's text compared
+/// with what it held before (<see cref="ScintillaEditor.ExternalChangeBaselines"/>), so the marks follow
 /// later edits. New and replaced lines are highlighted green (the tooltip shows what a replaced line
 /// held); where lines were only removed, a red line under the line before the gap (or the line after,
 /// at the top or on a blank line), with the removed lines in its tooltip. Does nothing in editors
-/// without an apply.
+/// whose text no feature replaced.
 /// </summary>
-public class CodeAssistAppliedStyler : BaseStyler
+public class ExternalChangeStyler : BaseStyler
 {
     private const uint AppliedColor = 0x30C03050; // light green (BGR + alpha)
     private const uint RemovedColor = 0x2020E0FF; // red (BGR + alpha)
@@ -21,18 +21,19 @@ public class CodeAssistAppliedStyler : BaseStyler
     private const int MaxTooltipLines = 12;
     private const int MaxTooltipLineLength = 120;
 
-    public CodeAssistAppliedStyler()
+    public ExternalChangeStyler()
     {
         Active = true;
     }
 
-    public override string Description => "Code assist: lines put in (green) or taken out (red) by an agent's change";
+    public override string Description => "Changes made outside the editor: lines put in (green) or taken out (red)";
 
     public override void VisitProgram(ProgramNode node)
     {
         var editor = Editor;
-        if (editor == null || editor.CodeAssistBaselines.IsEmpty) return;
-        if (!editor.CodeAssistBaselines.TryGetValue(ScintillaEditor.CodeAssistKey(editor.Caption), out var before)) return;
+        if (editor == null || editor.ExternalChangeBaselines.IsEmpty) return;
+        if (editor.CurrentExternalChange() is not { } baseline) return;
+        string before = baseline.Text, source = baseline.Source;
         string? text = editor.ContentString;
         if (text == null) return;
 
@@ -63,21 +64,21 @@ public class CodeAssistAppliedStyler : BaseStyler
                     index++;
                     continue;
                 default:
-                    Flush(lines, index, ref firstInserted, ref lastInserted, removed);
+                    Flush(lines, index, ref firstInserted, ref lastInserted, removed, source);
                     index++;
                     continue;
             }
         }
-        Flush(lines, index, ref firstInserted, ref lastInserted, removed);
+        Flush(lines, index, ref firstInserted, ref lastInserted, removed, source);
     }
 
     /// <summary>Marks one hunk; <paramref name="nextLine"/> is the first new-side line after it.</summary>
-    private void Flush(List<(int Start, int End)> lines, int nextLine, ref int firstInserted, ref int lastInserted, List<string> removed)
+    private void Flush(List<(int Start, int End)> lines, int nextLine, ref int firstInserted, ref int lastInserted, List<string> removed, string source)
     {
         if (firstInserted >= 0)
         {
             int start = lines[firstInserted].Start, end = lines[lastInserted].End;
-            string tooltip = "Applied from the code assist session";
+            string tooltip = $"Applied from {source}";
             if (removed.Count > 0) tooltip += $"\nIt replaced {Lines(removed.Count)}:\n{Preview(removed)}";
             // An empty line has nothing to highlight; App Designer still shows the lines around it.
             if (end > start) AddIndicator((start, end), IndicatorType.HIGHLIGHTER, AppliedColor, tooltip);
@@ -93,7 +94,7 @@ public class CodeAssistAppliedStyler : BaseStyler
             if (end <= start) end = start + 1; // a blank line: mark its line ending
             string where = target == above ? "after" : "before";
             AddIndicator((start, end), IndicatorType.UNDERLINE, RemovedColor,
-                $"The code assist change removed {Lines(removed.Count)} {where} this line:\n{Preview(removed)}");
+                $"The change from {source} removed {Lines(removed.Count)} {where} this line:\n{Preview(removed)}");
         }
         firstInserted = lastInserted = -1;
         removed.Clear();

@@ -1,4 +1,3 @@
-using AppRefiner.CodeAssist.Managed;
 using AppRefiner.Database;
 using AppRefiner.Database.Models;
 using System.Data;
@@ -9,11 +8,18 @@ namespace AppRefiner.ProjectSync.Handlers
     public sealed partial class PageSyncHandler
     {
         /// <summary>
-        /// The layout.txt sketch of a page file (the agent's version, as layout_page and preview_page return it): the
-        /// same drawing sync makes, from the file's controls instead of PSPNLFIELD. Controls without <c>at</c> are drawn
-        /// at the top. A bound control without <c>label</c> shows no label (its field's label isn't looked up).
+        /// One control to draw with <see cref="SketchControls"/>: a row of <see cref="NewSketchRows"/> (the PSPNLFIELD
+        /// columns the drawing reads) and the controls inside it (a grid's columns, a scroll area's or box's controls).
         /// </summary>
-        public static string Sketch(PageDocument doc, Func<string, int?> fieldLength)
+        public sealed class SketchNode
+        {
+            public SketchNode(DataRow row) => Row = row;
+            public DataRow Row { get; }
+            public List<SketchNode> Children { get; } = new();
+        }
+
+        /// <summary>An empty table with the columns <see cref="SketchNode"/> rows need.</summary>
+        public static DataTable NewSketchRows()
         {
             var table = new DataTable();
             foreach (string column in new[]
@@ -22,52 +28,31 @@ namespace AppRefiner.ProjectSync.Handlers
                          "EDITLBLLEFT", "FIELDSIZETYPE", "RECNAME", "FIELDNAME", "PNLFIELDNAME", "CONTNAME", "SUBPNLNAME", "LBLTEXT",
                      })
                 table.Columns.Add(column);
-            int num = 0;
+            return table;
+        }
 
-            List<Control> Convert(List<PageControlDocument>? controls, bool columns, int level)
+        /// <summary>The PSPNLFIELD.FIELDTYPE of a page.yaml control type, or -1.</summary>
+        public static int SketchTypeCode(string yamlType) => TypeCodes.TryGetValue(yamlType, out int known) ? known : -1;
+
+        /// <summary>Whether a FIELDTYPE is a scroll (its controls are a level deeper).</summary>
+        public static bool IsScrollType(int fieldType) => IsScroll(fieldType);
+
+        /// <summary>FIELDUSE flags the drawing reads.</summary>
+        public const int UseDisplayOnly = DisplayOnly, UseInvisible = Invisible;
+
+        /// <summary>
+        /// The layout.txt drawing of controls given as rows rather than read from PSPNLFIELD (a page file's controls):
+        /// labels from LBLTEXT, field lengths from <paramref name="fieldLength"/> (as character fields).
+        /// </summary>
+        public static string SketchControls(string page, IEnumerable<SketchNode> top, int pageWidthPx, Func<string, int?>? fieldLength)
+        {
+            List<Control> Build(IEnumerable<SketchNode> nodes) => nodes.Select(n =>
             {
-                var list = new List<Control>();
-                foreach (var c in controls ?? new())
-                {
-                    if (c == null) continue;
-                    var (type, value) = c.TypeAndValue();
-                    value = (value ?? string.Empty).Trim();
-                    int code = TypeCodes.TryGetValue(type, out int known) ? known : -1;
-                    bool scroll = IsScroll(code);
-                    int dot = value.IndexOf('.');
-                    bool bound = dot > 0 && code is 4 or 5 or 6 or 7 or 8 or 9 or 12 or 25 or 30;
-                    string label = type == "static_text" ? value : c.Label ?? (type is "group_box" ? value : string.Empty);
-                    var row = table.NewRow();
-                    row["FIELDTYPE"] = code;
-                    row["FIELDNUM"] = ++num;
-                    row["OCCURSLEVEL"] = scroll ? level + 1 : level;
-                    int left = c.At is [int x, _] ? x : 0, top = c.At is [_, int y] ? y : 0;
-                    row["FIELDLEFT"] = columns ? 0 : left;
-                    row["FIELDTOP"] = columns ? 0 : top;
-                    row["FIELDRIGHT"] = c.Size is [int w, _] ? (columns ? 0 : left) + w : 0;
-                    row["FIELDBOTTOM"] = c.Size is [_, int h] ? (columns ? 0 : top) + h : 0;
-                    row["FIELDUSE"] = (c.DisplayOnly == true ? DisplayOnly : 0) | (c.Invisible == true ? Invisible : 0);
-                    row["LBLTYPE"] = label.Length > 0 ? 1 : 0;
-                    row["EDITLBLLEFT"] = 0;
-                    row["FIELDSIZETYPE"] = c.Size != null ? 1 : 0;
-                    row["RECNAME"] = bound ? value[..dot] : scroll || type is "subpage" ? c.Record ?? value : string.Empty;
-                    row["FIELDNAME"] = bound ? value[(dot + 1)..] : string.Empty;
-                    row["PNLFIELDNAME"] = c.Name ?? (scroll ? value : string.Empty);
-                    row["CONTNAME"] = type == "static_image" ? value : c.ButtonImage ?? string.Empty;
-                    row["SUBPNLNAME"] = type is "subpage" or "secondary_page" ? value : c.Opens ?? string.Empty;
-                    row["LBLTEXT"] = label;
-                    table.Rows.Add(row);
-                    var control = new Control(row);
-                    control.Children.AddRange(Convert(c.Columns, true, scroll ? level + 1 : level));
-                    control.Children.AddRange(Convert(c.Controls, false, scroll ? level + 1 : level));
-                    list.Add(control);
-                }
-                return list;
-            }
-
-            var top = Convert(doc.Controls, false, 0);
-            int width = doc.Size?.Width is int pw && pw > 0 ? pw : 600;
-            return new LayoutSketch(null, c => c.Text("LBLTEXT"), fieldLength).Render(doc.Page, top, width);
+                var control = new Control(n.Row);
+                control.Children.AddRange(Build(n.Children));
+                return control;
+            }).ToList();
+            return new LayoutSketch(null, c => c.Text("LBLTEXT"), fieldLength).Render(page, Build(top), pageWidthPx);
         }
 
         /// <summary>page.yaml type key to PSPNLFIELD.FIELDTYPE (a push button as a PeopleCode button: the sketch draws them alike).</summary>

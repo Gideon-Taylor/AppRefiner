@@ -1,9 +1,8 @@
-using AppRefiner.CodeAssist.Managed;
 using AppRefiner.Database;
 using AppRefiner.ProjectSync.Handlers;
 using PeopleCodeTypeInfo.Contracts;
 
-namespace AppRefiner.CodeAssist
+namespace AppRefiner.Services
 {
     /// <summary>What kind of definition a save changed, as far as AppRefiner's caches tell them apart.</summary>
     public enum ChangedKind
@@ -22,10 +21,9 @@ namespace AppRefiner.CodeAssist
 
     /// <summary>
     /// The one place that makes AppRefiner forget what it cached about a definition once that definition changed in the
-    /// database: a save in App Designer's editor (<c>MainForm</c>'s save handling) and every managed write
-    /// (<see cref="ManagedApplier.RunProgram"/>, which the single Apply, the two-run class create, deletes and the cycle
-    /// Apply all go through). Without it a lookup made before the change stays cached: a class an Apply created reads as
-    /// "doesn't exist", an updated one keeps its old members.
+    /// database: a save in App Designer's editor (<c>MainForm</c>'s save handling) and every write a plugin makes to the
+    /// database. Without it a lookup made before the change stays cached: a class created since reads as "doesn't exist",
+    /// an updated one keeps its old members.
     /// <para>What is evicted, per kind:</para>
     /// <list type="bullet">
     /// <item>Application class: the data manager's catalog entry (existence and source, "doesn't exist" included), the
@@ -36,43 +34,11 @@ namespace AppRefiner.CodeAssist
     /// <item>Record: the resolver's field list for it ("no such record" included) and the type metadata of its programs.</item>
     /// <item>Field: the resolver's field type.</item>
     /// </list>
-    /// A managed write also drops the short-lived copies the sync handlers keep (an App Engine program, component
-    /// structures, portal folder parents), whatever it changed.
     /// Safe from any thread: every cache it touches is a concurrent collection or takes its own lock. The data manager is
     /// evicted before the resolver, whose entries are built from the data manager's.
     /// </summary>
     public static class DefinitionCaches
     {
-        /// <summary>What saving (or deleting) <paramref name="program"/> changes: the class for an application class's program, else the program, and its CI for component interface PeopleCode.</summary>
-        public static IReadOnlyList<ChangedDefinition> ForProgram(ProgramKeys program)
-        {
-            if (program.Root == PSCLASSID.APPLICATION_PACKAGE)
-                return new[] { new ChangedDefinition(ChangedKind.AppClass, program.Display) };
-            var changed = new List<ChangedDefinition> { new(ChangedKind.Program, CodeChecker.QualifiedName(program)) };
-            if (program.Root == PSCLASSID.COMPONENTINTERFACE)
-                changed.Add(new ChangedDefinition(ChangedKind.ComponentInterface, program.Value(PSCLASSID.COMPONENTINTERFACE)));
-            return changed;
-        }
-
-        /// <summary>
-        /// What applying <paramref name="plan"/> changes, of the kinds AppRefiner caches: the program it saves, the class or
-        /// program it deletes, its record or field. Empty for the other types (pages, components, menus, security...), which
-        /// no cache keyed by name describes.
-        /// </summary>
-        public static IReadOnlyList<ChangedDefinition> ForPlan(ManagedPlan plan)
-        {
-            if (plan.SavesProgram is { } saves) return ForProgram(saves);
-            return plan.Type switch
-            {
-                AppClassChanges => new[] { new ChangedDefinition(ChangedKind.AppClass, plan.Name) },
-                // Its plan is named by the program's dotted key values, which is the resolver's name for it.
-                ProgramDeletion => new[] { new ChangedDefinition(ChangedKind.Program, plan.Name) },
-                RecordDefinitionChanges => new[] { new ChangedDefinition(ChangedKind.Record, plan.Name) },
-                FieldDefinitionChanges => new[] { new ChangedDefinition(ChangedKind.Field, plan.Name) },
-                _ => Array.Empty<ChangedDefinition>(),
-            };
-        }
-
         /// <summary>
         /// Evicts what the caches of <paramref name="dataManager"/> and <paramref name="resolver"/> hold about each changed
         /// definition (either may be null: not connected). Never throws: a cache that fails to evict is logged, the rest go on.
@@ -125,13 +91,11 @@ namespace AppRefiner.CodeAssist
         }
 
         /// <summary>
-        /// After a %Metadata program of <paramref name="plan"/> ran: evicts what the plan changes (<see cref="ForPlan"/>) and
-        /// the sync handlers' short-lived copies. Called whether or not the run committed (a run that failed after a
-        /// self-committing save, or threw, may have changed the database; evicting when nothing changed only costs a re-read).
+        /// Drops the short-lived copies the sync handlers keep (an App Engine program, component structures, portal folder
+        /// parents). For a write to the database whose effect on them can't be named. Never throws.
         /// </summary>
-        public static void AfterManagedWrite(IDataManager? dataManager, ITypeMetadataResolver? resolver, ManagedPlan plan)
+        public static void ForgetSyncCopies(string why)
         {
-            Evict(dataManager, resolver, ForPlan(plan), $"managed {plan.Action} of {plan.Display}");
             try
             {
                 AppEngineLayout.ForgetCached();
@@ -140,12 +104,12 @@ namespace AppRefiner.CodeAssist
             }
             catch (Exception ex)
             {
-                Debug.LogException(ex, $"DefinitionCaches: dropping the sync handlers' copies failed (managed {plan.Action} of {plan.Display})");
+                Debug.LogException(ex, $"DefinitionCaches: dropping the sync handlers' copies failed ({why})");
             }
         }
 
-        /// <summary><see cref="AfterManagedWrite(IDataManager?, ITypeMetadataResolver?, ManagedPlan)"/> for the caches of <paramref name="appDesigner"/>'s connection.</summary>
-        public static void AfterManagedWrite(AppDesignerProcess appDesigner, ManagedPlan plan)
+        /// <summary><see cref="Evict"/> for the caches of <paramref name="appDesigner"/>'s connection.</summary>
+        public static void Evict(AppDesignerProcess appDesigner, IEnumerable<ChangedDefinition> changed, string why)
         {
             IDataManager? dataManager = null;
             ITypeMetadataResolver? resolver = null;
@@ -158,7 +122,7 @@ namespace AppRefiner.CodeAssist
             {
                 Debug.LogException(ex, "DefinitionCaches: reading the App Designer process's caches failed");
             }
-            AfterManagedWrite(dataManager, resolver, plan);
+            Evict(dataManager, resolver, changed, why);
         }
     }
 }

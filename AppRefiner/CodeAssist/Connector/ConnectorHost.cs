@@ -72,11 +72,11 @@ namespace AppRefiner.CodeAssist.Connector
         /// <summary>
         /// Adds (or updates) the apprefiner server in the folder's .mcp.json, keeping any other
         /// servers in it. Does nothing, with a log line, when AppRefiner.Mcp isn't next to AppRefiner.
-        /// With the <c>CodeAssistMcp</c> setting off, takes the apprefiner server out instead.
+        /// With the MCP setting off (<see cref="CodeAssistSettings.Mcp"/>), takes the apprefiner server out instead.
         /// </summary>
         public static void Write(string root)
         {
-            if (!Properties.Settings.Default.CodeAssistMcp)
+            if (!CodeAssistSettings.Mcp)
             {
                 Remove(root);
                 return;

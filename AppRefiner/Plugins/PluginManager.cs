@@ -50,6 +50,24 @@ namespace AppRefiner.Plugins
             return LoadedPluginAssemblies.Count;
         }
 
+        /// <summary>The <see cref="IAppRefinerPlugin"/> types in the loaded plugin assemblies (<see cref="PluginHost"/> creates them).</summary>
+        public static IEnumerable<Type> DiscoverPluginTypes()
+        {
+            var pluginTypes = new List<Type>();
+            foreach (var assembly in LoadedPluginAssemblies)
+            {
+                try
+                {
+                    pluginTypes.AddRange(assembly.GetTypes().Where(PluginHost.IsPlugin));
+                }
+                catch (Exception ex)
+                {
+                    Debug.Log($"Error discovering plugin types in assembly {assembly.FullName}: {ex.Message}");
+                }
+            }
+            return pluginTypes;
+        }
+
         /// <summary>
         /// Discovers all linter types from loaded plugin assemblies
         /// </summary>
