@@ -26,6 +26,7 @@
     "steps": { "type": "array", "items": { "$ref": "#/definitions/step" } }
   },
   "definitions": {
+    "stored_code": { "type": "string", "pattern": "^[A-Z0-9]$", "description": "A stored code not decoded yet, kept as stored." },
     "step": {
       "type": "object",
       "additionalProperties": false,
@@ -61,14 +62,26 @@
           "items": { "type": "string" }
         },
         "on_return": { "enum": ["abort", "break", "skip_step"], "description": "PeopleCode: what Exit(1) / a false return does." },
-        "select_type": { "enum": ["select_fetch", "reselect", "restartable"], "description": "Do Select only." },
-        "on_no_rows": { "enum": ["abort", "continue", "skip_step"], "description": "SQL only: what happens when the statement affects no rows." },
+        "select_type": {
+          "description": "Do Select only. A code not decoded yet is kept as stored.",
+          "anyOf": [
+            { "enum": ["select_fetch", "reselect", "restartable"] },
+            { "$ref": "#/definitions/stored_code" }
+          ]
+        },
+        "on_no_rows": { "enum": ["abort", "break", "continue", "skip_step"], "description": "SQL only: what happens when the statement affects no rows." },
         "call_section": { "type": "string", "description": "Section called (Call Section)." },
         "call_program": { "type": "string", "description": "Program of the called section, when it's another program." },
         "dynamic": { "const": true, "description": "Call Section is dynamic: the section comes from AE_SECTION (and AE_APPLID) on the state record." },
         "message_set": { "type": "integer" },
         "message_number": { "type": "integer" },
-        "reuse_statement": { "const": true }
+        "reuse_statement": {
+          "description": "Reuse the statement: yes, or bulk (bulk insert). Absent = no. A code not decoded yet is kept as stored.",
+          "anyOf": [
+            { "enum": ["yes", "bulk"] },
+            { "$ref": "#/definitions/stored_code" }
+          ]
+        }
       }
     }
   }
