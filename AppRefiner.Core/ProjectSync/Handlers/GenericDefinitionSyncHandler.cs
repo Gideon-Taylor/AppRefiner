@@ -134,12 +134,12 @@ namespace AppRefiner.ProjectSync.Handlers
         public static readonly GenericDefinitionSyncHandler ProcessDefinition = new("Process Definition", ProjectObjectType.ProcessDefinition,
             Spec("Process Definition", new[] { "PRCSTYPE", "PRCSNAME" },
                 "PRCSDEFN", "PRCSDEFNPNL", "PRCSDEFNGRP", "PRCSDEFNNOTIFY", "PRCSDEFNMESSAGE", "PRCSDEFNCNTDIST",
-                "PRCSDEFNURL", "PRCSDEFNXFER", "PRCSDEFNOVRD"),
+                "PRCSDEFNURL", "PRCSDEFNXFER", "PRCSDEFNCOND", "PRCSDEFNMETA", "PRCSDEFNURLKEY"),
             keys => SyncPaths.Relative("process_definitions", keys[0], keys[1] + ".yaml"),
             CuratedFormats.ProcessDefinition);
 
         public static readonly GenericDefinitionSyncHandler Recurrence = new("Recurrence", ProjectObjectType.Recurrence,
-            Spec("Recurrence", new[] { "RECURNAME" }, "PRCSRECUR", "PRCSRECUREXMPT", "PRCSRECURDATE"),
+            Spec("Recurrence", new[] { "RECURNAME" }, "PRCSRECUR", "PRCSRECUREXEMPT", "PRCSRECURDATE"),
             keys => SyncPaths.Relative("recurrences", keys[0] + ".yaml"),
             CuratedFormats.Recurrence);
 
