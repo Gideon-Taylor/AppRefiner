@@ -217,6 +217,7 @@ namespace AppRefiner
             this.shouldShowWhatsNew = shouldShowWhatsNew;
             InitializeComponent();
             pluginHost = new Plugins.PluginHost(() => IsHandleCreated ? Handle : IntPtr.Zero);
+            tabPageProjectTools.Resize += (s, e) => LayoutPluginSettings();
 
         }
 
@@ -4227,18 +4228,34 @@ namespace AppRefiner
             foreach (var (name, panel) in pluginHost.SettingsPanels())
             {
                 if (!pluginSettingsShown.Add(name)) { panel.Dispose(); continue; }
-                var group = new GroupBox
-                {
-                    Text = name,
-                    Width = pluginSettingsPanel.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 6,
-                    Height = panel.Height + 34,
-                    Margin = new Padding(0, 0, 0, 6),
-                };
+                var group = new GroupBox { Text = name, Margin = new Padding(0, 0, 0, 4), Height = panel.Height + 30 };
                 panel.Location = new Point(10, 22);
-                panel.Width = group.Width - 20;
-                panel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
                 group.Controls.Add(panel);
                 pluginSettingsPanel.Controls.Add(group);
+            }
+            LayoutPluginSettings();
+        }
+
+        /// <summary>
+        /// Sizes the plugin settings area to the rest of the tab and its groups to its width (less a scroll bar when they
+        /// don't all fit). Done in code: designer anchors measure against the tab before it has its real size.
+        /// </summary>
+        private void LayoutPluginSettings()
+        {
+            var tab = pluginSettingsPanel.Parent;
+            if (tab != null)
+                pluginSettingsPanel.Height = Math.Max(60, tab.ClientSize.Height - pluginSettingsPanel.Top - 4);
+            var groups = pluginSettingsPanel.Controls.OfType<GroupBox>().ToList();
+            int total = groups.Sum(g => g.Height + g.Margin.Vertical);
+            int width = pluginSettingsPanel.Width - (total > pluginSettingsPanel.Height ? SystemInformation.VerticalScrollBarWidth : 0);
+            foreach (var group in groups)
+            {
+                group.Width = width;
+                foreach (Control panel in group.Controls)
+                {
+                    panel.Width = width - 20;
+                    panel.Height = group.Height - 26;
+                }
             }
         }
 
