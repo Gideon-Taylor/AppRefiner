@@ -5,7 +5,8 @@
     [string]$SigningKeyPath = "",  # Path to strong name key file (.snk)
     [string]$SignToolPath = "",  # Path to signtool.exe
     [string]$SignDlibPath = "",  # Path to Azure.CodeSigning.Dlib.dll
-    [string]$SignMetadataPath = ""  # Path to signing metadata JSON
+    [string]$SignMetadataPath = "",  # Path to signing metadata JSON
+    [string[]]$PluginBuildScripts = @()  # Scripts that build plugins kept in other repos into the release (see Invoke-PluginBuilds)
 )
 
 # Get the latest semantic version tag
@@ -170,53 +171,31 @@ function Build-AppRefiner {
     }
 }
 
-# Code assist, when its projects are here (it's private, so a public checkout has neither): the plugin
-# into a Plugins folder and AppRefiner.Mcp (the coding agent's MCP server) into an Mcp folder beside AppRefiner.exe
-function Build-CodeAssist {
+# Plugins built outside this repo (-PluginBuildScripts): each script is run with the release folder and the build
+# settings, builds its plugin into that folder, and returns the paths of the files it added that need signing.
+function Invoke-PluginBuilds {
     param(
         [bool]$IsSelfContained,
         [string]$Version
     )
 
-    if (-not (Test-Path "AppRefiner.CodeAssist/AppRefiner.CodeAssist.csproj")) {
-        Write-Host "Code assist isn't in this checkout; building without it."
-        return
-    }
-
     $targetDir = if ($IsSelfContained) { $SelfContainedOutputDir } else { $FrameworkOutputDir }
-    $selfContainedValue = if ($IsSelfContained) { "true" } else { "false" }
-
-    $pluginOut = Join-Path $PSScriptRoot "AppRefiner.CodeAssist\bin\release-plugin"
-    $pluginsDir = Join-Path $targetDir "Plugins"
-    Write-Host "Building the code assist plugin into: $pluginsDir"
-    & dotnet build "AppRefiner.CodeAssist/AppRefiner.CodeAssist.csproj" "/p:FileVersion=$Version" `
-        "/p:InformationalVersion=$Version" -c $Configuration -o $pluginOut
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Error building AppRefiner.CodeAssist."
-        exit $LASTEXITCODE
+    $files = @()
+    foreach ($script in $PluginBuildScripts) {
+        if (-not (Test-Path $script)) {
+            Write-Error "Plugin build script not found: $script"
+            exit 1
+        }
+        Write-Host "Running plugin build: $script"
+        $result = & $script -TargetDir $targetDir -Configuration $Configuration -Platform $Platform `
+            -Version $Version -SelfContained:$IsSelfContained -AppRefinerRoot $PSScriptRoot
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "Plugin build failed: $script"
+            exit $LASTEXITCODE
+        }
+        $files += @($result | Where-Object { $_ -is [string] -and $_ })
     }
-    New-Item -ItemType Directory -Force -Path $pluginsDir | Out-Null
-    Copy-Item (Join-Path $pluginOut "AppRefiner.CodeAssist.dll") $pluginsDir -Force
-
-    # ArPcExec.dll (runs PeopleCode in App Designer for code assist) goes beside AppRefinerHook.dll, which loads it
-    Write-Host "Building ArPcExec (C++) for $Configuration|$Platform..."
-    $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -property installationPath
-    $msbuildPath = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
-    & "$msbuildPath" "ArPcExec\ArPcExec.vcxproj" "/p:Configuration=$Configuration" "/p:Platform=$Platform"
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Error building ArPcExec."
-        exit $LASTEXITCODE
-    }
-    Copy-Item -Path "ArPcExec\x64\$Configuration\ArPcExec.dll" -Destination (Join-Path $targetDir "ArPcExec.dll") -Force
-
-    $mcpDir = Join-Path $targetDir "Mcp"
-    Write-Host "Publishing AppRefiner.Mcp to: $mcpDir"
-    & dotnet publish "AppRefiner.Mcp/AppRefiner.Mcp.csproj" "/p:SelfContained=$selfContainedValue" "/p:FileVersion=$Version" `
-        "/p:InformationalVersion=$Version" -r "win-$Platform" -c $Configuration -o $mcpDir
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Error building AppRefiner.Mcp."
-        exit $LASTEXITCODE
-    }
+    return $files
 }
 
 # Build Scintilla Mods
@@ -362,12 +341,9 @@ function Invoke-Signing {
         (Join-Path $TargetDir "PeopleCodeTypeInfo.dll")
     )
 
-    # The code assist plugin and its PeopleCode runner, when this checkout built them
-    foreach ($optional in @("Plugins\AppRefiner.CodeAssist.dll", "ArPcExec.dll")) {
-        $optionalPath = Join-Path $TargetDir $optional
-        if (Test-Path $optionalPath) {
-            $filesToSign += $optionalPath
-        }
+    # Files the plugin builds added (-PluginBuildScripts)
+    foreach ($pluginFile in $PluginFilesToSign) {
+        $filesToSign += $pluginFile
     }
 
     # Scintilla mod DLLs
@@ -461,7 +437,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 Restore-Dependencies
 Build-HookDll
 Build-AppRefiner -IsSelfContained $SelfContained -Version $Version -SigningKeyPath $SigningKeyPath
-Build-CodeAssist -IsSelfContained $SelfContained -Version $Version
+$PluginFilesToSign = Invoke-PluginBuilds -IsSelfContained $SelfContained -Version $Version
 Copy-HookDll -DestinationDir $targetDir
 Build-ScintillaMods -DestinationDir $targetDir
 Invoke-Signing -TargetDir $targetDir
