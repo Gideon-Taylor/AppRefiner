@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Text;
 
 namespace AppRefiner.Database.SqlProxy
@@ -50,10 +50,13 @@ namespace AppRefiner.Database.SqlProxy
                 var reader = new PayloadReader(payload);
                 uint status = reader.ReadUInt32();
                 string? dbType = reader.Remaining >= 4 ? reader.ReadWString() : null;
+                // Hooks built before capabilities stop after dbType
+                uint caps = reader.Remaining >= 4 ? reader.ReadUInt32() : 0;
                 return new SqlProxyPong
                 {
                     Status = (SqlProxyStatus)status,
                     DbType = string.IsNullOrEmpty(dbType) ? null : dbType,
+                    Capabilities = (SqlProxyCapabilities)caps,
                 };
             }
         }
@@ -134,75 +137,25 @@ namespace AppRefiner.Database.SqlProxy
         }
 
         /// <summary>
-        /// Compiles and runs <paramref name="program"/> on App Designer's UI thread against its
-        /// signed-on session. The program must leave its outcome in a string variable named
-        /// <c>&amp;result</c>; the hook returns that value. Unlike <see cref="ExecSql"/> this is not
-        /// read-only: programs can write through %Metadata, which is why commit is explicit
-        /// (<see cref="PeopleCodeRunFlags.CommitOnOk"/>).
+        /// One request and its response, for message types this client has no method for (a plugin's own, such as
+        /// ExecPeopleCode). The response's request id is checked; <see cref="SqlProxyMsgType.Error"/> comes back as it is
+        /// (read it with <see cref="ReadErrorPayload"/>).
         /// </summary>
-        public PeopleCodeRunResult ExecPeopleCode(
-            string program,
-            PeopleCodeRunFlags flags = PeopleCodeRunFlags.None,
-            CancellationToken cancellationToken = default)
+        public (SqlProxyMsgType MsgType, byte[] Payload) Exchange(SqlProxyMsgType msgType, byte[] payload, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
-            if (string.IsNullOrWhiteSpace(program))
-            {
-                return new PeopleCodeRunResult
-                {
-                    Status = SqlProxyStatus.BadRequest,
-                    Stage = PeopleCodeRunStage.Compile,
-                    Message = "Empty program",
-                };
-            }
-
             lock (ioLock)
             {
                 uint id = nextRequestId++;
-                var writer = new PayloadWriter();
-                writer.WriteUInt32((uint)flags);
-                writer.WriteWString(program);
-                WriteFrame(SqlProxyMsgType.ExecPeopleCode, id, writer.ToArray());
-                var (msgType, requestId, responsePayload) = ReadFrame(cancellationToken);
+                WriteFrame(msgType, id, payload);
+                var (responseType, requestId, responsePayload) = ReadFrame(cancellationToken);
                 if (requestId != id)
                 {
-                    throw new InvalidOperationException($"SqlProxy.ExecPeopleCode: response id {requestId} != {id}");
+                    throw new InvalidOperationException($"SqlProxy.Exchange({msgType}): response id {requestId} != {id}");
                 }
-
-                if (msgType == SqlProxyMsgType.Error)
-                {
-                    var err = ReadErrorPayload(responsePayload);
-                    return new PeopleCodeRunResult { Status = err.status, Message = ProgramErrorMessage(err.message, program.Length) };
-                }
-
-                if (msgType != SqlProxyMsgType.ExecPeopleCodeResult)
-                {
-                    throw new InvalidOperationException($"SqlProxy.ExecPeopleCode: unexpected msgType {msgType}");
-                }
-
-                var reader = new PayloadReader(responsePayload);
-                return new PeopleCodeRunResult
-                {
-                    Status = (SqlProxyStatus)reader.ReadUInt32(),
-                    Stage = (PeopleCodeRunStage)reader.ReadUInt32(),
-                    EvalRc = reader.ReadInt32(),
-                    Committed = reader.ReadUInt32(),
-                    Message = reader.ReadWString(),
-                    ResultText = reader.ReadWString(),
-                };
+                return (responseType, responsePayload);
             }
         }
-
-        /// <summary>
-        /// The hook's refusal of a request, as shown to the developer: a program longer than an older hook reads
-        /// (<see cref="SqlProxyProtocol.LegacyMaxProgramChars"/>) comes back as "bad program text", which means that hook
-        /// predates <see cref="SqlProxyProtocol.MaxProgramChars"/> and needs rebuilding.
-        /// </summary>
-        public static string ProgramErrorMessage(string hookMessage, int programChars) =>
-            programChars > SqlProxyProtocol.LegacyMaxProgramChars && hookMessage.Contains("bad program text", StringComparison.OrdinalIgnoreCase)
-                ? $"{hookMessage}: the program is {programChars:N0} characters, more than this AppRefiner hook reads " +
-                  $"({SqlProxyProtocol.LegacyMaxProgramChars:N0}). Rebuild the AppRefiner hook (AppRefinerHook) and restart App Designer."
-                : hookMessage;
 
         public void Dispose()
         {
@@ -397,7 +350,7 @@ namespace AppRefiner.Database.SqlProxy
             };
         }
 
-        private static (SqlProxyStatus status, string message) ReadErrorPayload(byte[] payload)
+        public static (SqlProxyStatus status, string message) ReadErrorPayload(byte[] payload)
         {
             var r = new PayloadReader(payload);
             var status = (SqlProxyStatus)r.ReadUInt32();
@@ -468,7 +421,7 @@ namespace AppRefiner.Database.SqlProxy
 
         #region Payload codec
 
-        private sealed class PayloadWriter
+        public sealed class PayloadWriter
         {
             private readonly MemoryStream stream = new();
 
@@ -490,7 +443,7 @@ namespace AppRefiner.Database.SqlProxy
             public byte[] ToArray() => stream.ToArray();
         }
 
-        private sealed class PayloadReader
+        public sealed class PayloadReader
         {
             private readonly byte[] data;
             private int pos;
