@@ -162,6 +162,7 @@
     <ClInclude Include="Sci_position.h" />
     <ClInclude Include="ScintillaUtils.h" />
     <ClInclude Include="PeopleCodeRunner.h" />
+    <ClInclude Include="ArPcExecApi.h" />
     <ClInclude Include="SqlProxyProtocol.h" />
     <ClInclude Include="SqlProxyIpc.h" />
     <ClInclude Include="SqlProxySam.h" />
@@ -179,7 +180,7 @@
     <ClCompile Include="MinimapManager.cpp" />
     <ClCompile Include="MinimapOverlay.cpp" />
     <ClCompile Include="ScintillaUtils.cpp" />
-    <ClCompile Include="PeopleCodeRunner.cpp" />
+    <ClCompile Include="PeopleCodeExec.cpp" />
     <ClCompile Include="SqlProxyIpc.cpp" />
     <ClCompile Include="SqlProxySam.cpp" />
     <ClCompile Include="SqlProxySqlPolicy.cpp" />

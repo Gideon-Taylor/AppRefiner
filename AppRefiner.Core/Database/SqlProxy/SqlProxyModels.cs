@@ -1,28 +1,20 @@
-namespace AppRefiner.Database.SqlProxy
+﻿namespace AppRefiner.Database.SqlProxy
 {
     public sealed class SqlProxyPong
     {
         public SqlProxyStatus Status { get; init; }
         public string? DbType { get; init; }
+        /// <summary>What this proxy can do beyond SQL; none from a hook built before capabilities were reported.</summary>
+        public SqlProxyCapabilities Capabilities { get; init; }
     }
 
-    /// <summary>Outcome of <see cref="SqlProxy.ExecPeopleCode"/>.</summary>
-    public sealed class PeopleCodeRunResult
+    /// <summary>Hello / Pong capability bits (hook kCap*).</summary>
+    [Flags]
+    public enum SqlProxyCapabilities : uint
     {
-        public SqlProxyStatus Status { get; init; }
-        public PeopleCodeRunStage Stage { get; init; }
-        public int EvalRc { get; init; }
-        /// <summary>1 = committed, 2 = rolled back, 0 = neither (no commit requested, or it failed).</summary>
-        public uint Committed { get; init; }
-        /// <summary>Compile error text or failure description.</summary>
-        public string Message { get; init; } = string.Empty;
-        /// <summary>Value the program left in &amp;result.</summary>
-        public string ResultText { get; init; } = string.Empty;
-
-        public bool Succeeded => Status == SqlProxyStatus.Ok && Stage == PeopleCodeRunStage.Done;
-        public bool ResultIsOk => Succeeded && ResultText.StartsWith("OK", StringComparison.Ordinal);
-        public bool WasCommitted => Committed == 1;
-        public bool WasRolledBack => Committed == 2;
+        None = 0,
+        /// <summary>ArPcExec.dll is loaded: ExecPeopleCode runs.</summary>
+        PeopleCode = 0x1,
     }
 
     public sealed class SqlProxyBind

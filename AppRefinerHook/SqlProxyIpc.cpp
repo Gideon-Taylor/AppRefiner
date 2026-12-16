@@ -308,6 +308,7 @@ std::vector<uint8_t> BuildPong(Status status) {
     PayloadWriter w;
     w.WriteU32(static_cast<uint32_t>(status));
     w.WriteWString(L"");
+    w.WriteU32(PeopleCodeAvailable() ? kCapPeopleCode : 0u);
     return w.Data();
 }
 

@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<!--
 	  Code assist, loaded by AppRefiner as a plugin: AppRefiner finds it in the Plugins folder beside
@@ -40,6 +40,14 @@
 	</Target>
 	<Target Name="CopyToAppRefinerPlugins" AfterTargets="Build" DependsOnTargets="ResolveAppRefinerOutDir">
 		<Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(AppRefinerOutDir)\Plugins" SkipUnchangedFiles="true" />
+	</Target>
+
+	<!-- ArPcExec.dll (C++, the PeopleCode runner AppRefinerHook.dll loads when it's beside it), once the solution built it. -->
+	<PropertyGroup>
+		<ArPcExecOut>$(MSBuildProjectDirectory)\..\x64\$(Configuration)</ArPcExecOut>
+	</PropertyGroup>
+	<Target Name="CopyArPcExec" AfterTargets="Build" DependsOnTargets="ResolveAppRefinerOutDir" Condition="Exists('$(ArPcExecOut)\ArPcExec.dll')">
+		<Copy SourceFiles="$(ArPcExecOut)\ArPcExec.dll;$(ArPcExecOut)\ArPcExec.pdb" DestinationFolder="$(AppRefinerOutDir)" SkipUnchangedFiles="true" ContinueOnError="true" />
 	</Target>
 
 	<!--

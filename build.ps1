@@ -198,6 +198,17 @@ function Build-CodeAssist {
     New-Item -ItemType Directory -Force -Path $pluginsDir | Out-Null
     Copy-Item (Join-Path $pluginOut "AppRefiner.CodeAssist.dll") $pluginsDir -Force
 
+    # ArPcExec.dll (runs PeopleCode in App Designer for code assist) goes beside AppRefinerHook.dll, which loads it
+    Write-Host "Building ArPcExec (C++) for $Configuration|$Platform..."
+    $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -property installationPath
+    $msbuildPath = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
+    & "$msbuildPath" "ArPcExec\ArPcExec.vcxproj" "/p:Configuration=$Configuration" "/p:Platform=$Platform"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Error building ArPcExec."
+        exit $LASTEXITCODE
+    }
+    Copy-Item -Path "ArPcExec\x64\$Configuration\ArPcExec.dll" -Destination (Join-Path $targetDir "ArPcExec.dll") -Force
+
     $mcpDir = Join-Path $targetDir "Mcp"
     Write-Host "Publishing AppRefiner.Mcp to: $mcpDir"
     & dotnet publish "AppRefiner.Mcp/AppRefiner.Mcp.csproj" "/p:SelfContained=$selfContainedValue" "/p:FileVersion=$Version" `
@@ -351,10 +362,12 @@ function Invoke-Signing {
         (Join-Path $TargetDir "PeopleCodeTypeInfo.dll")
     )
 
-    # The code assist plugin, when this checkout built it
-    $codeAssistDll = Join-Path $TargetDir "Plugins\AppRefiner.CodeAssist.dll"
-    if (Test-Path $codeAssistDll) {
-        $filesToSign += $codeAssistDll
+    # The code assist plugin and its PeopleCode runner, when this checkout built them
+    foreach ($optional in @("Plugins\AppRefiner.CodeAssist.dll", "ArPcExec.dll")) {
+        $optionalPath = Join-Path $TargetDir $optional
+        if (Test-Path $optionalPath) {
+            $filesToSign += $optionalPath
+        }
     }
 
     # Scintilla mod DLLs

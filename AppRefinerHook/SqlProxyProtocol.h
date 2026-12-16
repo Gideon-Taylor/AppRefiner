@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 // Shared wire protocol between AppRefiner (C#) and AppRefinerHook (C++).
-// Keep values in sync with AppRefiner/Database/SqlProxy/SqlProxyProtocol.cs
+// Keep values in sync with AppRefiner.Core/Database/SqlProxy/SqlProxyProtocol.cs
 
 namespace ArSqlProxy {
 
@@ -20,6 +20,9 @@ constexpr uint32_t kMaxColumns = 256;
 constexpr uint32_t kMaxColumnChars = 8192;
 constexpr uint32_t kMaxRows = 10000;
 constexpr uint32_t kMaxLongBytes = 4u * 1024u * 1024u; // per long cell
+
+// Hello / Pong payload: u32 status, wstring dbType, u32 capabilities (older hooks stop after dbType).
+constexpr uint32_t kCapPeopleCode = 0x1; // ArPcExec.dll loaded: ExecPeopleCode runs
 
 enum class MsgType : uint32_t {
     Hello = 1,

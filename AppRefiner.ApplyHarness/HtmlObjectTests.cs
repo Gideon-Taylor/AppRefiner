@@ -86,8 +86,8 @@ static class HtmlObjectTests
             "fix 1: the program limit follows the hook's kMaxProgramChars (4M), with room for its epilogue");
         string thirdMb = string.Concat(Enumerable.Repeat(big, 3));
         Check(Plan("html/ZZ_BIG.html", null, thirdMb).CanApply, $"fix 1: a {thirdMb.Length}-character text (over the old 250,000 limit) plans");
-        Check(AppRefiner.Database.SqlProxy.SqlProxy.ProgramErrorMessage("ExecPeopleCode: bad program text", 400_000).Contains("Rebuild the AppRefiner hook") &&
-              AppRefiner.Database.SqlProxy.SqlProxy.ProgramErrorMessage("ExecPeopleCode: bad program text", 1000) == "ExecPeopleCode: bad program text",
+        Check(AppRefiner.Database.SqlProxy.PeopleCodeProxy.ProgramErrorMessage("ExecPeopleCode: bad program text", 400_000).Contains("Rebuild the AppRefiner hook") &&
+              AppRefiner.Database.SqlProxy.PeopleCodeProxy.ProgramErrorMessage("ExecPeopleCode: bad program text", 1000) == "ExecPeopleCode: bad program text",
             "fix 1: an old hook's refusal of a long program says to rebuild the hook (a short one keeps the hook's message)");
         Check(large.Program!.Split('\n').All(l => l.Length < 12000), "HTML: no single program line is huge (text built over several statements)");
         Dump("ht-big.pcode", large.Program);
