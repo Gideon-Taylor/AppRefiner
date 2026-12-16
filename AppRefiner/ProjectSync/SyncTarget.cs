@@ -1,15 +1,13 @@
-using AppRefiner.Commands.BuiltIn;
+﻿using AppRefiner.Commands.BuiltIn;
 using AppRefiner.Database;
 using AppRefiner.LiveProject;
 using AppRefiner.Properties;
 
 namespace AppRefiner.ProjectSync
 {
-    /// <summary>The connection, project snapshot and folder a sync command works on.</summary>
-    public sealed record SyncTarget(IDataManager DataManager, LiveProjectState State, SyncContext Context)
+    /// <summary>The <see cref="SyncTarget"/> for an App Designer: its connection, project and the sync folder.</summary>
+    public static class SyncTargets
     {
-        public string Root => SyncPaths.ProjectRoot(Context.BaseDirectory, Context.DbName, Context.Oprid, State.Name);
-
         /// <summary>
         /// Null with <paramref name="problem"/> set to show the user, or null with no problem if
         /// the user cancelled choosing a sync directory.
