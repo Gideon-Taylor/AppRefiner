@@ -9,6 +9,6 @@ namespace AppRefiner.ProjectSync
     /// </summary>
     public sealed record SyncTarget(IDataManager DataManager, LiveProjectState State, SyncContext Context)
     {
-        public string Root => SyncPaths.ProjectRoot(Context.BaseDirectory, Context.DbName, Context.Oprid, State.Name);
+        public string Root => Context.ProjectRoot(State.Name);
     }
 }

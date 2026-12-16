@@ -9,7 +9,16 @@ using YamlDotNet.Serialization.NamingConventions;
 namespace AppRefiner.ProjectSync
 {
     /// <summary>Who and where a sync is for.</summary>
-    public sealed record SyncContext(string BaseDirectory, string DbName, string Oprid, string ToolsRelease, SyncFilter Filter);
+    public sealed record SyncContext(string BaseDirectory, string DbName, string Oprid, string ToolsRelease, SyncFilter Filter,
+        string? RootDirectory = null)
+    {
+        /// <summary>
+        /// The project's folder: <see cref="RootDirectory"/> when given (headless code assist syncs into the agent's folder),
+        /// else <c>&lt;base&gt;/&lt;DBNAME&gt;/&lt;OPRID&gt;/&lt;project&gt;</c>.
+        /// </summary>
+        public string ProjectRoot(string projectName) =>
+            RootDirectory ?? SyncPaths.ProjectRoot(BaseDirectory, DbName, Oprid, projectName);
+    }
 
     /// <summary>
     /// Reconciles App Designer's live project into its sync folder,
@@ -125,7 +134,7 @@ namespace AppRefiner.ProjectSync
             IProgress<SyncProgress>? progress = null, CancellationToken cancellationToken = default, bool fullSync = false)
         {
             var stopwatch = Stopwatch.StartNew();
-            string root = SyncPaths.ProjectRoot(context.BaseDirectory, context.DbName, context.Oprid, state.Name);
+            string root = context.ProjectRoot(state.Name);
             var report = new SyncReport { Root = root, Filter = context.Filter.Describe() };
             Directory.CreateDirectory(root);
 
