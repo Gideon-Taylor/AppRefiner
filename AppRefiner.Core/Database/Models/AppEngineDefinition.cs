@@ -62,6 +62,11 @@ namespace AppRefiner.Database.Models
             var detailRows = sectionDetails.Rows.Cast<DataRow>()
                 .GroupBy(SectionKey)
                 .ToDictionary(g => g.Key, g => g.OrderByDescending(r => DbValue.Date(r, "EFFDT"), StringComparer.Ordinal).First(), StringComparer.Ordinal);
+            // Every effective date each variant has, in the detail rows or on its steps (only the latest is read).
+            var effectiveDates = sectionDetails.Rows.Cast<DataRow>().Concat(stepRows)
+                .GroupBy(SectionKey)
+                .ToDictionary(g => g.Key, g => g.Select(r => DbValue.Date(r, "EFFDT")).Where(d => d.Length > 0).Distinct(StringComparer.Ordinal).Count(),
+                    StringComparer.Ordinal);
             var variantKeys = new SortedSet<string>(StringComparer.Ordinal);
             foreach (var key in detailRows.Keys) variantKeys.Add(key);
             foreach (var key in latestStepDate.Keys) variantKeys.Add(key);
@@ -92,6 +97,7 @@ namespace AppRefiner.Database.Models
                     Market = parts[1],
                     DbType = parts[2],
                     EffDt = effDt,
+                    EffectiveDateCount = effectiveDates.TryGetValue(key, out int dates) ? dates : 0,
                     Properties = properties,
                 };
                 program.Sections.Add(section);
@@ -153,6 +159,8 @@ namespace AppRefiner.Database.Models
         public string Market { get; init; } = string.Empty;
         public string DbType { get; init; } = string.Empty;
         public string EffDt { get; init; } = string.Empty;
+        /// <summary>How many effective dates the database has for this section, market and platform; only <see cref="EffDt"/> (the latest) is read.</summary>
+        public int EffectiveDateCount { get; init; }
         public SortedDictionary<string, string> Properties { get; init; } = new(StringComparer.Ordinal);
         public List<AeStep> Steps { get; } = new();
     }
@@ -172,18 +180,21 @@ namespace AppRefiner.Database.Models
         public string SqlId { get; init; } = string.Empty;
         public SortedDictionary<string, string> Properties { get; init; } = new(StringComparer.Ordinal);
 
-        /// <summary>Action type code to a name; unknown codes are kept as <c>type_X</c>.</summary>
+        /// <summary>
+        /// Action type code to a name: H Do When, W Do While, D Do Select, P PeopleCode, S SQL,
+        /// C Call Section, X XSLT, M Log Message, N Do Until. Unknown codes are kept as <c>type_X</c>.
+        /// </summary>
         public static string TypeName(string type) => type switch
         {
             "H" => "do_when",
-            "N" => "do_while",
+            "W" => "do_while",
             "D" => "do_select",
             "P" => "peoplecode",
             "S" => "sql",
             "C" => "call_section",
             "X" => "xslt",
             "M" => "log_message",
-            "U" => "do_until",
+            "N" => "do_until",
             _ => $"type_{type}",
         };
 
@@ -191,14 +202,14 @@ namespace AppRefiner.Database.Models
         public static int ExecutionOrder(string type) => type switch
         {
             "H" => 0,
-            "N" => 1,
+            "W" => 1,
             "D" => 2,
             "P" => 3,
             "S" => 4,
             "C" => 5,
             "X" => 6,
             "M" => 7,
-            "U" => 8,
+            "N" => 8,
             _ => 9,
         };
     }

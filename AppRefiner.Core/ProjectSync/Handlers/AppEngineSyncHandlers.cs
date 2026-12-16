@@ -50,14 +50,14 @@ namespace AppRefiner.ProjectSync.Handlers
         public static string SqlPath(string aeId, string sectionStem, string step, string actionName, SqlDefinitionVariant variant) =>
             SyncPaths.Relative("app_engines", aeId, SqlSyncHandler.VariantFileName($"{sectionStem}.{step}.{actionName}", variant));
 
-        /// <summary>File name part for an action's SQL; null for actions without SQL.</summary>
+        /// <summary>File name part for an action's SQL (S, D, H, W Do While, N Do Until); null for actions without SQL.</summary>
         public static string? SqlActionName(string type) => type switch
         {
             "S" => "SQL",
             "D" => "DoSelect",
             "H" => "DoWhen",
-            "N" => "DoWhile",
-            "U" => "DoUntil",
+            "W" => "DoWhile",
+            "N" => "DoUntil",
             _ => null,
         };
 
@@ -143,7 +143,7 @@ namespace AppRefiner.ProjectSync.Handlers
             return files;
         }
 
-        internal static IReadOnlyList<SyncFile> ExportProgram(AppEngineDefinition program, List<string> warnings)
+        public static IReadOnlyList<SyncFile> ExportProgram(AppEngineDefinition program, List<string> warnings)
         {
             var p = new RowView("PSAEAPPLDEFN", program.Properties);
             var state = program.StateRecords.Select(r => new RowView("PSAEAPPLSTATE", r)).ToList();
@@ -240,12 +240,26 @@ namespace AppRefiner.ProjectSync.Handlers
             return (name, market.Length > 0 ? market : null, dbType);
         }
 
-        internal static IReadOnlyList<SyncFile> ExportSection(AppEngineDefinition program, AeSection section, IDataManager dataManager,
+        /// <summary>
+        /// One section variant's YAML and its actions' SQL. Warns (once each) when the variant has more
+        /// than one effective date (only the latest is read) and when another variant maps to the same
+        /// file stem (market blank and GBL, platform blank and "default"): the file can hold only one.
+        /// </summary>
+        public static IReadOnlyList<SyncFile> ExportSection(AppEngineDefinition program, AeSection section, IDataManager dataManager,
             List<string>? warnings = null)
         {
             var files = new List<SyncFile>();
             var views = new List<RowView>();
             string stem = AppEngineLayout.SectionStem(section.Name, section.Market, section.DbType);
+            void Warn(string warning)
+            {
+                if (warnings != null && !warnings.Contains(warning)) warnings.Add(warning);
+            }
+            if (section.EffectiveDateCount > 1)
+                Warn($"{program.AeId}.{section.Name}: more than one effective date for the same market and platform; only one is synced");
+            if (program.Sections.Any(other => !ReferenceEquals(other, section)
+                    && AppEngineLayout.SectionStem(other.Name, other.Market, other.DbType).Equals(stem, StringComparison.OrdinalIgnoreCase)))
+                Warn($"{program.AeId}.{section.Name}: two section variants map to the same file {stem}; only one is synced");
             var s = new RowView("PSAESECTDEFN", section.Properties);
             views.Add(s);
 
@@ -294,7 +308,7 @@ namespace AppRefiner.ProjectSync.Handlers
                         map.Set("message_set", st.Int("message_set_nbr") ?? a.Int("message_set_nbr"))
                            .Set("message_number", st.Int("message_nbr") ?? a.Int("message_nbr"));
                     }
-                    map.Set("reuse_statement", a.FlagIfSet("ae_reuse_stmt"));
+                    map.Set("reuse_statement", AppEngineFormats.ReuseStatement(a.Text("ae_reuse_stmt")));
                     if (action.Type != "D") a.Skip("ae_do_select_type"); // stored on every action, meaningful on Do Select only
                     actions.Add(map);
                 }
@@ -336,81 +350,83 @@ namespace AppRefiner.ProjectSync.Handlers
         }
     }
 
-    /// <summary>App Engine code decoding. Unknown codes are written as stored.</summary>
-    internal static class AppEngineFormats
+    /// <summary>The coded App Engine properties <see cref="AppEngineFormats"/> decodes and encodes.</summary>
+    public enum AppEngineField { ProgramType, SectionType, OnError, CommitAfter, OnNoRows, OnReturn, DoSelectType, ReuseStatement, ActionType }
+
+    /// <summary>
+    /// App Engine code decoding (stored code to the word sync writes) and encoding (<see cref="Code"/>,
+    /// the word back to its code). Unknown codes are written as stored, and come back as themselves.
+    /// The codes are the ones App Engine's %Metadata managers write (seen on 8.63).
+    /// </summary>
+    public static class AppEngineFormats
     {
         /// <summary>AEPROGTYPE: 0 standard, 1 upgrade only, 2 import only, 3 daemon, 4 transform.</summary>
-        public static string? ProgramType(string? code) => code switch
-        {
-            null => null,
-            "0" => "standard",
-            "1" => "upgrade_only",
-            "2" => "import_only",
-            "3" => "daemon",
-            "4" => "transform",
-            var other => other,
-        };
+        public static string? ProgramType(string? code) => Decode(AppEngineField.ProgramType, code);
 
         /// <summary>AE_SECTION_TYPE: P prepare only, C critical updates.</summary>
-        public static string? SectionType(string? code) => code switch
-        {
-            null => null,
-            "P" => "prepare_only",
-            "C" => "critical_updates",
-            var other => other,
-        };
+        public static string? SectionType(string? code) => Decode(AppEngineField.SectionType, code);
 
         /// <summary>AE_ABEND_ACTION (step On Error): A abort, I ignore, S suppress.</summary>
-        public static string? OnError(string? code) => code switch
-        {
-            null => null,
-            "A" => "abort",
-            "I" => "ignore",
-            "S" => "suppress",
-            var other => other,
-        };
+        public static string? OnError(string? code) => Decode(AppEngineField.OnError, code);
 
-        /// <summary>AE_COMMIT_AFTER: D default, L later, A after step.</summary>
-        public static string? CommitAfter(string? code) => code switch
-        {
-            null => null,
-            "D" => "default",
-            "L" => "later",
-            "A" => "after_step",
-            var other => other,
-        };
+        /// <summary>AE_COMMIT_AFTER: D default, N later, Y after step.</summary>
+        public static string? CommitAfter(string? code) => Decode(AppEngineField.CommitAfter, code);
 
-        /// <summary>AE_ON_NOROWS (SQL action No Rows): A abort, C continue, S skip step.</summary>
-        public static string? OnNoRows(string? code) => code switch
-        {
-            null => null,
-            "A" => "abort",
-            "C" => "continue",
-            "S" => "skip_step",
-            var other => other,
-        };
+        /// <summary>AE_ON_NOROWS (SQL action No Rows): A abort, B break, C continue, S skip step.</summary>
+        public static string? OnNoRows(string? code) => Decode(AppEngineField.OnNoRows, code);
 
         /// <summary>AE_PC_ON_FALSE (PeopleCode On Return): A abort, B break, S skip step.</summary>
-        public static string? OnReturn(string? code) => code switch
+        public static string? OnReturn(string? code) => Decode(AppEngineField.OnReturn, code);
+
+        /// <summary>
+        /// AE_DO_SELECT_TYPE: F select/fetch, R reselect, S restartable. Others (such as the Y the
+        /// manager writes for its value 2, not yet matched to App Designer) are kept as stored.
+        /// </summary>
+        public static string? DoSelectType(string? code) => Decode(AppEngineField.DoSelectType, code);
+
+        /// <summary>
+        /// AE_REUSE_STMT: Y yes, B bulk; N (no) is null, so the YAML leaves it out. Others (such as
+        /// the I the manager writes for its value 0) are kept as stored.
+        /// </summary>
+        public static string? ReuseStatement(string? code) => Decode(AppEngineField.ReuseStatement, code);
+
+        /// <summary>The word for a stored code; null for null (and for a reuse statement of N); unknown codes as stored.</summary>
+        public static string? Decode(AppEngineField field, string? code)
         {
-            null => null,
-            "A" => "abort",
-            "B" => "break",
-            "S" => "skip_step",
-            var other => other,
+            if (code == null) return null;
+            if (field == AppEngineField.ActionType) return AeAction.TypeName(code);
+            if (field == AppEngineField.ReuseStatement && code == "N") return null;
+            return Table(field).FirstOrDefault(t => t.Code == code).Word ?? code;
+        }
+
+        /// <summary>
+        /// The stored code for a word sync writes; the word itself when it isn't one (a code kept as
+        /// stored); null for null. An action type <c>type_X</c> is X.
+        /// </summary>
+        public static string? Code(AppEngineField field, string? word)
+        {
+            if (word == null) return null;
+            if (field == AppEngineField.ActionType && word.StartsWith("type_", StringComparison.Ordinal)) return word.Substring(5);
+            return Table(field).FirstOrDefault(t => t.Word == word).Code ?? word;
+        }
+
+        private static (string Code, string Word)[] Table(AppEngineField field) => field switch
+        {
+            AppEngineField.ProgramType => new[] { ("0", "standard"), ("1", "upgrade_only"), ("2", "import_only"), ("3", "daemon"), ("4", "transform") },
+            AppEngineField.SectionType => new[] { ("P", "prepare_only"), ("C", "critical_updates") },
+            AppEngineField.OnError => new[] { ("A", "abort"), ("I", "ignore"), ("S", "suppress") },
+            AppEngineField.CommitAfter => new[] { ("D", "default"), ("N", "later"), ("Y", "after_step") },
+            AppEngineField.OnNoRows => new[] { ("A", "abort"), ("B", "break"), ("C", "continue"), ("S", "skip_step") },
+            AppEngineField.OnReturn => new[] { ("A", "abort"), ("B", "break"), ("S", "skip_step") },
+            AppEngineField.DoSelectType => new[] { ("F", "select_fetch"), ("R", "reselect"), ("S", "restartable") },
+            AppEngineField.ReuseStatement => new[] { ("Y", "yes"), ("B", "bulk") },
+            AppEngineField.ActionType => ActionTypes.Select(c => (c, AeAction.TypeName(c))).ToArray(),
+            _ => Array.Empty<(string, string)>(),
         };
 
-        /// <summary>AE_DO_SELECT_TYPE: F select/fetch, R reselect, S restartable.</summary>
-        public static string? DoSelectType(string? code) => code switch
-        {
-            null => null,
-            "F" => "select_fetch",
-            "R" => "reselect",
-            "S" => "restartable",
-            var other => other,
-        };
+        private static readonly string[] ActionTypes = { "H", "W", "D", "P", "S", "C", "X", "M", "N" };
 
-        public static IEnumerable<string> Unused(IEnumerable<RowView> views) =>
+        internal static IEnumerable<string> Unused(IEnumerable<RowView> views) =>
             views.GroupBy(v => v.Table, StringComparer.OrdinalIgnoreCase)
                 .Select(g => (g.Key, Columns: g.SelectMany(v => v.UnreadValues()).Select(kv => kv.Key)
                     .Distinct(StringComparer.Ordinal).OrderBy(c => c, StringComparer.Ordinal).ToList()))
