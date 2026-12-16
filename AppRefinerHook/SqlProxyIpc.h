@@ -25,6 +25,9 @@ void HandlePump();
 // Stop pipe thread, fail pending work, close handles. Safe to call multiple times.
 void Shutdown();
 
+// Also send the pipe code's diagnostics (normally OutputDebugString only) to sink, e.g. ArPcHost's stderr.
+void SetLogSink(void (*sink)(const char* text));
+
 // True if a proxy session is currently attached.
 bool IsAttached();
 
