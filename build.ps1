@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$SelfContained = $false,
     [switch]$Clean = $false,
     [string]$Version = "",  # Allow manual version override
@@ -170,17 +170,35 @@ function Build-AppRefiner {
     }
 }
 
-# Publish AppRefiner.Mcp (the coding agent's MCP server) into an Mcp folder beside AppRefiner.exe
-function Build-McpServer {
+# Code assist, when its projects are here (it's private, so a public checkout has neither): the plugin
+# into a Plugins folder and AppRefiner.Mcp (the coding agent's MCP server) into an Mcp folder beside AppRefiner.exe
+function Build-CodeAssist {
     param(
         [bool]$IsSelfContained,
         [string]$Version
     )
 
+    if (-not (Test-Path "AppRefiner.CodeAssist/AppRefiner.CodeAssist.csproj")) {
+        Write-Host "Code assist isn't in this checkout; building without it."
+        return
+    }
+
     $targetDir = if ($IsSelfContained) { $SelfContainedOutputDir } else { $FrameworkOutputDir }
     $selfContainedValue = if ($IsSelfContained) { "true" } else { "false" }
-    $mcpDir = Join-Path $targetDir "Mcp"
 
+    $pluginOut = Join-Path $PSScriptRoot "AppRefiner.CodeAssist\bin\release-plugin"
+    $pluginsDir = Join-Path $targetDir "Plugins"
+    Write-Host "Building the code assist plugin into: $pluginsDir"
+    & dotnet build "AppRefiner.CodeAssist/AppRefiner.CodeAssist.csproj" "/p:FileVersion=$Version" `
+        "/p:InformationalVersion=$Version" -c $Configuration -o $pluginOut
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Error building AppRefiner.CodeAssist."
+        exit $LASTEXITCODE
+    }
+    New-Item -ItemType Directory -Force -Path $pluginsDir | Out-Null
+    Copy-Item (Join-Path $pluginOut "AppRefiner.CodeAssist.dll") $pluginsDir -Force
+
+    $mcpDir = Join-Path $targetDir "Mcp"
     Write-Host "Publishing AppRefiner.Mcp to: $mcpDir"
     & dotnet publish "AppRefiner.Mcp/AppRefiner.Mcp.csproj" "/p:SelfContained=$selfContainedValue" "/p:FileVersion=$Version" `
         "/p:InformationalVersion=$Version" -r "win-$Platform" -c $Configuration -o $mcpDir
@@ -333,6 +351,12 @@ function Invoke-Signing {
         (Join-Path $TargetDir "PeopleCodeTypeInfo.dll")
     )
 
+    # The code assist plugin, when this checkout built it
+    $codeAssistDll = Join-Path $TargetDir "Plugins\AppRefiner.CodeAssist.dll"
+    if (Test-Path $codeAssistDll) {
+        $filesToSign += $codeAssistDll
+    }
+
     # Scintilla mod DLLs
     $modsDir = Join-Path $TargetDir "scintilla_mods"
     if (Test-Path $modsDir) {
@@ -424,7 +448,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 Restore-Dependencies
 Build-HookDll
 Build-AppRefiner -IsSelfContained $SelfContained -Version $Version -SigningKeyPath $SigningKeyPath
-Build-McpServer -IsSelfContained $SelfContained -Version $Version
+Build-CodeAssist -IsSelfContained $SelfContained -Version $Version
 Copy-HookDll -DestinationDir $targetDir
 Build-ScintillaMods -DestinationDir $targetDir
 Invoke-Signing -TargetDir $targetDir

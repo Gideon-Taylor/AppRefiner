@@ -10,7 +10,7 @@ namespace AppRefiner.Commands.BuiltIn
     /// Each command snapshots before and after, because App Designer's raw return value isn't
     /// understood yet: the snapshot is what says whether the operation worked.
     /// </summary>
-    internal static class DebugProjectUi
+    public static class DebugProjectUi
     {
         /// <summary>
         /// Runs <paramref name="work"/> off the UI thread and shows its report. The work may

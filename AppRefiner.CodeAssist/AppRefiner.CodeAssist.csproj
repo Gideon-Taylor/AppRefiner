@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!--
+	  Code assist, loaded by AppRefiner as a plugin: AppRefiner finds it in the Plugins folder beside
+	  AppRefiner.exe and runs without it. After a build the plugin is copied there, and the MCP server
+	  the sessions start (AppRefiner.Mcp) is built into the Mcp folder beside AppRefiner.exe.
+	-->
+	<PropertyGroup>
+		<TargetFramework>net8.0-windows7.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<UseWindowsForms>true</UseWindowsForms>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<PlatformTarget>x64</PlatformTarget>
+		<RootNamespace>AppRefiner</RootNamespace>
+		<AnalysisLevel>latest</AnalysisLevel>
+		<SignAssembly>True</SignAssembly>
+		<AssemblyOriginatorKeyFile>D:\Work\AppRefinerStrongKey\AppRefiner.snk</AssemblyOriginatorKeyFile>
+		<Version>1.4.0</Version>
+		<FileVersion>1.4.0.0</FileVersion>
+	</PropertyGroup>
+
+	<!-- %Metadata PeopleCode templates run in App Designer via the SQL proxy (see Metadata/MetadataTemplates.cs) -->
+	<ItemGroup>
+		<EmbeddedResource Include="Metadata\Templates\*.pcode" LogicalName="MetadataTemplates.%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- AppRefiner ships everything the plugin builds against; nothing of it is copied beside the plugin. -->
+		<ProjectReference Include="..\AppRefiner\AppRefiner.csproj" Private="false" />
+		<ProjectReference Include="..\AppRefiner.Core\AppRefiner.Core.csproj" Private="false" />
+		<ProjectReference Include="..\PeopleCodeParser.SelfHosted\PeopleCodeParser.SelfHosted.csproj" Private="false" />
+		<ProjectReference Include="..\PeopleCodeTypeInfo\PeopleCodeTypeInfo.csproj" Private="false" />
+	</ItemGroup>
+
+	<!-- Into AppRefiner's Plugins folder, where AppRefiner looks for plugins. -->
+	<Target Name="ResolveAppRefinerOutDir">
+		<PropertyGroup>
+			<AppRefinerOutDir>$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '..', 'AppRefiner', 'bin', '$(Configuration)', '$(TargetFramework)'))</AppRefinerOutDir>
+		</PropertyGroup>
+	</Target>
+	<Target Name="CopyToAppRefinerPlugins" AfterTargets="Build" DependsOnTargets="ResolveAppRefinerOutDir">
+		<Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(AppRefinerOutDir)\Plugins" SkipUnchangedFiles="true" />
+	</Target>
+
+	<!--
+	  AppRefiner.Mcp, the stdio MCP server a code assist session's .mcp.json starts, built into an
+	  Mcp\ folder beside AppRefiner.exe (its own folder, so its dependencies never meet AppRefiner's).
+	  Not a ProjectReference: an exe's output isn't copied that way. Skipped when nothing changed.
+	  build.ps1 publishes it into the release folder the same way.
+	-->
+	<ItemGroup>
+		<McpSources Include="..\AppRefiner.Mcp\**\*.cs;..\AppRefiner.Mcp\AppRefiner.Mcp.csproj;CodeAssist\Connector\ConnectorProtocol.cs" Exclude="..\AppRefiner.Mcp\obj\**;..\AppRefiner.Mcp\bin\**" />
+	</ItemGroup>
+	<Target Name="BuildMcpServer" AfterTargets="Build" DependsOnTargets="ResolveAppRefinerOutDir" Inputs="@(McpSources)" Outputs="$(AppRefinerOutDir)\Mcp\AppRefiner.Mcp.exe" Condition="'$(GITHUB_ACTIONS)' != 'true'">
+		<Exec Command="dotnet build &quot;$(MSBuildProjectDirectory)\..\AppRefiner.Mcp\AppRefiner.Mcp.csproj&quot; -c $(Configuration) -o &quot;$(AppRefinerOutDir)\Mcp&quot; --nologo -v q" />
+	</Target>
+
+</Project>
