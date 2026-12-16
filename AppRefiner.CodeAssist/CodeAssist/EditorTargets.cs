@@ -28,7 +28,7 @@ namespace AppRefiner.CodeAssist
     /// </summary>
     public static class SqlDisplay
     {
-        public static bool Enabled => Properties.Settings.Default.betterSQL;
+        public static bool Enabled => AppRefiner.Plugins.AppSettings.FormatSql;
 
         public static bool AppliesTo(IEditorTarget? target) => Enabled && target is TextDefinition { IsSql: true };
 
@@ -38,7 +38,7 @@ namespace AppRefiner.CodeAssist
             if (string.IsNullOrWhiteSpace(text)) return text;
             try
             {
-                return ScintillaManager.FormatSql(text);
+                return Shared.SQL.SqlTextFormatter.Format(text);
             }
             catch (Exception ex)
             {

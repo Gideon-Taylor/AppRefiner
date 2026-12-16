@@ -23,7 +23,7 @@
 
   <ItemGroup>
     <!-- The wire format, shared with AppRefiner as source so this project needs nothing else from it. -->
-    <Compile Include="..\AppRefiner\CodeAssist\Connector\ConnectorProtocol.cs" Link="ConnectorProtocol.cs" />
+    <Compile Include="..\AppRefiner.CodeAssist\CodeAssist\Connector\ConnectorProtocol.cs" Link="ConnectorProtocol.cs" />
   </ItemGroup>
 
 </Project>

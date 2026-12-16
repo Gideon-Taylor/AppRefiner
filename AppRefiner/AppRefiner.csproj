@@ -26,11 +26,6 @@
     <EmbeddedResource Include="Themes\**\*.rgba" />
   </ItemGroup>
 
-  <!-- %Metadata PeopleCode templates run in App Designer via the SQL proxy (see Metadata/MetadataTemplates.cs) -->
-  <ItemGroup>
-    <EmbeddedResource Include="Metadata\Templates\*.pcode" LogicalName="MetadataTemplates.%(Filename)%(Extension)" />
-  </ItemGroup>
-
   <ItemGroup>
     <PackageReference Include="Hogimn.Sql.Formatter" Version="2.0.2" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.2" />
@@ -109,25 +104,6 @@
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </EmbeddedResource>
   </ItemGroup>
-
-	<!--
-	  AppRefiner.Mcp, the stdio MCP server a code assist session's .mcp.json starts, built into an
-	  Mcp\ folder beside AppRefiner.exe (its own folder, so its dependencies never meet AppRefiner's).
-	  Not a ProjectReference: an exe's output isn't copied that way. Skipped when nothing changed.
-	  build.ps1 publishes it into the release folder the same way.
-	-->
-	<ItemGroup>
-		<McpSources Include="..\AppRefiner.Mcp\**\*.cs;..\AppRefiner.Mcp\AppRefiner.Mcp.csproj;CodeAssist\Connector\ConnectorProtocol.cs" Exclude="..\AppRefiner.Mcp\obj\**;..\AppRefiner.Mcp\bin\**" />
-	</ItemGroup>
-	<Target Name="ResolveMcpOutDir">
-		<PropertyGroup>
-			<!-- OutDir may be relative (the default) or absolute (dotnet build -o); known only once the SDK's targets have run. -->
-			<McpOutDir>$([System.IO.Path]::Combine('$(ProjectDir)', '$(OutDir)', 'Mcp'))</McpOutDir>
-		</PropertyGroup>
-	</Target>
-	<Target Name="BuildMcpServer" AfterTargets="Build" DependsOnTargets="ResolveMcpOutDir" Inputs="@(McpSources)" Outputs="$(McpOutDir)\AppRefiner.Mcp.exe" Condition="'$(GITHUB_ACTIONS)' != 'true'">
-		<Exec Command="dotnet build &quot;$(ProjectDir)..\AppRefiner.Mcp\AppRefiner.Mcp.csproj&quot; -c $(Configuration) -o &quot;$(McpOutDir)&quot; --nologo -v q" />
-	</Target>
 
 	<!-- Copy AppRefinerSubclass.dll to output directory -->
     <Target Name="CopySubclassDll" AfterTargets="Build" Condition="'$(GITHUB_ACTIONS)' != 'true' And Exists('$(SolutionDir)x64\$(Configuration)\AppRefinerHook.dll')">

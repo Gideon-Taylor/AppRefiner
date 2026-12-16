@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\AppRefiner\AppRefiner.csproj" />
+    <ProjectReference Include="..\AppRefiner.CodeAssist\AppRefiner.CodeAssist.csproj" />
     <ProjectReference Include="..\PeopleCodeParser.SelfHosted\PeopleCodeParser.SelfHosted.csproj" />
     <ProjectReference Include="..\PeopleCodeTypeInfo\PeopleCodeTypeInfo.csproj" />
   </ItemGroup>
