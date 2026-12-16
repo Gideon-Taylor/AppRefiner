@@ -123,8 +123,8 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - Files under `.refs/` are read-only context; changes there are never applied.
 - How changes get into App Designer: the developer reviews each changed file. PeopleCode (`.pcode`)
   is put into the program's App Designer editor for them to check and save. AppRefiner applies fields,
-  records, SQL and HTML objects, pages, components, menus, portal folders and content references,
-  permission lists, roles and the
+  records, SQL and HTML objects, App Engine programs, pages, components, menus, portal folders and
+  content references, permission lists, roles and the
   REST kinds itself: see the sections below. Other definition YAML is applied by hand, so treat it
   mainly as reference: when the code needs another definition changed or created, ask for it with
   `request_definition_work` (below) when it's available; otherwise describe it in
@@ -224,6 +224,36 @@ same name).
 Apply saves it through %Metadata, and an edit is committed as soon as it's saved; line endings don't matter. The
 developer closes the HTML in App Designer before applying it. HTML whose program would pass about 4 million characters
 (several MB of text) can't be applied: ask the developer.
+
+## Changing App Engine programs
+
+The files under `app_engines/<AE>/` are applied by AppRefiner too: create, edit or delete them and submit them.
+Names: an App Engine program has at most 12 characters (A-Z, 0-9 and _), a section and a step at most 8
+(letters, digits and _).
+
+- `program.yaml` is the program: create it for a new program, edit it to change its properties, state records and
+  temp tables, delete it to delete the program. Its `sections:` and `peoplecode:` lists are an index sync writes:
+  editing them does nothing (you get a warning), so edit the section files instead. `type` can't be changed (a new
+  program is `standard`), and `owner_id` isn't set.
+- `<SECTION>[.<MKT>][.<PLATFORM>].section.yaml` is one variant of a section: create it to add the section or the
+  variant, edit it to change its steps and their actions, delete it to delete the variant (the section with its
+  last variant). Steps are matched by name, ignoring case. Left out, a new SQL action's `on_no_rows` is
+  `continue` and a new section's `section_type` is `prepare_only`. A Call Section's section must exist or be in
+  your changes, unless the call is `dynamic`.
+- Refused, so set this in App Designer: adding or changing an XSLT action, a `restartable` Do Select, bulk
+  `reuse_statement` and `critical_updates`.
+- SQL: when a section file adds or changes an action with SQL (SQL, Do Select, Do When, Do While, Do Until), its
+  `.sql` is saved in the same Apply, so submit the `.sql` with the section file. A new action needs its `.sql`,
+  including the generic base text (the `.sql` without a platform suffix). When the same SQL is in the files of two
+  section variants, they must match. A `.sql` edited on its own applies alone; a `.sql` with no action for it
+  is refused.
+- PeopleCode files are their own items: submit each `.pcode` and run `check_files` on it. Its step needs a
+  PeopleCode action in the section file. A new step's `.pcode` waits for its section file to apply, and its
+  effective date comes from the section file.
+- Removing a step or action from a section file deletes its SQL and PeopleCode: delete those files too and submit
+  them together.
+- Don't rename sections or steps in place: a rename is a delete and a create (delete the old step and add the new
+  one, or delete the old section file and create the new one).
 
 ## Building a REST service
 
