@@ -380,8 +380,10 @@ namespace AppRefiner.ProjectSync.References
                 case ReferenceKind.AppEngine:
                     return AppEngineLayout.Subject(reference.Name);
                 case ReferenceKind.Service or ReferenceKind.ServiceOperation or ReferenceKind.Message
-                    or ReferenceKind.Menu or ReferenceKind.JobDefinition or ReferenceKind.Queue:
+                    or ReferenceKind.Menu or ReferenceKind.JobDefinition or ReferenceKind.Queue or ReferenceKind.Recurrence:
                     return GenericHandler(reference.Kind).SubjectFor(new[] { reference.Name });
+                case ReferenceKind.ProcessDefinition:
+                    return GenericDefinitions.ProcessDefinition.SubjectFor(ProcessKeys(reference));
                 case ReferenceKind.MessageCatalogEntry:
                     return GenericDefinitions.MessageCatalog.SubjectFor(reference.Name.Split('.'));
                 case ReferenceKind.Image:
@@ -430,8 +432,10 @@ namespace AppRefiner.ProjectSync.References
                 case ReferenceKind.AppEngine:
                     return AppEngineLayout.ExportAll(reference.Name, dataManager);
                 case ReferenceKind.Service or ReferenceKind.ServiceOperation or ReferenceKind.Message
-                    or ReferenceKind.Menu or ReferenceKind.JobDefinition or ReferenceKind.Queue:
+                    or ReferenceKind.Menu or ReferenceKind.JobDefinition or ReferenceKind.Queue or ReferenceKind.Recurrence:
                     return GenericHandler(reference.Kind).Export(new[] { reference.Name }, dataManager);
+                case ReferenceKind.ProcessDefinition:
+                    return GenericDefinitions.ProcessDefinition.Export(ProcessKeys(reference), dataManager);
                 case ReferenceKind.MessageCatalogEntry:
                     return GenericDefinitions.MessageCatalog.Export(reference.Name.Split('.'), dataManager);
                 case ReferenceKind.Image:
@@ -481,12 +485,18 @@ namespace AppRefiner.ProjectSync.References
             DefinitionReference.DocumentKeys(reference.Name)
             ?? throw new ArgumentException($"document:{reference.Name} isn't PACKAGE/DOCUMENT.VERSION (e.g. document:ZZ_PKG/OrderUri.v1).");
 
+        /// <summary>A process definition reference's keys; refuses a name that isn't TYPE:NAME.</summary>
+        private static string[] ProcessKeys(DefinitionReference reference) =>
+            DefinitionReference.ProcessKeys(reference.Name)
+            ?? throw new ArgumentException($"process_definition:{reference.Name} isn't TYPE:NAME (e.g. process_definition:Application Engine:AEMINITEST).");
+
         private static GenericDefinitionSyncHandler GenericHandler(ReferenceKind kind) => kind switch
         {
             ReferenceKind.Service => GenericDefinitions.Service,
             ReferenceKind.ServiceOperation => GenericDefinitions.ServiceOperation,
             ReferenceKind.Menu => GenericDefinitions.Menu,
             ReferenceKind.JobDefinition => GenericDefinitions.JobDefinition,
+            ReferenceKind.Recurrence => GenericDefinitions.Recurrence,
             ReferenceKind.Queue => GenericDefinitions.Queue,
             _ => GenericDefinitions.Message,
         };
@@ -647,8 +657,11 @@ namespace AppRefiner.ProjectSync.References
                 case ReferenceKind.AppEngine:
                     return projectPaths.Contains(AppEngineLayout.ProgramPath(reference.Name));
                 case ReferenceKind.Service or ReferenceKind.ServiceOperation or ReferenceKind.Message
-                    or ReferenceKind.Menu or ReferenceKind.JobDefinition or ReferenceKind.Queue:
+                    or ReferenceKind.Menu or ReferenceKind.JobDefinition or ReferenceKind.Queue or ReferenceKind.Recurrence:
                     return projectPaths.Contains(GenericHandler(reference.Kind).PathFor(new[] { reference.Name }));
+                case ReferenceKind.ProcessDefinition:
+                    return DefinitionReference.ProcessKeys(reference.Name) is { } processKeys
+                        && projectPaths.Contains(GenericDefinitions.ProcessDefinition.PathFor(processKeys));
                 case ReferenceKind.MessageCatalogEntry:
                     return projectPaths.Contains(GenericDefinitions.MessageCatalog.PathFor(reference.Name.Split('.')));
                 case ReferenceKind.Component:
@@ -799,6 +812,7 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.ServiceOperation => "service_operation",
             ReferenceKind.MessageCatalogEntry => "message_catalog_entry",
             ReferenceKind.JobDefinition => "job_definition",
+            ReferenceKind.ProcessDefinition => "process_definition",
             _ => kind.ToString().ToLowerInvariant(),
         };
 

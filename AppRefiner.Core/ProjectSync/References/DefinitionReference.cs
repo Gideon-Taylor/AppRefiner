@@ -39,6 +39,10 @@ namespace AppRefiner.ProjectSync.References
         Query,
         /// <summary>Integration Broker document, as PACKAGE/DOCUMENT.VERSION (names keep their case).</summary>
         Document,
+        /// <summary>Process scheduler process definition, as TYPE:NAME (process types have spaces, so a colon separates).</summary>
+        ProcessDefinition,
+        /// <summary>Process scheduler recurrence, by RECURNAME (names keep their case).</summary>
+        Recurrence,
     }
 
     /// <summary>
@@ -64,6 +68,15 @@ namespace AppRefiner.ProjectSync.References
             return new[] { name[..slash].Trim(), rest[..dot].Trim(), rest[(dot + 1)..].Trim() };
         }
 
+        /// <summary>A process definition reference's keys (type, name), or null if it isn't TYPE:NAME.</summary>
+        public static string[]? ProcessKeys(string name)
+        {
+            int colon = name.IndexOf(':');
+            if (colon <= 0) return null;
+            string type = name[..colon].Trim(), process = name[(colon + 1)..].Trim();
+            return type.Length == 0 || process.Length == 0 || process.Contains(':') ? null : new[] { type, process };
+        }
+
         public static string KindName(ReferenceKind kind) => kind switch
         {
             ReferenceKind.AppClass => "App class",
@@ -87,6 +100,8 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.Page => "Page",
             ReferenceKind.Query => "Query",
             ReferenceKind.Document => "Document",
+            ReferenceKind.ProcessDefinition => "Process definition",
+            ReferenceKind.Recurrence => "Recurrence",
             _ => kind.ToString(),
         };
 

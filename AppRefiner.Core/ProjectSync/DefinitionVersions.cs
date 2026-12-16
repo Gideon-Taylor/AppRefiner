@@ -222,6 +222,9 @@ namespace AppRefiner.ProjectSync
                 case ReferenceKind.Service: return new[] { (Services, new[] { name }) };
                 case ReferenceKind.Message: return new[] { (Messages, new[] { name }) };
                 case ReferenceKind.JobDefinition: return new[] { (JobDefinitions, new[] { name }) };
+                case ReferenceKind.Recurrence: return new[] { (Recurrences, new[] { name }) };
+                case ReferenceKind.ProcessDefinition:
+                    return DefinitionReference.ProcessKeys(name) is { } processKeys ? new[] { (ProcessDefinitions, processKeys) } : null;
                 case ReferenceKind.Queue: return new[] { (Queues, new[] { name }) };
                 case ReferenceKind.MessageCatalogEntry:
                 {
