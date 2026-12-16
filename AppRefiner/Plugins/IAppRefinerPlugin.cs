@@ -1,4 +1,4 @@
-namespace AppRefiner.Plugins
+﻿namespace AppRefiner.Plugins
 {
     /// <summary>
     /// A feature that lives outside AppRefiner's own code: found by <see cref="PluginHost"/> in AppRefiner's assembly and
@@ -16,8 +16,14 @@ namespace AppRefiner.Plugins
         void Initialize(IPluginHost host) { }
 
         /// <summary>
-        /// The plugin's settings, or null for none. AppRefiner shows it in a group titled <see cref="Name"/> on its settings
-        /// tab; the control reads and saves the values itself (<see cref="IPluginHost.SettingsFor"/>). Called once.
+        /// True when the plugin has settings (<see cref="CreateSettingsPanel"/>): the plugin manager offers Configure... for it.
+        /// </summary>
+        bool HasSettings => false;
+
+        /// <summary>
+        /// The plugin's settings, or null for none. AppRefiner shows it in a settings window titled <see cref="Name"/>,
+        /// opened from the plugin manager; the control reads and saves the values itself (<see cref="IPluginHost.SettingsFor"/>).
+        /// Called each time the window opens; the control is disposed when it closes.
         /// </summary>
         Control? CreateSettingsPanel() => null;
 

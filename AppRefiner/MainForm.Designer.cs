@@ -1,4 +1,4 @@
-namespace AppRefiner
+﻿namespace AppRefiner
 {
     partial class MainForm
     {
@@ -111,7 +111,6 @@ namespace AppRefiner
             numProjectRecoveryDays = new NumericUpDown();
             lblProjectRecoveryDays = new Label();
             lblProjectRecoveryManual = new Label();
-            pluginSettingsPanel = new FlowLayoutPanel();
             grpProjectSync = new GroupBox();
             lblProjectSyncFolder = new Label();
             txtProjectSyncFolder = new TextBox();
@@ -175,7 +174,6 @@ namespace AppRefiner
             tabPageProjectTools.SuspendLayout();
             grpProjectRecovery.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).BeginInit();
-            pluginSettingsPanel.SuspendLayout();
             grpProjectSync.SuspendLayout();
             tabPage4.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)dataGridView3).BeginInit();
@@ -912,7 +910,6 @@ namespace AppRefiner
             // 
             tabPageProjectTools.Controls.Add(grpProjectRecovery);
             tabPageProjectTools.Controls.Add(grpProjectSync);
-            tabPageProjectTools.Controls.Add(pluginSettingsPanel);
             tabPageProjectTools.Location = new Point(4, 24);
             tabPageProjectTools.Name = "tabPageProjectTools";
             tabPageProjectTools.Padding = new Padding(3);
@@ -991,16 +988,6 @@ namespace AppRefiner
             lblProjectRecoveryManual.Size = new Size(508, 28);
             lblProjectRecoveryManual.TabIndex = 5;
             lblProjectRecoveryManual.Text = "Those aren't offered automatically; recover them with Recover Project... on the Instances tab or \"Project: Recover Unsaved Changes\" in the command palette.";
-            // 
-            // pluginSettingsPanel
-            // 
-            pluginSettingsPanel.AutoScroll = true;
-            pluginSettingsPanel.FlowDirection = FlowDirection.TopDown;
-            pluginSettingsPanel.Location = new Point(8, 366);
-            pluginSettingsPanel.Name = "pluginSettingsPanel";
-            pluginSettingsPanel.Size = new Size(546, 195);
-            pluginSettingsPanel.TabIndex = 2;
-            pluginSettingsPanel.WrapContents = false;
             // 
             // grpProjectSync
             // 
@@ -1476,7 +1463,6 @@ namespace AppRefiner
             grpProjectRecovery.ResumeLayout(false);
             grpProjectRecovery.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).EndInit();
-            pluginSettingsPanel.ResumeLayout(false);
             grpProjectSync.ResumeLayout(false);
             grpProjectSync.PerformLayout();
             tabPage4.ResumeLayout(false);
@@ -1515,7 +1501,6 @@ namespace AppRefiner
         private GroupBox grpProjectRecovery;
         private CheckBox chkProjectRecovery;
         private Label lblProjectRecoveryHelp;
-        private FlowLayoutPanel pluginSettingsPanel;
         private GroupBox grpProjectSync;
         private Label lblProjectSyncFolder;
         private TextBox txtProjectSyncFolder;
