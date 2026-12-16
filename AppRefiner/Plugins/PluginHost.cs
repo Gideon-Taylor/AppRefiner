@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Reflection;
 
 namespace AppRefiner.Plugins
@@ -54,18 +54,6 @@ namespace AppRefiner.Plugins
         {
             try { return assembly.GetTypes(); }
             catch (ReflectionTypeLoadException ex) { return ex.Types.OfType<Type>(); }
-        }
-
-        /// <summary>Each plugin's settings panel, with its name, for those that have one.</summary>
-        public IEnumerable<(string Name, Control Panel)> SettingsPanels()
-        {
-            foreach (var plugin in plugins)
-            {
-                Control? panel = null;
-                try { panel = plugin.CreateSettingsPanel(); }
-                catch (Exception ex) { Debug.LogException(ex, $"Plugins: {plugin.Name}'s settings panel failed"); }
-                if (panel != null) yield return (plugin.Name, panel);
-            }
         }
 
         public void DefinitionSaved(DefinitionSaved saved) => Raise(p => p.OnDefinitionSaved(saved), "OnDefinitionSaved");

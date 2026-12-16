@@ -1,4 +1,4 @@
-using AppRefiner.Plugins;
+﻿using AppRefiner.Plugins;
 
 namespace AppRefiner.CodeAssist
 {
@@ -16,6 +16,8 @@ namespace AppRefiner.CodeAssist
         {
             CodeAssistSettings.Store = host.SettingsFor(PluginName);
         }
+
+        public bool HasSettings => true;
 
         public Control? CreateSettingsPanel() => new CodeAssistSettingsPanel();
 

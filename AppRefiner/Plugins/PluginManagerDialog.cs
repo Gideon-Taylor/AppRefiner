@@ -1,4 +1,4 @@
-namespace AppRefiner.Plugins
+﻿namespace AppRefiner.Plugins
 {
     public partial class PluginManagerDialog : Form
     {
@@ -13,10 +13,45 @@ namespace AppRefiner.Plugins
         /// </summary>
         public bool PluginsRefreshed { get; private set; }
 
-        public PluginManagerDialog(string pluginDirectory)
+        private readonly PluginHost? _pluginHost;
+        private readonly Button btnConfigure;
+
+        public PluginManagerDialog(string pluginDirectory, PluginHost? pluginHost = null)
         {
             InitializeComponent();
             _pluginDirectory = pluginDirectory;
+            _pluginHost = pluginHost;
+
+            // Configure...: the selected plugin's settings, in a window of their own
+            btnConfigure = new Button
+            {
+                Text = "Configure...",
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
+                Location = new Point(btnSave.Left - 91, btnSave.Top),
+                Size = new Size(85, btnSave.Height),
+                Enabled = false,
+                UseVisualStyleBackColor = true
+            };
+            btnConfigure.Click += (s, e) => ConfigureSelected();
+            Controls.Add(btnConfigure);
+            lstPlugins.SelectedIndexChanged += (s, e) => btnConfigure.Enabled = SelectedConfigurable().Any();
+            lstPlugins.DoubleClick += (s, e) => ConfigureSelected();
+        }
+
+        /// <summary>The plugins in the selected row's DLL that have settings.</summary>
+        private IEnumerable<IAppRefinerPlugin> SelectedConfigurable()
+        {
+            if (_pluginHost == null || lstPlugins.SelectedItems.Count == 0) return [];
+            if (lstPlugins.SelectedItems[0].Tag is not PluginMetadata meta) return [];
+            return _pluginHost.Plugins.Where(p =>
+                string.Equals(p.GetType().Assembly.GetName().Name, meta.AssemblyName, StringComparison.OrdinalIgnoreCase)
+                && p.HasSettings);
+        }
+
+        private void ConfigureSelected()
+        {
+            foreach (var plugin in SelectedConfigurable())
+                PluginSettingsWindow.Show(plugin, this);
         }
 
         private void PluginManagerDialog_Load(object sender, EventArgs e)
@@ -41,6 +76,9 @@ namespace AppRefiner.Plugins
                 item.SubItems.Add(plugin.LanguageExtensionCount.ToString());
                 item.SubItems.Add(plugin.FilePath.Replace($@"{_pluginDirectory}\",""));
                 item.Tag = plugin;
+                if (_pluginHost != null && _pluginHost.Plugins.Any(p => p.HasSettings &&
+                        string.Equals(p.GetType().Assembly.GetName().Name, plugin.AssemblyName, StringComparison.OrdinalIgnoreCase)))
+                    item.ToolTipText = "Has settings: double-click or Configure...";
 
                 lstPlugins.Items.Add(item);
             }
@@ -91,6 +129,7 @@ namespace AppRefiner.Plugins
                 Cursor = Cursors.WaitCursor;
                 int count = PluginManager.LoadPlugins(txtPluginDirectory.Text);
                 PluginsRefreshed = true;
+                _pluginHost?.Load();
                 RefreshPluginList();
                 MessageBox.Show($"Successfully loaded {count} plugin assemblies.",
                     "Plugins Loaded", MessageBoxButtons.OK, MessageBoxIcon.Information);
