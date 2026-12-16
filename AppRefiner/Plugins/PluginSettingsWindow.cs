@@ -1,4 +1,4 @@
-namespace AppRefiner.Plugins
+﻿namespace AppRefiner.Plugins
 {
     /// <summary>A plugin's settings panel in a window of its own, titled with the plugin's name. One window per plugin.</summary>
     internal sealed class PluginSettingsWindow : Form
@@ -25,6 +25,16 @@ namespace AppRefiner.Plugins
             var window = new PluginSettingsWindow(plugin.Name, panel);
             open[plugin.Name] = window;
             window.FormClosed += (s, e) => open.Remove(plugin.Name);
+            // CenterParent only applies to ShowDialog: center on the owner ourselves, kept on its screen
+            if (owner is Control parent)
+            {
+                var bounds = parent.RectangleToScreen(parent.ClientRectangle);
+                var area = Screen.FromControl(parent).WorkingArea;
+                int x = Math.Clamp(bounds.Left + (bounds.Width - window.Width) / 2, area.Left, Math.Max(area.Left, area.Right - window.Width));
+                int y = Math.Clamp(bounds.Top + (bounds.Height - window.Height) / 2, area.Top, Math.Max(area.Top, area.Bottom - window.Height));
+                window.StartPosition = FormStartPosition.Manual;
+                window.Location = new Point(x, y);
+            }
             window.Show(owner);
         }
 
