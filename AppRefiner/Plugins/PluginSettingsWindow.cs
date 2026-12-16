@@ -1,18 +1,10 @@
 ﻿namespace AppRefiner.Plugins
 {
-    /// <summary>A plugin's settings panel in a window of its own, titled with the plugin's name. One window per plugin.</summary>
+    /// <summary>A plugin's settings panel in a modal window of its own, titled with the plugin's name.</summary>
     internal sealed class PluginSettingsWindow : Form
     {
-        private static readonly Dictionary<string, PluginSettingsWindow> open = new(StringComparer.OrdinalIgnoreCase);
-
         public static void Show(IAppRefinerPlugin plugin, IWin32Window owner)
         {
-            if (open.TryGetValue(plugin.Name, out var existing) && !existing.IsDisposed)
-            {
-                existing.Activate();
-                return;
-            }
-
             Control? panel;
             try { panel = plugin.CreateSettingsPanel(); }
             catch (Exception ex)
@@ -22,20 +14,8 @@
             }
             if (panel == null) return;
 
-            var window = new PluginSettingsWindow(plugin.Name, panel);
-            open[plugin.Name] = window;
-            window.FormClosed += (s, e) => open.Remove(plugin.Name);
-            // CenterParent only applies to ShowDialog: center on the owner ourselves, kept on its screen
-            if (owner is Control parent)
-            {
-                var bounds = parent.RectangleToScreen(parent.ClientRectangle);
-                var area = Screen.FromControl(parent).WorkingArea;
-                int x = Math.Clamp(bounds.Left + (bounds.Width - window.Width) / 2, area.Left, Math.Max(area.Left, area.Right - window.Width));
-                int y = Math.Clamp(bounds.Top + (bounds.Height - window.Height) / 2, area.Top, Math.Max(area.Top, area.Bottom - window.Height));
-                window.StartPosition = FormStartPosition.Manual;
-                window.Location = new Point(x, y);
-            }
-            window.Show(owner);
+            using var window = new PluginSettingsWindow(plugin.Name, panel);
+            window.ShowDialog(owner);
         }
 
         private PluginSettingsWindow(string name, Control panel)
