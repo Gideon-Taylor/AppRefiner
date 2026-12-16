@@ -326,6 +326,7 @@ function Invoke-Signing {
     # Core AppRefiner binaries
     $filesToSign = @(
         (Join-Path $TargetDir "AppRefiner.dll"),
+        (Join-Path $TargetDir "AppRefiner.Core.dll"),
         (Join-Path $TargetDir "AppRefiner.exe"),
         (Join-Path $TargetDir "AppRefinerHook.dll"),
         (Join-Path $TargetDir "PeopleCodeParser.SelfHosted.dll"),
