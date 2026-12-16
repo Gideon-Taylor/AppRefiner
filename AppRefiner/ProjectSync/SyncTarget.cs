@@ -64,7 +64,7 @@ namespace AppRefiner.ProjectSync
             }
 
             return new SyncTarget(dataManager, state,
-                new SyncContext(baseDir, appDesigner.DBName, oprid, toolsRelease, SyncFilter.FromSettings()));
+                new SyncContext(baseDir, appDesigner.DBName, oprid, toolsRelease, SyncSettings.Filter()));
         }
     }
 
@@ -95,5 +95,14 @@ namespace AppRefiner.ProjectSync
             Settings.Default.Save();
             return path;
         }
+    }
+
+    /// <summary>Project sync's settings in AppRefiner (Project Tools tab).</summary>
+    public static class SyncSettings
+    {
+        /// <summary>The name filter from the Project Tools tab (prefixes, PeopleTools definitions).</summary>
+        public static SyncFilter Filter() => new(
+            SyncFilter.ParsePrefixes(Settings.Default.ProjectSyncPrefix),
+            Settings.Default.ProjectSyncIncludePeopleTools);
     }
 }

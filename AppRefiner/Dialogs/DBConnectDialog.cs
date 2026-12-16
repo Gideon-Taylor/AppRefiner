@@ -1426,7 +1426,7 @@ namespace AppRefiner.Dialogs
                             DataManager = new SqlServerPeopleSoftDataManager(connectionString, namespaceForConnection);
                             break;
                         case SamProxyType:
-                            DataManager = new SqlProxyDataManager(new SqlProxyDbConnection(appDesignerProcess!));
+                            DataManager = new SqlProxyDataManager(new SqlProxyDbConnection(() => AppDesignerSqlProxy.TryAttach(appDesignerProcess!)));
                             break;
                     }
 

@@ -57,9 +57,18 @@ namespace AppRefiner.CodeAssist
         /// <summary><see cref="AfterManagedWrite(IDataManager?, ITypeMetadataResolver?, ManagedPlan)"/> for the caches of <paramref name="appDesigner"/>'s connection.</summary>
         public static void AfterManagedWrite(AppDesignerProcess appDesigner, ManagedPlan plan)
         {
-            string why = $"managed {plan.Action} of {plan.Display}";
-            DefinitionCaches.Evict(appDesigner, ForPlan(plan), why);
-            DefinitionCaches.ForgetSyncCopies(why);
+            IDataManager? dataManager = null;
+            ITypeMetadataResolver? resolver = null;
+            try
+            {
+                dataManager = appDesigner.DataManager;
+                resolver = appDesigner.TypeResolver;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, "ManagedWriteCaches: reading the App Designer process's caches failed");
+            }
+            AfterManagedWrite(dataManager, resolver, plan);
         }
     }
 }

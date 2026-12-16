@@ -18,7 +18,7 @@ namespace AppRefiner.Database.SqlProxy
     /// </remarks>
     public sealed class SqlProxyDbConnection : IDbConnection
     {
-        private readonly AppDesignerProcess process;
+        private readonly Func<SqlProxy?> connect;
         private SqlProxy? proxy;
         private ConnectionState state = ConnectionState.Closed;
 
@@ -30,9 +30,10 @@ namespace AppRefiner.Database.SqlProxy
         public int DefaultMaxRows { get; set; } = 5000;
         public uint DefaultStringColumnChars { get; set; } = 512;
 
-        public SqlProxyDbConnection(AppDesignerProcess process, SqlProxyDialect dialect = SqlProxyDialect.Oracle)
+        /// <param name="connect">Makes a connected proxy, or null when it can't (App Designer: <c>AppDesignerSqlProxy.TryAttach</c>).</param>
+        public SqlProxyDbConnection(Func<SqlProxy?> connect, SqlProxyDialect dialect = SqlProxyDialect.Oracle)
         {
-            this.process = process ?? throw new ArgumentNullException(nameof(process));
+            this.connect = connect ?? throw new ArgumentNullException(nameof(connect));
             Dialect = dialect;
         }
 
@@ -49,12 +50,12 @@ namespace AppRefiner.Database.SqlProxy
             }
 
             proxy?.Dispose();
-            proxy = SqlProxy.TryAttach(process);
+            proxy = connect();
             if (proxy == null)
             {
                 state = ConnectionState.Closed;
                 throw new InvalidOperationException(
-                    "Failed to attach SQL proxy to App Designer (hooks installed and process signed on?)");
+                    "Failed to connect the SQL proxy (App Designer: hooks installed and process signed on?)");
             }
 
             var pong = proxy.Ping();

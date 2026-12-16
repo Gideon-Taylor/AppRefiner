@@ -18,7 +18,7 @@ namespace AppRefiner.Commands.BuiltIn
             {
                 mainForm.Invoke(() =>
                 {
-                    Debug.ShowIndicatorPanel(mainForm.Handle, mainForm);
+                    DebugUi.ShowIndicatorPanel(mainForm.Handle, mainForm);
                 });
             }
         }

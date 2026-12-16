@@ -386,16 +386,6 @@ namespace AppRefiner.Dialogs
     }
 
     /// <summary>
-    /// Enum representing the type of debug message
-    /// </summary>
-    public enum DebugMessageType
-    {
-        Info,
-        Warning,
-        Error
-    }
-
-    /// <summary>
     /// Class representing a debug message
     /// </summary>
     public class DebugMessage

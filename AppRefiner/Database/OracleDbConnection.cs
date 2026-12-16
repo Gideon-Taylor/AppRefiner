@@ -50,13 +50,16 @@ namespace AppRefiner.Database
         /// Creates a new Oracle connection
         /// </summary>
         /// <param name="connectionString">Connection string to use</param>
+        /// <summary>The TNS_ADMIN folder the user set (AppRefiner's setting), or null/empty for none. The host sets it at startup.</summary>
+        public static Func<string?> TnsAdmin { get; set; } = () => null;
+
         public OracleDbConnection(string connectionString)
         {
             _connection = new OracleConnection(connectionString);
             /* If TNS_ADMIN setting is populated, set it here */
-            if (!string.IsNullOrEmpty(Properties.Settings.Default.TNS_ADMIN))
+            if (!string.IsNullOrEmpty(TnsAdmin()))
             {
-                string TNS_ADMIN = Properties.Settings.Default.TNS_ADMIN;
+                string TNS_ADMIN = TnsAdmin();
 
                 // OracleConfiguration.TnsAdmin is a PROCESS-GLOBAL setting that becomes
                 // immutable once ANY Oracle connection has been opened in the process —
@@ -222,9 +225,9 @@ namespace AppRefiner.Database
         /// <returns>The full path to tnsnames.ora, or null if not found</returns>
         private static string? GetTnsNamesPath()
         {
-            if (!string.IsNullOrEmpty(Properties.Settings.Default.TNS_ADMIN))
+            if (!string.IsNullOrEmpty(TnsAdmin()))
             {
-                return Path.Combine(Properties.Settings.Default.TNS_ADMIN, "tnsnames.ora");
+                return Path.Combine(TnsAdmin(), "tnsnames.ora");
             }
 
             // Check TNS_ADMIN environment variable first

@@ -8,6 +8,8 @@ namespace AppRefiner
         [STAThread]
         static void Main()
         {
+            DebugUi.Install();
+            Database.OracleDbConnection.TnsAdmin = () => Properties.Settings.Default.TNS_ADMIN;
             // To customize application configuration such as set high DPI settings or default font,
             // see https://aka.ms/applicationconfiguration.
             Application.EnableVisualStyles();
