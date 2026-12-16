@@ -123,8 +123,8 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - Files under `.refs/` are read-only context; changes there are never applied.
 - How changes get into App Designer: the developer reviews each changed file. PeopleCode (`.pcode`)
   is put into the program's App Designer editor for them to check and save. AppRefiner applies fields,
-  records, SQL and HTML objects, App Engine programs, pages, components, menus, portal folders and
-  content references, permission lists, roles and the
+  records, SQL and HTML objects, App Engine programs, process definitions, recurrences and jobs,
+  pages, components, menus, portal folders and content references, permission lists, roles and the
   REST kinds itself: see the sections below. Other definition YAML is applied by hand, so treat it
   mainly as reference: when the code needs another definition changed or created, ask for it with
   `request_definition_work` (below) when it's available; otherwise describe it in
@@ -254,6 +254,58 @@ Names: an App Engine program has at most 12 characters (A-Z, 0-9 and _), a secti
   them together.
 - Don't rename sections or steps in place: a rename is a delete and a create (delete the old step and add the new
   one, or delete the old section file and create the new one).
+
+## Changing process definitions, recurrences and jobs
+
+`process_definitions/<TYPE>/<NAME>.yaml`, `recurrences/<NAME>.yaml` and `job_definitions/<NAME>.yaml` are applied by
+AppRefiner too: create, edit or delete them and submit them. Submit them with what they name: review applies an App
+Engine program first, then the recurrence, then the process, then the job (a nested job before the job that runs it). These
+definitions are maintained in PIA (PeopleTools > Process Scheduler), not App Designer: set there what a file can't.
+
+- Names: a process name has at most 12 characters and a recurrence name at most 30; job names are at most 8
+  characters. A `description` holds at most 30. The file name is the definition's name, so `process:`,
+  `recurrence:` or `job:` must match it, and a process's `type:` must match its `<TYPE>` folder and be a process
+  type the database has. Names aren't renamed and a type can't change: a rename is a delete and a create (delete
+  the old file and create the new one). New process and job names are upper case (a lower-case letter is refused);
+  recurrence names keep their case.
+- A new process or job: start from a similar definition (get it with `get_definition`) and change what differs: a
+  create leaves what the file doesn't give blank or 0, priority, run location and output codes included.
+- A process: an `Application Engine` process runs the App Engine program of its own name, so a new one needs that
+  program in the database or its `app_engines/<AE>/program.yaml` in your changes. Its `recurrence` and each of its
+  `components` must exist or be in the same submission. Its `long_description` is saved too (jobs have none).
+- A job: `type` is `PSJob` (or leave it out). Its `steps` run in file order: the `step:` numbers are rewritten to 1,
+  2, 3... (with a warning when they weren't). Each step's process (`type` and `process`) or nested job
+  (`type: PSJob`) must exist or be in the same submission, and so must its `recurrence`, `recovery_process` and
+  `components`. A job that runs itself, directly or through its nested jobs, is refused. Removing `retention_days`
+  turns the job's retention override off; the days stay stored. A step's `run_always: true` saves 1; a synced
+  `run_always_code` (delivered steps hold 2) is saved as it is: keep it, and don't give both.
+- Processes and jobs: a process group no permission list has gives a warning: nobody can run the process or job
+  until a permission list has it.
+- A recurrence: `days` is a list of `sun`, `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, or `every day`; `weeks` is a
+  list of weeks of the month, 1 to 6 (left out: every week). `starts` is `YYYY-MM-DD HH:MM`; a new recurrence
+  needs it (every delivered recurrence has a start), and it can't be removed once set. `skip_dates` (it doesn't run) and `extra_run_dates` (it also runs) are lists: each entry a date
+  `YYYY-MM-DD`, or a map with `date` and `description`, `until` (`YYYY-MM-DD`) or `until_year`. `reschedule_code`,
+  `adjust_days` and `adjust_code` go only on skip dates. Each date once per list.
+- Lists (`components`, `process_groups`, `notify`, `distribute_to`, `event_messages`, `steps`, the date lists): one
+  you change is saved whole, as the file has it; one you leave as synced isn't touched. List each entry once (steps
+  may repeat a process). Event message `text` is saved only for a custom message: give it `schedule_message_code: 2`;
+  text with another code is refused. A process's `notify` can't change while a stored notify row has status
+  notifications set (on hold, queued...: files don't carry them): put it back as synced and change it in PIA
+  (PeopleTools > Process Scheduler).
+- Codes (the `*_code` values, `ib_message_log_level`, a job's `run_mode` or `run_control_security` as `code_N`)
+  must be values the database already uses (or ones AppRefiner has checked save); any other is refused, so set it
+  in PIA (PeopleTools > Process Scheduler). Setting `output.format_code` to 99 is refused (the manager stores
+  something else); leave a synced 99 as it is.
+- Refused when a file sets or changes them, so set this in PIA (PeopleTools > Process Scheduler): `retry_count`,
+  `max_concurrent` and `timeout_minutes` (processes and jobs) and a recurrence's `ends`, which AppRefiner hasn't
+  verified save. Leave `owner_id` out: these definitions don't store it.
+- Deleting a definition something still uses waits for, or is refused by, what uses it: a recurrence a process, job
+  or schedule names; a process a job's step, a job's recovery process or a schedule runs; a job another job or a
+  schedule runs; an App Engine program its Application Engine process runs; a component a process or job lists. It
+  waits when your changes edit or delete the file that uses it so that it no longer does (that file is applied
+  first), so a job, its processes and their recurrence can be deleted in one submission; an App Engine program waits
+  only for its process's file to be deleted. Otherwise the delete is refused. Schedules aren't changed from files: a
+  delete a schedule still names is refused, so change the schedule in PIA first.
 
 ## Building a REST service
 

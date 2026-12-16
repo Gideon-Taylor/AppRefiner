@@ -110,6 +110,7 @@ namespace AppRefiner.ProjectSync
                 References.ReferenceKind.Component => First(Check("component", parts[0], 18), parts.Length > 1 ? Check("market", parts[1], 3) : null),
                 References.ReferenceKind.AppEngine => Check("App Engine program", name, 12),
                 References.ReferenceKind.JobDefinition => Check("job", name, 8),
+                References.ReferenceKind.ProcessDefinition => References.DefinitionReference.ProcessKeys(name) is { } processKeys ? Check("process", processKeys[1], 12) : null,
                 References.ReferenceKind.MessageCatalogEntry => null,
                 _ => Check("definition", name, 30),
             };
