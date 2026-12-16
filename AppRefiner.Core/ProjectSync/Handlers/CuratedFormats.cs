@@ -474,7 +474,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("process", keys[1])
                 .Set("type", keys[0])
                 .Set("description", p?.Text("descr"))
-                .Set("long_description", p?.Text("descrlong"))
+                .Set("long_description", p?.Text("descrlong")) // PRCSDEFN has DESCRLONG (a CLOB); PRCSJOBDEFN doesn't
                 .Set("category", p?.Text("prcscategory"))
                 .Set("priority", p?.Int("prcspriority"))
                 .Set("run_location_code", p?.Int("runlocation"))
@@ -491,20 +491,15 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("destination_source_code", p?.Int("outdestsrc"))
                     .Set("format_code", p?.Int("outdestformat")))
                 .Set("ib_message_log_level", p?.Text("ptprcsibmsgsloglev"))
-                .Set("owner_id", p?.Text("objectownerid"))
                 .Set("components", rows.Rows("PRCSDEFNPNL").Select(r => r.Text("pnlgrpname")).OfType<string>().ToList())
                 .Set("process_groups", rows.Rows("PRCSDEFNGRP").Select(r => r.Text("prcsgrp")).OfType<string>().ToList())
                 .Set("recurrence", p?.Text("recurname"))
-                .Set("event_messages", rows.Rows("PRCSDEFNMESSAGE").Select(m => new YamlMap()
-                    .Set("event_code", m.Text("prcseventtype"))
-                    .Set("message_set", m.Int("message_set_nbr") is > 0 and var ms ? ms : null)
-                    .Set("message_number", m.Int("message_nbr") is > 0 and var mn ? mn : null)
-                    .Set("text", m.Text("msgtext") ?? m.Text("descrlong"))).ToList());
+                .Set("event_messages", EventMessages(rows.Rows("PRCSDEFNMESSAGE")));
             p?.Skip("cmdlinetype", "parmlisttype", "filedepend", "prcsshowurl", "sqrrtflag", "timestenmode", "workingdirtype",
                 "timeoutmaxmins", "pt_retentiondays", "pt_prcs_runcntlsec", "pt_prcs_en_gen_run");
             doc.Set("notify", Notify(rows.Rows("PRCSDEFNNOTIFY")))
                .Set("distribute_to", Distribution(rows.Rows("PRCSDEFNCNTDIST")));
-            foreach (var table in new[] { "PRCSDEFNURL", "PRCSDEFNXFER", "PRCSDEFNOVRD" })
+            foreach (var table in new[] { "PRCSDEFNURL", "PRCSDEFNXFER", "PRCSDEFNCOND", "PRCSDEFNMETA", "PRCSDEFNURLKEY" })
                 rows.Rows(table); // reported if they have rows
             return new FormatResult(doc, Array.Empty<SyncFile>());
         }
@@ -534,10 +529,41 @@ namespace AppRefiner.ProjectSync.Handlers
                     ? new YamlMap().Set("every", r.Int("repeatrecurrence")).Set("unit_code", r.Int("repeatunit"))
                         .Set("for", r.Int("duration")).Set("for_unit_code", r.Int("durationunit"))
                     : null)
-                .Set("exception_dates", rows.Rows("PRCSRECUREXMPT").Concat(rows.Rows("PRCSRECURDATE"))
-                    .Select(x => x.Text("exemptdate") ?? x.Text("recurdate")).OfType<string>().ToList());
+                .Set("skip_dates", RecurrenceDates(rows.Rows("PRCSRECUREXEMPT")))
+                .Set("extra_run_dates", RecurrenceDates(rows.Rows("PRCSRECURDATE")));
             r?.Skip("recurdayspcl", "repeatunit", "duration", "durationunit");
             return new FormatResult(doc, Array.Empty<SyncFile>());
+        }
+
+        /// <summary>
+        /// Skip dates (PRCSRECUREXEMPT) or extra run dates (PRCSRECURDATE) by date: a plain
+        /// <c>YYYY-MM-DD</c>, or a map when a description or a non-default until / reschedule / adjust
+        /// column is stored (codes kept as stored numbers). Both tables keep the date in RECUR_DATE.
+        /// </summary>
+        private static List<object> RecurrenceDates(IReadOnlyList<RowView> rows) => rows
+            .Select(x => (Date: PsDate(x.Text("recur_date")), Row: x))
+            .Where(x => x.Date != null)
+            .OrderBy(x => x.Date, StringComparer.Ordinal)
+            .Select(x =>
+            {
+                var map = new YamlMap()
+                    .Set("date", x.Date)
+                    .Set("description", x.Row.Text("recurdescr"))
+                    .Set("until", PsDate(x.Row.Text("recuruntil")))
+                    .Set("until_year", x.Row.Int("recuruntilyear") is > 0 and var year ? year : null)
+                    .Set("reschedule_code", x.Row.Int("reschedoptiontype") is > 0 and var resched ? resched : null)
+                    .Set("adjust_days", x.Row.Int("adjustdays") is { } adjust and not 0 ? adjust : null) // negative: days before
+                    .Set("adjust_code", x.Row.Int("adjustoption") is > 0 and var option ? option : null);
+                return map.Count == 1 ? (object)x.Date! : map;
+            })
+            .ToList();
+
+        /// <summary>The date part (YYYY-MM-DD) of a stored date or datetime; anything else unchanged.</summary>
+        private static string? PsDate(string? value)
+        {
+            if (value == null) return null;
+            var m = System.Text.RegularExpressions.Regex.Match(value.Trim(), @"^\d{4}-\d{2}-\d{2}");
+            return m.Success ? m.Value : value.Trim();
         }
 
         /// <summary>PeopleSoft datetime text (2024-10-13-00.01.00.000000) as 2024-10-13 00:01; anything else unchanged.</summary>
@@ -559,7 +585,6 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("job", keys[0])
                 .Set("type", j?.Text("prcstype"))
                 .Set("description", j?.Text("descr"))
-                .Set("long_description", j?.Text("descrlong"))
                 .Set("category", j?.Text("prcscategory"))
                 .Set("priority", j?.Int("jobpriority"))
                 .Set("run_mode", JobRunMode(j?.Text("jobrunmode")))
@@ -576,41 +601,72 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("job_notification_overrides_processes", j?.FlagIfSet("notifyprcsovrd"))
                 .Set("job_distribution_overrides_processes", j?.FlagIfSet("cntdistprcsovrd"))
                 .Set("override_default_values", j?.FlagIfSet("overridedfltvalue"))
-                .Set("generic_run_control", j?.FlagIfSet("pt_prcs_en_gen_run"))
-                .Set("run_control_security", j?.FlagIfSet("pt_prcs_runcntlsec"))
+                .Set("generic_run_control", j?.FlagIfSet("pt_prcs_en_gen_run")) // stored Y / N
+                .Set("run_control_security", RunControlSecurity(j?.Text("pt_prcs_runcntlsec")))
                 .Set("email", new YamlMap()
                     .Set("to", j?.Text("emailid"))
-                    .Set("from_override", j?.Text("pt_ovrdfromemailid")))
+                    .Set("from_override", j?.FlagIfSet("pt_ovrdfromemailid"))) // a flag (1 / 0), not an address
                 .Set("steps", rows.Rows("PRCSJOBITEM").OrderBy(s => s.Int("prcsjobseq") ?? 0).Select(s => new YamlMap()
                     .Set("step", s.Int("prcsjobseq"))
                     .Set("type", s.Text("prcstype"))
                     .Set("process", s.Text("prcsname"))
-                    .Set("run_always", s.FlagIfSet("runalways"))).ToList())
+                    .Set("run_always", s.FlagIfSet("runalways"))
+                    .Set("run_always_code", RunAlwaysCode(s.Int("runalways")))).ToList())
                 .Set("components", rows.Rows("PRCSJOBPNL").Select(r => r.Text("pnlgrpname")).OfType<string>().ToList())
                 .Set("process_groups", rows.Rows("PRCSJOBGRP").Select(r => r.Text("prcsgrp")).OfType<string>().ToList())
-                .Set("event_messages", rows.Rows("PRCSJOBMESSAGE").Select(m => new YamlMap()
-                    .Set("event_code", m.Text("prcseventtype"))
-                    .Set("message_set", m.Int("message_set_nbr") is > 0 and var ms ? ms : null)
-                    .Set("message_number", m.Int("message_nbr") is > 0 and var mn ? mn : null)
-                    .Set("text", m.Text("msgtext") ?? m.Text("descrlong"))).ToList());
+                .Set("event_messages", EventMessages(rows.Rows("PRCSJOBMESSAGE")));
             doc.Set("notify", Notify(rows.Rows("PRCSJOBNOTIFY")))
                .Set("distribute_to", Distribution(rows.Rows("PRCSJOBCNTDIST")));
             j?.Skip("pt_retentiondays");
             return new FormatResult(doc, Array.Empty<SyncFile>());
         }
 
-        /// <summary>Process / job notification recipients (PRCS*NOTIFY): who, and on which outcomes.</summary>
+        /// <summary>
+        /// Process / job notification recipients (PRCS*NOTIFY): who, on which outcomes, and whether the
+        /// row is disabled. The outcome columns hold the Actions bit when set (NOTIFYONERROR 1,
+        /// NOTIFYONSUCCESS 2), so any non-zero value is on. The PTPS* status slots aren't written; a
+        /// row with one set is reported.
+        /// </summary>
         private static List<YamlMap> Notify(IReadOnlyList<RowView> rows) => rows.Select(n => new YamlMap()
             .Set("id", n.Text("distid"))
             .Set("id_type_code", n.Int("distidtype"))
-            .Set("on_error", n.FlagIfSet("notifyonerror"))
-            .Set("on_warning", n.FlagIfSet("notifyonwarning"))
-            .Set("on_success", n.FlagIfSet("notifyonsuccess"))).ToList();
+            .Set("on_error", OutcomeSet(n, "notifyonerror"))
+            .Set("on_warning", OutcomeSet(n, "notifyonwarning"))
+            .Set("on_success", OutcomeSet(n, "notifyonsuccess"))
+            .Set("disabled", n.FlagIfSet("notifydisabled"))).ToList();
+
+        /// <summary>
+        /// Event messages (PRCSDEFNMESSAGE / PRCSJOBMESSAGE): the event, SCHDLMSGTYPE as schedule_message_code
+        /// (0 Default not written, 1 message catalog, 2 custom text), the catalog entry, and the custom text (TEXT254).
+        /// </summary>
+        private static List<YamlMap> EventMessages(IReadOnlyList<RowView> rows) => rows.Select(m => new YamlMap()
+            .Set("event_code", m.Text("prcseventtype"))
+            .Set("schedule_message_code", m.Int("schdlmsgtype") is > 0 and var type ? type : null)
+            .Set("message_set", m.Int("message_set_nbr") is > 0 and var ms ? ms : null)
+            .Set("message_number", m.Int("message_nbr") is > 0 and var mn ? mn : null)
+            .Set("text", m.Text("text254"))).ToList();
 
         /// <summary>Output distribution (PRCS*CNTDIST): user or role ids the output goes to.</summary>
         private static List<YamlMap> Distribution(IReadOnlyList<RowView> rows) => rows.Select(d => new YamlMap()
             .Set("id", d.Text("distid"))
             .Set("id_type_code", d.Int("distidtype"))).ToList();
+
+        /// <summary>A notify outcome column: on when it holds its bit (1, 2) or Y; null otherwise.</summary>
+        private static bool? OutcomeSet(RowView row, string column) => row.Int(column) is > 0 || row.Flag(column) == true ? true : null;
+
+        /// <summary>
+        /// PRCSJOBITEM.RUNALWAYS other than 0 and 1 (run_always: true): delivered rows also hold 2, which a steps
+        /// rebuild must write back. Blank and 0 write nothing.
+        /// </summary>
+        private static int? RunAlwaysCode(int? code) => code is null or 0 or 1 ? null : code;
+
+        /// <summary>PT_PRCS_RUNCNTLSEC (xlat): 0 Process (not written), 1 Full.</summary>
+        private static string? RunControlSecurity(string? code) => code?.Trim() switch
+        {
+            null or "0" => null,
+            "1" => "full",
+            var other => $"code_{other}",
+        };
 
         /// <summary>JOBRUNMODE: 0 serial, 1 parallel.</summary>
         private static string? JobRunMode(string? code) => code?.Trim() switch

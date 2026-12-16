@@ -1,19 +1,41 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Process scheduler recurrence",
-  "description": "recurrences/<NAME>.yaml (PRCSRECUR, PRCSRECUREXMPT, PRCSRECURDATE). Values named *_code are stored codes not decoded yet; keep them as numbers.",
+  "description": "recurrences/<NAME>.yaml (PRCSRECUR, PRCSRECUREXEMPT, PRCSRECURDATE). Applied by AppRefiner: create, edit or delete the file and submit it (the agent guide says how). The file name is the recurrence name (at most 30 characters); a rename is a delete and a create. A delete waits for, or is refused by, the processes, jobs and schedules that still name it. Values named *_code are stored codes not decoded yet; keep them as numbers, and use only values the database already uses.",
   "type": "object",
   "additionalProperties": false,
   "required": ["recurrence"],
+  "definitions": {
+    "date_entry": {
+      "description": "A date, YYYY-MM-DD; or a map with the date and a description, until or until_year (and, on skip dates only, reschedule / adjust values). Each date once per list.",
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["date"],
+          "properties": {
+            "date": { "type": "string" },
+            "description": { "type": "string", "description": "RECURDESCR." },
+            "until": { "type": "string", "description": "RECURUNTIL, YYYY-MM-DD." },
+            "until_year": { "type": "integer", "description": "RECURUNTILYEAR." },
+            "reschedule_code": { "type": "integer", "description": "RESCHEDOPTIONTYPE (skip dates only): 1 Calculated, 2 Specified, 3 Business." },
+            "adjust_days": { "type": "integer", "description": "ADJUSTDAYS (skip dates only); may be negative." },
+            "adjust_code": { "type": "integer", "description": "ADJUSTOPTION (skip dates only): 1 before, 2 after." }
+          }
+        }
+      ]
+    }
+  },
   "properties": {
     "recurrence": { "type": "string" },
     "description": { "type": "string" },
     "pattern_code": { "type": "integer", "description": "Raw RECURTYPE (daily, weekly, monthly...)." },
     "every": { "type": "integer", "description": "Run every N of the pattern's unit." },
-    "starts": { "type": "string", "description": "YYYY-MM-DD HH:MM." },
-    "ends": { "type": "string", "description": "YYYY-MM-DD HH:MM." },
+    "starts": { "type": "string", "description": "YYYY-MM-DD HH:MM. A new recurrence needs it (every delivered recurrence has a start); can't be removed once set." },
+    "ends": { "type": "string", "description": "YYYY-MM-DD HH:MM. Refused when a file sets or changes it (AppRefiner hasn't verified it saves): set this in PIA (PeopleTools > Process Scheduler)." },
     "days": {
-      "description": "Days of the week it runs on.",
+      "description": "Days of the week it runs on: a list of sun .. sat, or every day.",
       "anyOf": [
         { "const": "every day" },
         { "type": "array", "items": { "enum": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] } }
@@ -21,7 +43,7 @@
     },
     "weeks": {
       "type": "array",
-      "description": "Weeks of the month it runs in (absent = every week).",
+      "description": "Weeks of the month it runs in, 1 to 6 (absent = every week).",
       "items": { "type": "integer", "enum": [1, 2, 3, 4, 5, 6] }
     },
     "day_of_month": { "type": "integer" },
@@ -38,6 +60,15 @@
         "for_unit_code": { "type": "integer" }
       }
     },
-    "exception_dates": { "type": "array", "items": { "type": "string" } }
+    "skip_dates": {
+      "type": "array",
+      "description": "Dates it doesn't run on (PRCSRECUREXEMPT).",
+      "items": { "$ref": "#/definitions/date_entry" }
+    },
+    "extra_run_dates": {
+      "type": "array",
+      "description": "Dates it also runs on (PRCSRECURDATE).",
+      "items": { "$ref": "#/definitions/date_entry" }
+    }
   }
 }

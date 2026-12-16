@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Process scheduler job definition",
-  "description": "job_definitions/<NAME>.yaml (PRCSJOBDEFN, PRCSJOBITEM and child tables). A job runs its steps (process definitions, or other jobs of type PSJob) in order (serial) or together (parallel). Values named *_code are stored codes not decoded yet; keep them as numbers.",
+  "description": "job_definitions/<NAME>.yaml (PRCSJOBDEFN, PRCSJOBITEM and child tables). A job runs its steps (process definitions, or other jobs of type PSJob) in order (serial) or together (parallel). Applied by AppRefiner: create, edit or delete the file and submit it (the agent guide says how). Job names are at most 8 characters; the file name is the job name, and a rename is a delete and a create. A delete waits for, or is refused by, the jobs and schedules that still run the job. Values named *_code are stored codes not decoded yet; keep them as numbers, and use only values the database already uses.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -10,19 +10,16 @@
   "properties": {
     "job": {
       "type": "string",
-      "description": "PRCSJOBNAME."
+      "description": "PRCSJOBNAME, at most 8 characters, upper case; the file name."
     },
     "type": {
       "type": "string",
-      "description": "PRCSTYPE of the job.",
+      "description": "PRCSTYPE of the job: PSJob (the default when left out).",
       "examples": [
         "PSJob"
       ]
     },
     "description": {
-      "type": "string"
-    },
-    "long_description": {
       "type": "string"
     },
     "category": {
@@ -53,26 +50,30 @@
     },
     "recurrence": {
       "type": "string",
-      "description": "Default recurrence (see recurrences/)."
+      "description": "Default recurrence (recurrences/<NAME>.yaml): must exist or be in the same submission."
     },
     "retry_count": {
-      "type": "integer"
+      "type": "integer",
+      "description": "Refused when a file sets or changes it (AppRefiner hasn't verified it saves): set this in PIA (PeopleTools > Process Scheduler)."
     },
     "max_concurrent": {
-      "type": "integer"
+      "type": "integer",
+      "description": "Refused when a file sets or changes it (AppRefiner hasn't verified it saves): set this in PIA (PeopleTools > Process Scheduler)."
     },
     "timeout_minutes": {
-      "type": "integer"
+      "type": "integer",
+      "description": "Refused when a file sets or changes it (AppRefiner hasn't verified it saves): set this in PIA (PeopleTools > Process Scheduler)."
     },
     "retention_days": {
       "type": "integer",
-      "description": "Only when the job overrides the processes' retention days."
+      "description": "Only when the job overrides the processes' retention days. Removing it turns the override off; the days stay stored."
     },
     "file_name": {
       "type": "string"
     },
     "recovery_process": {
       "type": "object",
+      "description": "Give both type and process. The process must exist or be in the same submission.",
       "additionalProperties": false,
       "properties": {
         "type": {
@@ -95,31 +96,42 @@
     },
     "generic_run_control": {
       "const": true,
-      "description": "Raw PT_PRCS_EN_GEN_RUN."
+      "description": "PT_PRCS_EN_GEN_RUN stored Y (absent when N or blank)."
     },
     "run_control_security": {
-      "const": true,
-      "description": "Raw PT_PRCS_RUNCNTLSEC."
+      "description": "PT_PRCS_RUNCNTLSEC: full for 1 (Full); absent for 0 (Process, the default); code_N for any other stored value.",
+      "anyOf": [
+        {
+          "const": "full"
+        },
+        {
+          "type": "string",
+          "pattern": "^code_"
+        }
+      ]
     },
     "email": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "to": {
-          "type": "string"
+          "type": "string",
+          "description": "EMAILID: the email address."
         },
         "from_override": {
-          "type": "string"
+          "const": true,
+          "description": "PT_OVRDFROMEMAILID set (1): the job overrides the sender address. A flag, not an address."
         }
       }
     },
     "steps": {
       "type": "array",
-      "description": "Job items in run order.",
+      "description": "Job items, run in file order: the step numbers are rewritten to 1, 2, 3... Each step's process (by type and name) or nested job must exist or be in the same submission; a job that runs itself is refused.",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "type",
           "process"
         ],
         "properties": {
@@ -142,14 +154,18 @@
           },
           "run_always": {
             "const": true,
-            "description": "Run even if an earlier step failed."
+            "description": "Run even if an earlier step failed (RUNALWAYS 1). Not with run_always_code."
+          },
+          "run_always_code": {
+            "type": "integer",
+            "description": "RUNALWAYS when it holds another code (delivered steps hold 2); keep it as synced. Not with run_always."
           }
         }
       }
     },
     "components": {
       "type": "array",
-      "description": "Components (run control pages) the job can be run from.",
+      "description": "Components (run control pages) the job can be run from. Each must exist or be in the same submission.",
       "items": {
         "type": "string"
       }
@@ -170,6 +186,10 @@
           "event_code": {
             "type": "string"
           },
+          "schedule_message_code": {
+            "type": "integer",
+            "description": "SCHDLMSGTYPE: 1 message catalog (message_set / message_number), 2 custom text (text); absent for 0 (default message)."
+          },
           "message_set": {
             "type": "integer"
           },
@@ -177,7 +197,8 @@
             "type": "integer"
           },
           "text": {
-            "type": "string"
+            "type": "string",
+            "description": "TEXT254: the custom message text. Saved only with schedule_message_code 2; text with another code is refused."
           }
         }
       }
@@ -205,6 +226,10 @@
           },
           "on_success": {
             "const": true
+          },
+          "disabled": {
+            "const": true,
+            "description": "NOTIFYDISABLED: the row is kept but no notification is sent."
           }
         }
       }
