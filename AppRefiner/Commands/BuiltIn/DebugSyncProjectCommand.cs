@@ -31,7 +31,7 @@ namespace AppRefiner.Commands.BuiltIn
 
         private static string? Sync(AppDesignerProcess appDesigner)
         {
-            var target = SyncTarget.Resolve(appDesigner, out string? problem);
+            var target = SyncTargets.Resolve(appDesigner, out string? problem);
             if (target == null) return problem;
 
             var report = new ProjectSyncEngine().Sync(target.State, target.DataManager, target.Context);
@@ -67,7 +67,7 @@ namespace AppRefiner.Commands.BuiltIn
 
         private static string? Load(AppDesignerProcess appDesigner)
         {
-            var target = SyncTarget.Resolve(appDesigner, out string? problem);
+            var target = SyncTargets.Resolve(appDesigner, out string? problem);
             if (target == null) return problem;
 
             var loader = new ReferenceLoader(target.DataManager, target.Context.Filter);

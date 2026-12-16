@@ -16,37 +16,7 @@ using System.Threading.Tasks;
 
 namespace AppRefiner
 {
-    public class NullTypeMetadataResolver : ITypeMetadataResolver
-    {
-
-        protected override TypeMetadata? GetTypeMetadataCore(string qualifiedName)
-        {
-            return null;
-        }
-
-        protected override Task<TypeMetadata?> GetTypeMetadataCoreAsync(string qualifiedName)
-        {
-            return Task.FromResult<TypeMetadata?>(null);
-        }
-
-        protected override TypeInfo GetFieldTypeCore(string fieldName)
-        {
-            // For testing purposes, return AnyTypeInfo
-            return AnyTypeInfo.Instance;
-        }
-
-        protected override Task<TypeInfo> GetFieldTypeCoreAsync(string fieldName)
-        {
-            return Task.FromResult<TypeInfo>(AnyTypeInfo.Instance);
-        }
-
-        protected override List<string> GetClassesInPackageCore(string packagePath)
-        {
-            return new List<string>();
-        }
-    }
-
-    public class AppDesignerProcess
+    public class AppDesignerProcess : LiveProject.IProjectSource
     {
         public static IntPtr CallbackWindow;
         public Dictionary<IntPtr, ScintillaEditor> Editors = [];
