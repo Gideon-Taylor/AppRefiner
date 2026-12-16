@@ -126,7 +126,7 @@ namespace AppRefiner.CodeAssist
             if (IsSql)
             {
                 if (type != "SQL Definition") return false;
-                var (sqlName, sqlType) = SavedDefinition.SplitSqlCaption(name);
+                var (sqlName, sqlType) = EditorCaptions.SplitSqlCaption(name);
                 return sqlType == SqlType && SameName(sqlName, Name);
             }
             return SavedDefinition.FromCaption(caption, out _) is { } saved && saved.ObjectType == ObjectType && SameName(saved.Name, Name);

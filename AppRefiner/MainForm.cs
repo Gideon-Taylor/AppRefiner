@@ -85,6 +85,9 @@ namespace AppRefiner
         private ScintillaEditor? activeEditor = null;
         private AppDesignerProcess? activeAppDesigner = null;
         private Dictionary<uint, AppDesignerProcess> AppDesignerProcesses = [];
+        private readonly Plugins.PluginHost pluginHost;
+        private readonly HashSet<string> pluginSettingsShown = new(StringComparer.OrdinalIgnoreCase);
+
         private readonly ProjectRecoveryService projectRecovery = new(
             Settings.Default.ProjectRecoveryEnabled, Settings.Default.ProjectRecoveryRetentionDays);
 
@@ -213,6 +216,7 @@ namespace AppRefiner
         {
             this.shouldShowWhatsNew = shouldShowWhatsNew;
             InitializeComponent();
+            pluginHost = new Plugins.PluginHost(() => IsHandleCreated ? Handle : IntPtr.Zero);
 
         }
 
@@ -251,7 +255,6 @@ namespace AppRefiner
             chkAutoPairing.Checked = generalSettings.AutoPair; // Assuming chkAutoPairing corresponds to AutoPair
             chkPromptForDB.Checked = generalSettings.PromptForDB;
             chkProjectRecovery.Checked = Settings.Default.ProjectRecoveryEnabled;
-            LoadCodeAssistSettings();
             LoadProjectSyncSettings();
             numProjectRecoveryDays.Value = Math.Clamp(Settings.Default.ProjectRecoveryRetentionDays,
                 (int)numProjectRecoveryDays.Minimum, (int)numProjectRecoveryDays.Maximum);
@@ -302,7 +305,8 @@ namespace AppRefiner
             chkSystemVariables.Checked = autoSuggestSettings.SystemVariables;
 
             linterManager = new LinterManager(this, dataGridView1, lintReportPath, settingsService);
-            linterManager.InitializeLinterOptions(); // Initialize linters via the manager
+            linterManager.InitializeLinterOptions(); // Initialize linters via the manager (loads the plugin DLLs)
+            LoadPlugins();
             dataGridView1.CellPainting += dataGridView1_CellPainting; // Wire up CellPainting
 
             // Instantiate StylerManager (passing UI elements)
@@ -580,10 +584,6 @@ namespace AppRefiner
             chkPromptForDB.CheckedChanged += GeneralSetting_Changed;
             chkProjectRecovery.CheckedChanged += ProjectRecovery_CheckedChanged;
             numProjectRecoveryDays.ValueChanged += ProjectRecoveryDays_ValueChanged;
-            cboCodeAssistAgent.SelectedIndexChanged += CodeAssistAgent_SelectedIndexChanged;
-            txtCodeAssistCommand.Leave += CodeAssistCommand_Leave;
-            chkCodeAssistReferences.CheckedChanged += CodeAssistReferences_CheckedChanged;
-            chkCodeAssistMcp.CheckedChanged += CodeAssistMcp_CheckedChanged;
             txtProjectSyncFolder.Leave += ProjectSyncFolder_Leave;
             btnProjectSyncBrowse.Click += ProjectSyncBrowse_Click;
             txtProjectSyncPrefix.Leave += ProjectSyncPrefix_Leave;
@@ -1981,6 +1981,7 @@ namespace AppRefiner
             // Reinitialize all managers whenever assemblies were actually loaded,
             // regardless of whether the dialog closed via Save or Cancel/X.
             linterManager?.InitializeLinterOptions();
+            LoadPlugins();
             stylerManager?.InitializeStylerOptions();
             refactorManager?.InitializeRefactorOptions();
 
@@ -4219,50 +4220,26 @@ namespace AppRefiner
             if (chkProjectRecovery.Checked && activeAppDesigner != null) MaybeRunProjectRecovery(activeAppDesigner);
         }
 
-        private void LoadCodeAssistSettings()
+        /// <summary>Creates the plugins not created yet and shows the settings of each one that has them.</summary>
+        private void LoadPlugins()
         {
-            cboCodeAssistAgent.Items.Clear();
-            foreach (var (_, name) in AppRefiner.CodeAssist.AgentLauncher.Choices) cboCodeAssistAgent.Items.Add(name);
-            var agent = AppRefiner.CodeAssist.AgentLauncher.FromSettings();
-            int index = AppRefiner.CodeAssist.AgentLauncher.Choices.ToList().FindIndex(c => c.Agent == agent);
-            cboCodeAssistAgent.SelectedIndex = Math.Max(0, index);
-            txtCodeAssistCommand.Text = Settings.Default.CodeAssistCustomCommand;
-            txtCodeAssistCommand.Enabled = agent == AppRefiner.CodeAssist.CodingAgent.Custom;
-            chkCodeAssistReferences.Checked = Settings.Default.CodeAssistLoadReferences;
-            chkCodeAssistMcp.Checked = Settings.Default.CodeAssistMcp;
-        }
-
-        private void CodeAssistReferences_CheckedChanged(object? sender, EventArgs e)
-        {
-            if (Settings.Default.CodeAssistLoadReferences == chkCodeAssistReferences.Checked) return;
-            Settings.Default.CodeAssistLoadReferences = chkCodeAssistReferences.Checked;
-            Settings.Default.Save();
-        }
-
-        private void CodeAssistMcp_CheckedChanged(object? sender, EventArgs e)
-        {
-            if (Settings.Default.CodeAssistMcp == chkCodeAssistMcp.Checked) return;
-            Settings.Default.CodeAssistMcp = chkCodeAssistMcp.Checked;
-            Settings.Default.Save();
-        }
-
-        private void CodeAssistAgent_SelectedIndexChanged(object? sender, EventArgs e)
-        {
-            int index = cboCodeAssistAgent.SelectedIndex;
-            if (index < 0 || index >= AppRefiner.CodeAssist.AgentLauncher.Choices.Count) return;
-            var agent = AppRefiner.CodeAssist.AgentLauncher.Choices[index].Agent;
-            txtCodeAssistCommand.Enabled = agent == AppRefiner.CodeAssist.CodingAgent.Custom;
-            if (Settings.Default.CodeAssistAgent == agent.ToString()) return;
-            Settings.Default.CodeAssistAgent = agent.ToString();
-            Settings.Default.Save();
-        }
-
-        private void CodeAssistCommand_Leave(object? sender, EventArgs e)
-        {
-            string command = txtCodeAssistCommand.Text.Trim();
-            if (Settings.Default.CodeAssistCustomCommand == command) return;
-            Settings.Default.CodeAssistCustomCommand = command;
-            Settings.Default.Save();
+            pluginHost.Load();
+            foreach (var (name, panel) in pluginHost.SettingsPanels())
+            {
+                if (!pluginSettingsShown.Add(name)) { panel.Dispose(); continue; }
+                var group = new GroupBox
+                {
+                    Text = name,
+                    Width = pluginSettingsPanel.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 6,
+                    Height = panel.Height + 34,
+                    Margin = new Padding(0, 0, 0, 6),
+                };
+                panel.Location = new Point(10, 22);
+                panel.Width = group.Width - 20;
+                panel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                group.Controls.Add(panel);
+                pluginSettingsPanel.Controls.Add(group);
+            }
         }
 
         private void LoadProjectSyncSettings()
@@ -4695,54 +4672,8 @@ namespace AppRefiner
                         // typing pause isn't skipped.
                         lastStylerProcessingTime.Remove(editorToSave);
 
-                        // Code assist: the window's applied changes are in the database now. Drop
-                        // their highlight (the restyle below picks that up) and read the saved
-                        // programs back into each session folder of this App Designer.
-                        if (AppRefiner.CodeAssist.CodeAssistSession.AnyOpen && editorToSave.AppDesignerProcess == null)
-                        {
-                            Debug.Log($"CodeAssist: save of '{caption}' not read back - its App Designer instance isn't known");
-                        }
-                        if (editorToSave.Type != EditorType.PeopleCode && editorToSave.AppDesignerProcess != null)
-                        {
-                            var definitionSessions = AppRefiner.CodeAssist.CodeAssistSession.ForProcess(editorToSave.AppDesignerProcess.ProcessId);
-                            if (definitionSessions.Count == 0 && AppRefiner.CodeAssist.CodeAssistSession.AnyOpen)
-                            {
-                                Debug.Log($"CodeAssist: save in App Designer {editorToSave.AppDesignerProcess.ProcessId} not read back - " +
-                                          $"no session is bound to that instance ({AppRefiner.CodeAssist.CodeAssistSession.Describe()})");
-                            }
-                            string savedDefinitionCaption = caption;
-                            foreach (var codeAssistSession in definitionSessions)
-                            {
-                                Task.Run(async () =>
-                                {
-                                    try { await AppRefiner.CodeAssist.SaveResync.OnDefinitionSavedAsync(codeAssistSession, savedDefinitionCaption); }
-                                    catch (Exception ex) { Debug.LogException(ex, "CodeAssist: reading back a save failed"); }
-                                });
-                            }
-                        }
-                        if (editorToSave.Type == EditorType.PeopleCode && editorToSave.AppDesignerProcess != null)
-                        {
-                            var codeAssistSessions = AppRefiner.CodeAssist.CodeAssistSession.ForProcess(editorToSave.AppDesignerProcess.ProcessId);
-                            if (codeAssistSessions.Count == 0 && AppRefiner.CodeAssist.CodeAssistSession.AnyOpen)
-                            {
-                                Debug.Log($"CodeAssist: save in App Designer {editorToSave.AppDesignerProcess.ProcessId} not read back - " +
-                                          $"no session is bound to that instance ({AppRefiner.CodeAssist.CodeAssistSession.Describe()})");
-                            }
-                            if (codeAssistSessions.Count > 0)
-                            {
-                                Debug.Log($"CodeAssist: reading back save of '{caption}' into {codeAssistSessions.Count} session(s)");
-                                // The applied-change marks stay after a save (CodeAssistAppliedStyler); they go when the session closes.
-                                string savedCaption = caption;
-                                foreach (var codeAssistSession in codeAssistSessions)
-                                {
-                                    Task.Run(async () =>
-                                    {
-                                        try { await AppRefiner.CodeAssist.SaveResync.OnSavedAsync(codeAssistSession, savedCaption); }
-                                        catch (Exception ex) { Debug.LogException(ex, "CodeAssist: reading back a save failed"); }
-                                    });
-                                }
-                            }
-                        }
+                        // Plugins (code assist reads the save back into its session folders).
+                        pluginHost.DefinitionSaved(new Plugins.DefinitionSaved(editorToSave, caption, editorToSave.AppDesignerProcess));
 
                         CheckForContentChanges(editorToSave);
 
@@ -4890,23 +4821,23 @@ namespace AppRefiner
                 }
 
                 var qualifiedName = TypeInferenceRunner.DetermineQualifiedName(editor);
-                var changed = new List<CodeAssist.ChangedDefinition>();
+                var changed = new List<Services.ChangedDefinition>();
 
                 // Saving a CI's PeopleCode can change its user-defined methods: drop the cached
                 // definition and the type metadata built from it so the next lookup re-reads it.
                 var openTarget = OpenTargetBuilder.CreateFromCaption(editor.Caption);
                 if (openTarget?.Type == OpenTargetType.ComponentInterfacePeopleCode)
-                    changed.Add(new CodeAssist.ChangedDefinition(CodeAssist.ChangedKind.ComponentInterface, openTarget.Name));
+                    changed.Add(new Services.ChangedDefinition(Services.ChangedKind.ComponentInterface, openTarget.Name));
 
                 // The program itself. An app class (PKG:Class) also loses its catalog entry (the save may
                 // have created it) and its packages' class lists (wildcard imports); any program loses its
                 // type metadata and the refinements inferred from it. Other classes stay cached: they are
                 // still valid after one save.
-                changed.Add(new CodeAssist.ChangedDefinition(
-                    qualifiedName.Contains(':') ? CodeAssist.ChangedKind.AppClass : CodeAssist.ChangedKind.Program, qualifiedName));
+                changed.Add(new Services.ChangedDefinition(
+                    qualifiedName.Contains(':') ? Services.ChangedKind.AppClass : Services.ChangedKind.Program, qualifiedName));
 
-                // The same eviction a managed Apply does (CodeAssist.DefinitionCaches): one place knows the caches.
-                CodeAssist.DefinitionCaches.Evict(appDesignerProcess.DataManager, appDesignerProcess.TypeResolver, changed,
+                // The one eviction every database write goes through (Services.DefinitionCaches).
+                Services.DefinitionCaches.Evict(appDesignerProcess.DataManager, appDesignerProcess.TypeResolver, changed,
                     $"saved in the editor: {editor.Caption}");
             }
             catch (Exception ex)
@@ -5489,9 +5420,7 @@ namespace AppRefiner
                 Debug.Log($"ProjectRecovery: exit handling failed for process {processId}: {ex.Message}");
             }
 
-            // Code assist sessions of that App Designer have nothing to apply changes into any more.
-            foreach (var codeAssistSession in AppRefiner.CodeAssist.CodeAssistSession.ForProcess(processId))
-                codeAssistSession.Window?.Close();
+            pluginHost.AppDesignerExited(processId);
 
             if (!AppDesignerProcesses.TryGetValue(processId, out var process))
             {

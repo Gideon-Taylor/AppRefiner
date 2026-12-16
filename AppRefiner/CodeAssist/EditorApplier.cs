@@ -74,9 +74,8 @@ namespace AppRefiner.CodeAssist
                 if (!confirmReplace(question)) return ApplyResult.Failed("Skipped: App Designer's version was kept.");
             }
 
-            // What it held before, for the applied-lines highlight (CodeAssistAppliedStyler).
-            string key = ScintillaEditor.CodeAssistKey(editor.Caption);
-            if (!editor.CodeAssistBaselines.ContainsKey(key)) editor.CodeAssistBaselines[key] = current;
+            // What it held before, for the applied-lines highlight (ExternalChangeStyler).
+            editor.RecordExternalChange(current, CodeAssistSession.ChangeSource);
 
             // Write, then check it's still there a moment later (once more if App Designer replaced it).
             for (int attempt = 1; ; attempt++)
@@ -119,8 +118,8 @@ namespace AppRefiner.CodeAssist
 
             string current = await SettledTextAsync(editor);
             if (SwitchedAway(editor, program) is string away) return ApplyResult.Failed(away);
-            string before = editor.CodeAssistBaselines.TryGetValue(ScintillaEditor.CodeAssistKey(editor.Caption), out var held)
-                ? held
+            string before = editor.CurrentExternalChange() is { Source: CodeAssistSession.ChangeSource } held
+                ? held.Text
                 : ReviewPlanner.BaselineText(session, item.Path);
             if (Same(current, before, program is TextDefinition { IsSql: true }))
                 return ApplyResult.Ok($"{program.Display} is open, but doesn't have the change: it was closed without saving. Apply it again.");
@@ -365,7 +364,7 @@ namespace AppRefiner.CodeAssist
             return caption.Length == 0 || caption == "Suppress" ? null : caption;
         }
 
-        private static bool SameCaption(string a, string b) => ScintillaEditor.CodeAssistKey(a) == ScintillaEditor.CodeAssistKey(b);
+        private static bool SameCaption(string a, string b) => ScintillaEditor.CaptionKey(a) == ScintillaEditor.CaptionKey(b);
 
         /// <summary>Why the editor no longer shows the program (App Designer switched its window to another event), or null.</summary>
         private static string? SwitchedAway(ScintillaEditor editor, IEditorTarget program)
@@ -373,7 +372,7 @@ namespace AppRefiner.CodeAssist
             string? caption = LiveCaption(editor);
             if (caption == null || program.MatchesCaption(caption)) return null;
             Debug.Log($"CodeAssist: apply {program.OpenTarget}: editor switched to \"{caption}\"");
-            return $"App Designer switched the editor to {ScintillaEditor.CodeAssistKey(caption)} before {program.Display} was written.";
+            return $"App Designer switched the editor to {ScintillaEditor.CaptionKey(caption)} before {program.Display} was written.";
         }
 
         /// <summary>Line endings and trailing whitespace don't count.</summary>

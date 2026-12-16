@@ -276,7 +276,7 @@ namespace AppRefiner.Dialogs
             var diffOptions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 3, 0, 0) };
             fullFileCheck.Text = "Full file";
             fullFileCheck.AutoSize = true;
-            fullFileCheck.Checked = Settings.Default.CodeAssistDiffFullFile;
+            fullFileCheck.Checked = CodeAssistSettings.DiffFullFile;
             fullFileCheck.Margin = new Padding(0, 3, 16, 0);
             contextLabel.Text = "Context lines:";
             contextLabel.AutoSize = true;
@@ -284,7 +284,7 @@ namespace AppRefiner.Dialogs
             contextLines.Minimum = 0;
             contextLines.Maximum = 200;
             contextLines.Width = 60;
-            contextLines.Value = Math.Clamp(Settings.Default.CodeAssistDiffContext, 0, 200);
+            contextLines.Value = Math.Clamp(CodeAssistSettings.DiffContext, 0, 200);
             prevChangeButton.Text = "\u25B2 Previous";
             nextChangeButton.Text = "Next \u25BC";
             foreach (var b in new[] { prevChangeButton, nextChangeButton })
@@ -321,16 +321,14 @@ namespace AppRefiner.Dialogs
                 nextChangeButton, changePositionLabel });
             fullFileCheck.CheckedChanged += (s, e) =>
             {
-                Settings.Default.CodeAssistDiffFullFile = fullFileCheck.Checked;
-                Settings.Default.Save();
+                CodeAssistSettings.DiffFullFile = fullFileCheck.Checked;
                 contextLines.Enabled = contextLabel.Enabled = !fullFileCheck.Checked;
                 UpdateChangeNavigation();
                 ShowDiff();
             };
             contextLines.ValueChanged += (s, e) =>
             {
-                Settings.Default.CodeAssistDiffContext = (int)contextLines.Value;
-                Settings.Default.Save();
+                CodeAssistSettings.DiffContext = (int)contextLines.Value;
                 ShowDiff();
             };
             contextLines.Enabled = contextLabel.Enabled = !fullFileCheck.Checked;

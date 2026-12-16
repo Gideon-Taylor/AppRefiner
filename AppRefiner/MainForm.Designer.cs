@@ -111,14 +111,7 @@ namespace AppRefiner
             numProjectRecoveryDays = new NumericUpDown();
             lblProjectRecoveryDays = new Label();
             lblProjectRecoveryManual = new Label();
-            grpCodeAssist = new GroupBox();
-            lblCodeAssistAgent = new Label();
-            cboCodeAssistAgent = new ComboBox();
-            lblCodeAssistCommand = new Label();
-            txtCodeAssistCommand = new TextBox();
-            lblCodeAssistHelp = new Label();
-            chkCodeAssistReferences = new CheckBox();
-            chkCodeAssistMcp = new CheckBox();
+            pluginSettingsPanel = new FlowLayoutPanel();
             grpProjectSync = new GroupBox();
             lblProjectSyncFolder = new Label();
             txtProjectSyncFolder = new TextBox();
@@ -182,7 +175,7 @@ namespace AppRefiner
             tabPageProjectTools.SuspendLayout();
             grpProjectRecovery.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).BeginInit();
-            grpCodeAssist.SuspendLayout();
+            pluginSettingsPanel.SuspendLayout();
             grpProjectSync.SuspendLayout();
             tabPage4.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)dataGridView3).BeginInit();
@@ -919,7 +912,7 @@ namespace AppRefiner
             // 
             tabPageProjectTools.Controls.Add(grpProjectRecovery);
             tabPageProjectTools.Controls.Add(grpProjectSync);
-            tabPageProjectTools.Controls.Add(grpCodeAssist);
+            tabPageProjectTools.Controls.Add(pluginSettingsPanel);
             tabPageProjectTools.Location = new Point(4, 24);
             tabPageProjectTools.Name = "tabPageProjectTools";
             tabPageProjectTools.Padding = new Padding(3);
@@ -999,83 +992,15 @@ namespace AppRefiner
             lblProjectRecoveryManual.TabIndex = 5;
             lblProjectRecoveryManual.Text = "Those aren't offered automatically; recover them with Recover Project... on the Instances tab or \"Project: Recover Unsaved Changes\" in the command palette.";
             // 
-            // grpCodeAssist
+            // pluginSettingsPanel
             // 
-            grpCodeAssist.Controls.Add(lblCodeAssistAgent);
-            grpCodeAssist.Controls.Add(cboCodeAssistAgent);
-            grpCodeAssist.Controls.Add(lblCodeAssistCommand);
-            grpCodeAssist.Controls.Add(txtCodeAssistCommand);
-            grpCodeAssist.Controls.Add(lblCodeAssistHelp);
-            grpCodeAssist.Controls.Add(chkCodeAssistReferences);
-            grpCodeAssist.Controls.Add(chkCodeAssistMcp);
-            grpCodeAssist.Location = new Point(8, 366);
-            grpCodeAssist.Name = "grpCodeAssist";
-            grpCodeAssist.Size = new Size(546, 168);
-            grpCodeAssist.TabIndex = 2;
-            grpCodeAssist.TabStop = false;
-            grpCodeAssist.Text = "Code Assist";
-            // 
-            // lblCodeAssistAgent
-            // 
-            lblCodeAssistAgent.AutoSize = true;
-            lblCodeAssistAgent.Location = new Point(10, 26);
-            lblCodeAssistAgent.Name = "lblCodeAssistAgent";
-            lblCodeAssistAgent.Size = new Size(82, 15);
-            lblCodeAssistAgent.TabIndex = 0;
-            lblCodeAssistAgent.Text = "Coding agent:";
-            // 
-            // cboCodeAssistAgent
-            // 
-            cboCodeAssistAgent.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboCodeAssistAgent.Location = new Point(120, 22);
-            cboCodeAssistAgent.Name = "cboCodeAssistAgent";
-            cboCodeAssistAgent.Size = new Size(240, 23);
-            cboCodeAssistAgent.TabIndex = 1;
-            // 
-            // lblCodeAssistCommand
-            // 
-            lblCodeAssistCommand.AutoSize = true;
-            lblCodeAssistCommand.Location = new Point(10, 56);
-            lblCodeAssistCommand.Name = "lblCodeAssistCommand";
-            lblCodeAssistCommand.Size = new Size(110, 15);
-            lblCodeAssistCommand.TabIndex = 2;
-            lblCodeAssistCommand.Text = "Custom command:";
-            // 
-            // txtCodeAssistCommand
-            // 
-            txtCodeAssistCommand.Location = new Point(120, 52);
-            txtCodeAssistCommand.Name = "txtCodeAssistCommand";
-            txtCodeAssistCommand.Size = new Size(416, 23);
-            txtCodeAssistCommand.TabIndex = 3;
-            // 
-            // lblCodeAssistHelp
-            // 
-            lblCodeAssistHelp.ForeColor = SystemColors.GrayText;
-            lblCodeAssistHelp.Location = new Point(120, 80);
-            lblCodeAssistHelp.Name = "lblCodeAssistHelp";
-            lblCodeAssistHelp.Size = new Size(416, 30);
-            lblCodeAssistHelp.TabIndex = 4;
-            lblCodeAssistHelp.Text = "Opened on the session folder by \"Code Assist: Start Session\". A custom command runs in a command prompt in that folder; {folder} is replaced with its path.";
-            // 
-            // chkCodeAssistReferences
-            // 
-            chkCodeAssistReferences.AutoSize = true;
-            chkCodeAssistReferences.Location = new Point(10, 116);
-            chkCodeAssistReferences.Name = "chkCodeAssistReferences";
-            chkCodeAssistReferences.Size = new Size(470, 19);
-            chkCodeAssistReferences.TabIndex = 5;
-            chkCodeAssistReferences.Text = "Load every definition the project uses into .refs/ when a session starts (slower)";
-            chkCodeAssistReferences.UseVisualStyleBackColor = true;
-            // 
-            // chkCodeAssistMcp
-            // 
-            chkCodeAssistMcp.AutoSize = true;
-            chkCodeAssistMcp.Location = new Point(10, 141);
-            chkCodeAssistMcp.Name = "chkCodeAssistMcp";
-            chkCodeAssistMcp.Size = new Size(470, 19);
-            chkCodeAssistMcp.TabIndex = 6;
-            chkCodeAssistMcp.Text = "Give the coding agent AppRefiner's tools (.mcp.json in the session folder)";
-            chkCodeAssistMcp.UseVisualStyleBackColor = true;
+            pluginSettingsPanel.AutoScroll = true;
+            pluginSettingsPanel.FlowDirection = FlowDirection.TopDown;
+            pluginSettingsPanel.Location = new Point(8, 366);
+            pluginSettingsPanel.Name = "pluginSettingsPanel";
+            pluginSettingsPanel.Size = new Size(550, 190);
+            pluginSettingsPanel.TabIndex = 2;
+            pluginSettingsPanel.WrapContents = false;
             // 
             // grpProjectSync
             // 
@@ -1551,8 +1476,7 @@ namespace AppRefiner
             grpProjectRecovery.ResumeLayout(false);
             grpProjectRecovery.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).EndInit();
-            grpCodeAssist.ResumeLayout(false);
-            grpCodeAssist.PerformLayout();
+            pluginSettingsPanel.ResumeLayout(false);
             grpProjectSync.ResumeLayout(false);
             grpProjectSync.PerformLayout();
             tabPage4.ResumeLayout(false);
@@ -1591,14 +1515,7 @@ namespace AppRefiner
         private GroupBox grpProjectRecovery;
         private CheckBox chkProjectRecovery;
         private Label lblProjectRecoveryHelp;
-        private GroupBox grpCodeAssist;
-        private Label lblCodeAssistAgent;
-        private ComboBox cboCodeAssistAgent;
-        private Label lblCodeAssistCommand;
-        private TextBox txtCodeAssistCommand;
-        private Label lblCodeAssistHelp;
-        private CheckBox chkCodeAssistReferences;
-        private CheckBox chkCodeAssistMcp;
+        private FlowLayoutPanel pluginSettingsPanel;
         private GroupBox grpProjectSync;
         private Label lblProjectSyncFolder;
         private TextBox txtProjectSyncFolder;

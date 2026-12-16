@@ -2,6 +2,7 @@ using System.Reflection;
 using AppRefiner.CodeAssist;
 using AppRefiner.CodeAssist.Managed;
 using AppRefiner.Database;
+using AppRefiner.Services;
 using AppRefiner.Database.Models;
 using PeopleCodeParser.SelfHosted.ComponentInterfaces;
 using PeopleCodeTypeInfo.Contracts;
@@ -10,7 +11,7 @@ using PeopleCodeTypeInfo.Types;
 // BF-3: AppRefiner's caches after a managed Apply. A class an Apply created read as "doesn't exist" to later checks until
 // someone saved it in App Designer: only the editor-save path evicted the caches. Each case looks something up (the answer
 // is cached), changes the fake database as the Apply would, runs what the appliers run after a %Metadata program
-// (DefinitionCaches.AfterManagedWrite with the Apply's plan), and looks it up again.
+// (ManagedWriteCaches.AfterManagedWrite with the Apply's plan), and looks it up again.
 static class DefinitionCacheTests
 {
     static Dictionary<string, string> R(params string[] kv)
@@ -52,11 +53,11 @@ static class DefinitionCacheTests
 
             fake.Classes["ZZ_X:Foo"] = Empty;                       // run 1 committed: the class exists, without its code
             Check(resolver.GetTypeMetadata("ZZ_X:Foo") == null, "new class: (the bug) without eviction the cached 'missing' answer stays");
-            DefinitionCaches.AfterManagedWrite(db, resolver, plan);
+            ManagedWriteCaches.AfterManagedWrite(db, resolver, plan);
             Check(resolver.GetTypeMetadata("ZZ_X:Foo") is { } created && created.Methods.Count == 0, "new class: found after run 1 created it");
 
             fake.Classes["ZZ_X:Foo"] = WithBar;                     // run 2 committed: its code is saved
-            DefinitionCaches.AfterManagedWrite(db, resolver, plan);
+            ManagedWriteCaches.AfterManagedWrite(db, resolver, plan);
             Check(resolver.GetTypeMetadata("ZZ_X:Foo")?.Methods.ContainsKey("Bar") == true, "new class: its method is there after run 2 saved the code");
             Check(resolver.GetClassesInPackage("ZZ_X").SequenceEqual(new[] { "Foo" }), "new class: its package's class list (import ZZ_X:*) is read again");
         }
@@ -71,7 +72,7 @@ static class DefinitionCacheTests
             Check(resolver.GetClassesInPackage("ZZ_X").Count == 0 && resolver.GetClassesInPackage("ZZ_X:SUB").Count == 0, "subpackage: no classes before the Apply");
             fake.Classes["ZZ_X:SUB:Baz"] = Empty.Replace("Foo", "Baz");
             fake.Classes["ZZ_X:Other"] = Empty.Replace("Foo", "Other");
-            DefinitionCaches.AfterManagedWrite(db, resolver, plan);
+            ManagedWriteCaches.AfterManagedWrite(db, resolver, plan);
             Check(resolver.GetClassesInPackage("ZZ_X:SUB").SequenceEqual(new[] { "Baz" }), "subpackage: the new package's class list is read again");
             Check(resolver.GetClassesInPackage("ZZ_X").SequenceEqual(new[] { "Other" }), "subpackage: so is its parent package's");
         }
@@ -92,14 +93,14 @@ static class DefinitionCacheTests
             Check(plan.Problems.Count == 0 && plan.SecondProgram == null && plan.Action == ManagedAction.Update, "updated class: the plan is a one-run save");
             Check(resolver.GetTypeMetadata("ZZ_X:Foo") is { } old && old.Methods.Count == 0, "updated class: no methods before the Apply");
             fake.Classes["ZZ_X:Foo"] = WithBar;
-            DefinitionCaches.AfterManagedWrite(db, resolver, plan);
+            ManagedWriteCaches.AfterManagedWrite(db, resolver, plan);
             Check(resolver.GetTypeMetadata("ZZ_X:Foo")?.Methods.ContainsKey("Bar") == true, "updated class: the new method is there after the Apply");
 
             // --- and a deleted one
             var delete = new AppClassChanges(Class("ZZ_X", "Foo")).Plan(new ManagedContext("app_packages/ZZ_X/Foo.pcode", WithBar, null, db, _ => null));
             Check(delete.Action == ManagedAction.Delete && delete.Program != null, "deleted class: the plan deletes it");
             fake.Classes.Remove("ZZ_X:Foo");
-            DefinitionCaches.AfterManagedWrite(db, resolver, delete);
+            ManagedWriteCaches.AfterManagedWrite(db, resolver, delete);
             Check(resolver.GetTypeMetadata("ZZ_X:Foo") == null, "deleted class: gone after the Apply");
             Check(resolver.GetClassesInPackage("ZZ_X").Count == 0, "deleted class: off its package's class list");
         }
@@ -112,19 +113,19 @@ static class DefinitionCacheTests
             var create = new ManagedPlan(new RecordDefinitionChanges(), "ZZ_NEW", ManagedAction.Create);
             Check(resolver.RecordHasField("ZZ_NEW", "OPRID") == null, "record: unknown before the Apply");
             fake.Records["ZZ_NEW"] = new() { "OPRID" };
-            DefinitionCaches.AfterManagedWrite(db, resolver, create);
+            ManagedWriteCaches.AfterManagedWrite(db, resolver, create);
             Check(resolver.RecordHasField("ZZ_NEW", "OPRID") == true, "record: its fields are known after the Apply created it");
 
             var update = new ManagedPlan(new RecordDefinitionChanges(), "ZZ_NEW", ManagedAction.Update);
             fake.Records["ZZ_NEW"] = new() { "OPRID", "DESCR" };
-            DefinitionCaches.AfterManagedWrite(db, resolver, update);
+            ManagedWriteCaches.AfterManagedWrite(db, resolver, update);
             Check(resolver.RecordHasField("ZZ_NEW", "DESCR") == true, "record: a field an update added is there");
 
             fake.Programs["ZZ_NEW.OPRID.FieldFormula"] = "Function OldOne()\nEnd-Function;\n";
             Check(resolver.GetTypeMetadata("ZZ_NEW.OPRID.FieldFormula")?.Methods.ContainsKey("OldOne") == true, "record: its program's functions are read");
             fake.Programs.Clear();
             fake.Records.Remove("ZZ_NEW");
-            DefinitionCaches.AfterManagedWrite(db, resolver, new ManagedPlan(new RecordDefinitionChanges(), "ZZ_NEW", ManagedAction.Delete));
+            ManagedWriteCaches.AfterManagedWrite(db, resolver, new ManagedPlan(new RecordDefinitionChanges(), "ZZ_NEW", ManagedAction.Delete));
             Check(resolver.GetTypeMetadata("ZZ_NEW.OPRID.FieldFormula") == null, "record: a deleted record's programs go with it");
             Check(resolver.RecordHasField("ZZ_NEW", "OPRID") == null, "record: and its fields");
         }
@@ -142,7 +143,7 @@ static class DefinitionCacheTests
             fake.Programs["ZZ_LIB.OPRID.FieldFormula"] = "Function First()\nEnd-Function;\n";
             Check(resolver.GetTypeMetadata("ZZ_LIB.OPRID.FieldFormula")?.Methods.ContainsKey("First") == true, "record program: read once it exists");
             fake.Programs["ZZ_LIB.OPRID.FieldFormula"] = text;
-            DefinitionCaches.AfterManagedWrite(db, resolver, plan);
+            ManagedWriteCaches.AfterManagedWrite(db, resolver, plan);
             Check(resolver.GetTypeMetadata("ZZ_LIB.OPRID.FieldFormula")?.Methods.ContainsKey("NewOne") == true, "record program: its new function is there after the Apply");
         }
 
@@ -153,7 +154,7 @@ static class DefinitionCacheTests
             var resolver = new DatabaseTypeMetadataResolver(db);
             Check(resolver.GetFieldType("ZZ_NEW_FLD").PeopleCodeType == PeopleCodeType.Any, "field: any type before the Apply");
             fake.FieldTypes["ZZ_NEW_FLD"] = PeopleCodeType.Number;
-            DefinitionCaches.AfterManagedWrite(db, resolver, new ManagedPlan(new FieldDefinitionChanges(), "ZZ_NEW_FLD", ManagedAction.Create));
+            ManagedWriteCaches.AfterManagedWrite(db, resolver, new ManagedPlan(new FieldDefinitionChanges(), "ZZ_NEW_FLD", ManagedAction.Create));
             Check(resolver.GetFieldType("ZZ_NEW_FLD").PeopleCodeType == PeopleCodeType.Number, "field: its type is known after the Apply created it");
         }
 
@@ -169,14 +170,14 @@ static class DefinitionCacheTests
             var plan = new ManagedPlan(new PeopleCodeChanges(keys), keys.Display, ManagedAction.Update) { SavesProgram = keys };
             Check(ReferenceEquals(resolver.GetComponentInterface("zz_ci").Definition, before), "component interface: read before the Apply");
             fake.ComponentInterfaces["ZZ_CI"] = after;
-            DefinitionCaches.AfterManagedWrite(db, resolver, plan);
+            ManagedWriteCaches.AfterManagedWrite(db, resolver, plan);
             Check(ReferenceEquals(resolver.GetComponentInterface("zz_ci").Definition, after), "component interface: read again after its PeopleCode was saved");
             Check(fake.InvalidatedComponentInterfaces.Contains("ZZ_CI", StringComparer.OrdinalIgnoreCase), "component interface: the data manager's copy is dropped too");
         }
 
         // --- what a plan touches
         {
-            string Touched(ManagedPlan p) => string.Join(", ", DefinitionCaches.ForPlan(p).Select(c => $"{c.Kind} {c.Name}"));
+            string Touched(ManagedPlan p) => string.Join(", ", ManagedWriteCaches.ForPlan(p).Select(c => $"{c.Kind} {c.Name}"));
             var cls = Class("ZZ_X", "SUB", "Baz");
             Check(Touched(new ManagedPlan(new AppClassChanges(cls), "ZZ_X:SUB:Baz", ManagedAction.Delete)) == "AppClass ZZ_X:SUB:Baz", "touched: a class delete names the class");
             Check(Touched(new ManagedPlan(new PeopleCodeChanges(cls), "ZZ_X:SUB:Baz", ManagedAction.Create) { SavesProgram = cls }) == "AppClass ZZ_X:SUB:Baz",
@@ -220,7 +221,7 @@ static class DefinitionCacheTests
                 // Until the readers have really run alongside (not just a fixed count that may finish before they start).
                 while ((Volatile.Read(ref lookups) < 2000 || evictions < 300) && clock.ElapsedMilliseconds < 10000)
                 {
-                    DefinitionCaches.AfterManagedWrite(db, resolver, plan);
+                    ManagedWriteCaches.AfterManagedWrite(db, resolver, plan);
                     evictions++;
                 }
             }
@@ -229,7 +230,7 @@ static class DefinitionCacheTests
             Task.WaitAll(readers);
             Check(Volatile.Read(ref lookups) >= 2000 && evictions >= 300, $"threads: {lookups} lookups ran alongside {evictions} evictions");
             fake.Classes["ZZ_X:Foo"] = WithBar;
-            DefinitionCaches.AfterManagedWrite(db, resolver, plan);
+            ManagedWriteCaches.AfterManagedWrite(db, resolver, plan);
             Check(thrown == null, $"threads: evicting while other threads look up doesn't throw ({thrown?.Message})");
             Check(resolver.GetTypeMetadata("ZZ_X:Foo")?.Methods.ContainsKey("Bar") == true, "threads: the answer after the last eviction is the database's");
         }
@@ -238,7 +239,7 @@ static class DefinitionCacheTests
         {
             var keys = Class("ZZ_X", "Foo");
             Exception? thrown = null;
-            try { DefinitionCaches.AfterManagedWrite(null, null, new ManagedPlan(new PeopleCodeChanges(keys), "ZZ_X:Foo", ManagedAction.Update) { SavesProgram = keys }); }
+            try { ManagedWriteCaches.AfterManagedWrite(null, null, new ManagedPlan(new PeopleCodeChanges(keys), "ZZ_X:Foo", ManagedAction.Update) { SavesProgram = keys }); }
             catch (Exception ex) { thrown = ex; }
             Check(thrown == null, "no connection: evicting is a no-op");
         }

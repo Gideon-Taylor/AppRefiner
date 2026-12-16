@@ -130,6 +130,9 @@ namespace AppRefiner
     /// </summary>
     public record EventMapAnnotation(int Line, string Text, bool IsBottomAnchored);
 
+    /// <summary>What a program held before <see cref="Source"/> (the feature, as its marks name it) replaced its text.</summary>
+    public sealed record ExternalChangeBaseline(string Text, string Source);
+
     public class ScintillaEditor
     {
         // Note: P/Invoke declarations moved to WinApi.cs for centralized access
@@ -252,15 +255,33 @@ namespace AppRefiner
         public string? ContentString = null;
 
         /// <summary>
-        /// Code assist: what each program shown in this editor held before an agent's change was
-        /// applied, keyed by <see cref="CodeAssistKey"/> of the caption (a record's PeopleCode window
-        /// shows one event at a time). CodeAssistAppliedStyler highlights what differs from it.
-        /// Kept through saves; cleared when the last code assist session on this App Designer closes.
+        /// What each program shown in this editor held before a feature replaced its text from outside the editor (a
+        /// plugin applying a change), keyed by <see cref="CaptionKey"/> of the caption (a record's PeopleCode window
+        /// shows one event at a time). <see cref="Stylers.ExternalChangeStyler"/> highlights what differs from it.
+        /// Kept through saves; the feature that set an entry clears it (<see cref="ClearExternalChanges"/>).
         /// </summary>
-        public System.Collections.Concurrent.ConcurrentDictionary<string, string> CodeAssistBaselines { get; } = new();
+        public System.Collections.Concurrent.ConcurrentDictionary<string, ExternalChangeBaseline> ExternalChangeBaselines { get; } = new();
+
+        /// <summary>
+        /// Records <paramref name="before"/> as what the program now shown held before <paramref name="source"/> replaced
+        /// its text, unless an earlier change already recorded one (the marks show everything changed since the first).
+        /// </summary>
+        public void RecordExternalChange(string before, string source) =>
+            ExternalChangeBaselines.TryAdd(CaptionKey(Caption), new ExternalChangeBaseline(before, source));
+
+        /// <summary>The baseline for the program now shown, or null.</summary>
+        public ExternalChangeBaseline? CurrentExternalChange() =>
+            ExternalChangeBaselines.TryGetValue(CaptionKey(Caption), out var baseline) ? baseline : null;
+
+        /// <summary>Forgets the baselines <paramref name="source"/> recorded, so their marks go at the next restyle.</summary>
+        public void ClearExternalChanges(string source)
+        {
+            foreach (var entry in ExternalChangeBaselines)
+                if (entry.Value.Source == source) ExternalChangeBaselines.TryRemove(entry.Key, out _);
+        }
 
         /// <summary>The caption without App Designer's modified marker.</summary>
-        public static string CodeAssistKey(string? caption) => (caption ?? string.Empty).Trim().TrimEnd('*').TrimEnd();
+        public static string CaptionKey(string? caption) => (caption ?? string.Empty).Trim().TrimEnd('*').TrimEnd();
 
         /// <summary>
         /// True when the document may have changed since <see cref="ContentString"/> was last
@@ -850,7 +871,7 @@ namespace AppRefiner
             string sqlType = "sql_object";
 
             // NAME.TYPE (.0, .1, .2...), or NAME.TYPE.MARKET.DBTYPE.EFFDT when opened from the Results list
-            var (sqlName, typeText) = CodeAssist.SavedDefinition.SplitSqlCaption(captionWithoutType);
+            var (sqlName, typeText) = EditorCaptions.SplitSqlCaption(captionWithoutType);
             if (sqlName != captionWithoutType && int.TryParse(typeText, out int sqlTypeNumber))
             {
                 sqlType = sqlTypeNumber switch

@@ -633,100 +633,12 @@ namespace AppRefiner.Properties {
             }
         }
         
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("ClaudeCode")]
-        public string CodeAssistAgent {
-            get {
-                return ((string)(this["CodeAssistAgent"]));
-            }
-            set {
-                this["CodeAssistAgent"] = value;
-            }
-        }
         
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("")]
-        public string CodeAssistCustomCommand {
-            get {
-                return ((string)(this["CodeAssistCustomCommand"]));
-            }
-            set {
-                this["CodeAssistCustomCommand"] = value;
-            }
-        }
 
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool CodeAssistDiffFullFile {
-            get {
-                return ((bool)(this["CodeAssistDiffFullFile"]));
-            }
-            set {
-                this["CodeAssistDiffFullFile"] = value;
-            }
-        }
 
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("10")]
-        public int CodeAssistDiffContext {
-            get {
-                return ((int)(this["CodeAssistDiffContext"]));
-            }
-            set {
-                this["CodeAssistDiffContext"] = value;
-            }
-        }
         
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("True")]
-        public bool CodeAssistShowApplied {
-            get {
-                return ((bool)(this["CodeAssistShowApplied"]));
-            }
-            set {
-                this["CodeAssistShowApplied"] = value;
-            }
-        }
 
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool CodeAssistLoadReferences {
-            get {
-                return ((bool)(this["CodeAssistLoadReferences"]));
-            }
-            set {
-                this["CodeAssistLoadReferences"] = value;
-            }
-        }
 
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("True")]
-        public bool CodeAssistMcp {
-            get {
-                return ((bool)(this["CodeAssistMcp"]));
-            }
-            set {
-                this["CodeAssistMcp"] = value;
-            }
-        }
 
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("")]
-        public string CodeAssistTablespaces {
-            get {
-                return ((string)(this["CodeAssistTablespaces"]));
-            }
-            set {
-                this["CodeAssistTablespaces"] = value;
-            }
-        }
     }
 }

@@ -235,7 +235,7 @@ static class PageLayoutTests
         var laidProblems = PageLayoutHelper.Check(laidSpec, s => PageLayoutHelper.MeasureText(s, null));
         Check(laidProblems.Count == 0, "6: laid-out sample has no problems: " + string.Join(" | ", laidProblems));
         File.WriteAllBytes(Path.Combine(scratch, "preview-laidout.png"), PageLayoutHelper.RenderPng(laidSpec, laidProblems));
-        string sketch = PageSyncHandler.Sketch(laidSpec, _ => null);
+        string sketch = PageFileSketch.Sketch(laidSpec, _ => null);
         Console.WriteLine(sketch);
         Check(sketch.Contains("Details") && sketch.Contains("DESCR100") && sketch.Contains("< Click me >") && sketch.Contains("grid ZZ_LINES"),
             "6: sketch drawn from a PageDocument");

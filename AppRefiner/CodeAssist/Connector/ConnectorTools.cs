@@ -813,7 +813,7 @@ namespace AppRefiner.CodeAssist.Connector
                     : notWritten > 0 ? "Nothing written. " + flowNote
                     : "Every control already has at and size: nothing changed.",
                 ["problems"] = Array(problems),
-                ["sketch"] = PageSyncHandler.Sketch(laidOut, lookups.FieldLength),
+                ["sketch"] = PageFileSketch.Sketch(laidOut, lookups.FieldLength),
                 ["note"] = "Controls that already had at keep it; to move one, change its at, or delete its at / size and call layout_page again. " +
                            "Text is measured in MS Sans Serif 8 pt (the style sheet's font isn't read); a control without label: is measured with its field's label. " +
                            "preview_page shows a picture.",
@@ -868,7 +868,7 @@ namespace AppRefiner.CodeAssist.Connector
                 ["png"] = png,
                 ["pictureNote"] = pictureNote,
                 ["problems"] = Array(problems),
-                ["sketch"] = PageSyncHandler.Sketch(placed, lookups.FieldLength),
+                ["sketch"] = PageFileSketch.Sketch(placed, lookups.FieldLength),
                 ["note"] = (missing > 0
                                ? $"{missing} control(s) have no at: drawn where Apply would put them (8 px below the control before, same left, " +
                                  "right of its label). layout_page gives them proper positions. "
