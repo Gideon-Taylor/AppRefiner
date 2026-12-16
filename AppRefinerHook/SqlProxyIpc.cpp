@@ -34,6 +34,7 @@ DWORD g_uiThreadId = 0;
 volatile LONG g_running = 0;
 volatile LONG g_inPump = 0;
 std::deque<std::shared_ptr<WorkItem>> g_queue;
+void (*g_onDisconnected)() = nullptr;
 
 void EnsureCs() {
     if (!g_csInit) {
@@ -496,14 +497,15 @@ DWORD WINAPI IoThreadProc(LPVOID) {
     LeaveCriticalSection(&g_cs);
 
     OutputDebugStringA("SqlProxyIpc: IO thread exiting\n");
+    if (auto notify = g_onDisconnected) {
+        notify();
+    }
     return 0;
 }
 
 } // namespace
 
 BOOL HandleAttach(const AttachInfo* attach, uint32_t cb) {
-    EnsureCs();
-
     if (!attach || cb < sizeof(AttachInfo)) {
         OutputDebugStringA("SqlProxyIpc: Attach bad pointer/size\n");
         return FALSE;
@@ -519,6 +521,19 @@ BOOL HandleAttach(const AttachInfo* attach, uint32_t cb) {
         return FALSE;
     }
 
+    // HandleAttach runs on the UI thread (GetMsgHook / main-window subclass), which runs SAM.
+    return AttachHandles(reinterpret_cast<HANDLE>(static_cast<uintptr_t>(info.requestReadHandle)),
+                         reinterpret_cast<HANDLE>(static_cast<uintptr_t>(info.responseWriteHandle)),
+                         GetCurrentThreadId());
+}
+
+BOOL AttachHandles(HANDLE requestRead, HANDLE responseWrite, DWORD pumpThreadId,
+                   void (*onDisconnected)()) {
+    EnsureCs();
+    if (!requestRead || !responseWrite || pumpThreadId == 0) {
+        return FALSE;
+    }
+
     EnterCriticalSection(&g_cs);
     if (InterlockedCompareExchange(&g_running, 0, 0) == 1) {
         LeaveCriticalSection(&g_cs);
@@ -526,10 +541,10 @@ BOOL HandleAttach(const AttachInfo* attach, uint32_t cb) {
         EnterCriticalSection(&g_cs);
     }
 
-    g_requestRead = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(info.requestReadHandle));
-    g_responseWrite = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(info.responseWriteHandle));
-    // HandleAttach runs on the UI thread (GetMsgHook / main-window subclass).
-    g_uiThreadId = GetCurrentThreadId();
+    g_requestRead = requestRead;
+    g_responseWrite = responseWrite;
+    g_uiThreadId = pumpThreadId;
+    g_onDisconnected = onDisconnected;
 
     InterlockedExchange(&g_running, 1);
     g_ioThread = CreateThread(nullptr, 0, IoThreadProc, nullptr, 0, nullptr);
