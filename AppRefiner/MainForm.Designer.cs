@@ -998,7 +998,7 @@ namespace AppRefiner
             pluginSettingsPanel.FlowDirection = FlowDirection.TopDown;
             pluginSettingsPanel.Location = new Point(8, 366);
             pluginSettingsPanel.Name = "pluginSettingsPanel";
-            pluginSettingsPanel.Size = new Size(550, 190);
+            pluginSettingsPanel.Size = new Size(546, 195);
             pluginSettingsPanel.TabIndex = 2;
             pluginSettingsPanel.WrapContents = false;
             // 
