@@ -7,7 +7,7 @@ using YamlDotNet.Serialization.NamingConventions;
 namespace AppRefiner.ProjectSync
 {
     /// <summary>YAML settings shared by the files sync writes and reads back.</summary>
-    internal static class SyncYaml
+    public static class SyncYaml
     {
         /// <summary>
         /// snake_case keys; nulls and empty lists left out. Strings that would read back as something

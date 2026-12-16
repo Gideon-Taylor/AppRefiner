@@ -37,7 +37,7 @@ static class PageTests
         Check(!yaml.Contains("Layout isn't included"), "header no longer says layout is left out");
 
         Check(ManagedSql.TryParse<PageDocument>(yaml, out var synced, out var why0), "synced page reads: " + why0);
-        var schemas = typeof(PageSyncHandler).Assembly.GetType("AppRefiner.ProjectSync.SyncSchemas")!;
+        var schemas = typeof(AppRefiner.ProjectSync.SyncYaml).Assembly.GetType("AppRefiner.ProjectSync.SyncSchemas")!;
         string schema = (string)schemas.GetMethod("SchemaFor")!.Invoke(null, new object[] { "pages/ZZ_DEMO_PG/page.yaml" })!;
         var schemaProblems = (IReadOnlyList<string>)schemas.GetMethod("Check")!.Invoke(null, new object[] { yaml, schema })!;
         Check(schemaProblems.Count == 0, "synced page passes page.schema.json: " + string.Join("; ", schemaProblems));

@@ -306,7 +306,7 @@ static class ComponentToolbarTests
 
         // ================================================================ schema and guide
         var asm = typeof(ManagedDefinitions).Assembly;
-        var schemasType = asm.GetType("AppRefiner.ProjectSync.SyncSchemas")!;
+        var schemasType = typeof(AppRefiner.ProjectSync.SyncYaml).Assembly.GetType("AppRefiner.ProjectSync.SyncSchemas")!;
         var check = schemasType.GetMethod("Check", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
         IReadOnlyList<string> Validate(string yaml) => (IReadOnlyList<string>)check.Invoke(null, new object[] { yaml, "component" })!;
         var ok = Validate(synced.Replace("  other_code: 8\n", "  page_navigation_in_history: true\n  other_code: 8\n"));
@@ -316,7 +316,7 @@ static class ComponentToolbarTests
         Check(Validate(NewFile + "toolbar:\n  buttons: [launch_rockets]\n").Count > 0, "schema: an unknown button is refused");
         Check(Validate(NewFile + "processing_mode: batch\n").Count > 0, "schema: an unknown processing mode is refused");
         Check(Validate(NewFile + "deferred_processing: true\ntoolbar:\n  show_code: 1\n  buttons_code: 1\n").Count == 0, "schema: the old keys still validate (marked as old)");
-        var guideType = asm.GetType("AppRefiner.ProjectSync.SyncGuide")!;
+        var guideType = typeof(AppRefiner.ProjectSync.SyncYaml).Assembly.GetType("AppRefiner.ProjectSync.SyncGuide")!;
         string guide = (string)guideType.GetProperty("Text", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(null)!;
         int gs = guide.IndexOf("## Building a classic component", StringComparison.Ordinal);
         int ge = gs < 0 ? -1 : guide.IndexOf("\n## ", gs + 5, StringComparison.Ordinal);

@@ -239,7 +239,7 @@ static class E2eFixBTests
         var buttons = doc.Controls?.Where(c => c.PushButton != null).ToList() ?? new();
         Check(buttons.Count == 3 && buttons[0].Style == null && buttons[1].Style == "hyperlink" && buttons[2].Style == "code_4",
             "E2 sync: PBDISPLAYTYPE 0 writes no style (button is the default), 1 style: hyperlink, 4 style: code_4: " + string.Join(",", buttons.Select(b => b.Style ?? "-")));
-        var schemas = typeof(PageSyncHandler).Assembly.GetType("AppRefiner.ProjectSync.SyncSchemas")!;
+        var schemas = typeof(AppRefiner.ProjectSync.SyncYaml).Assembly.GetType("AppRefiner.ProjectSync.SyncSchemas")!;
         string schema = (string)schemas.GetMethod("SchemaFor")!.Invoke(null, new object[] { PageSyncHandler.PathFor(Page) })!;
         IReadOnlyList<string> SchemaCheck(string y) => (IReadOnlyList<string>)schemas.GetMethod("Check")!.Invoke(null, new object[] { y, schema })!;
         Check(SchemaCheck(synced).Count == 0, "E2 schema: the synced page with style passes: " + string.Join("; ", SchemaCheck(synced)));

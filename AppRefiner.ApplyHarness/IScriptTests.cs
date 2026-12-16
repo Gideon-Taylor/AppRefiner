@@ -329,7 +329,7 @@ static class IScriptTests
         var asm = typeof(ManagedDefinitions).Assembly;
         string Resource(string name)
         {
-            using var stream = asm.GetManifestResourceStream("ProjectSyncSchemas." + name)!;
+            using var stream = typeof(AppRefiner.ProjectSync.SyncYaml).Assembly.GetManifestResourceStream("ProjectSyncSchemas." + name)!;
             return new StreamReader(stream).ReadToEnd();
         }
         string plSchema = Resource("permission_list.schema.json"), crefSchema = Resource("portal_content_reference.schema.json");
@@ -337,7 +337,7 @@ static class IScriptTests
               && plSchema.Contains("web_libraries") && System.Text.RegularExpressions.Regex.IsMatch(plSchema, "\"web_libraries\"[^\\]]*Applied"),
             "permission_list schema: web_libraries are applied");
         Check(crefSchema.Contains("type: iscript") && !crefSchema.Contains("create (component targets only)"), "content reference schema: iScript targets are created");
-        string guide = (string)asm.GetType("AppRefiner.ProjectSync.SyncGuide")!.GetProperty("Text", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+        string guide = (string)typeof(AppRefiner.ProjectSync.SyncYaml).Assembly.GetType("AppRefiner.ProjectSync.SyncGuide")!.GetProperty("Text", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
         Check(!guide.Contains("permission list's `web_libraries` and `component_interfaces`"), "guide: web_libraries no longer listed as not applied");
         Check(guide.Contains("iScript") && guide.Contains("web_libraries") && guide.Contains("type: iscript") && guide.Contains("FieldFormula.pcode"),
             "guide: a line on shipping an iScript (program, web_libraries, optional iScript content reference)");

@@ -57,7 +57,7 @@ namespace AppRefiner.ProjectSync.Handlers
         }
 
         /// <summary>PSSQLTEXTDEFN.DBTYPE codes.</summary>
-        internal static string PlatformName(string dbType) => dbType.Trim() switch
+        public static string PlatformName(string dbType) => dbType.Trim() switch
         {
             "0" => "SQLBASE",
             "1" => "DB2",

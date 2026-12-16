@@ -220,7 +220,7 @@ namespace AppRefiner.Database.Models
     /// Column reads that behave the same for every data manager: DBNull, a missing column and
     /// the SQL proxy's empty-string NULLs all read as blank / 0; numbers may arrive as text.
     /// </summary>
-    internal static class DbValue
+    public static class DbValue
     {
         public static string Text(DataRow row, string column) => Raw(row, column).Trim();
 

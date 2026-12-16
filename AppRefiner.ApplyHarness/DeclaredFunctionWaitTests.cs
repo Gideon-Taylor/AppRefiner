@@ -319,7 +319,7 @@ static class DeclaredFunctionWaitTests
         programs["ZZ_DF_OTH.EMPLID.FieldChange"] = "Local string &x = ZZ_DF_WRK.OPRID;\n";
         Check(!PlanOf(b, BPath, bText, bWithout).Warnings.Any(w => w.Contains("ZZ_DF_OTH")), "a field reference, not a declare: no warning");
         // ---- The guide says it.
-        var guideType = typeof(ManagedDefinitions).Assembly.GetType("AppRefiner.ProjectSync.SyncGuide")!;
+        var guideType = typeof(AppRefiner.ProjectSync.SyncYaml).Assembly.GetType("AppRefiner.ProjectSync.SyncGuide")!;
         string guide = (string)guideType.GetProperty("Text", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(null)!;
         Check(guide.Contains("`Declare Function X PeopleCode REC.FIELD EVENT` from one of your own programs is applied in order"), "guide: declared functions from your own programs are applied in order");
         // Keeping the function: nothing is looked up.

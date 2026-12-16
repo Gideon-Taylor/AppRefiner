@@ -238,7 +238,7 @@ static class PortalFolderChangesTests
             "a folder delete settles none of its directory's other files");
 
         // ================= Review round 1.
-        string guide = (string)typeof(ManagedDefinitions).Assembly.GetType("AppRefiner.ProjectSync.SyncGuide")!
+        string guide = (string)typeof(AppRefiner.ProjectSync.SyncYaml).Assembly.GetType("AppRefiner.ProjectSync.SyncGuide")!
             .GetProperty("Text", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
         Check(guide.Contains("every folder above it") && guide.Contains("submit warns about each"), "review 2: the guide says a cref's lists must be on every folder above it");
         Check(guide.Contains("\nHTML definitions (`html/`)") && guide.Contains("4 million characters") && guide.Contains("upper-cased")

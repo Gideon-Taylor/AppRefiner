@@ -61,7 +61,7 @@ namespace AppRefiner.ProjectSync.Handlers
         }
 
         /// <summary>One program by its PSPCMPROG keys (padded to 7 here); empty if it doesn't exist.</summary>
-        internal static IReadOnlyList<SyncFile> ExportProgram(IReadOnlyList<Tuple<int, string>> fields, IDataManager dataManager)
+        public static IReadOnlyList<SyncFile> ExportProgram(IReadOnlyList<Tuple<int, string>> fields, IDataManager dataManager)
         {
             var padded = Pad(fields);
             var program = new PeopleCodeItem(
@@ -82,7 +82,7 @@ namespace AppRefiner.ProjectSync.Handlers
         }
 
         /// <summary>PSPCMPROG keys of an application class (<c>PKG:SUB:Class</c>).</summary>
-        internal static List<Tuple<int, string>> AppClassFields(string qualifiedName)
+        public static List<Tuple<int, string>> AppClassFields(string qualifiedName)
         {
             string[] parts = qualifiedName.Split(':');
             var fields = new List<Tuple<int, string>>();
@@ -94,7 +94,7 @@ namespace AppRefiner.ProjectSync.Handlers
         }
 
         /// <summary>PSPCMPROG keys of record field PeopleCode.</summary>
-        internal static List<Tuple<int, string>> RecordFieldFields(string record, string field, string evt) =>
+        public static List<Tuple<int, string>> RecordFieldFields(string record, string field, string evt) =>
             Pad(new List<Tuple<int, string>>
             {
                 Tuple.Create((int)PSCLASSID.RECORD, record),
@@ -110,7 +110,7 @@ namespace AppRefiner.ProjectSync.Handlers
         }
 
         /// <summary>Project-item keys to the 7 PSPCMPROG key pairs.</summary>
-        internal static List<Tuple<int, string>> ToProgramFields(LiveProjectItem item)
+        public static List<Tuple<int, string>> ToProgramFields(LiveProjectItem item)
         {
             var k = new LiveProjectKey[4];
             for (int i = 0; i < 4; i++)
@@ -123,7 +123,7 @@ namespace AppRefiner.ProjectSync.Handlers
         }
 
         /// <summary>Relative file path for a program, from its PSPCMPROG keys.</summary>
-        internal static string PathFor(IReadOnlyList<Tuple<int, string>> fields)
+        public static string PathFor(IReadOnlyList<Tuple<int, string>> fields)
         {
             var pairs = fields.Where(f => f.Item1 != 0).Select(f => (Id: (PSCLASSID)f.Item1, Value: f.Item2.Trim())).ToList();
             string Value(PSCLASSID id) => pairs.FirstOrDefault(p => p.Id == id).Value ?? string.Empty;

@@ -76,7 +76,7 @@ end-method;
         Check(!recDiags.Any(d => d.Code == DiagnosticCode.NameArgumentRequired), "record program: bare field and REC.FIELD are fine");
 
         var asm = typeof(ManagedDefinitions).Assembly;
-        var guideType = asm.GetType("AppRefiner.ProjectSync.SyncGuide")!;
+        var guideType = typeof(AppRefiner.ProjectSync.SyncYaml).Assembly.GetType("AppRefiner.ProjectSync.SyncGuide")!;
         string guide = (string)guideType.GetProperty("Text", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(null)!;
         Check(guide.Contains("`All()`") && guide.Contains("`SQLExec`") && guide.Contains("instance variable"),
             "guide: one PeopleCode line on All()/None() names and SQLExec/Fetch outputs");
