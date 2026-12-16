@@ -3,6 +3,7 @@
 #include "PeopleCodeRunner.h"
 #include "Common.h"
 
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <memory>
@@ -35,6 +36,12 @@ volatile LONG g_running = 0;
 volatile LONG g_inPump = 0;
 std::deque<std::shared_ptr<WorkItem>> g_queue;
 void (*g_onDisconnected)() = nullptr;
+void (*g_logSink)(const char*) = nullptr;
+
+void Trace(const char* text) {
+    OutputDebugStringA(text);
+    if (auto sink = g_logSink) sink(text);
+}
 
 void EnsureCs() {
     if (!g_csInit) {
@@ -57,7 +64,7 @@ void SchedulePump() {
 
     if (tid != 0) {
         if (!PostThreadMessageW(tid, WM_AR_SQLPROXY_PUMP, 0, 0)) {
-            OutputDebugStringA("SqlProxyIpc: PostThreadMessage(PUMP) failed\n");
+            Trace("SqlProxyIpc: PostThreadMessage(PUMP) failed\n");
         }
     }
 }
@@ -115,11 +122,13 @@ bool ReadFrame(HANDLE h, FrameHeader& hdr, std::vector<uint8_t>& payload) {
         return false;
     }
     if (hdr.magic != kMagic || hdr.version != kVersion) {
-        OutputDebugStringA("SqlProxyIpc: bad frame magic/version\n");
+        char why[128];
+        sprintf_s(why, "SqlProxyIpc: bad frame magic/version (0x%08X v%u)\n", hdr.magic, hdr.version);
+        Trace(why);
         return false;
     }
     if (hdr.payloadLen > kMaxFrameBytes - sizeof(FrameHeader)) {
-        OutputDebugStringA("SqlProxyIpc: frame too large\n");
+        Trace("SqlProxyIpc: frame too large\n");
         return false;
     }
     payload.resize(hdr.payloadLen);
@@ -400,7 +409,7 @@ void CloseHandles_NoLock() {
 }
 
 DWORD WINAPI IoThreadProc(LPVOID) {
-    OutputDebugStringA("SqlProxyIpc: IO thread started\n");
+    Trace("SqlProxyIpc: IO thread started\n");
 
     while (InterlockedCompareExchange(&g_running, 1, 1) == 1) {
         FrameHeader hdr{};
@@ -418,7 +427,9 @@ DWORD WINAPI IoThreadProc(LPVOID) {
         }
 
         if (!ReadFrame(reqHandle, hdr, payload)) {
-            OutputDebugStringA("SqlProxyIpc: ReadFrame failed (disconnect or error)\n");
+            char why[96];
+            sprintf_s(why, "SqlProxyIpc: ReadFrame failed (Win32 %lu)\n", GetLastError());
+            Trace(why);
             break;
         }
 
@@ -427,6 +438,9 @@ DWORD WINAPI IoThreadProc(LPVOID) {
         if (type == MsgType::Ping || type == MsgType::Hello) {
             if (!WriteFrame(respHandle, type == MsgType::Hello ? MsgType::Hello : MsgType::Pong,
                             hdr.requestId, BuildPong(Status::Ok))) {
+                char why[96];
+                sprintf_s(why, "SqlProxyIpc: WriteFrame (pong) failed (Win32 %lu)\n", GetLastError());
+                Trace(why);
                 break;
             }
             continue;
@@ -485,6 +499,7 @@ DWORD WINAPI IoThreadProc(LPVOID) {
         item->doneEvent = nullptr;
 
         if (!WriteFrame(respHandle, resultType, hdr.requestId, resultPayload)) {
+            Trace("SqlProxyIpc: WriteFrame (result) failed\n");
             break;
         }
     }
@@ -496,7 +511,7 @@ DWORD WINAPI IoThreadProc(LPVOID) {
     CloseHandles_NoLock();
     LeaveCriticalSection(&g_cs);
 
-    OutputDebugStringA("SqlProxyIpc: IO thread exiting\n");
+    Trace("SqlProxyIpc: IO thread exiting\n");
     if (auto notify = g_onDisconnected) {
         notify();
     }
@@ -507,7 +522,7 @@ DWORD WINAPI IoThreadProc(LPVOID) {
 
 BOOL HandleAttach(const AttachInfo* attach, uint32_t cb) {
     if (!attach || cb < sizeof(AttachInfo)) {
-        OutputDebugStringA("SqlProxyIpc: Attach bad pointer/size\n");
+        Trace("SqlProxyIpc: Attach bad pointer/size\n");
         return FALSE;
     }
 
@@ -517,7 +532,7 @@ BOOL HandleAttach(const AttachInfo* attach, uint32_t cb) {
     if (info.magic != kMagic || info.version != kVersion ||
         info.structSize < sizeof(AttachInfo) ||
         info.requestReadHandle == 0 || info.responseWriteHandle == 0) {
-        OutputDebugStringA("SqlProxyIpc: Attach validation failed\n");
+        Trace("SqlProxyIpc: Attach validation failed\n");
         return FALSE;
     }
 
@@ -556,7 +571,7 @@ BOOL AttachHandles(HANDLE requestRead, HANDLE responseWrite, DWORD pumpThreadId,
     }
 
     LeaveCriticalSection(&g_cs);
-    OutputDebugStringA("SqlProxyIpc: attached successfully\n");
+    Trace("SqlProxyIpc: attached successfully\n");
     return TRUE;
 }
 
@@ -633,7 +648,11 @@ void Shutdown() {
         CloseHandle(thread);
     }
 
-    OutputDebugStringA("SqlProxyIpc: shutdown complete\n");
+    Trace("SqlProxyIpc: shutdown complete\n");
+}
+
+void SetLogSink(void (*sink)(const char* text)) {
+    g_logSink = sink;
 }
 
 bool IsAttached() {
