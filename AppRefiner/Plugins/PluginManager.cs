@@ -14,26 +14,41 @@ namespace AppRefiner.Plugins
     {
         private static readonly List<Assembly> LoadedPluginAssemblies = new();
 
+        /// <summary>The Plugins folder beside AppRefiner.exe, where AppRefiner's own plugins are installed.</summary>
+        public static string DefaultPluginDirectory =>
+            Path.Combine(Path.GetDirectoryName(Application.ExecutablePath) ?? string.Empty, "Plugins");
+
         /// <summary>
-        /// Loads all plugin assemblies from the specified directory
+        /// Loads the plugin assemblies in the Plugins folder beside AppRefiner.exe, when it exists, and then those
+        /// in <paramref name="pluginDirectory"/> when it is a different folder.
         /// </summary>
-        /// <param name="pluginDirectory">Directory containing plugin DLLs</param>
+        /// <param name="pluginDirectory">The plugin directory the user set (relative to AppRefiner.exe or absolute)</param>
         /// <returns>Number of plugin assemblies loaded</returns>
         public static int LoadPlugins(string pluginDirectory)
         {
-            if (!Directory.Exists(pluginDirectory))
-            {
-                return 0;
-            }
-
             // Clear previously loaded plugin assemblies
             LoadedPluginAssemblies.Clear();
 
-            // Find all DLL files in the plugin directory
-            var dllFiles = Directory.GetFiles(pluginDirectory, "*.dll", SearchOption.TopDirectoryOnly);
+            var directories = new List<string>();
+            foreach (var dir in new[] { DefaultPluginDirectory, pluginDirectory })
+            {
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
+                var full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (!directories.Contains(full, StringComparer.OrdinalIgnoreCase)) directories.Add(full);
+            }
+
+            var dllFiles = directories.SelectMany(d => Directory.GetFiles(d, "*.dll", SearchOption.TopDirectoryOnly));
 
             foreach (var dllFile in dllFiles)
             {
+                // The same plugin in both folders: the first one wins (loading a second copy would duplicate its types)
+                var name = Path.GetFileNameWithoutExtension(dllFile);
+                if (LoadedPluginAssemblies.Any(a => string.Equals(a.GetName().Name, name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    Debug.Log($"Plugins: skipped {dllFile}; {name} is already loaded from another folder.");
+                    continue;
+                }
+
                 try
                 {
                     // Load the assembly
