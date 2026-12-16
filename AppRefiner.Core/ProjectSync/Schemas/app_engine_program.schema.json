@@ -1,22 +1,22 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Application Engine program",
-  "description": "app_engines/<AE>/program.yaml. Program properties, state records, temp tables and the list of sections; each section is its own <SECTION>[.<MKT>][.<PLATFORM>].section.yaml beside this file.",
+  "description": "app_engines/<AE>/program.yaml. Program properties, state records, temp tables and an index of the section and PeopleCode files; each section variant is its own <SECTION>[.<MKT>][.<PLATFORM>].section.yaml beside this file. Applied by AppRefiner: create the file for a new program, edit it to change the program, delete it to delete the program. Names: at most 12 characters, A-Z, 0-9 and _.",
   "type": "object",
   "additionalProperties": false,
   "required": ["app_engine"],
   "properties": {
-    "app_engine": { "type": "string", "description": "AE_APPLID." },
+    "app_engine": { "type": "string", "description": "AE_APPLID: the folder name. Can't be renamed." },
     "description": { "type": "string" },
     "long_description": { "type": "string" },
-    "type": { "enum": ["standard", "upgrade_only", "import_only", "daemon", "transform"] },
+    "type": { "enum": ["standard", "upgrade_only", "import_only", "daemon", "transform"], "description": "Can't be changed from a file. A new program is standard: leave it out." },
     "library": { "const": true, "description": "Application library: only public sections, called from other programs; no MAIN." },
     "disable_restart": { "const": true },
     "as_of_date_override": { "const": true },
     "as_of_date": { "type": "string", "description": "YYYY-MM-DD." },
     "temp_table_instances": { "type": "integer", "description": "Dedicated temp table instances for batch runs." },
     "message_set": { "type": "integer", "description": "Message catalog set used by Log Message actions." },
-    "owner_id": { "type": "string" },
+    "owner_id": { "type": "string", "description": "Not set by Apply: leave it as synced." },
     "state_records": {
       "type": "array",
       "items": {
@@ -40,7 +40,7 @@
     },
     "sections": {
       "type": "array",
-      "description": "Every section variant. To add a section, add an entry here and create its file.",
+      "description": "Every section variant: an index sync writes. Editing it does nothing (you get a warning). To add, change or delete a section, create, edit or delete its .section.yaml.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -56,7 +56,7 @@
     },
     "peoplecode": {
       "type": "array",
-      "description": "PeopleCode action files of this program (<SECTION>[...].<STEP>.pcode).",
+      "description": "PeopleCode action files of this program (<SECTION>[...].<STEP>.pcode): an index sync writes. Editing it does nothing (you get a warning); each .pcode file is its own item.",
       "items": { "type": "string" }
     }
   },
