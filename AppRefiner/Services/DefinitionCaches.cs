@@ -21,7 +21,7 @@ namespace AppRefiner.Services
 
     /// <summary>
     /// The one place that makes AppRefiner forget what it cached about a definition once that definition changed in the
-    /// database: a save in App Designer's editor (<c>MainForm</c>'s save handling) and every write a plugin makes to the
+    /// database: a save in App Designer's editor (AppRefiner's save handling) and every write a plugin makes to the
     /// database. Without it a lookup made before the change stays cached: a class created since reads as "doesn't exist",
     /// an updated one keeps its old members.
     /// <para>What is evicted, per kind:</para>
@@ -106,23 +106,6 @@ namespace AppRefiner.Services
             {
                 Debug.LogException(ex, $"DefinitionCaches: dropping the sync handlers' copies failed ({why})");
             }
-        }
-
-        /// <summary><see cref="Evict"/> for the caches of <paramref name="appDesigner"/>'s connection.</summary>
-        public static void Evict(AppDesignerProcess appDesigner, IEnumerable<ChangedDefinition> changed, string why)
-        {
-            IDataManager? dataManager = null;
-            ITypeMetadataResolver? resolver = null;
-            try
-            {
-                dataManager = appDesigner.DataManager;
-                resolver = appDesigner.TypeResolver;
-            }
-            catch (Exception ex)
-            {
-                Debug.LogException(ex, "DefinitionCaches: reading the App Designer process's caches failed");
-            }
-            Evict(dataManager, resolver, changed, why);
         }
     }
 }

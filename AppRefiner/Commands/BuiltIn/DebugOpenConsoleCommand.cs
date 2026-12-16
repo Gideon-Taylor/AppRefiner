@@ -15,7 +15,7 @@ namespace AppRefiner.Commands.BuiltIn
         {
             context.MainForm?.Invoke(() =>
             {
-                Debug.ShowDebugDialog(context.MainForm.Handle);
+                DebugUi.ShowDebugDialog(context.MainForm.Handle);
             });
         }
     }

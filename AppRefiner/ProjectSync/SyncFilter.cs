@@ -64,10 +64,6 @@ namespace AppRefiner.ProjectSync
         public IReadOnlyList<string> Prefixes { get; }
         public bool IncludePeopleTools { get; }
 
-        public static SyncFilter FromSettings() => new(
-            ParsePrefixes(Properties.Settings.Default.ProjectSyncPrefix),
-            Properties.Settings.Default.ProjectSyncIncludePeopleTools);
-
         /// <summary>Prefixes separated by commas, semicolons or spaces.</summary>
         public static IEnumerable<string> ParsePrefixes(string? setting) =>
             (setting ?? string.Empty).Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);

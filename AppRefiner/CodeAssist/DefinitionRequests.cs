@@ -34,7 +34,7 @@ namespace AppRefiner.CodeAssist
                 var state = session.AppDesigner.GetLiveProjectState(out _);
                 if (state != null && state.Status != LiveProject.LiveProjectStatus.Ok) state = null;
 
-                var fetched = new ReferenceLoader(dataManager, SyncFilter.FromSettings()).FetchDefinitions(session.Root, references, state);
+                var fetched = new ReferenceLoader(dataManager, SyncSettings.Filter()).FetchDefinitions(session.Root, references, state);
                 var missing = fetched.Where(f => f.Status == ReferenceStatus.NotFound).Select(f => f.Reference.Label).ToList();
                 if (missing.Count > 0)
                     return new RequestDoneResult(false,

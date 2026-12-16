@@ -150,7 +150,7 @@ namespace AppRefiner.CodeAssist.Connector
             await session.ResyncLock.WaitAsync(cancellation).ConfigureAwait(false);
             try
             {
-                var loader = new ReferenceLoader(dataManager, SyncFilter.FromSettings());
+                var loader = new ReferenceLoader(dataManager, SyncSettings.Filter());
                 var fetched = loader.FetchDefinitions(session.Root, references, state);
                 var written = fetched.SelectMany(f => f.Files).ToList();
                 if (written.Count > 0)

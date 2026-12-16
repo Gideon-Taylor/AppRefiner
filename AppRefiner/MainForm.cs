@@ -3914,8 +3914,8 @@ namespace AppRefiner
 
 
             Debug.Log("Displaying debug dialog...");
-            Debug.ShowDebugDialog(Handle);
-            //Debug.ShowIndicatorPanel(Handle, this);
+            DebugUi.ShowDebugDialog(Handle);
+            //DebugUi.ShowIndicatorPanel(Handle, this);
         }
 
 
@@ -4310,7 +4310,7 @@ namespace AppRefiner
             if (Settings.Default.ProjectSyncPrefix == prefixes) return;
             Settings.Default.ProjectSyncPrefix = prefixes;
             Settings.Default.Save();
-            Debug.Log($"ProjectSync: filter now {AppRefiner.ProjectSync.SyncFilter.FromSettings().Describe()}");
+            Debug.Log($"ProjectSync: filter now {AppRefiner.ProjectSync.SyncSettings.Filter().Describe()}");
         }
 
         private void ProjectSyncPeopleTools_CheckedChanged(object? sender, EventArgs e)
@@ -4318,7 +4318,7 @@ namespace AppRefiner
             if (Settings.Default.ProjectSyncIncludePeopleTools == chkProjectSyncPeopleTools.Checked) return;
             Settings.Default.ProjectSyncIncludePeopleTools = chkProjectSyncPeopleTools.Checked;
             Settings.Default.Save();
-            Debug.Log($"ProjectSync: filter now {AppRefiner.ProjectSync.SyncFilter.FromSettings().Describe()}");
+            Debug.Log($"ProjectSync: filter now {AppRefiner.ProjectSync.SyncSettings.Filter().Describe()}");
         }
 
         private void ProjectRecoveryDays_ValueChanged(object? sender, EventArgs e)
