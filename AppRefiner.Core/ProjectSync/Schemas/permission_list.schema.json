@@ -15,11 +15,11 @@
     "allow_password_email": { "const": true, "description": "Never changed from a file." },
     "pages": {
       "type": "array",
-      "description": "Page access, by menu / bar / component / page. A new row needs the menu item, and the page on that item's component: each existing, or created by your menu / component file in the same changes (then it waits for them).",
+      "description": "Page access, by menu / bar / component / page. A new row needs the menu item, and the page on that item's component: each existing, or created by your menu / component file in the same changes (then it waits for them). A stored row may leave bar, component and page out (a menu-level row, e.g. menu APPLICATION_DESIGNER or QUERY: PeopleTools access); keep it as it is, it is changed in PIA.",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["menu", "bar", "component", "page", "authorized_actions"],
+        "required": ["menu", "authorized_actions"],
         "properties": {
           "menu": { "type": "string" },
           "bar": { "type": "string" },
@@ -70,10 +70,10 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["component_interface", "method"],
+        "required": ["component_interface"],
         "properties": {
           "component_interface": { "type": "string" },
-          "method": { "type": "string" },
+          "method": { "type": "string", "description": "Left out on a stored row with a blank method." },
           "full_access": { "const": true },
           "authorized_actions": { "type": "integer", "description": "Raw value, present only when not full access (4)." }
         }
