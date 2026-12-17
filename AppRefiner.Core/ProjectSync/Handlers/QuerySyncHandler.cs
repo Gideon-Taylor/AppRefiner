@@ -76,6 +76,12 @@ namespace AppRefiner.ProjectSync.Handlers
                 sql = string.Empty;
             }
             warnings.AddRange(query.Problems.Select(p => $"{name}: {p}"));
+            if (query.Has.Count > 0)
+            {
+                var labels = query.Has.Select(h => HasLabels[h]).ToList();
+                string list = labels.Count == 1 ? labels[0] : string.Join(", ", labels.Take(labels.Count - 1)) + " and " + labels[^1];
+                warnings.Add($"{name}: {list} aren't in the file and are kept as stored (has: lists them)");
+            }
 
             string sqlPath = PathFor(name, oprid, ".sql");
             var doc = query.ToYaml(sql.Length > 0 ? sqlPath : null);
@@ -192,17 +198,38 @@ namespace AppRefiner.ProjectSync.Handlers
             _ => null,
         };
 
-        /// <summary>HDGTYPE (fields and prompts): where the column heading comes from.</summary>
         private static object? Positive(int value) => value > 0 ? value : null;
 
-        private static object? HeadingType(int code) => code switch
+        /// <summary>HDGTYPE (fields and prompts): where the column heading comes from; other codes (5) go to heading_type_code.</summary>
+        private static string? HeadingType(int code) => code switch
         {
             1 => "none",
             2 => "text",
             3 => "rft_short",
             4 => "rft_long",
-            0 => null,
-            _ => code,
+            _ => null,
+        };
+
+        private static object? HeadingTypeCode(int code) => code is 0 or 1 or 2 or 3 or 4 ? null : code;
+
+        /// <summary>
+        /// Rows the file doesn't show, kept as stored by an update (Metadata-Research §20.1 u1): the
+        /// <c>has:</c> values in file order, each with the tables behind it.
+        /// </summary>
+        private static readonly (string Key, string[] Tables)[] HasTables =
+        {
+            ("language_rows", new[] { "PSQRYDEFNLANG", "PSQRYFIELDLANG", "PSQRYBINDLANG" }),
+            ("field_dependencies", new[] { "PSQRYFIELDDEP" }),
+            ("header_footer", new[] { "PSQRYHDFTTEXT" }),
+            ("xslt", new[] { "PSQRYXFORM" }),
+        };
+
+        private static readonly Dictionary<string, string> HasLabels = new()
+        {
+            ["language_rows"] = "language rows",
+            ["field_dependencies"] = "field dependencies",
+            ["header_footer"] = "a header / footer",
+            ["xslt"] = "XSLT",
         };
 
         /// <summary>PSDBFIELD.FIELDTYPE numbering, used for expressions and prompts too.</summary>
@@ -255,8 +282,13 @@ namespace AppRefiner.ProjectSync.Handlers
             private readonly List<DataRow> prompts;
             private readonly Dictionary<string, RecordInfo> recordInfo = new(StringComparer.OrdinalIgnoreCase);
             private readonly Dictionary<string, int> fieldTypes = new(StringComparer.OrdinalIgnoreCase);
+            /// <summary>ALIAS.FIELD names a select has more than once: references to them are written <c>field N</c>.</summary>
+            private readonly HashSet<(int Sel, string Name)> repeated = new(StringTupleComparer.Instance);
 
             public List<string> Problems { get; } = new();
+
+            /// <summary>The <c>has:</c> values present, in file order.</summary>
+            public List<string> Has { get; } = new();
 
             public QueryModel(string name, string oprid, DataRow defn, IDataManager dataManager)
             {
@@ -273,6 +305,33 @@ namespace AppRefiner.ProjectSync.Handlers
                 criteria = Rows("PSQRYCRITERIA").GroupBy(r => DbValue.Int(r, "SELNUM"))
                     .ToDictionary(g => g.Key, g => g.OrderBy(r => DbValue.Int(r, "CRTNUM")).ToList());
                 prompts = Rows("PSQRYBIND").OrderBy(r => DbValue.Int(r, "BNDNUM")).ToList();
+                foreach (var g in fields.Values.Select(f => (Sel: DbValue.Int(f, "SELNUM"), Name: FieldName(f))).Where(f => f.Name != null)
+                             .GroupBy(f => (f.Sel, f.Name!), StringTupleComparer.Instance).Where(g => g.Count() > 1))
+                    repeated.Add(g.Key);
+                foreach (var (key, tables) in HasTables)
+                {
+                    foreach (string table in tables)
+                    {
+                        try
+                        {
+                            if (dataManager.QueryRecordRows(table, string.Empty, new[] { "OPRID", "QRYNAME" }, new[] { oprid, name }, 1).Rows.Count == 0) continue;
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.Log($"ProjectSync: reading {table} for query {name} failed: {ex.Message}");
+                            continue;
+                        }
+                        Has.Add(key);
+                        break;
+                    }
+                }
+            }
+
+            private sealed class StringTupleComparer : IEqualityComparer<(int, string)>
+            {
+                public static readonly StringTupleComparer Instance = new();
+                public bool Equals((int, string) a, (int, string) b) => a.Item1 == b.Item1 && string.Equals(a.Item2, b.Item2, StringComparison.OrdinalIgnoreCase);
+                public int GetHashCode((int, string) v) => HashCode.Combine(v.Item1, StringComparer.OrdinalIgnoreCase.GetHashCode(v.Item2));
             }
 
             // ---------------------------------------------------------- lookups
@@ -341,6 +400,56 @@ namespace AppRefiner.ProjectSync.Handlers
             /// <summary>A field for the YAML: ALIAS.FIELD, or null when it's an expression.</summary>
             private string? FieldName(DataRow f) =>
                 DbValue.Text(f, "FIELDNAME") is { Length: > 0 } field ? Alias(DbValue.Int(f, "SELNUM"), DbValue.Int(f, "FLDRCDNUM")) + "." + field : null;
+
+            /// <summary>
+            /// A field as a reference in the YAML: ALIAS.FIELD, or <c>field N</c> when its select has that
+            /// ALIAS.FIELD more than once, or <c>expression N</c> for an expression field.
+            /// </summary>
+            private string FieldRef(DataRow f)
+            {
+                if (FieldName(f) is not string fieldName) return $"expression {DbValue.Int(f, "FLDEXPNUM")}";
+                return repeated.Contains((DbValue.Int(f, "SELNUM"), fieldName)) ? $"field {DbValue.Int(f, "FLDNUM")}" : fieldName;
+            }
+
+            /// <summary>An ALIAS.FIELD from text (a drilling URL's links field): <c>field N</c> when the alias's select has it more than once.</summary>
+            private string FieldRef(string aliasField)
+            {
+                int dot = aliasField.IndexOf('.');
+                if (dot <= 0) return aliasField;
+                string alias = aliasField[..dot];
+                var rec = records.FirstOrDefault(r => DbValue.Text(r.Value, "CORRNAME").Equals(alias, StringComparison.OrdinalIgnoreCase));
+                if (rec.Value == null || !repeated.Contains((rec.Key.Sel, aliasField))) return aliasField;
+                var first = FieldsOf(rec.Key.Sel).FirstOrDefault(f => string.Equals(FieldName(f), aliasField, StringComparison.OrdinalIgnoreCase));
+                return first != null ? $"field {DbValue.Int(first, "FLDNUM")}" : aliasField;
+            }
+
+            /// <summary>
+            /// Expressions the file lists: all but those only a criterion uses as a constant, an IN list or a
+            /// bare prompt (those appear inline in the criterion only). One a field or an expression-type
+            /// operand uses stays listed, as does one nothing uses (a drilling URL, say).
+            /// </summary>
+            private HashSet<int> ListedExpressions()
+            {
+                var used = new HashSet<int>(fields.Values.Select(f => DbValue.Int(f, "FLDEXPNUM")).Where(n => n > 0));
+                var inline = new HashSet<int>();
+                foreach (var c in criteria.Values.SelectMany(l => l))
+                {
+                    if (IsPlaceholder(c)) continue;
+                    int type = DbValue.Int(c, "EXPRTYPE"), condition = DbValue.Int(c, "CONDTYPE");
+                    foreach (int which in new[] { 1, 2 })
+                    {
+                        int exp = DbValue.Int(c, $"R{which}CRTEXPNUM");
+                        if (exp <= 0) continue;
+                        // Only an operand the criterion writes (as CriterionYaml does) shows its expression inline.
+                        bool written = which == 1 ? condition is not (16 or 17 or 24 or 25) : condition is 10 or 11;
+                        if (!written) continue;
+                        bool isInline = type is 1 or 5 || (type is 3 or 8 or 17 && BarePrompt.IsMatch(ExpressionText(exp).Trim()));
+                        if (isInline) inline.Add(exp);
+                        else if (type is not (0 or 2 or 4 or 6 or 13)) used.Add(exp); // an expression, or a code passed through
+                    }
+                }
+                return expressions.Keys.Where(n => used.Contains(n) || !inline.Contains(n)).ToHashSet();
+            }
 
             private string ExpressionText(int number) =>
                 expressions.TryGetValue(number, out var e) ? DbValue.LongText(e, "EXPRESSIONTEXT") : string.Empty;
@@ -618,6 +727,7 @@ namespace AppRefiner.ProjectSync.Handlers
 
             public YamlMap ToYaml(string? sqlPath)
             {
+                var listed = ListedExpressions();
                 return new YamlMap()
                     .Set("query", name)
                     .Set("owner", DbValue.Text(defn, "OPRID") is { Length: > 0 } owner ? owner : null)
@@ -628,8 +738,9 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("folder", DbValue.Text(defn, "QRYFOLDER"))
                     .Set("disabled", DbValue.Text(defn, "QRYDISABLED") == "Y" ? true : null)
                     .Set("sql", sqlPath)
+                    .Set("has", Has.ToList())
                     .Set("prompts", prompts.Select(PromptYaml).ToList())
-                    .Set("expressions", expressions.OrderBy(e => e.Key).Select(e => ExpressionYaml(e.Key, e.Value)).ToList())
+                    .Set("expressions", expressions.Where(e => listed.Contains(e.Key)).OrderBy(e => e.Key).Select(e => ExpressionYaml(e.Key, e.Value)).ToList())
                     .Set("selects", selects.OrderBy(s => s.Key).Select(s => SelectYaml(s.Key, s.Value)).ToList());
             }
 
@@ -647,11 +758,13 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("field", DbValue.Text(b, "FIELDNAME"))
                     .Set("heading", DbValue.Text(b, "HEADING"))
                     .Set("heading_type", HeadingType(headingType))
+                    .Set("heading_type_code", HeadingTypeCode(headingType))
                     .Set("type", FieldType(DbValue.Int(b, "FIELDTYPE")))
                     .Set("length", Positive(DbValue.Int(b, "LENGTH")))
                     .Set("decimals", Positive(DbValue.Int(b, "DECIMALPOS")))
                     .Set("format_code", Positive(DbValue.Int(b, "FORMAT")))
                     .Set("edit", edit)
+                    .Set("use_edit_code", (useEdit & ~(PromptEdit | TranslateEdit | YesNoEdit)) != 0 ? useEdit : null)
                     .Set("prompt_table", edit == "prompt_table" ? DbValue.Text(b, "EDITTABLE") : null)
                     .Set("required", DbValue.Text(b, "QRYREQUIREDPROMPT") != "N")
                     .Set("default", DbValue.Raw(b, "QRYPROMPTDEFAULT").Trim());
@@ -671,7 +784,7 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("text", text)
                     .Set("type", type == 11 ? "drilling_url" : FieldType(type))
                     .Set("url", drill.Success ? drill.Groups[1].Value : null)
-                    .Set("links_field", drill.Success && drill.Groups[2].Success ? drill.Groups[2].Value : null)
+                    .Set("links_field", drill.Success && drill.Groups[2].Success ? FieldRef(drill.Groups[2].Value) : null)
                     .Set("length", Positive(DbValue.Int(e, "LENGTH")))
                     .Set("decimals", Positive(DbValue.Int(e, "DECIMALPOS")))
                     .Set("aggregate", aggregate ? true : null);
@@ -688,15 +801,15 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("distinct", DbValue.Text(s, "QRYDISTINCT") == "Y" ? true : null)
                     .Set("records", records.Where(r => r.Key.Sel == sel).OrderBy(r => r.Key.Rcd).Select(r => RecordYaml(sel, r.Value)).ToList())
                     .Set("fields", FieldsOf(sel).Select(FieldYaml).ToList())
-                    .Set("criteria", crits.Where(c => !IsPlaceholder(c) && DbValue.Int(c, "COMBTYPE") is 1 or 2 or 3).Select(CriterionYaml).ToList())
-                    .Set("having", crits.Where(c => !IsPlaceholder(c) && DbValue.Int(c, "COMBTYPE") is 4 or 5 or 6).Select(CriterionYaml).ToList());
+                    .Set("criteria", crits.Where(c => DbValue.Int(c, "COMBTYPE") is 1 or 2 or 3).Select(CriterionYaml).ToList())
+                    .Set("having", crits.Where(c => DbValue.Int(c, "COMBTYPE") is 4 or 5 or 6).Select(CriterionYaml).ToList());
             }
 
             private YamlMap RecordYaml(int sel, DataRow r)
             {
                 int joinType = DbValue.Int(r, "JOINTYPE");
                 bool joined = joinType != 1 || DbValue.Int(r, "JOINRCDNUM") > 0;
-                string? via = joinType is 3 or 8 && fields.TryGetValue((sel, DbValue.Int(r, "JOINFLDNUM")), out var f) ? FieldName(f) : null;
+                string? via = joinType is 3 or 8 && fields.TryGetValue((sel, DbValue.Int(r, "JOINFLDNUM")), out var f) && FieldName(f) != null ? FieldRef(f) : null;
                 return new YamlMap()
                     .Set("alias", DbValue.Text(r, "CORRNAME"))
                     .Set("record", DbValue.Text(r, "RECNAME"))
@@ -709,12 +822,19 @@ namespace AppRefiner.ProjectSync.Handlers
             {
                 int headingType = DbValue.Int(f, "HDGTYPE");
                 int translate = DbValue.Int(f, "XLATTYPE");
+                string? fieldName = FieldName(f);
+                string storedName = DbValue.Text(f, "QRYFLDNAME");
+                bool column = DbValue.Int(f, "COLUMNNUM") > 0;
                 return new YamlMap()
-                    .Set("field", FieldName(f))
-                    .Set("expression", FieldName(f) == null ? Positive(DbValue.Int(f, "FLDEXPNUM")) : null)
+                    .Set("number", DbValue.Int(f, "FLDNUM"))
+                    .Set("field", fieldName)
+                    .Set("expression", fieldName == null ? Positive(DbValue.Int(f, "FLDEXPNUM")) : null)
+                    // QRYFLDNAME, the field's key across the query: always for an expression, otherwise when it isn't ALIAS.FIELD.
+                    .Set("name", fieldName == null || storedName != fieldName ? storedName : null)
                     .Set("column", Positive(DbValue.Int(f, "COLUMNNUM")))
                     .Set("heading", headingType == 2 ? DbValue.Text(f, "HEADING") : null)
-                    .Set("heading_type", DbValue.Int(f, "COLUMNNUM") > 0 ? HeadingType(headingType) : null)
+                    .Set("heading_type", column ? HeadingType(headingType) : null)
+                    .Set("heading_type_code", column ? HeadingTypeCode(headingType) : null)
                     .Set("aggregate", Aggregate(DbValue.Int(f, "TTLTYPE"))?.ToLowerInvariant())
                     .Set("translate", translate switch { 2 => "short", 3 => "long", _ => null })
                     .Set("group_by", Positive(DbValue.Int(f, "GROUPBYNUM")))
@@ -725,19 +845,26 @@ namespace AppRefiner.ProjectSync.Handlers
             private YamlMap CriterionYaml(DataRow c)
             {
                 int type = DbValue.Int(c, "CONDTYPE"), comb = DbValue.Int(c, "COMBTYPE");
-                string condition = Conditions.TryGetValue(type, out var known) ? known.Name
+                string? logic = comb is 1 or 4 ? "and" : comb is 2 or 5 ? "or" : null;
+                // A row Query keeps as a stub (no condition, no left field): written in its place so its position survives.
+                if (IsPlaceholder(c))
+                    return new YamlMap()
+                        .Set("logic", logic)
+                        .Set("open", Positive(DbValue.Int(c, "LPARENLVL")))
+                        .Set("placeholder", true)
+                        .Set("close", Positive(DbValue.Int(c, "RPARENLVL")));
+                string? condition = Conditions.TryGetValue(type, out var known) ? known.Name
                     : EffectiveDated.TryGetValue(type, out var effdt) ? effdt.Name
-                    : $"code_{type}";
-                string? left = fields.TryGetValue((DbValue.Int(c, "LCRTSELNUM"), DbValue.Int(c, "LCRTFLDNUM")), out var lf)
-                    ? FieldName(lf) ?? $"expression {DbValue.Int(lf, "FLDEXPNUM")}"
                     : null;
+                string? left = fields.TryGetValue((DbValue.Int(c, "LCRTSELNUM"), DbValue.Int(c, "LCRTFLDNUM")), out var lf) ? FieldRef(lf) : null;
                 int outerJoin = DbValue.Int(c, "QRYOJSELNUM");
                 var map = new YamlMap()
-                    .Set("logic", comb is 1 or 4 ? "and" : comb is 2 or 5 ? "or" : null)
+                    .Set("logic", logic)
                     .Set("open", Positive(DbValue.Int(c, "LPARENLVL")))
                     .Set("not", DbValue.Text(c, "NEGATION") == "Y" ? true : null)
                     .Set("left", left)
                     .Set("condition", condition)
+                    .Set("condition_code", condition == null ? type : null)
                     .Set("right", Operand(c, 1, type))
                     .Set("right_2", type is 10 or 11 ? Operand(c, 2, type) : null)
                     .Set("close", Positive(DbValue.Int(c, "RPARENLVL")))
@@ -760,16 +887,24 @@ namespace AppRefiner.ProjectSync.Handlers
                         return value;
                     case 2 or 13:
                         return fields.TryGetValue((sel, fld), out var f)
-                            ? new YamlMap().Set("field", FieldName(f) ?? $"expression {DbValue.Int(f, "FLDEXPNUM")}")
+                            ? new YamlMap().Set("field", FieldRef(f)).Set("type_code", type == 13 ? type : null)
                             : null;
                     case 3 or 8 or 17:
+                        // Query keeps these apart; the default is 8 for a bare prompt and 3 for an expression.
                         string text = ExpressionText(exp).Trim();
-                        return BarePrompt.IsMatch(text) ? new YamlMap().Set("prompt", text) : new YamlMap().Set("expression", exp);
+                        return BarePrompt.IsMatch(text)
+                            ? new YamlMap().Set("prompt", text).Set("type_code", type != 8 ? type : null)
+                            : new YamlMap().Set("expression", exp).Set("type_code", type != 3 ? type : null);
                     case 4: return new YamlMap().Set("subquery", sel);
                     case 5: return new YamlMap().Set("list", ExpressionText(exp).Trim());
                     case 6: return new YamlMap().Set("current_date", true);
                     case 0: return null;
-                    default: return new YamlMap().Set("type_code", type);
+                    default:
+                        // Not decoded (7, 9, 14): the code and whatever the row points at, passed through.
+                        var other = new YamlMap();
+                        if (fields.TryGetValue((sel, fld), out var of)) other.Set("field", FieldRef(of));
+                        if (exp > 0 && expressions.ContainsKey(exp)) other.Set("expression", exp);
+                        return other.Set("type_code", type);
                 }
             }
         }
