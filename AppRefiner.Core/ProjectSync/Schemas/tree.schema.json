@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Tree",
-  "description": "trees/[<SETID>/][<SETCNTRLVALUE>/]<TREE>.<EFFDT>.yaml (PSTREEDEFN, PSTREENODE, PSTREELEAF, PSTREELEVEL; PS_SCRTY_ACC_GRP for access group trees). Query access group trees (structure ACCESS_GROUP) have groups; other trees have nodes.",
+  "description": "trees/[<SETID>/][<SETCNTRLVALUE>/]<TREE>.<EFFDT>.yaml (PSTREEDEFN, PSTREENODE, PSTREELEAF, PSTREELEVEL; PS_SCRTY_ACC_GRP for access group trees). Query access trees (structure ACCESS_GROUP) have groups; other trees have nodes. A query access tree file is applied by AppRefiner (create, edit, delete; a new one is trees/<TREE>.1900-01-01.yaml): description, status, category and groups. Exactly one root group; records may nest under records. Under a group, description (the group file's) and granted_to (the permission lists' query_access) are read-only copies. tree and effective_date agree with the file name and don't change; use_levels, levels, valid, all_values, allow_duplicate_leaves, has_ranges and nodes aren't changed. Other trees and trees under a SETID folder are reference only.",
   "type": "object",
   "additionalProperties": false,
   "required": ["tree"],
@@ -12,8 +12,8 @@
       "required": ["access_group"],
       "properties": {
         "access_group": { "type": "string" },
-        "description": { "type": "string" },
-        "granted_to": { "type": "array", "items": { "type": "string" }, "description": "Permission lists that can query this group's records (and its sub-groups')." },
+        "description": { "type": "string", "description": "Read-only: the group's description from access_groups/<GROUP>.yaml. Leave it out of a new group." },
+        "granted_to": { "type": "array", "items": { "type": "string" }, "description": "Read-only: permission lists that can query this group's records (and its sub-groups'), from their query_access. Leave it out of a new group." },
         "records": { "type": "array", "items": { "$ref": "#/definitions/record" }, "description": "Records directly under the group, then its sub-groups (groups), each in node-number order." },
         "groups": { "type": "array", "items": { "$ref": "#/definitions/group" } }
       }

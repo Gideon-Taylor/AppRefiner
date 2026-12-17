@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PeopleSoft permission list",
-  "description": "permission_lists/<CLASSID>.yaml. A permission list (PSCLASSDEFN, PSAUTHITEM, PSAUTHWS, PSAUTHBUSCOMP). AppRefiner applies this file: create, edit and delete, with description, timeout_minutes, pages, web_libraries and service_operations. Changes to component_interfaces are refused (not applied yet); can_start_application_server and allow_password_email are never changed from a file; long_description and navigator_homepage aren't applied. A permission list a role or user still has isn't deleted.",
+  "description": "permission_lists/<CLASSID>.yaml. A permission list (PSCLASSDEFN, PSAUTHITEM, PSAUTHWS, PSAUTHBUSCOMP). AppRefiner applies this file: create, edit and delete, with description, timeout_minutes, pages, web_libraries, service_operations and query_access. Changes to component_interfaces are refused (not applied yet); can_start_application_server and allow_password_email are never changed from a file; long_description and navigator_homepage aren't applied. A permission list a role or user still has isn't deleted.",
   "type": "object",
   "additionalProperties": false,
   "required": ["permission_list", "timeout_minutes"],
@@ -81,7 +81,7 @@
     },
     "query_access": {
       "type": ["array", "null"],
-      "description": "Query access groups granted (PS_SCRTY_ACC_GRP): a query can use a record when the user has a permission list granted a group holding it in that tree. Sorted by tree, then group. Empty, or the key with nothing after it: no grants.",
+      "description": "Query access groups granted (PS_SCRTY_ACC_GRP): a query can use a record when the user has a permission list granted a group holding it in that tree. Sorted by tree, then group. Empty, or the key with nothing after it: no grants. Applied: add, remove, or change accessible. A new row's tree and group exist, or are created by your tree file in the same changes (then it waits for it).",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -89,7 +89,7 @@
         "properties": {
           "tree": { "type": "string", "description": "A query access group tree (trees/)." },
           "access_group": { "type": "string", "description": "A group in that tree (access_groups/)." },
-          "accessible": { "const": false, "description": "Present only when stored N: the grant is there but not accessible." }
+          "accessible": { "const": false, "description": "Present only when stored N: the grant is there but not accessible. To make it accessible, take this key out." }
         }
       }
     }
