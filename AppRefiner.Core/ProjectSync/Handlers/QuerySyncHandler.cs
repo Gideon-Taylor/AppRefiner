@@ -760,6 +760,8 @@ namespace AppRefiner.ProjectSync.Handlers
                     : (useEdit & YesNoEdit) != 0 ? "yes_no"
                     : "none";
                 int headingType = DbValue.Int(b, "HDGTYPE");
+                // QRYREQUIREDPROMPT is Y, N, or blank on older prompts: blank is neither, so it gets its own key.
+                string required = DbValue.Text(b, "QRYREQUIREDPROMPT");
                 return new YamlMap()
                     .Set("prompt", ":" + DbValue.Int(b, "BNDNUM"))
                     .Set("name", DbValue.Text(b, "BNDNAME"))
@@ -773,8 +775,10 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("format_code", Positive(DbValue.Int(b, "FORMAT")))
                     .Set("edit", edit)
                     .Set("use_edit_code", (useEdit & ~(PromptEdit | TranslateEdit | YesNoEdit)) != 0 ? useEdit : null)
-                    .Set("prompt_table", edit == "prompt_table" ? DbValue.Text(b, "EDITTABLE") : null)
-                    .Set("required", DbValue.Text(b, "QRYREQUIREDPROMPT") != "N")
+                    // EDITTABLE as stored: Query keeps it on prompts whose edit isn't prompt_table (any more).
+                    .Set("prompt_table", DbValue.Text(b, "EDITTABLE"))
+                    .Set("required", required == "Y" ? true : required == "N" ? false : null)
+                    .Set("required_unset", required is "Y" or "N" ? null : true)
                     .Set("default", DbValue.Raw(b, "QRYPROMPTDEFAULT").Trim());
             }
 
@@ -833,6 +837,16 @@ namespace AppRefiner.ProjectSync.Handlers
                 string? fieldName = FieldName(f);
                 string storedName = DbValue.Text(f, "QRYFLDNAME");
                 bool column = DbValue.Int(f, "COLUMNNUM") > 0;
+                string? heading = headingType == 2 ? DbValue.Text(f, "HEADING") : null;
+                // A column always says its heading type. A field that isn't one says it only when it isn't what a file
+                // without the key means there: text with a heading, otherwise none.
+                bool headingTypeShown = column || (headingType != 0 && headingType != (string.IsNullOrWhiteSpace(heading) ? 1 : 2));
+                // AGGREGATEFUNC is written on the field's expression (aggregate: true); on the field itself only where that
+                // doesn't give the stored flag (a record field stored with Y).
+                int expression = DbValue.Int(f, "FLDEXPNUM");
+                bool aggregateFunction = DbValue.Text(f, "AGGREGATEFUNC") == "Y";
+                bool fromExpression = fieldName == null && expression > 0 && expressions.ContainsKey(expression)
+                                      && fields.Values.Any(o => DbValue.Int(o, "FLDEXPNUM") == expression && DbValue.Text(o, "AGGREGATEFUNC") == "Y");
                 return new YamlMap()
                     .Set("number", DbValue.Int(f, "FLDNUM"))
                     .Set("field", fieldName)
@@ -840,10 +854,11 @@ namespace AppRefiner.ProjectSync.Handlers
                     // QRYFLDNAME, the field's key across the query: always for an expression, otherwise when it isn't ALIAS.FIELD.
                     .Set("name", fieldName == null || storedName != fieldName ? storedName : null)
                     .Set("column", Positive(DbValue.Int(f, "COLUMNNUM")))
-                    .Set("heading", headingType == 2 ? DbValue.Text(f, "HEADING") : null)
-                    .Set("heading_type", column ? HeadingType(headingType) : null)
-                    .Set("heading_type_code", column ? HeadingTypeCode(headingType) : null)
+                    .Set("heading", heading)
+                    .Set("heading_type", headingTypeShown ? HeadingType(headingType) : null)
+                    .Set("heading_type_code", headingTypeShown ? HeadingTypeCode(headingType) : null)
                     .Set("aggregate", Aggregate(DbValue.Int(f, "TTLTYPE"))?.ToLowerInvariant())
+                    .Set("aggregate_function", aggregateFunction != fromExpression ? aggregateFunction : null)
                     .Set("translate", translate switch { 2 => "short", 3 => "long", _ => null })
                     .Set("group_by", Positive(DbValue.Int(f, "GROUPBYNUM")))
                     .Set("order_by", Positive(DbValue.Int(f, "ORDERBYNUM")))

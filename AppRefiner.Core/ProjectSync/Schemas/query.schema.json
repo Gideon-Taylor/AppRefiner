@@ -85,8 +85,9 @@
           "format_code": { "type": "integer" },
           "edit": { "enum": ["none", "prompt_table", "translate_table", "yes_no"] },
           "use_edit_code": { "type": "integer", "description": "The stored USEEDIT, written only when it has bits other than the ones edit names." },
-          "prompt_table": { "type": "string", "description": "Record the value is picked from (edit: prompt_table)." },
-          "required": { "type": "boolean" },
+          "prompt_table": { "type": "string", "description": "Record the value is picked from (edit: prompt_table). Written whenever one is stored, whatever the edit is." },
+          "required": { "type": "boolean", "description": "Absent on a prompt you add means true." },
+          "required_unset": { "type": "boolean", "description": "true: the stored required flag is blank, neither required nor optional (older prompts); the prompt then has no required. To set required, take this key off." },
           "default": { "type": "string" }
         }
       }
@@ -152,9 +153,10 @@
                 "name": { "type": "string", "description": "The stored field name (QRYFLDNAME, unique in the query): always on an expression field, otherwise only when it isn't ALIAS.FIELD." },
                 "column": { "type": "integer", "description": "Output column; absent when the field is only used in criteria." },
                 "heading": { "type": "string" },
-                "heading_type": { "type": ["string", "integer"], "enum": ["none", "text", "rft_short", "rft_long"] },
+                "heading_type": { "type": ["string", "integer"], "enum": ["none", "text", "rft_short", "rft_long"], "description": "Always on a column. On a field that isn't a column, only when it isn't the default there (text with a heading, otherwise none)." },
                 "heading_type_code": { "type": "integer", "description": "A stored heading type not decoded yet (5), in place of heading_type." },
                 "aggregate": { "enum": ["sum", "count", "min", "max", "avg"] },
+                "aggregate_function": { "type": "boolean", "description": "The stored Aggregate Function flag, written only where the field's expression (aggregate: true) doesn't already give it: a record field stored with the flag." },
                 "translate": { "enum": ["short", "long"], "description": "Shows the translate value's short or long name." },
                 "group_by": { "type": "integer" },
                 "order_by": { "type": "integer" },
