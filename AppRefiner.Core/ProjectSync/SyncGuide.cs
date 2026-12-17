@@ -316,8 +316,9 @@ delete it and submit it. The `.sql` beside it is for reading only: sync rebuilds
 
 - Names: a query name has only upper-case letters A-Z, digits and `_`, at most 30 characters, and is the file name
   (`query:` must match it). A public query is `queries/<QUERY>.yaml`; a private query is under
-  `queries/private/<OPRID>/`, the folder spelled exactly as the user's OPRID is stored (`owner:` the same, or left
-  out). Renaming a query or changing its `owner` is a delete and a create: delete the old file and create the new one.
+  `queries/private/<OPRID>/`, the folder spelled exactly as the user's OPRID is stored, and `owner:` the same (a new
+  file may leave `owner:` out; on an existing private query, taking it out is an owner change). Renaming a query or
+  changing its `owner` is a delete and a create: delete the old file and create the new one.
 - `type`: a new query is `user`, `role`, `database_agent` or `archive`, and a query's type can't change. `type: view`
   queries are created in App Designer with their record (a view query defines the Query View record of its name); an
   existing one can be edited here, and the developer then builds its record in App Designer. `defines_record`, `sql`
@@ -325,15 +326,21 @@ delete it and submit it. The `.sql` beside it is for reading only: sync rebuilds
   footer, XSLT), which an update keeps as stored. A field with language rows or field dependencies can't be renamed,
   and deleting it deletes them (with a warning).
 - Numbers are labels: keep `number:`, `select:`, `expression:` and `prompt:` as they are, even after deleting rows
-  before them. A new field leaves `number:` out; a new select, expression or prompt takes a label not used yet (the
-  next free one). AppRefiner renumbers the stored positions and every reference to them on apply, so don't renumber
-  them yourself. `column:` is different: a select's columns are numbered 1 to n, each once, so after deleting a column
-  renumber the ones after it (no gap).
-- References: a field is `ALIAS.FIELD`, ALIAS being its record's alias (aliases are unique in the query). `field N` (field number N of
-  the row's own select) is used only when a field is in its select twice; `field S.N` is field N of select S, another
-  select's field (and always in `links_field`); `expression N` is an expression used as a field. A field added in this
-  change has no `number:` yet, so other rows can't name it as `field N`, nor an expression's text as `:%S.F`, in the
-  same change: name it `ALIAS.FIELD`, or apply first and use the number sync gives it.
+  before them. A field added to a select that already exists leaves `number:` out; a new select, expression or prompt
+  takes a label not used yet (the next free one). AppRefiner renumbers the stored positions and every reference to
+  them on apply, so don't renumber them yourself. `column:` is different: a select's columns are numbered 1 to n, each
+  once, so after deleting a column renumber the ones after it (no gap).
+- References: a field is `ALIAS.FIELD`, ALIAS being its record's alias (aliases are unique in the query). A field that
+  a criterion, a join's `via_field`, a `links_field` or an expression's `:%S.F` names must be in its select's `fields`
+  (without `column:` if it isn't shown). `field N` (field number N of the row's own select) is used only when a field
+  is in its select twice, where `ALIAS.FIELD` would fit both and is refused. `field S.N` (field N of select S) is
+  likewise only for such a repeated field: one of another select, and in `links_field`; otherwise `links_field` is
+  `ALIAS.FIELD` too. `expression N` is an expression used as a field.
+- A field's number: in a select that already exists, a field added in this change has no `number:` yet, so other rows
+  can't name it as `field N` / `field S.N`, nor an expression's text as `:%S.F`, in the same change: name it
+  `ALIAS.FIELD` (if it repeats a field of its select, apply first), or apply first and use the number sync gives it.
+  In a new select (every select of a new query, or a subquery or union you add), a field's number is the `number:`
+  you give it, or else its place in the `fields` list, so `field N`, `field S.N` and `:%S.F` name it there.
 - `expressions` lists the expressions fields and expression operands use. A constant, IN list or bare prompt used only
   by a criterion is written inline in the criterion instead (`right: {value: ...}`, `list:`, `prompt:`). Editing a
   listed expression's text changes it everywhere the query uses it. A drilling URL's `url` and `links_field` are read
