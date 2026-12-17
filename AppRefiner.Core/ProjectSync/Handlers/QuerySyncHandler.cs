@@ -224,6 +224,38 @@ namespace AppRefiner.ProjectSync.Handlers
             ("xslt", new[] { "PSQRYXFORM" }),
         };
 
+        /// <summary>
+        /// Per connection, whether PSRECDEFN lists each <see cref="HasTables"/> table that failed to read: looked up once,
+        /// on the first failure, so a release without the table doesn't warn (or fail a read) for every query.
+        /// </summary>
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IDataManager, Dictionary<string, bool>> HasTablesListed = new();
+
+        /// <summary>
+        /// False when <paramref name="table"/> is known not to be in PSRECDEFN. With <paramref name="failure"/> (its read
+        /// just failed) PSRECDEFN is asked, once per connection; without, only what is already known is used. A
+        /// PSRECDEFN read that fails itself leaves the table as listed, so the failure is reported.
+        /// </summary>
+        private static bool HasTableListed(IDataManager dataManager, string table, Exception? failure)
+        {
+            var known = HasTablesListed.GetValue(dataManager, _ => new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase));
+            lock (known)
+            {
+                if (known.TryGetValue(table, out bool listed)) return listed;
+                if (failure == null) return true;
+                try
+                {
+                    listed = dataManager.QueryRecordRows("PSRECDEFN", string.Empty, new[] { "RECNAME" }, new[] { table }, 1).Rows.Count > 0;
+                }
+                catch (Exception ex)
+                {
+                    Debug.Log($"ProjectSync: looking {table} up in PSRECDEFN failed: {ex}");
+                    return true;
+                }
+                if (!listed) Debug.Log($"ProjectSync: {table} isn't in this database (PSRECDEFN doesn't list it; its read failed: {failure.Message}); queries are synced without it");
+                return known[table] = listed;
+            }
+        }
+
         private static readonly Dictionary<string, string> HasLabels = new()
         {
             ["language_rows"] = "language rows",
@@ -312,14 +344,17 @@ namespace AppRefiner.ProjectSync.Handlers
                 {
                     foreach (string table in tables)
                     {
+                        if (!HasTableListed(dataManager, table, null)) continue; // found missing earlier in this run
                         try
                         {
                             if (dataManager.QueryRecordRows(table, string.Empty, new[] { "OPRID", "QRYNAME" }, new[] { oprid, name }, 1).Rows.Count == 0) continue;
                         }
                         catch (Exception ex)
                         {
-                            // The table may be missing on an older PeopleTools release; either way the file
-                            // can't say whether the query has these rows, so it's reported.
+                            // A table this PeopleTools release doesn't have (PSRECDEFN doesn't list it) holds no rows
+                            // for any query: skipped, and not read again. A table that is listed and doesn't read is
+                            // reported: the file can't say whether the query has these rows.
+                            if (!HasTableListed(dataManager, table, ex)) continue;
                             Debug.Log($"ProjectSync: reading {table} for query {name} failed: {ex}");
                             Problems.Add($"couldn't read {table} to tell whether the query has {HasLabels[key]}: {ex.Message}");
                             continue;
