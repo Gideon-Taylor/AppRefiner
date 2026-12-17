@@ -551,9 +551,21 @@ namespace AppRefiner.ProjectSync.Handlers
             {
                 string text = FieldSql(sel, DbValue.Int(f, "FLDNUM"));
                 if (BarePrompt.IsMatch(text)) text = $"'{text}'"; // a prompt as a column is selected as a literal
+                return AggregatedSql(f, text);
+            }
+
+            /// <summary>A field with its aggregate applied, as Query writes it: COUNT counts rows (COUNT(*)), the others
+            /// wrap the field; an aggregate expression already starting with its function is left alone.</summary>
+            private static string AggregatedSql(DataRow f, string text)
+            {
                 bool alreadyAggregate = DbValue.Text(f, "AGGREGATEFUNC") == "Y" && StartsWithAggregate.IsMatch(text);
                 string? aggregate = alreadyAggregate ? null : Aggregate(DbValue.Int(f, "TTLTYPE"));
-                return aggregate != null ? $"{aggregate}({text})" : text;
+                return aggregate switch
+                {
+                    null => text,
+                    "COUNT" => "COUNT(*)",
+                    _ => $"{aggregate}({text})",
+                };
             }
 
             private string SelectSql(int sel, int depth)
@@ -705,8 +717,10 @@ namespace AppRefiner.ProjectSync.Handlers
             private string ConditionSql(DataRow c, int depth)
             {
                 int type = DbValue.Int(c, "CONDTYPE");
-                bool hasLeft = fields.ContainsKey((DbValue.Int(c, "LCRTSELNUM"), DbValue.Int(c, "LCRTFLDNUM")));
+                bool hasLeft = fields.TryGetValue((DbValue.Int(c, "LCRTSELNUM"), DbValue.Int(c, "LCRTFLDNUM")), out var leftRow);
                 string left = hasLeft ? FieldSql(DbValue.Int(c, "LCRTSELNUM"), DbValue.Int(c, "LCRTFLDNUM")) : string.Empty;
+                // A HAVING criterion compares the left field's aggregate, as Query writes it (HAVING SUM(A.X) <> 0).
+                if (hasLeft && DbValue.Int(c, "COMBTYPE") is 4 or 5 or 6) left = AggregatedSql(leftRow!, left);
                 string leftField = LeftField(c);
                 if (EffectiveDated.TryGetValue(type, out var effdt)) return EffectiveDateSql(c, left, effdt.Aggregate, effdt.Compare, depth);
                 if (!Conditions.TryGetValue(type, out var condition))
