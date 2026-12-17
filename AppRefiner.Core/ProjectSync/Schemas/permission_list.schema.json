@@ -80,8 +80,8 @@
       }
     },
     "query_access": {
-      "type": "array",
-      "description": "Query access groups granted (PS_SCRTY_ACC_GRP): a query can use a record when the user has a permission list granted a group holding it in that tree. Sorted by tree, then group.",
+      "type": ["array", "null"],
+      "description": "Query access groups granted (PS_SCRTY_ACC_GRP): a query can use a record when the user has a permission list granted a group holding it in that tree. Sorted by tree, then group. Empty, or the key with nothing after it: no grants.",
       "items": {
         "type": "object",
         "additionalProperties": false,
