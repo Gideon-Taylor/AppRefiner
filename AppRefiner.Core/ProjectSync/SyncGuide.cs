@@ -319,6 +319,11 @@ delete it and submit it. The `.sql` beside it is for reading only: sync rebuilds
   `queries/private/<OPRID>/`, the folder spelled exactly as the user's OPRID is stored, and `owner:` the same (a new
   file may leave `owner:` out; on an existing private query, taking it out is an owner change). Renaming a query or
   changing its `owner` is a delete and a create: delete the old file and create the new one.
+- Upper case and lengths: a record's `alias` (at most 5 characters) and `record`, a field's `field` (`ALIAS.FIELD`), a
+  prompt's `name` (30), `field` and `prompt_table`, and the `folder` (18) are written in upper case; a lower-case one
+  you add or change is refused. Headings hold 30 characters, a prompt's `default` 254.
+- Selects: a query has one `main` select, listed first (Query saves it as select 1). Every `subquery` and `union`
+  names the select it belongs to with `parent:`.
 - `type`: a new query is `user`, `role`, `database_agent` or `archive`, and a query's type can't change. `type: view`
   queries are created in App Designer with their record (a view query defines the Query View record of its name); an
   existing one can be edited here, and the developer then builds its record in App Designer. `defines_record`, `sql`
@@ -328,14 +333,18 @@ delete it and submit it. The `.sql` beside it is for reading only: sync rebuilds
 - Numbers are labels: keep `number:`, `select:`, `expression:` and `prompt:` as they are, even after deleting rows
   before them. A field added to a select that already exists leaves `number:` out; a new select, expression or prompt
   takes a label not used yet (the next free one). AppRefiner renumbers the stored positions and every reference to
-  them on apply, so don't renumber them yourself. `column:` is different: a select's columns are numbered 1 to n, each
-  once, so after deleting a column renumber the ones after it (no gap).
+  them on apply, so don't renumber them yourself. After Apply the file is re-read from the database, and the numbers
+  in it become their positions (a field after a deleted one has a new `number:`): read the file again before the next
+  change. `column:` is different: a select's columns are numbered 1 to n, each once, so after deleting a column
+  renumber the ones after it (no gap).
 - References: a field is `ALIAS.FIELD`, ALIAS being its record's alias (aliases are unique in the query). A field that
   a criterion, a join's `via_field`, a `links_field` or an expression's `:%S.F` names must be in its select's `fields`
   (without `column:` if it isn't shown). `field N` (field number N of the row's own select) is used only when a field
   is in its select twice, where `ALIAS.FIELD` would fit both and is refused. `field S.N` (field N of select S) is
   likewise only for such a repeated field: one of another select, and in `links_field`; otherwise `links_field` is
-  `ALIAS.FIELD` too. `expression N` is an expression used as a field.
+  `ALIAS.FIELD` too. `expression N` is an expression used as a field. Adding a second copy of a field to a select
+  makes every `ALIAS.FIELD` that names the first one fit both: rewrite those references as `field N` (`field S.N` from
+  another select) in the same change.
 - A field's number: in a select that already exists, a field added in this change has no `number:` yet, so other rows
   can't name it as `field N` / `field S.N`, nor an expression's text as `:%S.F`, in the same change: name it
   `ALIAS.FIELD` (if it repeats a field of its select, apply first), or apply first and use the number sync gives it.
@@ -347,9 +356,15 @@ delete it and submit it. The `.sql` beside it is for reading only: sync rebuilds
   from its text: change the text, not them.
 - Prompts: a new prompt without `required` is required. `required_unset: true` marks a prompt stored with a blank
   required flag (neither required nor optional); take it off to set `required`. `prompt_table` is written whenever one
-  is stored, whatever `edit` is.
+  is stored, whatever `edit` is. A new prompt with a `field` and no `length` takes its field's length and decimals;
+  without a `field`, set `length` on a character or number prompt (and on a new character or number expression), or
+  it is saved with length 0 (a warning). A prompt's `name` can't change while the query has prompt language rows
+  (`has: language_rows`): they are stored under the prompts' names.
 - Headings: Query shows a heading's own text only with `heading_type: text`, so a heading changed without changing
-  `heading_type` warns: set `heading_type` so it shows. `aggregate_function` is a field's stored Aggregate Function
+  `heading_type` warns: set `heading_type` so it shows. A field that has language rows keeps its `heading_type` (a
+  change is refused). Changing the `field` of a field whose translate value is dated by another field is refused too:
+  delete it and add the new one instead.
+  `aggregate_function` is a field's stored Aggregate Function
   flag, written only where its expression (`aggregate: true`) doesn't already say it.
 - Codes sync can't name yet (`*_code`, an operand's `type_code`) must be values the database already uses; any other
   is refused.
