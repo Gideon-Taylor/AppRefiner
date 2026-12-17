@@ -14,9 +14,24 @@
         "access_group": { "type": "string" },
         "description": { "type": "string" },
         "granted_to": { "type": "array", "items": { "type": "string" }, "description": "Permission lists that can query this group's records (and its sub-groups')." },
-        "records": { "type": "array", "items": { "type": "string" } },
+        "records": { "type": "array", "items": { "$ref": "#/definitions/record" }, "description": "Records directly under the group, then its sub-groups (groups), each in node-number order." },
         "groups": { "type": "array", "items": { "$ref": "#/definitions/group" } }
       }
+    },
+    "record": {
+      "description": "A record node: its name, or record with the records under it.",
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["record"],
+          "properties": {
+            "record": { "type": "string" },
+            "records": { "type": "array", "items": { "$ref": "#/definitions/record" } }
+          }
+        }
+      ]
     },
     "node": {
       "type": "object",

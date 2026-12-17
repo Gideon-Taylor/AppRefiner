@@ -78,6 +78,20 @@
           "authorized_actions": { "type": "integer", "description": "Raw value, present only when not full access (4)." }
         }
       }
+    },
+    "query_access": {
+      "type": "array",
+      "description": "Query access groups granted (PS_SCRTY_ACC_GRP): a query can use a record when the user has a permission list granted a group holding it in that tree. Sorted by tree, then group.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tree", "access_group"],
+        "properties": {
+          "tree": { "type": "string", "description": "A query access group tree (trees/)." },
+          "access_group": { "type": "string", "description": "A group in that tree (access_groups/)." },
+          "accessible": { "const": false, "description": "Present only when stored N: the grant is there but not accessible." }
+        }
+      }
     }
   }
 }
