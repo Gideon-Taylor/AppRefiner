@@ -1,18 +1,18 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PS Query",
-  "description": "queries/<QUERY>.yaml (PSQRYDEFN, PSQRYSELECT, PSQRYRECORD, PSQRYFIELD, PSQRYCRITERIA, PSQRYEXPR, PSQRYBIND). The .sql beside it is the SQL rebuilt from this file, for reading only. Fields are written ALIAS.FIELD, the alias being a record's alias in its select, or 'field N' (N the field's number in its select) when the select has that ALIAS.FIELD more than once. Values named *_code are stored codes not decoded yet; keep them as numbers.",
+  "description": "queries/<QUERY>.yaml (PSQRYDEFN, PSQRYSELECT, PSQRYRECORD, PSQRYFIELD, PSQRYCRITERIA, PSQRYEXPR, PSQRYBIND). The .sql beside it is the SQL rebuilt from this file, for reading only. Fields are written ALIAS.FIELD, the alias being a record's alias in its select, or, when the field's select has that ALIAS.FIELD more than once, 'field N' (N the field's number, in the referencing row's own select) or 'field S.N' (S the field's select: another select's field, and always in links_field). Values named *_code are stored codes not decoded yet; keep them as numbers.",
   "type": "object",
   "additionalProperties": false,
   "required": ["query"],
   "definitions": {
     "operand": {
       "type": "object",
-      "description": "The right-hand side of a criterion: exactly one key saying what it is.",
+      "description": "The right-hand side of a criterion: one key saying what it is, with type_code beside it when the stored type differs from that key's default. A type not decoded yet is type_code with the field and / or expression the row points at.",
       "additionalProperties": false,
       "properties": {
         "value": { "type": "string", "description": "A constant, as stored (dates as YYYY-MM-DD)." },
-        "field": { "type": "string", "description": "ALIAS.FIELD, 'field N', or 'expression N'." },
+        "field": { "type": "string", "description": "ALIAS.FIELD, 'field N', 'field S.N', or 'expression N'." },
         "expression": { "type": "integer", "description": "An expression number (see expressions)." },
         "prompt": { "type": "string", "pattern": "^:\\d+$", "description": "A prompt, e.g. :1 (see prompts)." },
         "list": { "type": "string", "description": "An IN list as stored, e.g. ('A','B')." },
@@ -30,7 +30,7 @@
         "open": { "type": "integer", "description": "Opening parentheses before it." },
         "not": { "type": "boolean" },
         "placeholder": { "type": "boolean", "description": "A stub row Query keeps (no condition, no left field), written in its place so the positions of the rows after it survive." },
-        "left": { "type": "string", "description": "ALIAS.FIELD, 'field N', or 'expression N'; absent for exists / does_not_exist." },
+        "left": { "type": "string", "description": "ALIAS.FIELD, 'field N', 'field S.N', or 'expression N'; absent for exists / does_not_exist." },
         "condition": {
           "type": "string",
           "enum": ["equal_to", "not_equal_to", "greater_than", "not_greater_than", "less_than", "not_less_than", "in_list", "not_in_list",
@@ -103,7 +103,7 @@
           "text": { "type": "string", "description": "SQL text; :%S.F stands for field F of select S, :N for prompt N." },
           "type": { "type": ["string", "integer"], "description": "Result type (character, number, date...), or drilling_url." },
           "url": { "type": "string", "description": "Drilling URLs: the target; %ALIAS.FIELD% takes the row's value." },
-          "links_field": { "type": "string", "description": "Drilling URLs: the column (ALIAS.FIELD, or 'field N') whose values link to url. Applied to the results; not in the SQL unless the expression is itself a column." },
+          "links_field": { "type": "string", "description": "Drilling URLs: the column (ALIAS.FIELD, or 'field S.N') whose values link to url. Applied to the results; not in the SQL unless the expression is itself a column." },
           "length": { "type": "integer" },
           "decimals": { "type": "integer" },
           "aggregate": { "type": "boolean", "description": "The expression is an aggregate (kept out of the GROUP BY)." }
