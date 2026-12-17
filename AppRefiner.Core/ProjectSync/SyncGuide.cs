@@ -412,11 +412,13 @@ Rules:
 - A tree has exactly one root group; other groups go under it (`groups:`), each group once in the tree. A group's
   `records:` entry is a record name, or `record:` (the record) with its own `records:` for records nested under a record. No
   group goes under a record. A grant on the root group covers the whole tree.
-- Names are upper case: a tree at most 18 characters, a new group at most 20 (A-Z, 0-9 and `_`), a record node at most
-  15; descriptions at most 30. Each group and record a tree names must be in the database, or be created by a group or
-  record file in your changes (the tree waits for it).
-- The file name and `tree:` / `effective_date:` agree, and neither changes: a rename is a delete and a create. A tree
-  has one effective date; a file for a tree that is stored with another date is refused.
+- Names are upper case: a new tree at most 18 characters and a new group at most 20 (both A-Z, 0-9 and `_` only), a
+  record node at most 15; descriptions at most 30. Each group and record a tree names must be in the database, or be
+  created by a group or record file in your changes (the tree waits for it).
+- The file name and `tree:` / `effective_date:` agree, and neither changes. A rename is a delete and a create,
+  submitted together. A tree has one effective date, and a file for a tree that is stored with another date is
+  refused: to move a tree to another date, delete its file and have that applied first, then add the file at the new
+  date.
 - An existing tree or group that isn't in the project: ask the developer to add it to the App Designer project
   (`request_definition_work`; leave `verify` out, it takes no tree or group), then call `sync_project` once the
   request is done and edit the file it syncs (`trees/<TREE>.<EFFDT>.yaml`, `access_groups/<GROUP>.yaml`). Creating
