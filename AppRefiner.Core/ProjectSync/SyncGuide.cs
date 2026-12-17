@@ -417,8 +417,10 @@ Rules:
   record file in your changes (the tree waits for it).
 - The file name and `tree:` / `effective_date:` agree, and neither changes: a rename is a delete and a create. A tree
   has one effective date; a file for a tree that is stored with another date is refused.
-- An existing tree or group that isn't in the project: ask the developer to add it to the project
-  (`request_definition_work`), then edit its file once the request is done. Creating one that already exists is refused.
+- An existing tree or group that isn't in the project: ask the developer to add it to the App Designer project
+  (`request_definition_work`; leave `verify` out, it takes no tree or group), then call `sync_project` once the
+  request is done and edit the file it syncs (`trees/<TREE>.<EFFDT>.yaml`, `access_groups/<GROUP>.yaml`). Creating
+  one that already exists is refused.
 - A change to the nodes rewrites every node of the tree. If the tree was changed in the database since the sync, the
   rewrite undoes those changes: re-sync first (`sync_project`). A tree whose stored rows fail the nesting rules
   (delivered `QUERY_TREE_BI`, `QUERY_TREE_GL` or `QUERY_TREE_RTBL` on some databases) can't be changed here: fix it in
@@ -430,8 +432,9 @@ Rules:
 - A grant names a group of the tree as the database has it or as your tree file in the same changes has it (then the
   grant waits for the tree). To swap which group a list is granted while the tree file swaps the group, it takes
   three applies: the list with only the old grant taken out, then the tree, then the list with the new grant.
-- Rows of a permission list that the file shows without `bar`, `component` and `page` (menu-level PeopleTools access)
-  and any component interface row with no method are kept as stored; they can't be changed through the file.
+- Page rows of a permission list that the file shows without `bar`, `component` and `page` (menu-level PeopleTools
+  access) are kept as stored and can't be changed through the file. `component_interfaces` isn't applied at all: any
+  change to it is refused (a row with no method included), so leave it as synced.
 - Delete in reverse order: the grants (permission lists) first, then the tree, then the groups. A tree or group still
   granted, or a group still in a tree, is refused unless your changes take that out too.
 - The queries warning covers the records a query selects from, not its prompt tables.
