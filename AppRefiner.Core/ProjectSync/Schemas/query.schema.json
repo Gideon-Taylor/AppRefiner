@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PS Query",
-  "description": "queries/<QUERY>.yaml, or queries/private/<OPRID>/<QUERY>.yaml for a private query (PSQRYDEFN, PSQRYSELECT, PSQRYRECORD, PSQRYFIELD, PSQRYCRITERIA, PSQRYEXPR, PSQRYBIND). Applied by AppRefiner: create, edit or delete the file and submit it. The .sql beside it is the SQL rebuilt from this file, for reading only. Numbers (number:, select:, expression:, prompt:) are labels: keep them as they are; a new field leaves number: out, a new select, expression or prompt takes a label not used yet, and AppRefiner renumbers positions and references on apply. Fields are written ALIAS.FIELD, the alias being a record's alias in its select, or, when the field's select has that ALIAS.FIELD more than once, 'field N' (N the field's number, in the referencing row's own select) or 'field S.N' (S the field's select: another select's field, and always in links_field). A field added in the same change has no number yet: name it ALIAS.FIELD. Values named *_code (and type_code) are stored codes not decoded yet; keep them as numbers: only codes the database already uses are accepted.",
+  "description": "queries/<QUERY>.yaml, or queries/private/<OPRID>/<QUERY>.yaml for a private query (PSQRYDEFN, PSQRYSELECT, PSQRYRECORD, PSQRYFIELD, PSQRYCRITERIA, PSQRYEXPR, PSQRYBIND). Applied by AppRefiner: create, edit or delete the file and submit it. The .sql beside it is the SQL rebuilt from this file, for reading only. Numbers (number:, select:, expression:, prompt:) are labels: keep them as they are; a field added to a select that already exists leaves number: out, a new select, expression or prompt takes a label not used yet, and AppRefiner renumbers positions and references on apply. Fields are written ALIAS.FIELD, the alias being a record's alias in its select. Only when the field's select has that ALIAS.FIELD more than once (ALIAS.FIELD would fit both and is refused) are they written 'field N' (N the field's number, in the referencing row's own select) or 'field S.N' (S the field's select: such a field of another select, and in links_field). A field a criterion, via_field, links_field or :%S.F names must be in its select's fields (without column: if it isn't shown). A field added to a select that already exists has no number until the query is applied: name it ALIAS.FIELD. In a new select (a new query, or a subquery or union added) a field's number is its number: or else its place in the fields list. Values named *_code (and type_code) are stored codes not decoded yet; keep them as numbers: only codes the database already uses are accepted.",
   "type": "object",
   "additionalProperties": false,
   "required": ["query"],
@@ -49,7 +49,7 @@
   },
   "properties": {
     "query": { "type": "string", "description": "The query name: upper-case A-Z, 0-9 and _, at most 30 characters, the same as the file name. Renaming is a delete and a create." },
-    "owner": { "type": "string", "description": "OPRID of a private query, as its queries/private/<OPRID>/ folder spells it; absent for public queries. Changing it is a delete and a create." },
+    "owner": { "type": "string", "description": "OPRID of a private query, as its queries/private/<OPRID>/ folder spells it; absent for public queries. A new file may leave it out (the folder gives it); on an existing private query taking it out or changing it is an owner change, which is a delete and a create." },
     "description": { "type": "string" },
     "long_description": { "type": "string" },
     "type": {
@@ -147,7 +147,7 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "number": { "type": "integer", "description": "The field's label in its select (sync writes FLDNUM); 'field N' references it. Keep it; a new field leaves it out." },
+                "number": { "type": "integer", "description": "The field's label in its select (sync writes FLDNUM); 'field N' references it. Keep it. A field added to a select that already exists leaves it out (it has no number until applied); in a new select it may be given, and is otherwise the field's place in the list." },
                 "field": { "type": "string", "description": "ALIAS.FIELD." },
                 "expression": { "type": "integer", "description": "An expression used as a field." },
                 "name": { "type": "string", "description": "The stored field name (QRYFLDNAME, unique in the query): always on an expression field, otherwise only when it isn't ALIAS.FIELD." },
