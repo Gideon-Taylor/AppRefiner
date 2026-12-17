@@ -46,6 +46,9 @@ namespace AppRefiner.ProjectSync.Handlers
             return SyncPaths.Relative(parts.ToArray());
         }
 
+        /// <summary>A tree with no SetID: <c>trees/&lt;TREE&gt;.&lt;EFFDT&gt;.yaml</c>.</summary>
+        public static string PathFor(string tree, string effDt) => PathFor(new TreeKeys(string.Empty, string.Empty, tree, effDt));
+
         public IReadOnlyList<SyncFile> Export(LiveProjectItem item, IDataManager dataManager) => Export(Keys(item), dataManager);
 
         internal IReadOnlyList<SyncFile> Export(TreeKeys keys, IDataManager dataManager)
@@ -74,7 +77,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 grants = dataManager.QueryRecordRows("SCRTY_ACC_GRP", string.Empty, new[] { "TREE_NAME" }, new[] { keys.Tree }, GenericDefinitionReader.MaxRowsPerTable)
                     .Rows.Cast<DataRow>()
                     .OrderBy(r => DbValue.Text(r, "CLASSID"), StringComparer.Ordinal)
-                    .ToLookup(r => DbValue.Text(r, "ACCESS_GROUP"), r => DbValue.Text(r, "ACCESSIBLE") == "N" ? DbValue.Text(r, "CLASSID") + " (not accessible)" : DbValue.Text(r, "CLASSID"), StringComparer.OrdinalIgnoreCase);
+                    .ToLookup(r => DbValue.Text(r, "ACCESS_GROUP"), GrantedTo, StringComparer.OrdinalIgnoreCase);
             }
 
             YamlMap Group(DataRow node)
@@ -85,9 +88,19 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("access_group", name)
                     .Set("description", groupDescriptions.TryGetValue(name, out string? descr) ? descr : null)
                     .Set("granted_to", grants?[name].ToList())
-                    .Set("records", kids.Where(k => DbValue.Text(k, "TREE_NODE_TYPE") == "R").Select(k => DbValue.Text(k, "TREE_NODE")).ToList())
+                    .Set("records", RecordsUnder(kids))
                     .Set("groups", kids.Where(k => DbValue.Text(k, "TREE_NODE_TYPE") != "R").Select(Group).ToList());
             }
+
+            // A record node is its name, or `record:` with its own `records:` when records sit under it.
+            List<object> RecordsUnder(IEnumerable<DataRow> kids) =>
+                kids.Where(k => DbValue.Text(k, "TREE_NODE_TYPE") == "R").Select(k =>
+                {
+                    var under = RecordsUnder(children[DbValue.Int(k, "TREE_NODE_NUM")]);
+                    return under.Count == 0
+                        ? (object)DbValue.Text(k, "TREE_NODE")
+                        : new YamlMap().Set("record", DbValue.Text(k, "TREE_NODE")).Set("records", under);
+                }).ToList();
 
             YamlMap Node(DataRow node)
             {
@@ -132,6 +145,10 @@ namespace AppRefiner.ProjectSync.Handlers
                 SyncYaml.Serializer.Serialize(doc);
             return new[] { new SyncFile(PathFor(keys), yaml) };
         }
+
+        /// <summary>A PS_SCRTY_ACC_GRP row as a <c>granted_to</c> entry: the CLASSID, with " (not accessible)" when ACCESSIBLE is N.</summary>
+        internal static string GrantedTo(DataRow grant) =>
+            DbValue.Text(grant, "ACCESSIBLE") == "N" ? DbValue.Text(grant, "CLASSID") + " (not accessible)" : DbValue.Text(grant, "CLASSID");
 
         private static object? Positive(int value) => value > 0 ? value : null;
 
@@ -206,7 +223,10 @@ namespace AppRefiner.ProjectSync.Handlers
                 int number = DbValue.Int(placement, "TREE_NODE_NUM");
                 var kids = nodes.Where(r => DbValue.Int(r, "PARENT_NODE_NUM") == number).OrderBy(r => DbValue.Int(r, "TREE_NODE_NUM")).ToList();
                 var grantedTo = dataManager.QueryRecordRows("SCRTY_ACC_GRP", string.Empty, new[] { "TREE_NAME", "ACCESS_GROUP" }, new[] { tree, group }, GenericDefinitionReader.MaxRowsPerTable)
-                    .Rows.Cast<DataRow>().Select(r => DbValue.Text(r, "CLASSID")).OrderBy(c => c, StringComparer.Ordinal).ToList();
+                    .Rows.Cast<DataRow>()
+                    .OrderBy(r => DbValue.Text(r, "CLASSID"), StringComparer.Ordinal)
+                    .Select(TreeSyncHandler.GrantedTo)
+                    .ToList();
                 trees.Add(new YamlMap()
                     .Set("tree", tree)
                     .Set("effective_date", effdt)
