@@ -124,8 +124,8 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - How changes get into App Designer: the developer reviews each changed file. PeopleCode (`.pcode`)
   is put into the program's App Designer editor for them to check and save. AppRefiner applies fields,
   records, SQL and HTML objects, App Engine programs, process definitions, recurrences and jobs,
-  pages, components, menus, portal folders and content references, permission lists, roles and the
-  REST kinds itself: see the sections below. Other definition YAML is applied by hand, so treat it
+  queries, pages, components, menus, portal folders and content references, permission lists, roles
+  and the REST kinds itself: see the sections below. Other definition YAML is applied by hand, so treat it
   mainly as reference: when the code needs another definition changed or created, ask for it with
   `request_definition_work` (below) when it's available; otherwise describe it in
   `.docs/changes.md`, in the order it has to be done, listing the code files that depend on each change.
@@ -306,6 +306,51 @@ definitions are maintained in PIA (PeopleTools > Process Scheduler), not App Des
   first), so a job, its processes and their recurrence can be deleted in one submission; an App Engine program waits
   only for its process's file to be deleted. Otherwise the delete is refused. Schedules aren't changed from files: a
   delete a schedule still names is refused, so change the schedule in PIA first.
+
+## Changing queries
+
+`queries/<QUERY>.yaml` (and `queries/private/<OPRID>/<QUERY>.yaml`) is applied by AppRefiner too: create, edit or
+delete it and submit it. The `.sql` beside it is for reading only: sync rebuilds it from the definition, so change the
+`.yaml` (a changed `.sql` is refused; it goes with its query when the query is deleted). Read
+`.apprefiner/schemas/query.schema.json` first: it lists every key and its values.
+
+- Names: a query name has only upper-case letters A-Z, digits and `_`, at most 30 characters, and is the file name
+  (`query:` must match it). A public query is `queries/<QUERY>.yaml`; a private query is under
+  `queries/private/<OPRID>/`, the folder spelled exactly as the user's OPRID is stored (`owner:` the same, or left
+  out). Renaming a query or changing its `owner` is a delete and a create: delete the old file and create the new one.
+- `type`: a new query is `user`, `role`, `database_agent` or `archive`, and a query's type can't change. `type: view`
+  queries are created in App Designer with their record (a view query defines the Query View record of its name); an
+  existing one can be edited here, and the developer then builds its record in App Designer. `defines_record`, `sql`
+  and `has:` are read-only: `has:` lists rows the file doesn't show (language rows, field dependencies, header /
+  footer, XSLT), which an update keeps as stored. A field with language rows or field dependencies can't be renamed,
+  and deleting it deletes them (with a warning).
+- Numbers are labels: keep `number:`, `select:`, `expression:` and `prompt:` as they are, even after deleting rows
+  before them. A new field leaves `number:` out; a new select, expression or prompt takes a label not used yet (the
+  next free one). AppRefiner renumbers the stored positions and every reference to them on apply, so don't renumber
+  them yourself. `column:` is different: a select's columns are numbered 1 to n, each once, so after deleting a column
+  renumber the ones after it (no gap).
+- References: a field is `ALIAS.FIELD`, ALIAS being its record's alias (aliases are unique in the query). `field N` (field number N of
+  the row's own select) is used only when a field is in its select twice; `field S.N` is field N of select S, another
+  select's field (and always in `links_field`); `expression N` is an expression used as a field. A field added in this
+  change has no `number:` yet, so other rows can't name it as `field N`, nor an expression's text as `:%S.F`, in the
+  same change: name it `ALIAS.FIELD`, or apply first and use the number sync gives it.
+- `expressions` lists the expressions fields and expression operands use. A constant, IN list or bare prompt used only
+  by a criterion is written inline in the criterion instead (`right: {value: ...}`, `list:`, `prompt:`). Editing a
+  listed expression's text changes it everywhere the query uses it. A drilling URL's `url` and `links_field` are read
+  from its text: change the text, not them.
+- Prompts: a new prompt without `required` is required. `required_unset: true` marks a prompt stored with a blank
+  required flag (neither required nor optional); take it off to set `required`. `prompt_table` is written whenever one
+  is stored, whatever `edit` is.
+- Headings: Query shows a heading's own text only with `heading_type: text`, so a heading changed without changing
+  `heading_type` warns: set `heading_type` so it shows. `aggregate_function` is a field's stored Aggregate Function
+  flag, written only where its expression (`aggregate: true`) doesn't already say it.
+- Codes sync can't name yet (`*_code`, an operand's `type_code`) must be values the database already uses; any other
+  is refused.
+- Deleting a query something still runs is refused: connected queries, BI Publisher data sources, pivot grids, roles
+  whose query rules use it, Data Archive templates, database agents, search definitions and cubes. The refusal names
+  each with the page that maintains it: take the query out there first. Query run controls and test cases only warn
+  (they stay, and running them fails). A view query's delete waits on the delete of its `records/<NAME>/record.yaml`
+  in the same changes.
 
 ## Building a REST service
 

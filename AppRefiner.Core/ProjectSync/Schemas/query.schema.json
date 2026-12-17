@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PS Query",
-  "description": "queries/<QUERY>.yaml (PSQRYDEFN, PSQRYSELECT, PSQRYRECORD, PSQRYFIELD, PSQRYCRITERIA, PSQRYEXPR, PSQRYBIND). The .sql beside it is the SQL rebuilt from this file, for reading only. Fields are written ALIAS.FIELD, the alias being a record's alias in its select, or, when the field's select has that ALIAS.FIELD more than once, 'field N' (N the field's number, in the referencing row's own select) or 'field S.N' (S the field's select: another select's field, and always in links_field). Values named *_code are stored codes not decoded yet; keep them as numbers.",
+  "description": "queries/<QUERY>.yaml, or queries/private/<OPRID>/<QUERY>.yaml for a private query (PSQRYDEFN, PSQRYSELECT, PSQRYRECORD, PSQRYFIELD, PSQRYCRITERIA, PSQRYEXPR, PSQRYBIND). Applied by AppRefiner: create, edit or delete the file and submit it. The .sql beside it is the SQL rebuilt from this file, for reading only. Numbers (number:, select:, expression:, prompt:) are labels: keep them as they are; a new field leaves number: out, a new select, expression or prompt takes a label not used yet, and AppRefiner renumbers positions and references on apply. Fields are written ALIAS.FIELD, the alias being a record's alias in its select, or, when the field's select has that ALIAS.FIELD more than once, 'field N' (N the field's number, in the referencing row's own select) or 'field S.N' (S the field's select: another select's field, and always in links_field). A field added in the same change has no number yet: name it ALIAS.FIELD. Values named *_code (and type_code) are stored codes not decoded yet; keep them as numbers: only codes the database already uses are accepted.",
   "type": "object",
   "additionalProperties": false,
   "required": ["query"],
@@ -48,19 +48,19 @@
     }
   },
   "properties": {
-    "query": { "type": "string" },
-    "owner": { "type": "string", "description": "OPRID of a private query; absent for public queries." },
+    "query": { "type": "string", "description": "The query name: upper-case A-Z, 0-9 and _, at most 30 characters, the same as the file name. Renaming is a delete and a create." },
+    "owner": { "type": "string", "description": "OPRID of a private query, as its queries/private/<OPRID>/ folder spells it; absent for public queries. Changing it is a delete and a create." },
     "description": { "type": "string" },
     "long_description": { "type": "string" },
     "type": {
       "type": ["string", "integer"],
       "enum": ["user", "role", "database_agent", "archive", "view"],
-      "description": "Query type. A view query defines the Query View record of the same name (see records/<NAME>/record.yaml). Codes not decoded yet appear as numbers."
+      "description": "Query type; it can't change. A view query defines the Query View record of the same name (see records/<NAME>/record.yaml): view queries are created in App Designer with their record. Codes not decoded yet appear as numbers."
     },
-    "defines_record": { "type": "string", "description": "View queries: the Query View record this query defines (records/<REC>/record.yaml)." },
+    "defines_record": { "type": "string", "description": "View queries: the Query View record this query defines (records/<REC>/record.yaml). Read-only." },
     "folder": { "type": "string" },
     "disabled": { "type": "boolean" },
-    "sql": { "type": "string", "description": "The rebuilt SQL file (project-relative path)." },
+    "sql": { "type": "string", "description": "The rebuilt SQL file (project-relative path). Read-only." },
     "has": {
       "type": "array",
       "items": { "enum": ["language_rows", "field_dependencies", "header_footer", "xslt"] },
@@ -101,7 +101,7 @@
         "required": ["expression"],
         "properties": {
           "expression": { "type": "integer" },
-          "text": { "type": "string", "description": "SQL text; :%S.F stands for field F of select S, :N for prompt N." },
+          "text": { "type": "string", "description": "SQL text; :%S.F stands for field F of select S, :N for prompt N. Changing it changes it everywhere the query uses the expression." },
           "type": { "type": ["string", "integer"], "description": "Result type (character, number, date...), or drilling_url." },
           "url": { "type": "string", "description": "Drilling URLs: the target; %ALIAS.FIELD% takes the row's value." },
           "links_field": { "type": "string", "description": "Drilling URLs: the column (ALIAS.FIELD, or 'field S.N') whose values link to url. Applied to the results; not in the SQL unless the expression is itself a column." },
@@ -147,12 +147,12 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "number": { "type": "integer", "description": "The field's number in its select (FLDNUM); 'field N' references it." },
+                "number": { "type": "integer", "description": "The field's label in its select (sync writes FLDNUM); 'field N' references it. Keep it; a new field leaves it out." },
                 "field": { "type": "string", "description": "ALIAS.FIELD." },
                 "expression": { "type": "integer", "description": "An expression used as a field." },
                 "name": { "type": "string", "description": "The stored field name (QRYFLDNAME, unique in the query): always on an expression field, otherwise only when it isn't ALIAS.FIELD." },
-                "column": { "type": "integer", "description": "Output column; absent when the field is only used in criteria." },
-                "heading": { "type": "string" },
+                "column": { "type": "integer", "description": "Output column; absent when the field is only used in criteria. A select's columns are numbered 1 to n, each once: after deleting a column, renumber the ones after it." },
+                "heading": { "type": "string", "description": "Shown only with heading_type: text." },
                 "heading_type": { "type": ["string", "integer"], "enum": ["none", "text", "rft_short", "rft_long"], "description": "Always on a column. On a field that isn't a column, only when it isn't the default there (text with a heading, otherwise none)." },
                 "heading_type_code": { "type": "integer", "description": "A stored heading type not decoded yet (5), in place of heading_type." },
                 "aggregate": { "enum": ["sum", "count", "min", "max", "avg"] },
