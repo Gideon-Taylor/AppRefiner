@@ -80,7 +80,7 @@ namespace AppRefiner.ProjectSync.Handlers
             {
                 var labels = query.Has.Select(h => HasLabels[h]).ToList();
                 string list = labels.Count == 1 ? labels[0] : string.Join(", ", labels.Take(labels.Count - 1)) + " and " + labels[^1];
-                warnings.Add($"{name}: {list} aren't in the file and are kept as stored (has: lists them)");
+                warnings.Add($"{name}: the file doesn't show the query's {list}; an update keeps them as stored (has: lists them)");
             }
 
             string sqlPath = PathFor(name, oprid, ".sql");
@@ -210,11 +210,11 @@ namespace AppRefiner.ProjectSync.Handlers
             _ => null,
         };
 
-        private static object? HeadingTypeCode(int code) => code is 0 or 1 or 2 or 3 or 4 ? null : code;
+        private static object? HeadingTypeCode(int code) => code == 0 || HeadingType(code) != null ? null : code;
 
         /// <summary>
-        /// Rows the file doesn't show, kept as stored by an update (Metadata-Research §20.1 u1): the
-        /// <c>has:</c> values in file order, each with the tables behind it.
+        /// Rows the file doesn't show: QueryDefn's UpdateDefn keeps them as stored when they aren't touched.
+        /// The <c>has:</c> values in file order, each with the tables behind it.
         /// </summary>
         private static readonly (string Key, string[] Tables)[] HasTables =
         {
@@ -228,7 +228,7 @@ namespace AppRefiner.ProjectSync.Handlers
         {
             ["language_rows"] = "language rows",
             ["field_dependencies"] = "field dependencies",
-            ["header_footer"] = "a header / footer",
+            ["header_footer"] = "header / footer",
             ["xslt"] = "XSLT",
         };
 
@@ -318,7 +318,10 @@ namespace AppRefiner.ProjectSync.Handlers
                         }
                         catch (Exception ex)
                         {
-                            Debug.Log($"ProjectSync: reading {table} for query {name} failed: {ex.Message}");
+                            // The table may be missing on an older PeopleTools release; either way the file
+                            // can't say whether the query has these rows, so it's reported.
+                            Debug.Log($"ProjectSync: reading {table} for query {name} failed: {ex}");
+                            Problems.Add($"couldn't read {table} to tell whether the query has {HasLabels[key]}: {ex.Message}");
                             continue;
                         }
                         Has.Add(key);
@@ -402,16 +405,21 @@ namespace AppRefiner.ProjectSync.Handlers
                 DbValue.Text(f, "FIELDNAME") is { Length: > 0 } field ? Alias(DbValue.Int(f, "SELNUM"), DbValue.Int(f, "FLDRCDNUM")) + "." + field : null;
 
             /// <summary>
-            /// A field as a reference in the YAML: ALIAS.FIELD, or <c>field N</c> when its select has that
-            /// ALIAS.FIELD more than once, or <c>expression N</c> for an expression field.
+            /// A field as a reference in the YAML from a row of select <paramref name="fromSel"/>: ALIAS.FIELD;
+            /// when the field's select has that ALIAS.FIELD more than once, <c>field N</c> (N its FLDNUM) if it's
+            /// in the same select, <c>field S.N</c> (S its SELNUM) if it's in another (a correlated subquery's
+            /// criterion), and <c>field S.N</c> always when there's no select (<paramref name="fromSel"/> 0);
+            /// <c>expression N</c> for an expression field.
             /// </summary>
-            private string FieldRef(DataRow f)
+            private string FieldRef(DataRow f, int fromSel)
             {
                 if (FieldName(f) is not string fieldName) return $"expression {DbValue.Int(f, "FLDEXPNUM")}";
-                return repeated.Contains((DbValue.Int(f, "SELNUM"), fieldName)) ? $"field {DbValue.Int(f, "FLDNUM")}" : fieldName;
+                int sel = DbValue.Int(f, "SELNUM"), number = DbValue.Int(f, "FLDNUM");
+                if (!repeated.Contains((sel, fieldName))) return fieldName;
+                return sel == fromSel ? $"field {number}" : $"field {sel}.{number}";
             }
 
-            /// <summary>An ALIAS.FIELD from text (a drilling URL's links field): <c>field N</c> when the alias's select has it more than once.</summary>
+            /// <summary>An ALIAS.FIELD from text (a drilling URL's links field, query-level): <c>field S.N</c> when the alias's select has it more than once.</summary>
             private string FieldRef(string aliasField)
             {
                 int dot = aliasField.IndexOf('.');
@@ -420,7 +428,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 var rec = records.FirstOrDefault(r => DbValue.Text(r.Value, "CORRNAME").Equals(alias, StringComparison.OrdinalIgnoreCase));
                 if (rec.Value == null || !repeated.Contains((rec.Key.Sel, aliasField))) return aliasField;
                 var first = FieldsOf(rec.Key.Sel).FirstOrDefault(f => string.Equals(FieldName(f), aliasField, StringComparison.OrdinalIgnoreCase));
-                return first != null ? $"field {DbValue.Int(first, "FLDNUM")}" : aliasField;
+                return first != null ? FieldRef(first, 0) : aliasField;
             }
 
             /// <summary>
@@ -809,7 +817,7 @@ namespace AppRefiner.ProjectSync.Handlers
             {
                 int joinType = DbValue.Int(r, "JOINTYPE");
                 bool joined = joinType != 1 || DbValue.Int(r, "JOINRCDNUM") > 0;
-                string? via = joinType is 3 or 8 && fields.TryGetValue((sel, DbValue.Int(r, "JOINFLDNUM")), out var f) && FieldName(f) != null ? FieldRef(f) : null;
+                string? via = joinType is 3 or 8 && fields.TryGetValue((sel, DbValue.Int(r, "JOINFLDNUM")), out var f) && FieldName(f) != null ? FieldRef(f, sel) : null;
                 return new YamlMap()
                     .Set("alias", DbValue.Text(r, "CORRNAME"))
                     .Set("record", DbValue.Text(r, "RECNAME"))
@@ -856,7 +864,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 string? condition = Conditions.TryGetValue(type, out var known) ? known.Name
                     : EffectiveDated.TryGetValue(type, out var effdt) ? effdt.Name
                     : null;
-                string? left = fields.TryGetValue((DbValue.Int(c, "LCRTSELNUM"), DbValue.Int(c, "LCRTFLDNUM")), out var lf) ? FieldRef(lf) : null;
+                string? left = fields.TryGetValue((DbValue.Int(c, "LCRTSELNUM"), DbValue.Int(c, "LCRTFLDNUM")), out var lf) ? FieldRef(lf, DbValue.Int(c, "SELNUM")) : null;
                 int outerJoin = DbValue.Int(c, "QRYOJSELNUM");
                 var map = new YamlMap()
                     .Set("logic", logic)
@@ -887,7 +895,7 @@ namespace AppRefiner.ProjectSync.Handlers
                         return value;
                     case 2 or 13:
                         return fields.TryGetValue((sel, fld), out var f)
-                            ? new YamlMap().Set("field", FieldRef(f)).Set("type_code", type == 13 ? type : null)
+                            ? new YamlMap().Set("field", FieldRef(f, DbValue.Int(c, "SELNUM"))).Set("type_code", type == 13 ? type : null)
                             : null;
                     case 3 or 8 or 17:
                         // Query keeps these apart; the default is 8 for a bare prompt and 3 for an expression.
@@ -902,7 +910,7 @@ namespace AppRefiner.ProjectSync.Handlers
                     default:
                         // Not decoded (7, 9, 14): the code and whatever the row points at, passed through.
                         var other = new YamlMap();
-                        if (fields.TryGetValue((sel, fld), out var of)) other.Set("field", FieldRef(of));
+                        if (fields.TryGetValue((sel, fld), out var of)) other.Set("field", FieldRef(of, DbValue.Int(c, "SELNUM")));
                         if (exp > 0 && expressions.ContainsKey(exp)) other.Set("expression", exp);
                         return other.Set("type_code", type);
                 }
