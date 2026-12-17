@@ -71,7 +71,7 @@ longer name, so code that refers to one has to be rewritten.
 | `records/<REC>/view[.<MARKET>][.<PLATFORM>].sql` | View text of a view record |
 | `fields/<FIELD>.yaml` | Field definition: type, length, labels, translate values |
 | `roles/<ROLE>.yaml` | Role: description, options and its permission lists (members aren't included) |
-| `permission_lists/<CLASSID>.yaml` | Permission list: options, page access, web library (iScript) functions, service operations, component interface methods |
+| `permission_lists/<CLASSID>.yaml` | Permission list: options, page access, web library (iScript) functions, service operations, component interface methods, query access (`query_access`: the access groups it is granted) |
 | `app_engines/<AE>/program.yaml` | App Engine program: properties, state records, temp tables, section list |
 | `app_engines/<AE>/<SECTION>[.<MKT>][.<PLATFORM>].section.yaml` | One App Engine section: steps in run order, each with its actions |
 | `app_engines/<AE>/<SECTION>[...].<STEP>.<Action>[.<PLATFORM>].sql` | SQL of a SQL, Do Select, Do When, Do While or Do Until action |
@@ -87,8 +87,8 @@ longer name, so code that refers to one has to be rewritten.
 | `integration_broker/queues/<QUEUE>.yaml` | Integration Broker queue |
 | `queries/<QUERY>.yaml` | PS Query: prompts, expressions, and each select (main, subqueries, unions) with its records and joins, fields and criteria. Private queries are under `queries/private/<OPRID>/` |
 | `queries/<QUERY>.sql` | The query's SQL, rebuilt from the definition as Query's View SQL shows it (meta-SQL such as `%DateIn(:1)` and `%OperatorId` kept). For reading; change the `.yaml` |
-| `trees/[<SETID>/]<TREE>.<EFFDT>.yaml` | Tree: settings and nodes nested under their parents. Query access group trees list each access group's records and the permission lists granted it |
-| `access_groups/<GROUP>.yaml` | Query access group: description, and where it sits in each access group tree with its records |
+| `trees/[<SETID>/]<TREE>.<EFFDT>.yaml` | Tree: settings and nodes nested under their parents. Query access trees (structure ACCESS_GROUP) list each access group's records and the permission lists granted it, and are applied (see "Query access"); other trees aren't applied |
+| `access_groups/<GROUP>.yaml` | Query access group: description, and where it sits in each access tree with its records. It is applied (see "Query access") |
 | `tree_structures/<STRUCTURE>.yaml` | Tree structure: the records and pages for its levels, nodes and details |
 | `bi_publisher/reports/<REPORT>.yaml` | BI Publisher report definition: data source, templates, output formats, bursting, viewers |
 | `bi_publisher/templates/<TEMPLATE>/template.yaml` | BI Publisher template: settings and its effective-dated versions; each version's file (`.rtf`, `.xsl`, `.pdf`...) is beside it, exactly as stored |
@@ -124,8 +124,8 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - How changes get into App Designer: the developer reviews each changed file. PeopleCode (`.pcode`)
   is put into the program's App Designer editor for them to check and save. AppRefiner applies fields,
   records, SQL and HTML objects, App Engine programs, process definitions, recurrences and jobs,
-  queries, pages, components, menus, portal folders and content references, permission lists, roles
-  and the REST kinds itself: see the sections below. Other definition YAML is applied by hand, so treat it
+  queries, query access trees, access groups, pages, components, menus, portal folders and content references,
+  permission lists, roles and the REST kinds itself: see the sections below. Other definition YAML is applied by hand, so treat it
   mainly as reference: when the code needs another definition changed or created, ask for it with
   `request_definition_work` (below) when it's available; otherwise describe it in
   `.docs/changes.md`, in the order it has to be done, listing the code files that depend on each change.
@@ -373,6 +373,74 @@ delete it and submit it. The `.sql` beside it is for reading only: sync rebuilds
   each with the page that maintains it: take the query out there first. Query run controls and test cases only warn
   (they stay, and running them fails). A view query's delete waits on the delete of its `records/<NAME>/record.yaml`
   in the same changes.
+- Query access: Query Manager lists a query only when the user may query its records. A record the change adds that is
+  in no active query access tree (and in no tree file of your changes) warns "Query Manager won't open this query until
+  <RECORD> is in a query access tree". Put the record in a tree as "Query access" below says, and submit the tree
+  with the query.
+
+## Query access
+
+A record is queryable when it is under a group of an active query access tree and one of the user's permission lists
+is granted that group or one above it. A grant with `accessible: false` cuts that sub-group (and everything under it)
+out of a grant above it. Administrators (PeopleSoft Administrator role) see every record of every active access tree
+without a grant.
+
+Three files, each the owner of its part; the copies elsewhere are read-only:
+
+- `trees/<TREE>.1900-01-01.yaml`: the tree (structure `ACCESS_GROUP`): `description`, `status`, `category`, and its
+  `groups:` with their `records:`. Under a group, `granted_to` (from the permission lists) and the group's
+  `description` (from the group file) are read-only copies: leave them out of a new group, and as synced on an
+  existing one.
+- `access_groups/<GROUP>.yaml`: the group: `access_group`, `description` (30), `long_description`. Its `trees:` is
+  read-only: the tree files say where a group sits.
+- `permission_lists/<CLASSID>.yaml`: the grants, `query_access:` rows of `tree` and `access_group`.
+
+To make records queryable, write and submit together; review applies them in this order:
+
+1. `access_groups/<GROUP>.yaml`: `access_group`, `description`.
+2. `trees/<TREE>.1900-01-01.yaml`: `tree`, `effective_date: 1900-01-01`, `status: active`, `description`,
+   `structure: ACCESS_GROUP`, and `groups:` with one root `access_group: <GROUP>` and its `records:`.
+3. `permission_lists/<CLASSID>.yaml`: a `query_access` row (`tree`, `access_group`) on the list the users have.
+   Administrators need no grant. When the developer hasn't said which permission list, ask which permission list to
+   grant; don't guess.
+
+Rules:
+
+- Prefer a new tree of your own (a `ZZ_` name, or the site's prefix) over a delivered one: an upgrade can replace a
+  delivered tree (last updated by PPLSOFT), and changing one warns. A delivered tree isn't deleted: take its records
+  out or stop granting it instead.
+- A tree has exactly one root group; other groups go under it (`groups:`), each group once in the tree. A group's
+  `records:` entry is a record name, or `record:` (the record) with its own `records:` for records nested under a record. No
+  group goes under a record. A grant on the root group covers the whole tree.
+- Names are upper case: a tree at most 18 characters, a new group at most 20 (A-Z, 0-9 and `_`), a record node at most
+  15; descriptions at most 30. Each group and record a tree names must be in the database, or be created by a group or
+  record file in your changes (the tree waits for it).
+- The file name and `tree:` / `effective_date:` agree, and neither changes: a rename is a delete and a create. A tree
+  has one effective date; a file for a tree that is stored with another date is refused.
+- An existing tree or group that isn't in the project: ask the developer to add it to the project
+  (`request_definition_work`), then edit its file once the request is done. Creating one that already exists is refused.
+- A change to the nodes rewrites every node of the tree. If the tree was changed in the database since the sync, the
+  rewrite undoes those changes: re-sync first (`sync_project`). A tree whose stored rows fail the nesting rules
+  (delivered `QUERY_TREE_BI`, `QUERY_TREE_GL` or `QUERY_TREE_RTBL` on some databases) can't be changed here: fix it in
+  Tree Manager.
+- Trees are applied on Oracle only, and only when tree locking is off (PSOPTIONS.USETREELOCKING is N); elsewhere the
+  plan says so, and the tree is changed in Tree Manager.
+- A grant's `accessible: false` is written only for a grant that isn't accessible. To make it accessible, take
+  `accessible: false` out (`accessible: true` isn't allowed).
+- A grant names a group of the tree as the database has it or as your tree file in the same changes has it (then the
+  grant waits for the tree). To swap which group a list is granted while the tree file swaps the group, it takes
+  three applies: the list with only the old grant taken out, then the tree, then the list with the new grant.
+- Rows of a permission list that the file shows without `bar`, `component` and `page` (menu-level PeopleTools access)
+  and any component interface row with no method are kept as stored; they can't be changed through the file.
+- Delete in reverse order: the grants (permission lists) first, then the tree, then the groups. A tree or group still
+  granted, or a group still in a tree, is refused unless your changes take that out too.
+- The queries warning covers the records a query selects from, not its prompt tables.
+- Query Manager sessions already open may need to sign out and back in to see a change. When the database keeps the
+  query access list cache (PSQRYACCLSTRECS has rows) the plan warns: the change shows only after App Engine
+  PSQRYACCLIST runs, which the developer starts.
+
+AppRefiner can't do: trees of other tree structures (department, account...) or under a SETID folder (reference only:
+change them in Tree Manager), a second effective date of a tree, renames, levels, and running PSQRYACCLIST.
 
 ## Building a REST service
 

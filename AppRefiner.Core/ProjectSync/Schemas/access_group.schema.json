@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Query access group",
-  "description": "access_groups/<GROUP>.yaml (ACCESS_GRP_TBL) with where the group sits in each access group tree (PSTREENODE). The tree files under trees/ hold the whole hierarchy.",
+  "description": "access_groups/<GROUP>.yaml (ACCESS_GRP_TBL) with where the group sits in each access group tree (PSTREENODE). The tree files under trees/ hold the whole hierarchy. This file is applied by AppRefiner (create, edit, delete): description (at most 30) and long_description. trees is read-only: put the group in a tree in that tree's file. A new group's name is upper case A-Z, 0-9 and _, at most 20. A group still in a tree or granted isn't deleted.",
   "type": "object",
   "additionalProperties": false,
   "required": ["access_group"],
@@ -11,6 +11,7 @@
     "long_description": { "type": "string" },
     "trees": {
       "type": "array",
+      "description": "Read-only: where the group sits, from the tree files (trees/).",
       "items": {
         "type": "object",
         "additionalProperties": false,
