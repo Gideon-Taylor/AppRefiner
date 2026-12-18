@@ -569,6 +569,9 @@ Fluid pages (`fluid: true`) use the same page.yaml: you give at / size, and a co
 rectangle holds it, as on classic pages. On a fluid page the tab order is also the order on screen. `fluid_style` is the
 style class(es) used on every screen; `fluid_styles` overrides them for small, medium, large or extra_large screens only.
 Group boxes lay a fluid page out: a new group box on a fluid page is layout-only (`group_box_type_code: 5`).
+A component file with `fluid: true` makes a new fluid component: put fluid pages on it, and its toolbar's
+`fluid_header` gets all six actions unless you name them. An existing component's `fluid` isn't changed,
+and its `fluid_*_code` values are read-only; `small_form_factor_optimized` can be set on a fluid one.
 
 ## Shipping an iScript
 
