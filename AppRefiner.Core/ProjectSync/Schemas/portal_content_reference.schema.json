@@ -50,9 +50,17 @@
       "type": "string",
       "description": "Read-only."
     },
+    "fluid": {
+      "const": true,
+      "description": "A fluid content reference (PSPRSMDEFN.FLUIDMODE): it opens a fluid component. Can be set on a new content reference (it then gets template NONE, a default 1x1 tile row and the DASHBOARD_TILE / HOMEPAGE_TILE / NAVBAR_TILE system attributes, false unless attributes give them) and changed on an existing one. Leave it out for a classic content reference; removing it makes an existing one classic."
+    },
+    "small_form_factor_optimized": {
+      "const": true,
+      "description": "Fluid content references only: optimized for small screens (SMALLFFOPT). Writable on a fluid content reference; leave it out for not optimized. A classic one can't have it."
+    },
     "fluid_mode_code": {
       "type": "integer",
-      "description": "Read-only."
+      "description": "Old key (raw FLUIDMODE), replaced by fluid. Still accepted from older files: above 0 reads as fluid: true. Ignored when fluid is given."
     },
     "product": {
       "type": "string",

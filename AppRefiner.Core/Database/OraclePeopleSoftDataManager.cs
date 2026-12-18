@@ -2095,7 +2095,7 @@ ORDER BY DEFN_TYPE ASC, ID ASC, CASE WHEN :sort_by_date = 'Y' THEN LASTUPDDTTM E
                 OpenTargetType.Page => @"
   SELECT 'Page' AS DEFN_TYPE, PNLNAME AS ID, DESCR AS DESCR, LASTUPDDTTM
   FROM   PSPNLDEFN
-  WHERE  PNLTYPE <> 7
+  WHERE  BITAND(PNLUSE, 16384) = 0
      AND (LENGTH(:id_search) = 0 OR UPPER(PNLNAME) LIKE UPPER(:id_search || '%') ESCAPE '\')
      AND (LENGTH(:descr_search) = 0 OR UPPER(DESCR) LIKE UPPER('%' || :descr_search || '%') ESCAPE '\')
      AND (LENGTH(:id_search) > 0 OR LENGTH(:descr_search) > 0)",
@@ -2103,7 +2103,7 @@ ORDER BY DEFN_TYPE ASC, ID ASC, CASE WHEN :sort_by_date = 'Y' THEN LASTUPDDTTM E
                 OpenTargetType.PageFluid => @"
   SELECT 'Page (Fluid)' AS DEFN_TYPE, PNLNAME AS ID, DESCR AS DESCR, LASTUPDDTTM
   FROM   PSPNLDEFN
-  WHERE  PNLTYPE = 7
+  WHERE  BITAND(PNLUSE, 16384) <> 0
      AND (LENGTH(:id_search) = 0 OR UPPER(PNLNAME) LIKE UPPER(:id_search || '%') ESCAPE '\')
      AND (LENGTH(:descr_search) = 0 OR UPPER(DESCR) LIKE UPPER('%' || :descr_search || '%') ESCAPE '\')
      AND (LENGTH(:id_search) > 0 OR LENGTH(:descr_search) > 0)",
