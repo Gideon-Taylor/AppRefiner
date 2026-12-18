@@ -157,8 +157,9 @@ AppRefiner applies `fields/<FIELD>.yaml` and `records/<REC>/record.yaml` itself:
 clicks Apply in review, it makes the change in the database and reads the definition back. So edit,
 create or delete the file and submit it (`submit_changes`). A change it can't apply is refused at
 submit, with what to fix. Submit a new field with the record that uses it: review applies the field
-first. A field or record only in `.refs/` isn't in the project and `.refs/` is never applied: ask for
-it to be added to the project (`request_definition_work`) before changing it.
+first. A field or record only in `.refs/` isn't in the project and `.refs/` is never applied: fetch it
+with `get_definition` and `add_to_project: true` (below), which adds it to the project and writes it as a
+project file, and change that file.
 
 Fields:
 
@@ -376,9 +377,8 @@ delete it and submit it. The `.sql` beside it is for reading only: sync rebuilds
   in the same changes. A connected query's file in the same changes can drop the query (the file deleted, or the
   query taken out of its `queries:`): the query's delete then waits on it (see "Connected queries").
 - An existing query that isn't in the project (its file only in `.refs/`, or fetched with `get_definition`) can't be
-  changed from `.refs/`: ask the developer to add it to the App Designer project (`request_definition_work`, `verify`
-  `query:<QUERY>`), then call `sync_project` once the request is done and edit the file it syncs
-  (`queries/<QUERY>.yaml`).
+  changed from `.refs/`: fetch it with `get_definition` `query:<QUERY>` and `add_to_project: true`, which adds it to
+  the App Designer project and writes it as a project file (`queries/<QUERY>.yaml`): edit that file.
 - Query access: Query Manager lists a query only when the user may query its records. A record the change adds that is
   in no active query access tree (and in no tree file of your changes) warns "Query Manager won't open this query until
   <RECORD> is in a query access tree". Put the record in a tree as "Query access" below says, and submit the tree
@@ -452,9 +452,9 @@ then makes a BI Publisher data source on it in PIA.
   after its child and the like): the plan refuses any change and says why, so change it in Connected Query Manager;
   it can still be deleted here.
 - An existing connected query that isn't in the project (its file only in `.refs/`, or fetched with `get_definition`)
-  can't be changed from `.refs/`: ask the developer to add it to the App Designer project (`request_definition_work`,
-  `verify` `connected_query:<NAME>`), then call `sync_project` once the request is done and edit the file it syncs
-  (`connected_queries/<NAME>.yaml`).
+  can't be changed from `.refs/`: fetch it with `get_definition` `connected_query:<NAME>` and `add_to_project: true`,
+  which adds it to the App Designer project and writes it as a project file (`connected_queries/<NAME>.yaml`): edit
+  that file.
 - A delivered connected query (last saved by PPLSOFT) isn't deleted, and changing one warns: an upgrade can replace
   the change, so a copy under a new name is the safer place for it.
 - A change to `queries:` of a connected query a BI Publisher data source or a search definition uses warns: the data
@@ -696,7 +696,12 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   `app_class:PKG:Class`, `document:PKG/DOC.VER`, `tree:NAME`, `access_group:NAME`, `content_reference:PORTAL:NAME`,
   `portal_folder:PORTAL:NAME`). Definitions outside the project aren't synced up front: fetch the classes,
   records, SQL and so on that you need to read (a class the code calls, its base class, a record's
-  fields) before relying on them. A definition that's in the project is re-read from the database into
+  fields) before relying on them. `.refs/` is for reading: nothing there is applied. To change a
+  definition that isn't in the project, fetch it with `add_to_project: true`: AppRefiner adds it to the
+  App Designer project and writes it as a project file instead (the answer gives the path, and the
+  developer saves the project), and you edit that file and submit it with `submit_changes` as usual. What
+  can't be added (no project open, the insert fails, a kind with no project item) stays in `.refs/`, and
+  the answer says why. A definition that's in the project is re-read from the database into
   its project files instead (not `.refs/`): use it to get a fresh copy, or the files of something added
   to the project after the sync. Files you changed are never overwritten.
 - `find_definitions`: searches the database by name prefix (`ZZ_`, with `%` or `*` as wildcards) and/or
@@ -737,8 +742,9 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   a short note (at most 200 characters) for the files you're starting on. The developer sees it in review until you submit them.
   `status`, `check_files` and `submit_changes` add `progressReminder` when files you changed have neither a note nor a submission.
 - `request_definition_work`: asks the developer for App Designer work you can't do in files (a change
-  a file refuses, adding a definition to the project). The kinds AppRefiner applies are files: change
-  those instead. Write ordered steps a
+  a file refuses, a kind of definition AppRefiner doesn't apply). The kinds AppRefiner applies are files: change
+  those instead; one that exists but isn't in the project is added with `get_definition` and
+  `add_to_project: true`, not with a request. Write ordered steps a
   developer follows in App Designer, one request per piece of work, with the reason, the definitions
   to check when it's done (`verify`, as `get_definition` takes them) and your files that depend on it.
   The developer answers done (AppRefiner checks the database and re-syncs those definitions, listing

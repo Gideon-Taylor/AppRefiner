@@ -175,6 +175,10 @@ namespace AppRefiner.ProjectSync.Handlers
                 .OrderByDescending(r => DbValue.Date(r, "EFFDT"), StringComparer.Ordinal)
                 .FirstOrDefault();
 
+        /// <summary>The tree's latest effective date in the database, whatever date <paramref name="keys"/> names; "" when there's no such tree.</summary>
+        internal static string LatestEffDt(IDataManager dataManager, TreeKeys keys) =>
+            Definition(dataManager, keys with { EffDt = string.Empty }) is DataRow d ? DbValue.Date(d, "EFFDT") : string.Empty;
+
         private static TreeKeys Keys(LiveProjectItem item)
         {
             string Key(PSCLASSID id) => item.Keys.FirstOrDefault(k => k.ClassId == (int)id).Value?.Trim() ?? string.Empty;

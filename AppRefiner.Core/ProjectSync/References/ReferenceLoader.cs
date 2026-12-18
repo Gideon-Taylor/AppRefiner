@@ -664,6 +664,14 @@ namespace AppRefiner.ProjectSync.References
             return found;
         }
 
+        /// <summary>
+        /// The latest effective date the database has for a tree reference (tree:NAME stands for that one when the project
+        /// has none; with one in the project, whatever its date, it stands for the project's). "" when the reference isn't a
+        /// tree or the database has no such tree. Throws on query failures.
+        /// </summary>
+        public static string LatestTreeDate(DefinitionReference reference, IDataManager dataManager) =>
+            reference.Kind == ReferenceKind.Tree ? TreeSyncHandler.LatestEffDt(dataManager, TreeKeys(reference)) : string.Empty;
+
         /// <summary>Whether the project already has the file(s) this reference would be written as.</summary>
         private static bool IsInProject(DefinitionReference reference, HashSet<string> projectPaths)
         {
