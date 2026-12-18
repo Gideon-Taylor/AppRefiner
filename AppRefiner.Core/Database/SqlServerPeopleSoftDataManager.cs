@@ -1429,7 +1429,7 @@ namespace AppRefiner.Database
             return messages;
         }
 
-        public List<DefinitionSearchRow> SearchDefinitions(string kind, string namePattern, string descriptionText, int limit)
+        public List<DefinitionSearchRow> SearchDefinitions(string kind, string namePattern, string descriptionText, int limit, string scope = "")
         {
             if (!IsConnected)
             {
@@ -1437,14 +1437,14 @@ namespace AppRefiner.Database
             }
 
             var spec = IDataManager.DefinitionSearchSource(kind);
-            if (spec == null || (spec.DescrColumn == null && descriptionText.Trim().Length > 0))
+            if (spec == null || (spec.DescrColumn == null && descriptionText.Trim().Length > 0) || (spec.ScopeColumn != null && scope.Trim().Length == 0))
             {
                 return new List<DefinitionSearchRow>();
             }
 
             // Table, columns and filter come only from the fixed map; the name and description values are positional
             // ? parameters (ODBC), in the order the predicates use them.
-            var (where, values) = OraclePeopleSoftDataManager.DefinitionSearchPredicates(spec, namePattern, descriptionText, _ => "?", c => $"UPPER({c})");
+            var (where, values) = OraclePeopleSoftDataManager.DefinitionSearchPredicates(spec, namePattern, descriptionText, scope, _ => "?", c => $"UPPER({c})");
             string select = string.Join(", ", spec.NameColumns.Select(c => c == "EFFDT" ? "CONVERT(char(10), EFFDT, 120) AS EFFDT" : c))
                 + ", " + (spec.DescrColumn ?? "' '");
             string sql = $@"

@@ -123,6 +123,37 @@ SELECT {0}
  ORDER BY {2}
 ";
 
+        // The scoped twins, for a kind searched within one scope value ({5} the scope column, e.g. PORTAL_NAME): the
+        // scope value is the last bind.
+
+        /// <summary>Scoped definition search by name: :1 = name pattern, :2 = scope.</summary>
+        public const string SearchDefinitionsByNameScopedTemplate = @"
+SELECT {0}
+  FROM %Table({1})
+ WHERE %Upper({2}) LIKE :1 ESCAPE '\'{4}
+   AND {5} = :2
+ ORDER BY {2}
+";
+
+        /// <summary>Scoped definition search by description: :1 = %text%, :2 = scope.</summary>
+        public const string SearchDefinitionsByDescriptionScopedTemplate = @"
+SELECT {0}
+  FROM %Table({1})
+ WHERE %Upper({3}) LIKE :1 ESCAPE '\'{4}
+   AND {5} = :2
+ ORDER BY {2}
+";
+
+        /// <summary>Scoped definition search by name and description: :1 = name pattern, :2 = %text%, :3 = scope.</summary>
+        public const string SearchDefinitionsByNameAndDescriptionScopedTemplate = @"
+SELECT {0}
+  FROM %Table({1})
+ WHERE %Upper({2}) LIKE :1 ESCAPE '\'
+   AND %Upper({3}) LIKE :2 ESCAPE '\'{4}
+   AND {5} = :3
+ ORDER BY {2}
+";
+
         public const string GetEventMapItemsComponent = @"
 SELECT DISTINCT
        evt.portal_objname,
