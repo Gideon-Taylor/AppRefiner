@@ -340,6 +340,7 @@ namespace AppRefiner.ProjectSync.Handlers
                         | (c.Type is 13 or 26 or 29 ? 0x80000 : 0);                          // seen on every row of these
             if ((use & ~known) != 0) map.Set("field_use_code", use & ~known);
 
+            if (c.Type == 5 && c.Text("PROMPTFIELD") is { Length: > 0 } promptField) map.Set("prompt_field", promptField);
             if (c.Type == 7) map.Set("on_value", c.Text("ONVALUE")).Set("off_value", c.Text("OFFVALUE"));
             if (c.Type == 8) map.Set("value", c.Text("ONVALUE"));
             if (type == "push_button") PushButton(c, map, allTop);

@@ -285,6 +285,10 @@
           "const": true,
           "description": "Controls related display fields."
         },
+        "prompt_field": {
+          "type": "string",
+          "description": "Drop-down whose list comes from its field's prompt table: the field of that prompt table the list shows (DESCR, say). Required on a new drop-down whose field has a prompt table edit and no translate or Y/N edit; left out, the list shows translate values."
+        },
         "related_to": {
           "type": "string",
           "description": "Related display: the control field (REC.FIELD) whose value it describes. Bound fields only; the control field should have display_control: true."
