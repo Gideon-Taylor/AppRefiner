@@ -56,7 +56,7 @@
     },
     "small_form_factor_optimized": {
       "const": true,
-      "description": "Fluid content references: optimized for small screens (SMALLFFOPT). Writable; leave it out for not optimized."
+      "description": "Fluid content references only: optimized for small screens (SMALLFFOPT). Writable on a fluid content reference; leave it out for not optimized. A classic one can't have it."
     },
     "fluid_mode_code": {
       "type": "integer",
