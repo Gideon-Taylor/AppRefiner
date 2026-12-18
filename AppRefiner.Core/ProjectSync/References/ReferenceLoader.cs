@@ -515,7 +515,7 @@ namespace AppRefiner.ProjectSync.References
         private static TreeSyncHandler.TreeKeys TreeKeys(DefinitionReference reference) =>
             DefinitionReference.TreeKeys(reference.Name) is { } k
                 ? new TreeSyncHandler.TreeKeys(k[0], k[1], k[2], k[3])
-                : throw new ArgumentException($"tree:{reference.Name} isn't NAME, NAME.YYYY-MM-DD or SETID/SETCNTRLVALUE/NAME (e.g. tree:ZZ_QUERY_TREE, tree:ZZ_QUERY_TREE.1900-01-01).");
+                : throw new ArgumentException($"tree:{reference.Name} isn't NAME[.DATE], SETID/NAME[.DATE] or SETID/SETCNTRLVALUE/NAME[.DATE], DATE as YYYY-MM-DD (e.g. tree:ZZ_QUERY_TREE, tree:ZZ_QUERY_TREE.1900-01-01).");
 
         /// <summary>A content reference's or folder's handler keys (portal, C or F, object name); refuses a name that isn't PORTAL:NAME.</summary>
         private static string[] PortalKeys(DefinitionReference reference)
@@ -662,6 +662,30 @@ namespace AppRefiner.ProjectSync.References
                 });
             }
             return found;
+        }
+
+        /// <summary>
+        /// The key values a reference is fetched with (<see cref="Fetch"/>), in the case the database is asked for them: a
+        /// role or content reference name as written (the database matches it exactly, and some are mixed case), a tree's or
+        /// access group's upper-cased. For giving a fetched definition's project item its keys in the stored case rather
+        /// than a case re-read from its file's path. A malformed name gives the name alone.
+        /// </summary>
+        public static IReadOnlyList<string> FetchKeys(DefinitionReference reference)
+        {
+            string name = reference.Name.Trim();
+            string[]? keys = reference.Kind switch
+            {
+                ReferenceKind.Document => DefinitionReference.DocumentKeys(name),
+                ReferenceKind.ProcessDefinition => DefinitionReference.ProcessKeys(name),
+                ReferenceKind.Tree => DefinitionReference.TreeKeys(name)?.Where(k => k.Length > 0).ToArray(),
+                ReferenceKind.ContentReference or ReferenceKind.PortalFolder => DefinitionReference.PortalKeys(name),
+                ReferenceKind.AccessGroup => new[] { name.ToUpperInvariant() },
+                ReferenceKind.Component => SplitComponent(name) is var (component, market) ? new[] { component, market } : null,
+                ReferenceKind.AppClass => name.Split(':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+                ReferenceKind.FunctionLibrary or ReferenceKind.MessageCatalogEntry => name.Split('.', StringSplitOptions.TrimEntries),
+                _ => null,
+            };
+            return keys ?? new[] { name };
         }
 
         /// <summary>
