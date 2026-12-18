@@ -77,6 +77,8 @@ namespace AppRefiner.ProjectSync.Handlers
             var c = rows.Row("PSPNLGRPDEFN");
             var pageRows = rows.Rows("PSPNLGROUP").OrderBy(p => p.Int("subitemnum") ?? 0).ToList();
 
+            bool fluid = c?.Flag("fluidmode") == true;
+
             var builder = new StructureBuilder(dataManager, warnings);
             foreach (var page in pageRows)
                 if (page.Text("pnlname") is string pageName) builder.WalkPage(pageName.Trim());
@@ -102,6 +104,14 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("require_ssl", c?.FlagIfSet("reqsecuressl"))
                 .Set("wsrp_compliant", c?.FlagIfSet("wsrpcompliant"))
                 .Set("fluid", c?.FlagIfSet("fluidmode"))
+                .Set("small_form_factor_optimized", fluid ? c?.FlagIfSet("smallffopt") : null)
+                .Set("fluid_layout_mode_code", fluid ? FluidCode(c, "layoutmode") : null)
+                .Set("fluid_header_code", fluid ? FluidCode(c, "incheader") : null)
+                .Set("fluid_side_code", fluid ? FluidCode(c, "incside") : null)
+                .Set("fluid_search_code", fluid ? FluidCode(c, "incsearch") : null)
+                .Set("fluid_footer_code", fluid ? FluidCode(c, "incfooter") : null)
+                .Set("fluid_component_type_code", fluid ? FluidCode(c, "comp_type") : null)
+                .Set("fluid_use_code", fluid ? FluidCode(c, "pnlgrpuse") : null)
                 .Set("toolbar", c == null ? null : ComponentToolbar.ToolbarYaml(c.Int("showtbar") ?? 0, c.Int("tbarbtns") ?? 0))
                 .Set("pagebar", c == null ? null : ComponentToolbar.PagebarYaml(c.Int("showtbar") ?? 0))
                 .Set("multi_page_navigation", c == null ? null : ComponentToolbar.NavigationYaml(c.Int("pnlnavflags") ?? 0, c.Int("tbarbtns") ?? 0))
@@ -124,8 +134,9 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("subpages", builder.Subpages)
                 .Set("secondary_pages", builder.SecondaryPages)
                 .Set("structure", builder.ToYaml());
-            c?.Skip("loadloc", "saveloc", "comp_type", "pnlgrpuse", "smallffopt",
-                "layoutmode", "incfooter", "incside", "incheader", "incsearch"); // fluid / layout chrome
+            c?.Skip("loadloc", "saveloc"); // layout chrome
+            // Classic components store fluid columns too (PNLGRPUSE 1 on most): only a fluid component shows them.
+            c?.Skip("comp_type", "pnlgrpuse", "smallffopt", "layoutmode", "incfooter", "incside", "incheader", "incsearch");
 
             warnings.AddRange(rows.Unused());
             string yaml =
@@ -135,6 +146,9 @@ namespace AppRefiner.ProjectSync.Handlers
                 SyncYaml.Serializer.Serialize(doc);
             return new[] { new SyncFile(PathFor(name, market), yaml) };
         }
+
+        /// <summary>A fluid column not decoded yet, as a number when it isn't 0.</summary>
+        private static int? FluidCode(RowView? c, string column) => c?.Int(column) is int code && code != 0 ? code : null;
 
         /// <summary>The top-level keys whose format changed on 2026-12-11 (named toolbar keys replaced the raw codes).</summary>
         public static readonly IReadOnlyList<string> ToolbarFormatKeys = new[] { "processing_mode", "toolbar", "pagebar", "multi_page_navigation" };
