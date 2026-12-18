@@ -45,6 +45,17 @@ namespace AppRefiner.ProjectSync.References
         Recurrence,
         /// <summary>Public connected query (Connected Query Manager), by CONQRSNAME.</summary>
         ConnectedQuery,
+        /// <summary>
+        /// Tree, as NAME or NAME.YYYY-MM-DD (the latest effective date when none is given); one keyed by SetID as
+        /// SETID/NAME or SETID/SETCNTRLVALUE/NAME, the folders sync writes it in.
+        /// </summary>
+        Tree,
+        /// <summary>Query access group, by ACCESS_GROUP.</summary>
+        AccessGroup,
+        /// <summary>Portal registry content reference, as PORTAL:NAME (PORTAL_NAME, PORTAL_OBJNAME).</summary>
+        ContentReference,
+        /// <summary>Portal registry folder, as PORTAL:NAME.</summary>
+        PortalFolder,
     }
 
     /// <summary>
@@ -79,6 +90,28 @@ namespace AppRefiner.ProjectSync.References
             return type.Length == 0 || process.Length == 0 || process.Contains(':') ? null : new[] { type, process };
         }
 
+        /// <summary>
+        /// A tree reference's keys (SetID, set control value, tree, effective date), upper-cased, or null if it isn't
+        /// [SETID/[SETCNTRLVALUE/]]NAME[.YYYY-MM-DD]. A key that isn't given is "": no SetID, and the latest effective date.
+        /// </summary>
+        public static string[]? TreeKeys(string name)
+        {
+            string[] parts = name.Split('/').Select(p => p.Trim().ToUpperInvariant()).ToArray();
+            if (parts.Length > 3) return null;
+            string tree = parts[^1], effDt = string.Empty;
+            var dated = System.Text.RegularExpressions.Regex.Match(tree, @"^(.*)\.(\d{4}-\d{2}-\d{2})$");
+            if (dated.Success) (tree, effDt) = (dated.Groups[1].Value.Trim(), dated.Groups[2].Value);
+            if (tree.Length == 0) return null;
+            return new[] { parts.Length > 1 ? parts[0] : string.Empty, parts.Length > 2 ? parts[1] : string.Empty, tree, effDt };
+        }
+
+        /// <summary>A content reference's or portal folder's keys (portal, object name), upper-cased, or null if it isn't PORTAL:NAME.</summary>
+        public static string[]? PortalKeys(string name)
+        {
+            string[] parts = name.Split(':').Select(p => p.Trim().ToUpperInvariant()).ToArray();
+            return parts.Length == 2 && parts[0].Length > 0 && parts[1].Length > 0 ? parts : null;
+        }
+
         public static string KindName(ReferenceKind kind) => kind switch
         {
             ReferenceKind.AppClass => "App class",
@@ -105,6 +138,10 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.ProcessDefinition => "Process definition",
             ReferenceKind.Recurrence => "Recurrence",
             ReferenceKind.ConnectedQuery => "Connected query",
+            ReferenceKind.Tree => "Tree",
+            ReferenceKind.AccessGroup => "Access group",
+            ReferenceKind.ContentReference => "Content reference",
+            ReferenceKind.PortalFolder => "Portal folder",
             _ => kind.ToString(),
         };
 

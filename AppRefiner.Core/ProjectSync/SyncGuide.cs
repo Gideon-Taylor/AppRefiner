@@ -514,10 +514,11 @@ Rules:
   submitted together. A tree has one effective date, and a file for a tree that is stored with another date is
   refused: to move a tree to another date, delete its file and have that applied first, then add the file at the new
   date.
-- An existing tree or group that isn't in the project: ask the developer to add it to the App Designer project
-  (`request_definition_work`; leave `verify` out, it takes no tree or group), then call `sync_project` once the
-  request is done and edit the file it syncs (`trees/<TREE>.<EFFDT>.yaml`, `access_groups/<GROUP>.yaml`). Creating
-  one that already exists is refused.
+- An existing tree or group that isn't in the project: fetch it with `get_definition` `tree:<TREE>` or
+  `get_definition` `access_group:<GROUP>`. That writes it under `.refs/`, to read; to change it, fetch it with
+  `add_to_project: true`, which adds it to the App Designer project and writes it as a project file
+  (`trees/<TREE>.<EFFDT>.yaml`, `access_groups/<GROUP>.yaml`): edit that file. Creating one that already exists is
+  refused.
 - A change to the nodes rewrites every node of the tree. If the tree was changed in the database since the sync, the
   rewrite undoes those changes: re-sync first (`sync_project`). A tree whose stored rows fail the nesting rules
   (delivered `QUERY_TREE_BI`, `QUERY_TREE_GL` or `QUERY_TREE_RTBL` on some databases) can't be changed here: fix it in
@@ -692,7 +693,8 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   changed files first. Errors mean the change would be rejected; warnings never do. Run it on every
   `.pcode` file you change before you finish.
 - `get_definition`: fetches definitions into `.refs/` (`kind:name`, e.g. `record:PSOPRDEFN`,
-  `app_class:PKG:Class`, `document:PKG/DOC.VER`). Definitions outside the project aren't synced up front: fetch the classes,
+  `app_class:PKG:Class`, `document:PKG/DOC.VER`, `tree:NAME`, `access_group:NAME`, `content_reference:PORTAL:NAME`,
+  `portal_folder:PORTAL:NAME`). Definitions outside the project aren't synced up front: fetch the classes,
   records, SQL and so on that you need to read (a class the code calls, its base class, a record's
   fields) before relying on them. A definition that's in the project is re-read from the database into
   its project files instead (not `.refs/`): use it to get a fresh copy, or the files of something added

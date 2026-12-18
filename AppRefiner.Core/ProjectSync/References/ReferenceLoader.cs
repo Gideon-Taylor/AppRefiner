@@ -401,6 +401,12 @@ namespace AppRefiner.ProjectSync.References
                     return ConnectedQuerySyncHandler.SubjectFor(reference.Name);
                 case ReferenceKind.Document:
                     return GenericDefinitions.Document.SubjectFor(DocumentKeys(reference));
+                case ReferenceKind.Tree:
+                    return TreeSyncHandler.SubjectFor(TreeKeys(reference));
+                case ReferenceKind.AccessGroup:
+                    return AccessGroupSyncHandler.SubjectFor(reference.Name.Trim().ToUpperInvariant());
+                case ReferenceKind.ContentReference or ReferenceKind.PortalFolder:
+                    return GenericDefinitions.PortalRegistry.SubjectFor(PortalKeys(reference));
                 default:
                     return SyncSubject.Definition(DefinitionOwnerType.Field, reference.Name);
             }
@@ -452,6 +458,17 @@ namespace AppRefiner.ProjectSync.References
                     return new ConnectedQuerySyncHandler().Export(reference.Name, dataManager);
                 case ReferenceKind.Document:
                     return GenericDefinitions.Document.Export(DocumentKeys(reference), dataManager);
+                case ReferenceKind.Tree:
+                {
+                    var keys = TreeKeys(reference);
+                    var files = new TreeSyncHandler().Export(keys, dataManager, out string effDt);
+                    if (files.Count > 0 && keys.EffDt.Length == 0) lastFetchNote = $"no effective date given; loaded the latest, {effDt}";
+                    return files;
+                }
+                case ReferenceKind.AccessGroup:
+                    return new AccessGroupSyncHandler().Export(reference.Name.Trim().ToUpperInvariant(), dataManager);
+                case ReferenceKind.ContentReference or ReferenceKind.PortalFolder:
+                    return GenericDefinitions.PortalRegistry.Export(PortalKeys(reference), dataManager);
                 default:
                     return Array.Empty<SyncFile>();
             }
@@ -493,6 +510,21 @@ namespace AppRefiner.ProjectSync.References
         private static string[] ProcessKeys(DefinitionReference reference) =>
             DefinitionReference.ProcessKeys(reference.Name)
             ?? throw new ArgumentException($"process_definition:{reference.Name} isn't TYPE:NAME (e.g. process_definition:Application Engine:AEMINITEST).");
+
+        /// <summary>A tree reference's keys; refuses a name that isn't [SETID/[SETCNTRLVALUE/]]NAME[.YYYY-MM-DD].</summary>
+        private static TreeSyncHandler.TreeKeys TreeKeys(DefinitionReference reference) =>
+            DefinitionReference.TreeKeys(reference.Name) is { } k
+                ? new TreeSyncHandler.TreeKeys(k[0], k[1], k[2], k[3])
+                : throw new ArgumentException($"tree:{reference.Name} isn't NAME, NAME.YYYY-MM-DD or SETID/SETCNTRLVALUE/NAME (e.g. tree:ZZ_QUERY_TREE, tree:ZZ_QUERY_TREE.1900-01-01).");
+
+        /// <summary>A content reference's or folder's handler keys (portal, C or F, object name); refuses a name that isn't PORTAL:NAME.</summary>
+        private static string[] PortalKeys(DefinitionReference reference)
+        {
+            string key = KindKey(reference.Kind);
+            return DefinitionReference.PortalKeys(reference.Name) is { } k
+                ? new[] { k[0], reference.Kind == ReferenceKind.PortalFolder ? "F" : "C", k[1] }
+                : throw new ArgumentException($"{key}:{reference.Name} isn't PORTAL:NAME (e.g. {key}:EMPLOYEE:ZZ_ORDERS).");
+        }
 
         private static GenericDefinitionSyncHandler GenericHandler(ReferenceKind kind) => kind switch
         {
@@ -682,6 +714,27 @@ namespace AppRefiner.ProjectSync.References
                     return projectPaths.Contains(ConnectedQuerySyncHandler.PathFor(reference.Name));
                 case ReferenceKind.Document:
                     return projectPaths.Contains(GenericDefinitions.Document.PathFor(DocumentKeys(reference)));
+                case ReferenceKind.Tree:
+                {
+                    var keys = TreeKeys(reference);
+                    if (keys.EffDt.Length > 0) return projectPaths.Contains(TreeSyncHandler.PathFor(keys));
+                    // No date given: the project's tree of that name (and SetID), whatever its effective date.
+                    string undated = TreeSyncHandler.PathFor(keys);
+                    string prefix = undated[..^".yaml".Length] + ".";
+                    return projectPaths.Any(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                        && System.Text.RegularExpressions.Regex.IsMatch(p[prefix.Length..], @"^\d{4}-\d{2}-\d{2}\.yaml$", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+                }
+                case ReferenceKind.AccessGroup:
+                    return projectPaths.Contains(AccessGroupSyncHandler.PathFor(reference.Name.Trim().ToUpperInvariant()));
+                case ReferenceKind.ContentReference or ReferenceKind.PortalFolder:
+                {
+                    // Its folders come from the database (PortalRegistryLayout): the file of that name anywhere under the portal.
+                    string flat = PortalRegistryLayout.FallbackPath(PortalKeys(reference));
+                    int cut = flat.IndexOf('/', PortalRegistryLayout.RootDir.Length + 1);
+                    string portalDir = flat[..(cut + 1)], tail = "/" + flat[(cut + 1)..];
+                    return projectPaths.Any(p => p.Equals(flat, StringComparison.OrdinalIgnoreCase)
+                        || (p.StartsWith(portalDir, StringComparison.OrdinalIgnoreCase) && p.EndsWith(tail, StringComparison.OrdinalIgnoreCase)));
+                }
                 case ReferenceKind.Image:
                 {
                     // The extension depends on the image format.
@@ -821,6 +874,9 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.JobDefinition => "job_definition",
             ReferenceKind.ProcessDefinition => "process_definition",
             ReferenceKind.ConnectedQuery => "connected_query",
+            ReferenceKind.AccessGroup => "access_group",
+            ReferenceKind.ContentReference => "content_reference",
+            ReferenceKind.PortalFolder => "portal_folder",
             _ => kind.ToString().ToLowerInvariant(),
         };
 
