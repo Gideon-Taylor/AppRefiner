@@ -1421,6 +1421,91 @@ namespace AppRefiner.Database
             return messages;
         }
 
+        public List<DefinitionSearchRow> SearchDefinitions(string kind, string namePattern, string descriptionText, int limit)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            var spec = IDataManager.DefinitionSearchSource(kind);
+            if (spec == null || (spec.DescrColumn == null && descriptionText.Trim().Length > 0))
+            {
+                return new List<DefinitionSearchRow>();
+            }
+
+            // Table, columns and filter come only from the fixed map; the name and description values are bound
+            // positionally (:1, then :2 when both are given).
+            var (where, values) = DefinitionSearchPredicates(spec, namePattern, descriptionText, i => $":{i}", c => $"UPPER({c})");
+            string select = string.Join(", ", spec.NameColumns.Select(c => c == "EFFDT" ? "TO_CHAR(EFFDT, 'YYYY-MM-DD') AS EFFDT" : c))
+                + ", " + (spec.DescrColumn ?? "' '");
+            string sql = $@"
+                SELECT {select}
+                FROM {spec.Table}
+                WHERE {where}
+                ORDER BY {spec.MatchColumn}
+                FETCH FIRST {Math.Max(1, limit)} ROWS ONLY";
+
+            Dictionary<string, object> parameters = new();
+            for (int i = 0; i < values.Count; i++)
+            {
+                parameters.Add($":{i + 1}", values[i]);
+            }
+
+            return DefinitionSearchRows(spec, _connection.ExecuteQuery(sql, parameters), limit);
+        }
+
+        /// <summary>
+        /// The WHERE text and bind values of a definition search: the match column LIKE the name pattern ("" with no
+        /// description: every name, %), the description column LIKE %text%, the map's filter. <paramref name="bind"/> names the
+        /// i-th placeholder (from 1), <paramref name="upper"/> upper-cases a column.
+        /// </summary>
+        internal static (string Where, List<string> Values) DefinitionSearchPredicates(
+            DefinitionSearchSpec spec, string namePattern, string descriptionText, Func<int, string> bind, Func<string, string> upper)
+        {
+            var clauses = new List<string>();
+            var values = new List<string>();
+            bool byDescription = descriptionText.Trim().Length > 0 && spec.DescrColumn != null;
+            if (namePattern.Length > 0 || !byDescription)
+            {
+                values.Add(namePattern.Length > 0 ? namePattern : "%");
+                clauses.Add($"{upper(spec.MatchColumn)} LIKE {bind(values.Count)} ESCAPE '\\'");
+            }
+            if (byDescription)
+            {
+                values.Add(IDataManager.ContainsPattern(descriptionText));
+                clauses.Add($"{upper(spec.DescrColumn!)} LIKE {bind(values.Count)} ESCAPE '\\'");
+            }
+            if (spec.Filter != null)
+            {
+                clauses.Add(spec.Filter);
+            }
+            return (string.Join(" AND ", clauses), values);
+        }
+
+        /// <summary>Search rows from a result whose columns are the name columns then the description: trimmed, blank names dropped.</summary>
+        internal static List<DefinitionSearchRow> DefinitionSearchRows(DefinitionSearchSpec spec, DataTable result, int limit)
+        {
+            int match = Array.IndexOf(spec.NameColumns, spec.MatchColumn);
+            int width = spec.NameColumns.Length;
+            var rows = new List<DefinitionSearchRow>(result.Rows.Count);
+            foreach (DataRow row in result.Rows)
+            {
+                if (rows.Count >= Math.Max(1, limit))
+                    break;
+                var names = new string[width];
+                for (int i = 0; i < width; i++)
+                {
+                    names[i] = row[i]?.ToString()?.Trim() ?? string.Empty;
+                }
+                if (names[match].Length == 0)
+                    continue;
+                string description = result.Columns.Count > width ? row[width]?.ToString()?.Trim() ?? string.Empty : string.Empty;
+                rows.Add(new DefinitionSearchRow(names, description));
+            }
+            return rows;
+        }
+
         public List<string> GetDefinitionNames(string keyword, string prefix, int limit)
         {
             if (!IsConnected)

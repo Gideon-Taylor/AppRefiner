@@ -93,6 +93,36 @@ SELECT {0}
  ORDER BY {0}
 ";
 
+        // Definition search templates, not ready queries: {0} = select list (name columns then the description column),
+        // {1} = record name (inside %Table), {2} = match column, {3} = description column, {4} = "" or " AND <filter>".
+        // All come only from IDataManager.DefinitionSearchSource's fixed map, never from user input. The binds are the
+        // upper-cased, LIKE-escaped name pattern and/or %description text%.
+
+        /// <summary>Definition search by name: :1 = name pattern.</summary>
+        public const string SearchDefinitionsByNameTemplate = @"
+SELECT {0}
+  FROM %Table({1})
+ WHERE %Upper({2}) LIKE :1 ESCAPE '\'{4}
+ ORDER BY {2}
+";
+
+        /// <summary>Definition search by description: :1 = %text%.</summary>
+        public const string SearchDefinitionsByDescriptionTemplate = @"
+SELECT {0}
+  FROM %Table({1})
+ WHERE %Upper({3}) LIKE :1 ESCAPE '\'{4}
+ ORDER BY {2}
+";
+
+        /// <summary>Definition search by name and description: :1 = name pattern, :2 = %text%.</summary>
+        public const string SearchDefinitionsByNameAndDescriptionTemplate = @"
+SELECT {0}
+  FROM %Table({1})
+ WHERE %Upper({2}) LIKE :1 ESCAPE '\'
+   AND %Upper({3}) LIKE :2 ESCAPE '\'{4}
+ ORDER BY {2}
+";
+
         public const string GetEventMapItemsComponent = @"
 SELECT DISTINCT
        evt.portal_objname,

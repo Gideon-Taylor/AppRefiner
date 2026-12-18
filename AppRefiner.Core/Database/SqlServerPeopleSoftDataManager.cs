@@ -1429,6 +1429,39 @@ namespace AppRefiner.Database
             return messages;
         }
 
+        public List<DefinitionSearchRow> SearchDefinitions(string kind, string namePattern, string descriptionText, int limit)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("Database connection is not open");
+            }
+
+            var spec = IDataManager.DefinitionSearchSource(kind);
+            if (spec == null || (spec.DescrColumn == null && descriptionText.Trim().Length > 0))
+            {
+                return new List<DefinitionSearchRow>();
+            }
+
+            // Table, columns and filter come only from the fixed map; the name and description values are positional
+            // ? parameters (ODBC), in the order the predicates use them.
+            var (where, values) = OraclePeopleSoftDataManager.DefinitionSearchPredicates(spec, namePattern, descriptionText, _ => "?", c => $"UPPER({c})");
+            string select = string.Join(", ", spec.NameColumns.Select(c => c == "EFFDT" ? "CONVERT(char(10), EFFDT, 120) AS EFFDT" : c))
+                + ", " + (spec.DescrColumn ?? "' '");
+            string sql = $@"
+                SELECT TOP ({Math.Max(1, limit)}) {select}
+                FROM {spec.Table}
+                WHERE {where}
+                ORDER BY {spec.MatchColumn}";
+
+            Dictionary<string, object> parameters = new();
+            for (int i = 0; i < values.Count; i++)
+            {
+                parameters.Add($"p{i + 1}", values[i]);
+            }
+
+            return OraclePeopleSoftDataManager.DefinitionSearchRows(spec, _connection.ExecuteQuery(sql, parameters), limit);
+        }
+
         public List<string> GetDefinitionNames(string keyword, string prefix, int limit)
         {
             if (!IsConnected)
