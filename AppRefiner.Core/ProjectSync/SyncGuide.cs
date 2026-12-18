@@ -700,10 +700,13 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   its project files instead (not `.refs/`): use it to get a fresh copy, or the files of something added
   to the project after the sync. Files you changed are never overwritten.
 - `find_definitions`: searches the database by name prefix (`ZZ_`, with `%` or `*` as wildcards) and/or
-  description, per kind (field, record, page, component, sql, ...). Each match is a `kind:name` for
-  `get_definition`. Use it to find what exists before naming something new or guessing a name. Kind
-  `portal_folder` (only when asked for) lists a portal's folders with the directory a content
-  reference in each goes in.
+  description, per kind (field, record, page, component, sql, ..., role, permission_list, query,
+  connected_query, service, service_operation, document, process_definition, job_definition,
+  recurrence, tree, access_group). Each match is a `kind:name` for `get_definition`. Use it to find
+  what exists before naming something new or guessing a name. Kind `content_reference` (only when
+  asked for; `portal` if not EMPLOYEE) lists a portal's content references, each with its project
+  `path`. Kind `portal_folder` (only when asked for) lists a portal's folders with the directory a
+  content reference in each goes in.
   Kind `tablespace` (only when asked for, by `name`) lists the tablespaces a table record can use.
 - `get_signature`: a signature (parameter names and types, optional and repeated parameters, return type)
   instead of guessing one: a builtin function (`kind: function`), a builtin object's method or property
