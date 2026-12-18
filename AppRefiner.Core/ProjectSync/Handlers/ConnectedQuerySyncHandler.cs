@@ -140,11 +140,18 @@ namespace AppRefiner.ProjectSync.Handlers
 
         /// <summary>
         /// The definition's rows of a child table. Rows whose CONQRSNAME isn't the name are dropped: the SQL proxy
-        /// answers a query that matches nothing with one blank row.
+        /// answers a query that matches nothing with one blank row. A read that reaches the row limit
+        /// (<see cref="GenericDefinitionReader.MaxRowsPerTable"/>) is warned about: the file may be incomplete.
         /// </summary>
-        private static List<DataRow> Rows(IDataManager dataManager, string table, string name) => dataManager
-            .QueryRecordRows(table, string.Empty, new[] { "OPRID", "CONQRSNAME" }, new[] { " ", name }, GenericDefinitionReader.MaxRowsPerTable)
-            .Rows.Cast<DataRow>().Where(r => Names(r, name)).ToList();
+        private List<DataRow> Rows(IDataManager dataManager, string table, string name)
+        {
+            var rows = dataManager
+                .QueryRecordRows(table, string.Empty, new[] { "OPRID", "CONQRSNAME" }, new[] { " ", name }, GenericDefinitionReader.MaxRowsPerTable)
+                .Rows.Cast<DataRow>().ToList();
+            if (rows.Count >= GenericDefinitionReader.MaxRowsPerTable)
+                warnings.Add($"{name}: {table}: {GenericDefinitionReader.MaxRowsPerTable} rows read, the most a sync reads: the file may be incomplete");
+            return rows.Where(r => Names(r, name)).ToList();
+        }
 
         /// <summary>Whether the definition has a row in <paramref name="table"/>; a read that fails is warned about and counts as none.</summary>
         private bool HasRows(IDataManager dataManager, string table, string name)
