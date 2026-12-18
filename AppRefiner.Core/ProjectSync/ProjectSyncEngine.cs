@@ -54,6 +54,7 @@ namespace AppRefiner.ProjectSync
             new PageSyncHandler(),
             new MessageSchemaSyncHandler(),
             new QuerySyncHandler(),
+            new ConnectedQuerySyncHandler(),
             new TreeSyncHandler(),
             new AccessGroupSyncHandler(),
             new TreeStructureSyncHandler(),

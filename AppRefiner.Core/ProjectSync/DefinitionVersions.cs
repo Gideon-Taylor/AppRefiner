@@ -51,6 +51,7 @@ namespace AppRefiner.ProjectSync
         private static readonly VersionSource Menus = new("PSMENUDEFN", new[] { "MENUNAME" });
         private static readonly VersionSource Components = new("PSPNLGRPDEFN", new[] { "PNLGRPNAME", "MARKET" }, Prefix: true);
         private static readonly VersionSource Queries = new("PSQRYDEFN", new[] { "QRYNAME" });
+        private static readonly VersionSource ConnectedQueries = new("PSCONQRSDEFN", new[] { "CONQRSNAME" });
         private static readonly VersionSource Trees = new("PSTREEDEFN", new[] { "TREE_NAME" });
         private static readonly VersionSource Roles = new("PSROLEDEFN", new[] { "ROLENAME" });
         private static readonly VersionSource Sql = new("PSSQLDEFN", new[] { "SQLID", "SQLTYPE" }, Prefix: true);
@@ -81,7 +82,7 @@ namespace AppRefiner.ProjectSync
             PeopleCode, Records, Fields, Pages, Menus, Components, Queries, Trees, Roles, Sql,
             AePrograms, AeSections, Content, StyleSheets, PermissionLists, BipReports, Operations, PortalEntries,
             Routings, OperationVersions, Services, Messages, ProcessDefinitions, JobDefinitions, Recurrences,
-            FileLayouts, Queues, Documents, TreeStructures, MessageCatalog,
+            FileLayouts, Queues, Documents, TreeStructures, MessageCatalog, ConnectedQueries,
         };
 
         private static readonly HashSet<int> PeopleCodeTypes = new()
@@ -116,6 +117,7 @@ namespace AppRefiner.ProjectSync
                 ProjectObjectType.Menu => One(Menus, K(PSCLASSID.MENU)),
                 ProjectObjectType.Component => One(Components, K(PSCLASSID.COMPONENT), K(PSCLASSID.MARKET)),
                 ProjectObjectType.Query => One(Queries, K(PSCLASSID.QRYNAME)),
+                ProjectObjectType.ConnectedQuery => One(ConnectedQueries, K(PSCLASSID.CONQRSNAME).Length > 0 ? K(PSCLASSID.CONQRSNAME) : First()),
                 ProjectObjectType.Tree => One(Trees, K(PSCLASSID.TREE_NAME)),
                 ProjectObjectType.Role => One(Roles, K(PSCLASSID.ROLENAME)),
                 ProjectObjectType.Sql => One(Sql, K(PSCLASSID.SQL), K(PSCLASSID.SQLTYPE)),
@@ -234,6 +236,7 @@ namespace AppRefiner.ProjectSync
                 case ReferenceKind.Menu: return new[] { (Menus, new[] { name }) };
                 case ReferenceKind.Page: return new[] { (Pages, new[] { name }) };
                 case ReferenceKind.Query: return new[] { (Queries, new[] { name }) };
+                case ReferenceKind.ConnectedQuery: return new[] { (ConnectedQueries, new[] { name }) };
                 case ReferenceKind.Document:
                     return DefinitionReference.DocumentKeys(name) is { } documentKeys ? new[] { (Documents, documentKeys) } : null;
                 case ReferenceKind.Component:

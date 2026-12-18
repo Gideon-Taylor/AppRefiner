@@ -397,6 +397,8 @@ namespace AppRefiner.ProjectSync.References
                     return PageSyncHandler.SubjectFor(reference.Name);
                 case ReferenceKind.Query:
                     return QuerySyncHandler.SubjectFor(reference.Name);
+                case ReferenceKind.ConnectedQuery:
+                    return ConnectedQuerySyncHandler.SubjectFor(reference.Name);
                 case ReferenceKind.Document:
                     return GenericDefinitions.Document.SubjectFor(DocumentKeys(reference));
                 default:
@@ -446,6 +448,8 @@ namespace AppRefiner.ProjectSync.References
                     return new PageSyncHandler().Export(reference.Name, dataManager);
                 case ReferenceKind.Query:
                     return new QuerySyncHandler().Export(reference.Name, string.Empty, dataManager);
+                case ReferenceKind.ConnectedQuery:
+                    return new ConnectedQuerySyncHandler().Export(reference.Name, dataManager);
                 case ReferenceKind.Document:
                     return GenericDefinitions.Document.Export(DocumentKeys(reference), dataManager);
                 default:
@@ -566,6 +570,7 @@ namespace AppRefiner.ProjectSync.References
                     || relativePath.StartsWith("recurrences/", StringComparison.OrdinalIgnoreCase)
                     || relativePath.StartsWith("job_definitions/", StringComparison.OrdinalIgnoreCase)
                     || relativePath.StartsWith("queries/", StringComparison.OrdinalIgnoreCase)
+                    || relativePath.StartsWith("connected_queries/", StringComparison.OrdinalIgnoreCase)
                     || relativePath.StartsWith("tree_structures/", StringComparison.OrdinalIgnoreCase)
                     || relativePath.StartsWith(BipLayout.Root + "/", StringComparison.OrdinalIgnoreCase)
                     || (relativePath.StartsWith("menus/", StringComparison.OrdinalIgnoreCase) && relativePath.EndsWith("/menu.yaml", StringComparison.OrdinalIgnoreCase))
@@ -673,6 +678,8 @@ namespace AppRefiner.ProjectSync.References
                     return projectPaths.Contains(PageSyncHandler.PathFor(reference.Name));
                 case ReferenceKind.Query:
                     return projectPaths.Contains(QuerySyncHandler.PathFor(reference.Name, string.Empty, ".yaml"));
+                case ReferenceKind.ConnectedQuery:
+                    return projectPaths.Contains(ConnectedQuerySyncHandler.PathFor(reference.Name));
                 case ReferenceKind.Document:
                     return projectPaths.Contains(GenericDefinitions.Document.PathFor(DocumentKeys(reference)));
                 case ReferenceKind.Image:
@@ -813,6 +820,7 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.MessageCatalogEntry => "message_catalog_entry",
             ReferenceKind.JobDefinition => "job_definition",
             ReferenceKind.ProcessDefinition => "process_definition",
+            ReferenceKind.ConnectedQuery => "connected_query",
             _ => kind.ToString().ToLowerInvariant(),
         };
 

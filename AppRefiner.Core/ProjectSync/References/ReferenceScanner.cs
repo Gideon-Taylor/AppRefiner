@@ -201,6 +201,10 @@ namespace AppRefiner.ProjectSync.References
             {
                 if (top.ContainsKey("service_operation") && top.TryGetValue("service", out var service))
                     Add(ReferenceKind.Service, Str(service));
+                // A connected query file: the queries it joins.
+                if (top.ContainsKey("connected_query") && top.TryGetValue("queries", out var joined) && joined is IEnumerable<object> entries)
+                    foreach (var entry in entries.OfType<IDictionary<object, object>>())
+                        if (entry.TryGetValue("query", out var joinedQuery)) Add(ReferenceKind.Query, Str(joinedQuery));
             }
 
             void Walk(object? node)
@@ -248,6 +252,9 @@ namespace AppRefiner.ProjectSync.References
                                 // A BI Publisher data source (or a report's) built on a query.
                                 case "query" when map.ContainsKey("data_source") || map.ContainsKey("type"):
                                     Add(ReferenceKind.Query, Str(value)); break;
+                                // A BI Publisher data source built on a connected query.
+                                case "connected_query" when map.ContainsKey("data_source") || map.ContainsKey("type"):
+                                    Add(ReferenceKind.ConnectedQuery, Str(value)); break;
                                 // Page files: embedded pages, and the records of field-bound controls (REC.FIELD).
                                 case "subpage":
                                 case "secondary_page":

@@ -43,6 +43,8 @@ namespace AppRefiner.ProjectSync.References
         ProcessDefinition,
         /// <summary>Process scheduler recurrence, by RECURNAME (names keep their case).</summary>
         Recurrence,
+        /// <summary>Public connected query (Connected Query Manager), by CONQRSNAME.</summary>
+        ConnectedQuery,
     }
 
     /// <summary>
@@ -102,6 +104,7 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.Document => "Document",
             ReferenceKind.ProcessDefinition => "Process definition",
             ReferenceKind.Recurrence => "Recurrence",
+            ReferenceKind.ConnectedQuery => "Connected query",
             _ => kind.ToString(),
         };
 
