@@ -52,7 +52,7 @@ namespace AppRefiner.ProjectSync.References
         Tree,
         /// <summary>Query access group, by ACCESS_GROUP.</summary>
         AccessGroup,
-        /// <summary>Portal registry content reference, as PORTAL:NAME (PORTAL_NAME, PORTAL_OBJNAME).</summary>
+        /// <summary>Portal registry content reference, as PORTAL:NAME (PORTAL_NAME, PORTAL_OBJNAME; the object name as stored, some are mixed case).</summary>
         ContentReference,
         /// <summary>Portal registry folder, as PORTAL:NAME.</summary>
         PortalFolder,
@@ -105,11 +105,15 @@ namespace AppRefiner.ProjectSync.References
             return new[] { parts.Length > 1 ? parts[0] : string.Empty, parts.Length > 2 ? parts[1] : string.Empty, tree, effDt };
         }
 
-        /// <summary>A content reference's or portal folder's keys (portal, object name), upper-cased, or null if it isn't PORTAL:NAME.</summary>
+        /// <summary>
+        /// A content reference's or portal folder's keys (portal, object name), or null if it isn't PORTAL:NAME. The portal
+        /// is upper-cased; the object name is kept as typed (some are mixed case, e.g. EP_PTD_Pricing_Calendar, and the
+        /// database matches it exactly).
+        /// </summary>
         public static string[]? PortalKeys(string name)
         {
-            string[] parts = name.Split(':').Select(p => p.Trim().ToUpperInvariant()).ToArray();
-            return parts.Length == 2 && parts[0].Length > 0 && parts[1].Length > 0 ? parts : null;
+            string[] parts = name.Split(':').Select(p => p.Trim()).ToArray();
+            return parts.Length == 2 && parts[0].Length > 0 && parts[1].Length > 0 ? new[] { parts[0].ToUpperInvariant(), parts[1] } : null;
         }
 
         public static string KindName(ReferenceKind kind) => kind switch
