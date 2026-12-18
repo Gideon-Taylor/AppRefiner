@@ -21,13 +21,13 @@
     },
     "queries": {
       "type": "array",
-      "description": "PSCONQRSMAP rows in SEQNUM order: the root first (no parent, no relations), then each query after its parent with at least one relation. Each query once; public queries only.",
+      "description": "PSCONQRSMAP rows in SEQNUM order: the root first (no parent, no relations), then each query after its parent with at least one relation. Each query once; public user queries (type: user) only, not disabled ones: a view, role, database agent or archive query is refused.",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["query"],
         "properties": {
-          "query": { "type": "string", "description": "The query (QRYNAMECHILD), upper case: a public query that isn't disabled." },
+          "query": { "type": "string", "description": "The query (QRYNAMECHILD), upper case: a public user query (type: user) that isn't disabled; a view, role, database agent or archive query is refused." },
           "parent": { "type": "string", "description": "The query it is joined under (QRYNAMEPARENT), listed earlier; left out on the root." },
           "effective_date": {
             "type": "string",
