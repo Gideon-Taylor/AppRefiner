@@ -476,6 +476,51 @@ namespace AppRefiner.Database
             };
         }
 
+        /// <summary>
+        /// Definitions of one search kind (see <see cref="DefinitionSearchSource"/>) whose match column is LIKE
+        /// <paramref name="namePattern"/> and whose description contains <paramref name="descriptionText"/>, both
+        /// case-insensitive, ordered by the match column, capped at <paramref name="limit"/> rows.
+        /// <paramref name="namePattern"/> comes already in LIKE form (upper-cased, % wildcards, _ % and \ escaped with \),
+        /// or "" for any name; <paramref name="descriptionText"/> is plain text (escaped and wrapped in % here), or "" for any.
+        /// Rows with a blank match column are dropped. Unknown kind: an empty list. Query failures throw.
+        /// </summary>
+        List<DefinitionSearchRow> SearchDefinitions(string kind, string namePattern, string descriptionText, int limit);
+
+        /// <summary>
+        /// Maps a definition search kind (as get_definition takes it, case-insensitive) to where its definitions are
+        /// stored; null for a kind that isn't searched this way. Values are fixed literals, never user input, so callers
+        /// may build SQL from them.
+        /// </summary>
+        public static DefinitionSearchSpec? DefinitionSearchSource(string kind)
+        {
+            return kind.Trim().ToLowerInvariant() switch
+            {
+                "role" => new("PSROLEDEFN", new[] { "ROLENAME" }, "ROLENAME", "DESCR", null),
+                "permission_list" => new("PSCLASSDEFN", new[] { "CLASSID" }, "CLASSID", "CLASSDEFNDESC", null),
+                "query" => new("PSQRYDEFN", new[] { "QRYNAME" }, "QRYNAME", "DESCR", "OPRID = ' '"),
+                "connected_query" => new("PSCONQRSDEFN", new[] { "CONQRSNAME" }, "CONQRSNAME", "DESCR", "OPRID = ' '"),
+                "service" => new("PSSERVICE", new[] { "IB_SERVICENAME" }, "IB_SERVICENAME", "DESCR", null),
+                "service_operation" => new("PSOPERATION", new[] { "IB_OPERATIONNAME" }, "IB_OPERATIONNAME", "DESCR", null),
+                "document" => new("PSLSDEFN", new[] { "IB_PACKAGEID", "IB_SCHEMANAME", "IB_VARIANTNAME" }, "IB_SCHEMANAME", "DESCR", null),
+                "process_definition" => new("PS_PRCSDEFN", new[] { "PRCSTYPE", "PRCSNAME" }, "PRCSNAME", "DESCR", null),
+                "job_definition" => new("PS_PRCSJOBDEFN", new[] { "PRCSJOBNAME" }, "PRCSJOBNAME", "DESCR", null),
+                "recurrence" => new("PS_PRCSRECUR", new[] { "RECURNAME" }, "RECURNAME", "RECURDESCR", null),
+                "tree" => new("PSTREEDEFN", new[] { "SETID", "SETCNTRLVALUE", "TREE_NAME", "EFFDT" }, "TREE_NAME", "DESCR", "TREE_STRCT_ID = 'ACCESS_GROUP'"),
+                "access_group" => new("PS_ACCESS_GRP_TBL", new[] { "ACCESS_GROUP" }, "ACCESS_GROUP", "DESCR", null),
+                _ => null
+            };
+        }
+
+        /// <summary>
+        /// The LIKE value for "description contains <paramref name="text"/>": upper-cased, \ % and _ escaped with \,
+        /// wrapped in %. Use with ESCAPE '\'.
+        /// </summary>
+        public static string ContainsPattern(string text)
+        {
+            string escaped = text.Trim().ToUpperInvariant().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+            return "%" + escaped + "%";
+        }
+
 
         public static bool TryMapStringToTargetType(string typeName, out OpenTargetType targetType)
         {

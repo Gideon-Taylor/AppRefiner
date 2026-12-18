@@ -1305,6 +1305,35 @@ namespace AppRefiner.Database
             return messages;
         }
 
+        public List<DefinitionSearchRow> SearchDefinitions(string kind, string namePattern, string descriptionText, int limit)
+        {
+            EnsureConnected();
+
+            var spec = IDataManager.DefinitionSearchSource(kind);
+            if (spec == null || (spec.DescrColumn == null && descriptionText.Trim().Length > 0))
+            {
+                return new List<DefinitionSearchRow>();
+            }
+
+            // Static template per shape (name, description, both); its column, record and filter slots come only from the
+            // fixed map. %Table takes the record name: a PS_ table's record drops the PS_. EFFDT through %DateOut (YYYY-MM-DD).
+            bool byName = namePattern.Length > 0;
+            bool byDescription = descriptionText.Trim().Length > 0;
+            string template = byName && byDescription ? SqlProxyQueryCatalog.SearchDefinitionsByNameAndDescriptionTemplate
+                : byDescription ? SqlProxyQueryCatalog.SearchDefinitionsByDescriptionTemplate
+                : SqlProxyQueryCatalog.SearchDefinitionsByNameTemplate;
+            string select = string.Join(", ", spec.NameColumns.Select(c => c == "EFFDT" ? "%DateOut(EFFDT) AS EFFDT" : c)) + ", " + (spec.DescrColumn ?? "' '");
+            string record = spec.Table.StartsWith("PS_", StringComparison.Ordinal) ? spec.Table[3..] : spec.Table;
+            string filterClause = spec.Filter == null ? string.Empty : $" AND {spec.Filter}";
+            string sql = string.Format(template, select, record, spec.MatchColumn, spec.DescrColumn, filterClause);
+
+            var binds = new List<SqlProxyBind>();
+            if (byName || !byDescription) binds.Add(S(byName ? namePattern : "%"));
+            if (byDescription) binds.Add(S(IDataManager.ContainsPattern(descriptionText)));
+
+            return OraclePeopleSoftDataManager.DefinitionSearchRows(spec, Query(sql, binds, maxRows: Math.Max(1, limit)), limit);
+        }
+
         public List<string> GetDefinitionNames(string keyword, string prefix, int limit)
         {
             EnsureConnected();
