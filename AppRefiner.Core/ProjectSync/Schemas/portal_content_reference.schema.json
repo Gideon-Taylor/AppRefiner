@@ -33,7 +33,9 @@
     },
     "sequence": {
       "type": "integer",
-      "description": "Sort order within the parent folder. Left out on a new one: after the folder's last entry."
+      "minimum": 0,
+      "maximum": 9999,
+      "description": "Sort order within the parent folder: 0-9999 (PeopleSoft's 4-digit PORTAL_SEQ_NUM). Left out on a new one: One past the parent's highest sequence while that fits; otherwise the highest number from 1 to 9999 that the folder's entries don't use (submit warns), or a problem if all are taken."
     },
     "public": {
       "const": true
