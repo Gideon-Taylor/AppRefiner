@@ -565,15 +565,18 @@ Existing controls, component pages and menu items keep their order. Read the sch
 refused. Deletes go in reverse order: a page a component uses, a component a menu opens, or a menu item
 a permission list or content reference names is refused while that use stays.
 
-Fluid pages (`fluid: true`) use the same page.yaml: you give at / size, and a control belongs to the group box whose
-rectangle holds it, as on classic pages. On a fluid page the tab order is also the order on screen. `fluid_style` is the
-style class(es) used on every screen; `fluid_styles` overrides them for small, medium, large or extra_large screens only.
+Fluid pages (`fluid: true`) use the same page.yaml: you give at / size, and inside the page's first group
+box a control belongs to the group box whose rectangle holds it, as on classic pages. On a fluid page the
+tab order is also the order on screen. `fluid_style` is the style class(es) used on every screen;
+`fluid_styles` overrides them for small, medium, large or extra_large screens only.
 Group boxes lay a fluid page out: a new group box on a fluid page is layout-only (`group_box_type_code: 5`).
 Start a fluid page with one page-wide layout group box and list every control inside it: PIA renders
 everything after the first group box inside it, whatever its at.
 A component file with `fluid: true` makes a new fluid component: put fluid pages on it, and its toolbar's
 `fluid_header` gets all six actions unless you name them. An existing component's `fluid` isn't changed,
 and its `fluid_*_code` values are read-only; `small_form_factor_optimized` can be set on a fluid one.
+A fluid content reference: give `fluid: true` and a parent folder under PORTAL_GROUPLETS (Fluid Pages);
+a new fluid content reference gets the fluid defaults.
 
 ## Shipping an iScript
 

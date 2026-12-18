@@ -29,7 +29,7 @@
     },
     "fluid": {
       "const": true,
-      "description": "A fluid page (PSPNLDEFN.PNLUSE bit 16384). Laid out by group boxes and style classes; at / size and nesting work as on classic pages, and the tab order is also the order on screen. Left out: a classic page."
+      "description": "A fluid page (PSPNLDEFN.PNLUSE bit 16384). Laid out by group boxes and style classes; at / size work as on classic pages, inside the page's first group box a control belongs to the group box whose rectangle holds it (nesting as on classic pages), and the tab order is also the order on screen. Left out: a classic page."
     },
     "fluid_style": {
       "type": "string",
