@@ -576,7 +576,8 @@ other files waits for it, and review applies them in this order:
 6. `permission_lists/<CLASSID>.yaml`: `permission_list`, `description`, `service_operations` (each
    `service_operation`, `full_access: true`). Without this nobody can call the operation.
 7. `roles/<ROLE>.yaml`: `role`, `description`, `permission_lists`. Static roles only. A user gets the
-   role in User Profiles (not from a file).
+   role in User Profiles (not from a file). Role names keep their case (`BUYER` and `Buyer` are two
+   roles): the file name and `role` are the role's name exactly.
 
 A `status_code` must be one Integration Broker offers. Response: 200, 202, 204, 205, 206, 207, plus 201
 (POST only) or 203 (GET only). Fault: 400, 403, 404, 405, 406, 409, 410, 411, 412, 415, 416, 417, 422,
@@ -637,7 +638,8 @@ whose dependency is in your other files waits for it. Review applies them in thi
    `roles:`, at least one). Put it in its folder's directory. Find an existing folder with
    `find_definitions` (`kinds: ["portal_folder"]`, `name` or `description` for its label, `portal` if
    not EMPLOYEE): each match gives its `contentReferenceDirectory`. Submit says where a folder is if
-   the path is wrong. A portal has one content reference per component URL.
+   the path is wrong. A portal has one content reference per component URL. A new content reference's
+   name is upper case; an existing one keeps its stored case (the synced file's name).
    For a new folder, make a directory named for it inside its parent folder's directory holding
    `portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml`: `folder` (the directory's name),
    `portal`, `label`, and `security` (the permission lists or roles of the content references you put
