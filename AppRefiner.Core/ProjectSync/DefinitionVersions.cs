@@ -237,6 +237,12 @@ namespace AppRefiner.ProjectSync
                 case ReferenceKind.Page: return new[] { (Pages, new[] { name }) };
                 case ReferenceKind.Query: return new[] { (Queries, new[] { name }) };
                 case ReferenceKind.ConnectedQuery: return new[] { (ConnectedQueries, new[] { name }) };
+                case ReferenceKind.Tree:
+                    return DefinitionReference.TreeKeys(name) is { } treeKeys ? new[] { (Trees, new[] { treeKeys[2] }) } : null;
+                case ReferenceKind.ContentReference or ReferenceKind.PortalFolder:
+                    return DefinitionReference.PortalKeys(name) is { } portalKeys
+                        ? new[] { (PortalEntries, new[] { portalKeys[0], reference.Kind == ReferenceKind.PortalFolder ? "F" : "C", portalKeys[1] }) }
+                        : null;
                 case ReferenceKind.Document:
                     return DefinitionReference.DocumentKeys(name) is { } documentKeys ? new[] { (Documents, documentKeys) } : null;
                 case ReferenceKind.Component:

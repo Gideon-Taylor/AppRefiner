@@ -27,11 +27,10 @@ namespace AppRefiner.ProjectSync.Handlers
 
         public bool CanHandle(LiveProjectItem item) => item.ObjectType == ProjectObjectType.Tree && Keys(item).Tree.Length > 0;
 
-        public SyncSubject Subject(LiveProjectItem item)
-        {
-            var keys = Keys(item);
-            return new SyncSubject(keys.Tree, PrefixRule.Name, dm => Definition(dm, keys) is DataRow row ? DbValue.Text(row, "LASTUPDOPRID") : null);
-        }
+        public SyncSubject Subject(LiveProjectItem item) => SubjectFor(Keys(item));
+
+        internal static SyncSubject SubjectFor(TreeKeys keys) =>
+            new(keys.Tree, PrefixRule.Name, dm => Definition(dm, keys) is DataRow row ? DbValue.Text(row, "LASTUPDOPRID") : null);
 
         public IReadOnlyList<string> TakeWarnings() => Array.Empty<string>();
 
@@ -51,10 +50,15 @@ namespace AppRefiner.ProjectSync.Handlers
 
         public IReadOnlyList<SyncFile> Export(LiveProjectItem item, IDataManager dataManager) => Export(Keys(item), dataManager);
 
-        internal IReadOnlyList<SyncFile> Export(TreeKeys keys, IDataManager dataManager)
+        internal IReadOnlyList<SyncFile> Export(TreeKeys keys, IDataManager dataManager) => Export(keys, dataManager, out _);
+
+        /// <param name="effDt">The effective date exported: the one asked for, or the latest when none was ("" if there's no such tree).</param>
+        internal IReadOnlyList<SyncFile> Export(TreeKeys keys, IDataManager dataManager, out string effDt)
         {
+            effDt = string.Empty;
             if (Definition(dataManager, keys) is not DataRow d) return Array.Empty<SyncFile>();
             keys = keys with { EffDt = DbValue.Date(d, "EFFDT") };
+            effDt = keys.EffDt;
             string structure = DbValue.Text(d, "TREE_STRCT_ID");
             bool accessGroups = structure.Equals(AccessGroupStructure, StringComparison.OrdinalIgnoreCase);
 
@@ -191,7 +195,9 @@ namespace AppRefiner.ProjectSync.Handlers
 
         public bool CanHandle(LiveProjectItem item) => item.ObjectType == ProjectObjectType.AccessGroup && Name(item).Length > 0;
 
-        public SyncSubject Subject(LiveProjectItem item) => new(Name(item), PrefixRule.Name, _ => null);
+        public SyncSubject Subject(LiveProjectItem item) => SubjectFor(Name(item));
+
+        internal static SyncSubject SubjectFor(string group) => new(group, PrefixRule.Name, _ => null);
 
         public IReadOnlyList<string> TakeWarnings() => Array.Empty<string>();
 
@@ -203,9 +209,10 @@ namespace AppRefiner.ProjectSync.Handlers
             return rows.Rows.Count > 0 ? rows.Rows[0] : null;
         }
 
-        public IReadOnlyList<SyncFile> Export(LiveProjectItem item, IDataManager dataManager)
+        public IReadOnlyList<SyncFile> Export(LiveProjectItem item, IDataManager dataManager) => Export(Name(item), dataManager);
+
+        internal IReadOnlyList<SyncFile> Export(string group, IDataManager dataManager)
         {
-            string group = Name(item);
             if (Definition(dataManager, group) is not DataRow d) return Array.Empty<SyncFile>();
 
             var trees = new List<YamlMap>();
