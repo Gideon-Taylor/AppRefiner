@@ -60,11 +60,18 @@ namespace AppRefiner.ProjectSync.Handlers
                               && c.Int("GRDLBLMSGSET") <= 0))
                 .ToList());
             var (embeddedIn, usedBy) = Usage(page, dataManager);
+            // Fluid control settings, one PSPNLFIELDEXT row per control (classic pages have them too: only fluid pages show them).
+            bool fluid = FluidStyles.IsFluid(DbValue.Int(d, "PNLUSE"));
+            extensions = fluid ? Extensions(page, dataManager) : new();
 
             int width = DbValue.Int(d, "PANELRIGHT"), height = DbValue.Int(d, "PANELBOTTOM");
             var doc = new YamlMap()
                 .Set("page", page)
                 .Set("type", PageType(DbValue.Int(d, "PNLTYPE")))
+                .Set("fluid", fluid ? true : null)
+                .Set("fluid_style", fluid ? DbValue.Text(d, FluidStyles.PageColumns[0].Column) : null)
+                .Set("fluid_styles", fluid ? FormFactorStyles(FluidStyles.PageColumns.Skip(1).Select(c => DbValue.Text(d, c.Column)).ToArray()) : null)
+                .Set("fluid_style_sheet", fluid ? DbValue.Text(d, "FFSTYLESHEETNAME") : null)
                 .Set("description", DbValue.Text(d, "DESCR"))
                 .Set("long_description", DbValue.LongText(d, "DESCRLONG"))
                 .Set("style_sheet", DbValue.Text(d, "STYLESHEETNAME"))
@@ -336,11 +343,63 @@ namespace AppRefiner.ProjectSync.Handlers
             if (c.Type == 7) map.Set("on_value", c.Text("ONVALUE")).Set("off_value", c.Text("OFFVALUE"));
             if (c.Type == 8) map.Set("value", c.Text("ONVALUE"));
             if (type == "push_button") PushButton(c, map, allTop);
+            if (extensions.TryGetValue(c.Int("PNLFLDID"), out var ext)) FluidControl(ext, map);
 
             if (c.Children.Count > 0)
                 map.Set(c.Type == 19 ? "columns" : "controls", c.Children.Select(child => ToYaml(child, allTop)).ToList());
             return map;
         }
+
+        // ------------------------------------------------------------------ fluid
+
+        /// <summary>The page's PSPNLFIELDEXT rows by PNLFLDID (fluid pages only; empty otherwise).</summary>
+        private Dictionary<int, DataRow> extensions = new();
+
+        private static Dictionary<int, DataRow> Extensions(string page, IDataManager dataManager)
+        {
+            var rows = dataManager.QueryRecordRows("PSPNLFIELDEXT", string.Empty, new[] { "PNLNAME" }, new[] { page }, GenericDefinitionReader.MaxRowsPerTable);
+            var byId = new Dictionary<int, DataRow>();
+            foreach (DataRow row in rows.Rows) byId.TryAdd(DbValue.Int(row, "PNLFLDID"), row);
+            return byId;
+        }
+
+        /// <summary>
+        /// A fluid control's settings, when set: its style classes (FFSTYLELONG), placeholder, and the codes not decoded
+        /// yet. The ext columns not shown (widgets, modal, smart prompt, related actions) stay as stored.
+        /// </summary>
+        private static void FluidControl(DataRow ext, YamlMap map)
+        {
+            string[] styles = FluidStyles.Split(DbValue.LongText(ext, "FFSTYLELONG"));
+            map.Set("fluid_style", styles[0])
+               .Set("fluid_styles", FormFactorStyles(styles.Skip(1).ToArray()));
+            switch (DbValue.Int(ext, "PLHTYPE"))
+            {
+                case 1:
+                    map.Set("placeholder", DbValue.Text(ext, "PLACEHOLDER"));
+                    break;
+                case 2:
+                    map.Set("placeholder_message", new YamlMap()
+                        .Set("set", DbValue.Int(ext, "PLH_MSG_SET_NBR"))
+                        .Set("number", DbValue.Int(ext, "PLH_MSG_NBR")));
+                    break;
+            }
+            map.Set("group_box_type_code", NonZero(DbValue.Int(ext, "GRPBOXTYPE")))
+               .Set("group_box_html_type_code", NonZero(DbValue.Int(ext, "GRPBOXHTMLTYPE")))
+               .Set("input_type_code", NonZero(DbValue.Int(ext, "HTML_INPUT_TYPE")))
+               .Set("min", DbValue.Text(ext, "MINNUMBER"))
+               .Set("max", DbValue.Text(ext, "MAXNUMBER"))
+               .Set("step", DbValue.Text(ext, "STEPNUMBER"));
+        }
+
+        /// <summary>small / medium / large / extra_large from their four values, only the ones set.</summary>
+        private static YamlMap FormFactorStyles(IReadOnlyList<string> values)
+        {
+            var map = new YamlMap();
+            for (int i = 0; i < FluidStyles.FormFactors.Count && i < values.Count; i++) map.Set(FluidStyles.FormFactors[i], values[i]);
+            return map;
+        }
+
+        private static int? NonZero(int value) => value != 0 ? value : null;
 
         private static void PushButton(Control c, YamlMap map, List<Control> allTop)
         {
