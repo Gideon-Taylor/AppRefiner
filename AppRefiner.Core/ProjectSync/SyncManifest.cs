@@ -76,12 +76,22 @@ namespace AppRefiner.ProjectSync
         public List<SyncedKey> Keys { get; set; } = new();
         public List<SyncedFileEntry> Files { get; set; } = new();
 
-        /// <summary>Identity: object type plus the exact key sequence.</summary>
+        /// <summary>Identity: object type plus the key sequence, trailing blanks ignored.</summary>
         [JsonIgnore]
         public string Identity => IdentityOf(ObjectType, Keys.Select(k => new LiveProjectKey(k.ClassId, k.Value)));
 
+        /// <summary>
+        /// Object type plus the key sequence. Values are compared without trailing blanks: App Designer reports a blank key
+        /// (a public query's OPRID, a query tree's SETID) as "", while a definition AppRefiner made records it as the one
+        /// space PeopleTools stores. Exact text made those two identities of one item, so a sync moved the item's files to
+        /// .refs/ and then read them as deleted.
+        /// </summary>
         public static string IdentityOf(int objectType, IEnumerable<LiveProjectKey> keys) =>
-            objectType + "|" + string.Join("|", keys.Select(k => $"{k.ClassId}={k.Value}"));
+            objectType + "|" + string.Join("|", keys.Select(k => $"{k.ClassId}={(k.Value ?? string.Empty).TrimEnd()}"));
+
+        /// <summary>The same item by <see cref="IdentityOf"/>.</summary>
+        public static bool SameItem(int objectType, IEnumerable<LiveProjectKey> keys, int otherType, IEnumerable<LiveProjectKey> otherKeys) =>
+            IdentityOf(objectType, keys) == IdentityOf(otherType, otherKeys);
     }
 
     public sealed class SyncedKey
