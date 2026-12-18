@@ -565,6 +565,11 @@ Existing controls, component pages and menu items keep their order. Read the sch
 refused. Deletes go in reverse order: a page a component uses, a component a menu opens, or a menu item
 a permission list or content reference names is refused while that use stays.
 
+Fluid pages (`fluid: true`) use the same page.yaml: you give at / size, and a control belongs to the group box whose
+rectangle holds it, as on classic pages. On a fluid page the tab order is also the order on screen. `fluid_style` is the
+style class(es) used on every screen; `fluid_styles` overrides them for small, medium, large or extra_large screens only.
+Group boxes lay a fluid page out: a new group box on a fluid page is layout-only (`group_box_type_code: 5`).
+
 ## Shipping an iScript
 
 Write `records/WEBLIB_<X>/<FIELD>.FieldFormula.pcode` declaring `Function IScript_<Name>()` (and a derived

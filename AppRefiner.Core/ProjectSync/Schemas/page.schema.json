@@ -27,6 +27,21 @@
         }
       ]
     },
+    "fluid": {
+      "const": true,
+      "description": "A fluid page (PSPNLDEFN.PNLUSE bit 16384). Laid out by group boxes and style classes; at / size and nesting work as on classic pages, and the tab order is also the order on screen. Left out: a classic page."
+    },
+    "fluid_style": {
+      "type": "string",
+      "description": "Fluid pages: the page's style class(es), used on every screen (FFSTYLEDESKTOP). At most 100 characters."
+    },
+    "fluid_styles": {
+      "$ref": "#/definitions/fluid_styles"
+    },
+    "fluid_style_sheet": {
+      "type": "string",
+      "description": "Fluid pages: the style sheet the page's style classes come from (FFSTYLESHEETNAME)."
+    },
     "description": {
       "type": "string",
       "description": "At most 30 characters."
@@ -438,6 +453,101 @@
         },
         "message_number": {
           "type": "integer"
+        },
+        "fluid_style": {
+          "type": "string",
+          "description": "Fluid pages: the control's style class(es), used on every screen (PSPNLFIELDEXT.FFSTYLELONG part 1). Not style, which is a push button's button / hyperlink. At most 100 characters, no |."
+        },
+        "fluid_styles": {
+          "$ref": "#/definitions/fluid_styles"
+        },
+        "placeholder": {
+          "type": "string",
+          "description": "Fluid pages: the hint shown in an empty edit box. At most 128 characters."
+        },
+        "placeholder_message": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "set",
+            "number"
+          ],
+          "description": "Fluid pages: a placeholder from the message catalog, instead of placeholder.",
+          "properties": {
+            "set": {
+              "type": "integer"
+            },
+            "number": {
+              "type": "integer"
+            }
+          }
+        },
+        "group_box_type_code": {
+          "type": "integer",
+          "description": "Fluid pages: the group box's type (GRPBOXTYPE), not decoded yet. 5 is a layout-only box, what a new group box on a fluid page gets."
+        },
+        "group_box_html_type_code": {
+          "type": "integer",
+          "description": "Fluid pages: the HTML element a group box is written as (GRPBOXHTMLTYPE; left out: div), not decoded yet."
+        },
+        "input_type_code": {
+          "type": "integer",
+          "description": "Fluid pages: an edit box's HTML input type (HTML_INPUT_TYPE), not decoded yet."
+        },
+        "min": {
+          "description": "Fluid pages: an input's minimum (MINNUMBER). At most 10 characters.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "max": {
+          "description": "Fluid pages: an input's maximum (MAXNUMBER). At most 10 characters.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "step": {
+          "description": "Fluid pages: an input's step (STEPNUMBER). At most 10 characters.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        }
+      }
+    },
+    "fluid_styles": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Fluid pages: style class(es) for one screen size only, replacing fluid_style there. Only the ones set; a size left out uses fluid_style.",
+      "properties": {
+        "small": {
+          "type": "string",
+          "description": "Small screens (phones)."
+        },
+        "medium": {
+          "type": "string"
+        },
+        "large": {
+          "type": "string",
+          "description": "Large screens (tablets, smaller desktops)."
+        },
+        "extra_large": {
+          "type": "string",
+          "description": "Extra large screens (wide desktops)."
         }
       }
     }

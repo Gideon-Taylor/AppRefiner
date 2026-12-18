@@ -296,13 +296,15 @@ SELECT 'Optimization Model' AS DEFN_TYPE,
  ORDER BY PAMS_MODEL_NAME
 ";
 
+        // Fluid pages are PNLUSE bit 16384 (PNLTYPE 7 is only the PSL_* layout pages). Meta-SQL has no bit-and, so the bit
+        // is FLOOR arithmetic, the same on Oracle and SQL Server.
         public const string Page = @"
 SELECT 'Page' AS DEFN_TYPE,
        PNLNAME AS ID,
        DESCR AS DESCR,
        LASTUPDDTTM
   FROM %Table(PSPNLDEFN)
- WHERE PNLTYPE <> 7
+ WHERE FLOOR(PNLUSE / 16384) - 2 * FLOOR(PNLUSE / 32768) = 0
    AND (:1 = 'Y' OR %Upper(PNLNAME) LIKE %Upper(:2) ESCAPE '\')
    AND (:3 = 'Y' OR %Upper(DESCR) LIKE %Upper(:4) ESCAPE '\')
  ORDER BY PNLNAME
@@ -314,7 +316,7 @@ SELECT 'Page (Fluid)' AS DEFN_TYPE,
        DESCR AS DESCR,
        LASTUPDDTTM
   FROM %Table(PSPNLDEFN)
- WHERE PNLTYPE = 7
+ WHERE FLOOR(PNLUSE / 16384) - 2 * FLOOR(PNLUSE / 32768) = 1
    AND (:1 = 'Y' OR %Upper(PNLNAME) LIKE %Upper(:2) ESCAPE '\')
    AND (:3 = 'Y' OR %Upper(DESCR) LIKE %Upper(:4) ESCAPE '\')
  ORDER BY PNLNAME

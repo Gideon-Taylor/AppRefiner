@@ -50,9 +50,17 @@
       "type": "string",
       "description": "Read-only."
     },
+    "fluid": {
+      "const": true,
+      "description": "A fluid content reference (PSPRSMDEFN.FLUIDMODE): it opens a fluid component. Read-only."
+    },
+    "small_form_factor_optimized": {
+      "const": true,
+      "description": "Fluid content references: optimized for small screens (SMALLFFOPT). Read-only."
+    },
     "fluid_mode_code": {
       "type": "integer",
-      "description": "Read-only."
+      "description": "Old key (raw FLUIDMODE), replaced by fluid. Still read. Read-only."
     },
     "product": {
       "type": "string",

@@ -849,6 +849,7 @@ namespace AppRefiner.ProjectSync.Handlers
         {
             var e = rows.Row("PSPRSMDEFN");
             bool folder = keys[1] == "F";
+            bool fluid = e?.Int("fluidmode") is > 0;
             var doc = new YamlMap()
                 .Set(folder ? "folder" : "content_reference", keys[2])
                 .Set("portal", keys[0])
@@ -860,7 +861,11 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("hidden", e?.FlagIfSet("portal_hidden"))
                 .Set("effective_date", e?.Text("portal_effdt"))
                 .Set("expires", e?.Text("portal_expire_dt"))
-                .Set("fluid_mode_code", e?.Int("fluidmode") is > 0 and var fm ? fm : null)
+                // A content reference's FLUIDMODE (%Metadata Fluid) is fluid: true; it was fluid_mode_code before 2026-12-17
+                // (still read). Folders keep fluid_mode_code.
+                .Set("fluid_mode_code", folder && fluid ? e?.Int("fluidmode") : null)
+                .Set("fluid", !folder && fluid ? true : null)
+                .Set("small_form_factor_optimized", !folder && fluid ? e?.FlagIfSet("smallffopt") : null)
                 .Set("product", e?.Text("portal_product"))
                 .Set("template_name", e?.Text("portal_templ_name"))
                 .Set("link_to", e?.Text("portal_linkobjname") is string linkObject
@@ -868,7 +873,7 @@ namespace AppRefiner.ProjectSync.Handlers
                     : null)
                 .Set("usage", folder ? e?.Text("portal_cref_usgt") : null)
                 .Set("owner_id", e?.Text("objectownerid"));
-            e?.Skip("oprid", "portal_creation_dt", "portal_url_chksum", "smallffopt");
+            e?.Skip("oprid", "portal_creation_dt", "portal_url_chksum", "smallffopt"); // SMALLFFOPT: shown on fluid content references only
 
             if (!folder && e != null)
             {
