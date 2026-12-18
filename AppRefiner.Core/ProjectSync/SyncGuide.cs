@@ -87,7 +87,7 @@ longer name, so code that refers to one has to be rewritten.
 | `integration_broker/queues/<QUEUE>.yaml` | Integration Broker queue |
 | `queries/<QUERY>.yaml` | PS Query: prompts, expressions, and each select (main, subqueries, unions) with its records and joins, fields and criteria. Private queries are under `queries/private/<OPRID>/` |
 | `queries/<QUERY>.sql` | The query's SQL, rebuilt from the definition as Query's View SQL shows it (meta-SQL such as `%DateIn(:1)` and `%OperatorId` kept). For reading; change the `.yaml` |
-| `connected_queries/<NAME>.yaml` | Connected query: the queries it joins, in order, each with its parent and the fields that relate them |
+| `connected_queries/<NAME>.yaml` | Connected query: the queries it joins, in order, each with its parent and the fields that relate them. Public ones are applied (see "Connected queries") |
 | `trees/[<SETID>/]<TREE>.<EFFDT>.yaml` | Tree: settings and nodes nested under their parents. Query access trees (structure ACCESS_GROUP) list each access group's records and the permission lists granted it, and are applied (see "Query access"); other trees aren't applied |
 | `access_groups/<GROUP>.yaml` | Query access group: description, and where it sits in each access tree with its records. It is applied (see "Query access") |
 | `tree_structures/<STRUCTURE>.yaml` | Tree structure: the records and pages for its levels, nodes and details |
@@ -125,7 +125,7 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - How changes get into App Designer: the developer reviews each changed file. PeopleCode (`.pcode`)
   is put into the program's App Designer editor for them to check and save. AppRefiner applies fields,
   records, SQL and HTML objects, App Engine programs, process definitions, recurrences and jobs,
-  queries, query access trees, access groups, pages, components, menus, portal folders and content references,
+  queries, connected queries, query access trees, access groups, pages, components, menus, portal folders and content references,
   permission lists, roles and the REST kinds itself: see the sections below. Other definition YAML is applied by hand, so treat it
   mainly as reference: when the code needs another definition changed or created, ask for it with
   `request_definition_work` (below) when it's available; otherwise describe it in
@@ -373,11 +373,94 @@ delete it and submit it. The `.sql` beside it is for reading only: sync rebuilds
   whose query rules use it, Data Archive templates, database agents, search definitions and cubes. The refusal names
   each with the page that maintains it: take the query out there first. Query run controls and test cases only warn
   (they stay, and running them fails). A view query's delete waits on the delete of its `records/<NAME>/record.yaml`
-  in the same changes.
+  in the same changes. A connected query's file in the same changes can drop the query (the file deleted, or the
+  query taken out of its `queries:`): the query's delete then waits on it (see "Connected queries").
 - Query access: Query Manager lists a query only when the user may query its records. A record the change adds that is
   in no active query access tree (and in no tree file of your changes) warns "Query Manager won't open this query until
   <RECORD> is in a query access tree". Put the record in a tree as "Query access" below says, and submit the tree
   with the query.
+
+## Connected queries
+
+`connected_queries/<NAME>.yaml` is applied by AppRefiner too: create, edit or delete it and submit it. Only public
+connected queries are applied; a private one (and any file below a sub-folder) is refused: it is made and changed in
+Connected Query Manager. Read `.apprefiner/schemas/connected_query.schema.json` first: it lists every key and its
+values.
+
+A connected query joins queries into one nested XML for BI Publisher: a root query, and queries under it, each
+joined to its parent by relations (a field of the parent query equal to a field of the child):
+
+```yaml
+connected_query: <NAME>
+description: <DESCRIPTION>
+queries:
+  - query: <QUERY>
+  - query: <CHILD_QUERY>
+    parent: <QUERY>
+    relations:
+      - parent: A.<FIELD>
+        child: A.<FIELD>
+```
+
+Submit it with the query files it needs: review applies the queries first, then the connected query. The developer
+then makes a BI Publisher data source on it in PIA.
+
+- Names: the connected query's name has only upper-case letters A-Z, digits and `_`, at most 30 characters, and is
+  the file name (`connected_query:` must match it). Connected query and query names are stored upper case; a
+  lower-case one is refused with the upper-case spelling. A rename is a delete and a create. `description` holds 30
+  characters, `owner_id` 4 (a value of OBJECTOWNERID). `status` is `active` (left out), `inactive` or `in_progress`;
+  BI Publisher's data-source lookup lists only active ones.
+- `queries:` is ordered, and the order is what is stored (no sequence numbers are written): the first entry is the
+  root query, with no `parent` and no `relations`; every other entry names its `parent:`, a query listed earlier (a
+  parent before its children), and has at least one relation (at most 99). A query is listed once; at most 999.
+- Relations: `parent:` is an output field of the parent query and `child:` an output field of the entry's own query,
+  each named as their query files show them: `ALIAS.FIELD`, or the field's `name:` when it has one (an expression).
+  A query's output fields are its main select's fields with a `column:`. Names are matched without case, and a
+  relation name is stored as the query spells it: a few delivered relations are mixed case (`SetID`); keep the stored
+  spelling. Read the queries' files first: `queries/<QUERY>.yaml` in the project or `.refs/`, else fetch them with
+  `get_definition` `query:<QUERY>` (`get_definition` `connected_query:<NAME>` fetches an existing connected query, not
+  its queries: ask for both in one call).
+- Queries: only public queries can be used, not disabled ones. A query added by a query file in the same changes is
+  waited on, and so is one whose file is changing, so the relations are checked against the fields it will have.
+  Connected Query Manager runs a connected query only for a user with query access to the records of every one of
+  its queries: each query needs query access (see "Query access"), and a query the change adds whose record is in no
+  active query access tree warns.
+- `properties:` holds only the properties that differ from their default (false): `ExecutionLog`,
+  `IgnoreRelFieldOutput`, `IsDebugMode`, `ShowEmptyXML`, `ShowFormattedXML` and `SupportsOrderBy`. Values are
+  unquoted YAML booleans (`SupportsOrderBy: true`, not `'true'`). Taking a property out sets it back to the default.
+- Leave each entry's `effective_date` and `order_by` as synced unless there is a reason: nothing derives them.
+  `effective_date` is `equal_to`, `not_greater_than`, `less_than`, `not_less_than` or `greater_than`; `order_by:
+  true` goes with `properties: SupportsOrderBy: true` (it warns without it).
+- `has:` is read-only: it lists what the stored connected query has that the file doesn't show (`language_rows`,
+  `xslt`, `temp_tables`), which an update keeps as stored. A connected query with temp tables can't have its
+  `queries:` changed or be deleted here (Connected Query Manager generates its temp tables and App Engine program);
+  its description, status, owner and properties can be.
+- Checks apply only to what the change adds or alters: an entry or relation left as stored isn't judged, and an
+  unchanged `queries:` list is left alone, whatever it holds. After the save, Connected Query Manager's own check
+  judges the whole definition. When it already refused the stored definition before the change, with the same
+  reason, the apply still succeeds and its result says Connected Query Manager "already refused this definition
+  before the change": the fault is in rows the change didn't touch. Tell the developer, who fixes it in Connected
+  Query Manager.
+- A stored connected query whose rows AppRefiner can't edit (no root or several, a query listed twice, a parent
+  after its child and the like): the plan refuses any change and says why, so change it in Connected Query Manager;
+  it can still be deleted here.
+- A delivered connected query (last saved by PPLSOFT) isn't deleted, and changing one warns: an upgrade can replace
+  the change, so a copy under a new name is the safer place for it.
+- A change to `queries:` of a connected query a BI Publisher data source or a search definition uses warns: the data
+  source's schema and sample data need regenerating, and the search definition's attributes name its queries.
+- With the queries: deleting a query a connected query uses waits on that connected query's file in the same changes
+  when the file is deleted or no longer lists the query; otherwise it is refused. A query update that removes an
+  output field a stored connected query relates on is refused unless that connected query's file in the same changes
+  takes the relation out. Such a query update doesn't wait for the connected query file: it can apply while the
+  connected query file's own plan is refused, which leaves the stored connected query relating on a field the query
+  no longer has. Fix the connected query file's problems before applying the query.
+- Delete the connected query first, then its queries: delete its file (and the query files) and submit them together.
+  A delete is refused while a BI Publisher data source (PSXPDATASRC, type CQR) or a search definition (Search
+  Framework, source type C) names it: point them at something else or delete them in PIA first. Run controls and
+  search terms that name it only warn. After the delete, the developer removes it from the App Designer project.
+
+AppRefiner can't do: private connected queries, the `queries:` or delete of ones with temp tables, language rows,
+XSLT, and BI Publisher data sources and reports (made in PIA).
 
 ## Query access
 

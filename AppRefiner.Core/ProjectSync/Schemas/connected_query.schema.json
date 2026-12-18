@@ -1,42 +1,42 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Connected query",
-  "description": "connected_queries/<NAME>.yaml (PSCONQRSDEFN, PSCONQRSMAP, PSCONQRSFLDREL, PSCONQRSPROP): a public connected query (Connected Query Manager) and the queries it joins, in order, each with its parent and the fields that relate them. Sequence numbers aren't written: an entry's place in queries is its order, the first entry is the root (no parent) and a parent comes before its children.",
+  "description": "connected_queries/<NAME>.yaml (PSCONQRSDEFN, PSCONQRSMAP, PSCONQRSFLDREL, PSCONQRSPROP): a public connected query (Connected Query Manager) and the queries it joins, in order, each with its parent and the fields that relate them. Sequence numbers aren't written: an entry's place in queries is its order, the first entry is the root (no parent, no relations) and a parent comes before its children. Applied by AppRefiner: create, edit or delete the file and submit it (the agent guide's \"Connected queries\" says how); only public connected queries are. Checks apply to what a change adds or alters. has is read-only.",
   "type": "object",
   "additionalProperties": false,
   "required": ["connected_query", "queries"],
   "properties": {
-    "connected_query": { "type": "string", "description": "The name (CONQRSNAME)." },
-    "description": { "type": "string" },
+    "connected_query": { "type": "string", "description": "The name (CONQRSNAME): upper-case A-Z, 0-9 and _, at most 30, the file name." },
+    "description": { "type": "string", "description": "At most 30 characters." },
     "long_description": { "type": "string" },
     "status": {
       "type": "string",
       "description": "PT_REPORT_STATUS: active (left out), inactive or in_progress; another stored code as it is."
     },
-    "owner_id": { "type": "string", "description": "OBJECTOWNERID." },
+    "owner_id": { "type": "string", "description": "OBJECTOWNERID (at most 4): one of its translate values." },
     "properties": {
       "type": "object",
-      "description": "PSCONQRSPROP: property name to value; true / false for TRUE / FLSE, another stored value as text. Only properties that differ from their default are stored.",
+      "description": "PSCONQRSPROP: property name to value; true / false (unquoted YAML booleans, not 'true') for TRUE / FLSE, another stored value as text. The properties are ExecutionLog, IgnoreRelFieldOutput, IsDebugMode, ShowEmptyXML, ShowFormattedXML and SupportsOrderBy, all false by default; only those that differ from their default are stored, and taking one out sets it back to the default.",
       "additionalProperties": { "type": ["boolean", "string"] }
     },
     "queries": {
       "type": "array",
-      "description": "PSCONQRSMAP rows in SEQNUM order.",
+      "description": "PSCONQRSMAP rows in SEQNUM order: the root first (no parent, no relations), then each query after its parent with at least one relation. Each query once; public queries only.",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["query"],
         "properties": {
-          "query": { "type": "string", "description": "The query (QRYNAMECHILD)." },
-          "parent": { "type": "string", "description": "The query it is joined under (QRYNAMEPARENT); left out on the root." },
+          "query": { "type": "string", "description": "The query (QRYNAMECHILD), upper case: a public query that isn't disabled." },
+          "parent": { "type": "string", "description": "The query it is joined under (QRYNAMEPARENT), listed earlier; left out on the root." },
           "effective_date": {
             "type": "string",
-            "description": "EFFDTCONDTYPE: equal_to, not_greater_than, less_than, not_less_than or greater_than; another stored code as it is."
+            "description": "EFFDTCONDTYPE: equal_to, not_greater_than, less_than, not_less_than or greater_than; another stored code as it is. Leave it as synced unless there is a reason."
           },
-          "order_by": { "type": "boolean", "description": "CQ_SUPPORTSORDERBY set." },
+          "order_by": { "type": "boolean", "description": "CQ_SUPPORTSORDERBY set; goes with the property SupportsOrderBy: true. Leave it as synced unless there is a reason." },
           "relations": {
             "type": "array",
-            "description": "PSCONQRSFLDREL rows in SELCOUNT order: an output field of the parent query and the child query's field it relates to, as stored.",
+            "description": "PSCONQRSFLDREL rows in SELCOUNT order (at most 99): an output field of the parent query and the child query's output field it relates to, each named as its query file shows it (ALIAS.FIELD, or the field's name:), matched without case; stored names keep their spelling.",
             "items": {
               "type": "object",
               "additionalProperties": false,
