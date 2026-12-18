@@ -33,7 +33,7 @@
     "expert_entry": { "const": true },
     "require_ssl": { "const": true },
     "wsrp_compliant": { "const": true },
-    "fluid": { "type": "boolean", "description": "A fluid component (FLUIDMODE). A new component can be fluid: true; an existing component's fluid setting isn't changed from a file. A new fluid component gets all six toolbar.fluid_header actions unless the file names them." },
+    "fluid": { "type": "boolean", "description": "A fluid component (FLUIDMODE). A new component can be fluid: true; an existing component's fluid setting isn't changed from a file. A new fluid component gets all six toolbar.fluid_header actions unless the file names them; one whose file gives neither toolbar.buttons nor toolbar.fluid_header gets App Designer's new fluid component toolbar (TBARBTNS 29225779), and what the file leaves out of multi_page_navigation and search_messages gets App Designer's values too (folder tabs and hyperlinks; messages 124/62, 124/63, 124/50)." },
     "small_form_factor_optimized": { "type": "boolean", "description": "Fluid components: optimized for small screens (SMALLFFOPT). Writable on a new or existing fluid component; left out = false." },
     "fluid_layout_mode_code": { "type": "integer", "description": "Fluid components: LAYOUTMODE, not decoded yet. Read-only: kept as stored (a new component's isn't applied). Left out: 0." },
     "fluid_header_code": { "type": "integer", "description": "Fluid components: INCHEADER (%Metadata ExcludeHeader), not decoded yet. Read-only: kept as stored (a new component's isn't applied). Left out: 0." },
