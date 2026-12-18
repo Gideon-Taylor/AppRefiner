@@ -56,6 +56,7 @@ namespace AppRefiner.ProjectSync
         public const int BipFile = 87;
         public const int BipDataSource = 88;
         public const int MessageSchema = 90;
+        public const int ConnectedQuery = 91;
         public const int Document = 92;
         public const int XmlDocument = 93;
         /// <summary>"Dependency Documents": what inserting any document's keys by key alone makes; not a real part.</summary>

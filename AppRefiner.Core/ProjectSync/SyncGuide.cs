@@ -87,6 +87,7 @@ longer name, so code that refers to one has to be rewritten.
 | `integration_broker/queues/<QUEUE>.yaml` | Integration Broker queue |
 | `queries/<QUERY>.yaml` | PS Query: prompts, expressions, and each select (main, subqueries, unions) with its records and joins, fields and criteria. Private queries are under `queries/private/<OPRID>/` |
 | `queries/<QUERY>.sql` | The query's SQL, rebuilt from the definition as Query's View SQL shows it (meta-SQL such as `%DateIn(:1)` and `%OperatorId` kept). For reading; change the `.yaml` |
+| `connected_queries/<NAME>.yaml` | Connected query: the queries it joins, in order, each with its parent and the fields that relate them |
 | `trees/[<SETID>/]<TREE>.<EFFDT>.yaml` | Tree: settings and nodes nested under their parents. Query access trees (structure ACCESS_GROUP) list each access group's records and the permission lists granted it, and are applied (see "Query access"); other trees aren't applied |
 | `access_groups/<GROUP>.yaml` | Query access group: description, and where it sits in each access tree with its records. It is applied (see "Query access") |
 | `tree_structures/<STRUCTURE>.yaml` | Tree structure: the records and pages for its levels, nodes and details |

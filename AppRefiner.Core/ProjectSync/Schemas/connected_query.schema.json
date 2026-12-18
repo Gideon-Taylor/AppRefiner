@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Connected query",
+  "description": "connected_queries/<NAME>.yaml (PSCONQRSDEFN, PSCONQRSMAP, PSCONQRSFLDREL, PSCONQRSPROP): a public connected query (Connected Query Manager) and the queries it joins, in order, each with its parent and the fields that relate them. Sequence numbers aren't written: an entry's place in queries is its order, the first entry is the root (no parent) and a parent comes before its children.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["connected_query", "queries"],
+  "properties": {
+    "connected_query": { "type": "string", "description": "The name (CONQRSNAME)." },
+    "description": { "type": "string" },
+    "long_description": { "type": "string" },
+    "status": {
+      "type": "string",
+      "description": "PT_REPORT_STATUS: active (left out), inactive or in_progress; another stored code as it is."
+    },
+    "owner_id": { "type": "string", "description": "OBJECTOWNERID." },
+    "properties": {
+      "type": "object",
+      "description": "PSCONQRSPROP: property name to value; true / false for TRUE / FLSE, another stored value as text. Only properties that differ from their default are stored.",
+      "additionalProperties": { "type": ["boolean", "string"] }
+    },
+    "queries": {
+      "type": "array",
+      "description": "PSCONQRSMAP rows in SEQNUM order.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["query"],
+        "properties": {
+          "query": { "type": "string", "description": "The query (QRYNAMECHILD)." },
+          "parent": { "type": "string", "description": "The query it is joined under (QRYNAMEPARENT); left out on the root." },
+          "effective_date": {
+            "type": "string",
+            "description": "EFFDTCONDTYPE: equal_to, not_greater_than, less_than, not_less_than or greater_than; another stored code as it is."
+          },
+          "order_by": { "type": "boolean", "description": "CQ_SUPPORTSORDERBY set." },
+          "relations": {
+            "type": "array",
+            "description": "PSCONQRSFLDREL rows in SELCOUNT order: an output field of the parent query and the child query's field it relates to, as stored.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["parent", "child"],
+              "properties": {
+                "parent": { "type": "string", "description": "QRYFLDNAMEPAR." },
+                "child": { "type": "string", "description": "QRYFLDNAMECHILD." }
+              }
+            }
+          }
+        }
+      }
+    },
+    "has": {
+      "type": "array",
+      "items": { "enum": ["language_rows", "xslt", "temp_tables"] },
+      "description": "Rows and settings the connected query has that this file doesn't show (translations, XSLT, the temp-table settings). Read-only; they are kept as stored."
+    }
+  }
+}

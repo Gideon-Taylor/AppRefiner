@@ -45,6 +45,7 @@ namespace AppRefiner.ProjectSync
             (Pattern(@"job_definitions/[^/]+\.yaml"), "job_definition"),
             (Pattern(@"integration_broker/queues/[^/]+\.yaml"), "ib_queue"),
             (Pattern(@"queries/(private/[^/]+/)?[^/]+\.yaml"), "query"),
+            (Pattern(@"connected_queries/[^/]+\.yaml"), "connected_query"),
             (Pattern(@"trees/.+\.yaml"), "tree"),
             (Pattern(@"access_groups/[^/]+\.yaml"), "access_group"),
             (Pattern(@"tree_structures/[^/]+\.yaml"), "tree_structure"),
