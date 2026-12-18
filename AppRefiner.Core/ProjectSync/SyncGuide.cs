@@ -146,7 +146,9 @@ Each file belongs to exactly one App Designer definition, and its path identifie
   exception is the schema line below, which editors resolve relative to the file.
 - Every YAML file starts with a `# yaml-language-server: $schema=...` line naming its schema in
   `.apprefiner/schemas/`. Read the schema before editing or creating a YAML file: it lists the
-  keys a file may have and the values each accepts. Keys not in the schema aren't applied. A new
+  keys a file may have and the values each accepts. A key in a file you submit that AppRefiner doesn't
+  apply for that kind of file (a misspelt key, or one its schema doesn't list) is refused, naming the
+  key: remove it, or find the key's name in the schema or in this guide's section for that kind. A new
   YAML file you create should start with the same line.
 - In `record.yaml`, the flags under a field are decoded from `use_edit`; change the flags, not the number.
 - Values named `*_code` are stored codes not decoded yet; leave them as numbers.
@@ -644,6 +646,9 @@ whose dependency is in your other files waits for it. Review applies them in thi
    folder and on every folder above it, unless that folder is public. Add missing ones to those folders'
    `_folder.yaml` `security` (submit warns about each). Deleting `_folder.yaml` deletes the folder once
    nothing is left in it; folders aren't moved.
+   `sequence` (where a content reference or folder sorts in its parent folder) is 0 to 9999. Left out on
+   a new one, it is one past the parent's highest sequence, or, when that would pass 9999, the highest
+   number from 1 to 9999 that the folder's entries don't use (submit warns).
 
 Positions: `at: [left, top]` and `size: [width, height]` are App Designer pixels, absolute on the page
 (not relative to a group box). Both are optional on a new control. A missing `size` comes from the type
@@ -693,8 +698,10 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   changed files first. Errors mean the change would be rejected; warnings never do. Run it on every
   `.pcode` file you change before you finish.
 - `get_definition`: fetches definitions into `.refs/` (`kind:name`, e.g. `record:PSOPRDEFN`,
-  `app_class:PKG:Class`, `document:PKG/DOC.VER`, `tree:NAME`, `access_group:NAME`, `content_reference:PORTAL:NAME`,
-  `portal_folder:PORTAL:NAME`). Definitions outside the project aren't synced up front: fetch the classes,
+  `app_class:PKG:Class`, `document:PKG/DOC.VER`, `access_group:NAME`, `content_reference:PORTAL:NAME`,
+  `portal_folder:PORTAL:NAME`; a tree is `tree:NAME[.DATE]`, `tree:SETID/NAME[.DATE]` or
+  `tree:SETID/SETCNTRLVALUE/NAME[.DATE]`, DATE its effective date as YYYY-MM-DD and, without one, its
+  latest). Definitions outside the project aren't synced up front: fetch the classes,
   records, SQL and so on that you need to read (a class the code calls, its base class, a record's
   fields) before relying on them. `.refs/` is for reading: nothing there is applied. To change a
   definition that isn't in the project, fetch it with `add_to_project: true`: AppRefiner adds it to the
