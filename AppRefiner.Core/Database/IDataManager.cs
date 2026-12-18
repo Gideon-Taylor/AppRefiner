@@ -482,9 +482,12 @@ namespace AppRefiner.Database
         /// case-insensitive, ordered by the match column, capped at <paramref name="limit"/> rows.
         /// <paramref name="namePattern"/> comes already in LIKE form (upper-cased, % wildcards, _ % and \ escaped with \),
         /// or "" for any name; <paramref name="descriptionText"/> is plain text (escaped and wrapped in % here), or "" for any.
+        /// A kind with a <see cref="DefinitionSearchSpec.ScopeColumn"/> (content_reference, portal_folder: the portal) is
+        /// searched where that column equals <paramref name="scope"/> (bound as given); without a scope it finds nothing.
+        /// Other kinds ignore <paramref name="scope"/>.
         /// Rows with a blank match column are dropped. Unknown kind: an empty list. Query failures throw.
         /// </summary>
-        List<DefinitionSearchRow> SearchDefinitions(string kind, string namePattern, string descriptionText, int limit);
+        List<DefinitionSearchRow> SearchDefinitions(string kind, string namePattern, string descriptionText, int limit, string scope = "");
 
         /// <summary>
         /// Maps a definition search kind (as get_definition takes it, case-insensitive) to where its definitions are
@@ -507,6 +510,9 @@ namespace AppRefiner.Database
                 "recurrence" => new("PS_PRCSRECUR", new[] { "RECURNAME" }, "RECURNAME", "RECURDESCR", null),
                 "tree" => new("PSTREEDEFN", new[] { "SETID", "SETCNTRLVALUE", "TREE_NAME", "EFFDT" }, "TREE_NAME", "DESCR", "TREE_STRCT_ID = 'ACCESS_GROUP'"),
                 "access_group" => new("PS_ACCESS_GRP_TBL", new[] { "ACCESS_GROUP" }, "ACCESS_GROUP", "DESCR", null),
+                // One portal's entries (scope = PORTAL_NAME). The object name keeps its stored case (some are mixed).
+                "content_reference" => new("PSPRSMDEFN", new[] { "PORTAL_OBJNAME", "PORTAL_PRNTOBJNAME" }, "PORTAL_OBJNAME", "PORTAL_LABEL", "PORTAL_REFTYPE = 'C'", "PORTAL_NAME"),
+                "portal_folder" => new("PSPRSMDEFN", new[] { "PORTAL_OBJNAME", "PORTAL_PRNTOBJNAME" }, "PORTAL_OBJNAME", "PORTAL_LABEL", "PORTAL_REFTYPE = 'F'", "PORTAL_NAME"),
                 _ => null
             };
         }

@@ -1421,7 +1421,7 @@ namespace AppRefiner.Database
             return messages;
         }
 
-        public List<DefinitionSearchRow> SearchDefinitions(string kind, string namePattern, string descriptionText, int limit)
+        public List<DefinitionSearchRow> SearchDefinitions(string kind, string namePattern, string descriptionText, int limit, string scope = "")
         {
             if (!IsConnected)
             {
@@ -1429,14 +1429,14 @@ namespace AppRefiner.Database
             }
 
             var spec = IDataManager.DefinitionSearchSource(kind);
-            if (spec == null || (spec.DescrColumn == null && descriptionText.Trim().Length > 0))
+            if (spec == null || (spec.DescrColumn == null && descriptionText.Trim().Length > 0) || (spec.ScopeColumn != null && scope.Trim().Length == 0))
             {
                 return new List<DefinitionSearchRow>();
             }
 
-            // Table, columns and filter come only from the fixed map; the name and description values are bound
-            // positionally (:1, then :2 when both are given).
-            var (where, values) = DefinitionSearchPredicates(spec, namePattern, descriptionText, i => $":{i}", c => $"UPPER({c})");
+            // Table, columns and filter come only from the fixed map; the name, description and scope values are bound
+            // positionally (:1, :2, ... in that order, each only when used).
+            var (where, values) = DefinitionSearchPredicates(spec, namePattern, descriptionText, scope, i => $":{i}", c => $"UPPER({c})");
             string select = string.Join(", ", spec.NameColumns.Select(c => c == "EFFDT" ? "TO_CHAR(EFFDT, 'YYYY-MM-DD') AS EFFDT" : c))
                 + ", " + (spec.DescrColumn ?? "' '");
             string sql = $@"
@@ -1458,10 +1458,11 @@ namespace AppRefiner.Database
         /// <summary>
         /// The WHERE text and bind values of a definition search: the match column LIKE the name pattern ("" with no
         /// description: every name, %), the description column LIKE %text%, the map's filter. <paramref name="bind"/> names the
-        /// i-th placeholder (from 1), <paramref name="upper"/> upper-cases a column.
+        /// i-th placeholder (from 1), <paramref name="upper"/> upper-cases a column. A spec with a scope column adds
+        /// "scope column = <paramref name="scope"/>" last (bound as given, trimmed).
         /// </summary>
         internal static (string Where, List<string> Values) DefinitionSearchPredicates(
-            DefinitionSearchSpec spec, string namePattern, string descriptionText, Func<int, string> bind, Func<string, string> upper)
+            DefinitionSearchSpec spec, string namePattern, string descriptionText, string scope, Func<int, string> bind, Func<string, string> upper)
         {
             var clauses = new List<string>();
             var values = new List<string>();
@@ -1479,6 +1480,11 @@ namespace AppRefiner.Database
             if (spec.Filter != null)
             {
                 clauses.Add(spec.Filter);
+            }
+            if (spec.ScopeColumn != null)
+            {
+                values.Add(scope.Trim());
+                clauses.Add($"{spec.ScopeColumn} = {bind(values.Count)}");
             }
             return (string.Join(" AND ", clauses), values);
         }

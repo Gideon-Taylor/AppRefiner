@@ -702,8 +702,9 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
 - `find_definitions`: searches the database by name prefix (`ZZ_`, with `%` or `*` as wildcards) and/or
   description, per kind (field, record, page, component, sql, ..., role, permission_list, query,
   connected_query, service, service_operation, document, process_definition, job_definition,
-  recurrence, tree, access_group). Each match is a `kind:name` for `get_definition`. Use it to find
-  what exists before naming something new or guessing a name. Kind `content_reference` (only when
+  recurrence, tree, access_group; query and connected_query find public queries only, not users'
+  private ones). Each match is a `kind:name` for `get_definition`. Use it to find what exists before
+  naming something new or guessing a name. Kind `content_reference` (only when
   asked for; `portal` if not EMPLOYEE) lists a portal's content references, each with its project
   `path`. Kind `portal_folder` (only when asked for) lists a portal's folders with the directory a
   content reference in each goes in.
