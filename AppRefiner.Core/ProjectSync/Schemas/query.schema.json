@@ -18,7 +18,7 @@
         "list": { "type": "string", "description": "An IN list as stored, e.g. ('A','B')." },
         "subquery": { "type": "integer", "description": "The select number of a subquery." },
         "current_date": { "type": "boolean" },
-        "type_code": { "type": "integer", "description": "The stored operand type when the key alone doesn't say it: 13 beside a field (2 is the default), 8 or 17 beside an expression (3 is the default), 3 or 17 beside a prompt (8 is the default), and codes not decoded yet (7, 9, 14)." }
+        "type_code": { "type": "integer", "description": "The stored operand type when the key alone doesn't say it: 13 beside a field (2 is the default), 8 or 17 beside an expression (3 is the default), 3 or 17 beside a prompt (8 is the default), and codes not decoded yet (7). Not on a between: its one code for both operands follows from what right and right_2 are." }
       }
     },
     "criterion": {
@@ -41,7 +41,7 @@
         },
         "condition_code": { "type": "integer", "description": "A stored condition not decoded yet (18), in place of condition." },
         "right": { "$ref": "#/definitions/operand" },
-        "right_2": { "$ref": "#/definitions/operand", "description": "Upper bound of between / not_between." },
+        "right_2": { "$ref": "#/definitions/operand", "description": "Upper bound of between / not_between (needed there). right and right_2 are each a value, field, expression or prompt." },
         "close": { "type": "integer", "description": "Closing parentheses after it." },
         "join_of": { "type": "string", "description": "This criterion is the ON condition of the left outer join of this alias." }
       }
