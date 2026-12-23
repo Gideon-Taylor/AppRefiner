@@ -581,7 +581,9 @@ other files waits for it, and review applies them in this order:
    MSG.VER`), `versions` (each `version` with `request` / `response` / `fault`: `message: MSG.VER`,
    `content_type`, `status_code`), `handlers` (each `name` such as `REQUESTHDLR`, `type: on_request`,
    `app_class: PKG:Class`, `method: OnRequest`; leave `implementation` out or write `ApplicationClass`).
-   A routing's `from: ~~ANY~~` means any node. One operation per method, named `<NAME>_<METHOD>`
+   A routing's `from: ~~ANY~~` means any node, and `~~LOCAL~~` (in `from` or `to`) means this database's
+   default local node: sync writes it for a local end, and Apply resolves it, so the file works in
+   another database whose local node has another name. One operation per method, named `<NAME>_<METHOD>`
    (`ZZ_ORDER_GET`, `ZZ_ORDER_POST`), and every method's operation has the same `alias: <NAME>`
    (`ZZ_ORDER`): the alias ties them into one REST resource. Without `alias`, Apply uses the name less
    its `_<METHOD>` suffix. Without `routings`, Apply adds `<OP>_RT` from any node to the default local

@@ -141,8 +141,8 @@
         "active": { "type": "boolean" },
         "version": { "type": "string" },
         "type": { "$ref": "#/definitions/routing_type" },
-        "from": { "type": "string", "description": "Sender node." },
-        "to": { "type": "string", "description": "Receiver node." },
+        "from": { "type": "string", "description": "Sender node: a node name, ~~ANY~~ (any node) or ~~LOCAL~~ (this database's default local node; apply resolves it)." },
+        "to": { "type": "string", "description": "Receiver node: a node name, ~~ANY~~ (any node) or ~~LOCAL~~ (this database's default local node; apply resolves it)." },
         "method": { "type": "string" },
         "connector": {
           "type": "object",
