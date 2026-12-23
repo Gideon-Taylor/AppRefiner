@@ -83,6 +83,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 Format = field.Format,
                 FormatLength = SyncYaml.NullIfZero(field.FormatLength),
                 DisplayFormat = SyncYaml.NullIfEmpty(field.DisplayFormat),
+                FormatFamily = SyncYaml.NullIfEmpty(field.FormatFamily),
                 Description = SyncYaml.NullIfEmpty(field.LongDescription),
                 OwnerId = SyncYaml.NullIfEmpty(field.ObjectOwnerId),
                 Labels = field.Labels.Select(l => new FieldLabelDocument
@@ -118,6 +119,8 @@ namespace AppRefiner.ProjectSync.Handlers
         public int? Format { get; set; }
         public int? FormatLength { get; set; }
         public string? DisplayFormat { get; set; }
+        /// <summary>The custom format's family (field_formats/&lt;FAMILY&gt;.yaml); not applied from the file.</summary>
+        public string? FormatFamily { get; set; }
         [YamlMember(ScalarStyle = ScalarStyle.Literal)]
         public string? Description { get; set; }
         public string? OwnerId { get; set; }

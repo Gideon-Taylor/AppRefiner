@@ -18,6 +18,7 @@
     "format": { "type": "integer", "description": "PSDBFIELD.FORMAT, applied on create and change. char: 0 upper case (the default when left out: what users type is upper-cased), 6 mixed case (names, descriptions, free text), 1 name, 2 phone number (North America), 3 postal code (North America), 4 SSN, 7 raw binary, 8 numbers, 9 SIN, 10 phone number (international), 11 postal code (international). long, number, signed_number: 0 or 7 (raw binary). time, datetime: 0, 12 seconds, 13 microseconds. date: 0. 14 (custom) isn't applied." },
     "format_length": { "type": "integer", "description": "Not applied from the file." },
     "display_format": { "type": "string", "description": "Custom format's display format; not applied from the file." },
+    "format_family": { "type": "string", "description": "Custom format's field format family (field_formats/<FAMILY>.yaml); not applied from the file." },
     "description": { "type": "string", "description": "Long description." },
     "owner_id": { "type": "string", "description": "Owner ID (a translate value of OBJECTOWNERID, e.g. PPT); applied on create and change." },
     "labels": {
