@@ -46,7 +46,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["type"],
-      "description": "Which keys apply depends on type: file/files for sql, do_select, do_when, do_while, do_until and peoplecode; select_type for do_select; on_no_rows for sql; on_return for peoplecode; call_section / call_program / dynamic for call_section; message_set / message_number for log_message. Adding or changing an xslt action can't be applied: set this in App Designer.",
+      "description": "Which keys apply depends on type: file/files for sql, do_select, do_when, do_while, do_until and peoplecode (and xslt: its .xsl, read-only); select_type for do_select; on_no_rows for sql; on_return for peoplecode; call_section / call_program / dynamic for call_section; message_set / message_number for log_message. Adding or changing an xslt action can't be applied: set this in App Designer.",
       "properties": {
         "type": {
           "anyOf": [
@@ -55,7 +55,7 @@
           ]
         },
         "description": { "type": "string" },
-        "file": { "type": "string", "description": "The action's .sql or .pcode file. A new SQL action needs its .sql (the generic base text, no platform suffix), submitted with this file. A .pcode is its own item." },
+        "file": { "type": "string", "description": "The action's .sql, .pcode or (xslt, read-only) .xsl file. A new SQL action needs its .sql (the generic base text, no platform suffix), submitted with this file. A .pcode is its own item." },
         "files": {
           "type": "array",
           "description": "The action's SQL files when it has platform variants (.<PLATFORM>.sql).",

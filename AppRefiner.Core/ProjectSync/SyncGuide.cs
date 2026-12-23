@@ -76,6 +76,7 @@ longer name, so code that refers to one has to be rewritten.
 | `app_engines/<AE>/<SECTION>[.<MKT>][.<PLATFORM>].section.yaml` | One App Engine section: steps in run order, each with its actions |
 | `app_engines/<AE>/<SECTION>[...].<STEP>.<Action>[.<PLATFORM>].sql` | SQL of a SQL, Do Select, Do When, Do While or Do Until action |
 | `app_engines/<AE>/<SECTION>[...].<STEP>.pcode` | PeopleCode action |
+| `app_engines/<AE>/<SECTION>[...].<STEP>.XSLT[.<PLATFORM>].xsl` | XSLT of an XSLT action. Read-only |
 | `integration_broker/services/<SERVICE>.yaml` | Integration Broker service |
 | `integration_broker/service_operations/<OPERATION>.yaml` | Service operation with its versions, handlers, routings and security |
 | `integration_broker/messages/<MESSAGE>.yaml` | Message definition |
@@ -256,7 +257,7 @@ Names: an App Engine program has at most 12 characters (A-Z, 0-9 and _), a secti
   last variant). Steps are matched by name, ignoring case. Left out, a new SQL action's `on_no_rows` is
   `continue` and a new section's `section_type` is `prepare_only`. A Call Section's section must exist or be in
   your changes, unless the call is `dynamic`.
-- Refused, so set this in App Designer: adding or changing an XSLT action, a `restartable` Do Select, bulk
+- Refused, so set this in App Designer: adding or changing an XSLT action (its `.xsl` is read-only), a `restartable` Do Select, bulk
   `reuse_statement` and `critical_updates`.
 - SQL: when a section file adds or changes an action with SQL (SQL, Do Select, Do When, Do While, Do Until), its
   `.sql` is saved in the same Apply, so submit the `.sql` with the section file. A new action needs its `.sql`,

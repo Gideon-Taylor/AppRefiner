@@ -98,8 +98,8 @@ namespace AppRefiner.ProjectSync
                 ProjectObjectType.TranslateValue when FieldKey() is { Length: > 0 } field => FieldSyncHandler.PathFor(field),
                 // A package definition is just its classes, which are synced on their own.
                 ProjectObjectType.AppPackage when Key(PSCLASSID.PACKAGEROOT).Length > 0 => AppPackageFolder(),
-                // SQLTYPE 1 = App Engine action SQL (written with its section), 2 = view text (with its record).
-                ProjectObjectType.Sql when Key(PSCLASSID.SQLTYPE) == "1" => "its App Engine section's files (app_engines/)",
+                // SQLTYPE 1 = App Engine action SQL and 6 = an XSLT action's text (written with the section), 2 = view text (with its record).
+                ProjectObjectType.Sql when Key(PSCLASSID.SQLTYPE) is "1" or "6" => "its App Engine section's files (app_engines/)",
                 ProjectObjectType.Sql when Key(PSCLASSID.SQLTYPE) == "2" && Key(PSCLASSID.SQL).Length > 0 =>
                     SyncPaths.Relative("records", Key(PSCLASSID.SQL)) + "/view*.sql",
                 // Handlers, versions and routings are rows in the service operation file.
