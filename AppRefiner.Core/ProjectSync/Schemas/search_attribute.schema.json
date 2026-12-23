@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Search attribute",
+  "description": "search/attributes/<NAME>.yaml (PSPTSF_ATTRS): a Search Framework attribute. Values named *_code are stored codes not decoded yet; keep them as they are. Read-only: AppRefiner doesn't apply changes to this file; change the definition in App Designer or PIA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "search_attribute"
+  ],
+  "properties": {
+    "search_attribute": {
+      "type": "string"
+    },
+    "field": {
+      "type": "string"
+    },
+    "label_id": {
+      "type": "string"
+    },
+    "type_code": {
+      "type": "string"
+    },
+    "attribute_id": {
+      "type": "integer"
+    },
+    "owner_id": {
+      "type": "string"
+    }
+  }
+}

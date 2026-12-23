@@ -1,0 +1,124 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Related content service definition",
+  "description": "related_content/services/<SERVICE>.yaml (PSPTCSSRVDEFN, PSPTCS_PARAMS): a related content service definition. Values named *_code are stored codes not decoded yet; keep them as they are. Read-only: AppRefiner doesn't apply changes to this file; change the definition in App Designer or PIA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "service"
+  ],
+  "properties": {
+    "service": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string",
+      "description": "PTCS_SERVICENAME when it differs from the id."
+    },
+    "description": {
+      "type": "string"
+    },
+    "help_text": {
+      "type": "string"
+    },
+    "service_type_code": {
+      "type": "string"
+    },
+    "url_type_code": {
+      "type": "string",
+      "description": "Raw PTCS_SERVICEURLTYP (UAPC iScript, ...)."
+    },
+    "category_code": {
+      "type": "string"
+    },
+    "node": {
+      "type": "string"
+    },
+    "tile_category": {
+      "type": "string"
+    },
+    "record": {
+      "type": "string"
+    },
+    "field": {
+      "type": "string"
+    },
+    "event": {
+      "type": "string"
+    },
+    "function": {
+      "type": "string"
+    },
+    "menu": {
+      "type": "string"
+    },
+    "component": {
+      "type": "string"
+    },
+    "market": {
+      "type": "string"
+    },
+    "page": {
+      "type": "string"
+    },
+    "pagelet": {
+      "type": "string"
+    },
+    "query": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string"
+    },
+    "admin_url": {
+      "type": "string"
+    },
+    "app_class": {
+      "type": "string",
+      "description": "PKG:SUB:Class."
+    },
+    "escape_parameters": {
+      "type": "boolean"
+    },
+    "post_map_data": {
+      "const": true
+    },
+    "security_useedit_code": {
+      "type": "integer"
+    },
+    "useedit_code": {
+      "type": "integer"
+    },
+    "bulk_action": {
+      "const": true
+    },
+    "valid_from": {
+      "type": "string"
+    },
+    "valid_to": {
+      "type": "string"
+    },
+    "owner_id": {
+      "type": "string"
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "const": true
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Its parameters in order (PSPTCS_PARAMS)."
+    }
+  }
+}

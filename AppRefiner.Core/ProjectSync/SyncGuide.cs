@@ -96,6 +96,18 @@ longer name, so code that refers to one has to be rewritten.
 | `bi_publisher/data_sources/<DATA_SOURCE>/data_source.yaml` | BI Publisher data source (a query, connected query or XML file) with its schema and sample data files beside it |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml` | Portal registry folder, nested under its parent folders |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml` | Content reference, in its folder, with its security and attributes |
+| `component_interfaces/<CI>/component_interface.yaml` | Component interface: component, keys, properties and collections (nested as the component buffer), standard methods enabled |
+| `url_definitions/<URL_ID>.yaml` | URL definition |
+| `field_formats/<FAMILY>.yaml` | Field format family and its formats |
+| `styles/<STYLE>.yaml` | Windows-client style (not a style sheet): its colors (names under `colors/`) and font |
+| `colors/<COLOR>.yaml` | Color definition, as `#RRGGBB` |
+| `related_content/services/<SERVICE>.yaml` | Related content service definition: what it opens and its parameters |
+| `related_content/content_references/<PORTAL>/<CREF>/related_content.yaml` | A content reference's related content settings |
+| `related_content/content_references/<PORTAL>/<CREF>/<SERVICE>.<INSTANCE>.yaml` | One related content service assigned to the content reference, with how its parameters are mapped |
+| `related_content/content_references/<PORTAL>/<CREF>/<MENU_ID>.layout.yaml` | A related content menu layout: folders and their services |
+| `search/attributes/<NAME>.yaml` | Search Framework attribute |
+| `search/definitions/<NAME>.yaml` | Search definition: its source query, attributes, security, components and attachments |
+| `search/categories/<NAME>.yaml` | Search category: its search definitions, display / advanced / sort fields and facets |
 | `.refs/` | Definitions that are **not** in the project: items removed from it, and related definitions fetched for reading. Same layout as above. |
 | `.docs/` | Yours. Documentation, design notes, comments. Sync never touches it. |
 | `AGENTS.md` | This guide. `CLAUDE.md` points Claude Code at it |
@@ -704,7 +716,11 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   `app_class:PKG:Class`, `document:PKG/DOC.VER`, `access_group:NAME`, `content_reference:PORTAL:NAME`,
   `portal_folder:PORTAL:NAME`; a tree is `tree:NAME[.DATE]`, `tree:SETID/NAME[.DATE]` or
   `tree:SETID/SETCNTRLVALUE/NAME[.DATE]`, DATE its effective date as YYYY-MM-DD and, without one, its
-  latest). Definitions outside the project aren't synced up front: fetch the classes,
+  latest; the read-only PeopleTools kinds are `component_interface:`, `url_definition:`, `field_format:`,
+  `style:` and `color:` (names as stored, mixed case), `related_content_definition:SERVICE`,
+  `related_content_service:PORTAL:CREF`, `related_content_layout:PORTAL:CREF:MENU_ID`,
+  `related_content_configuration:PORTAL:CREF:SERVICE:INSTANCE`, `search_attribute:`, `search_definition:` and
+  `search_category:`). Definitions outside the project aren't synced up front: fetch the classes,
   records, SQL and so on that you need to read (a class the code calls, its base class, a record's
   fields) before relying on them. `.refs/` is for reading: nothing there is applied. To change a
   definition that isn't in the project, fetch it with `add_to_project: true`: AppRefiner adds it to the
@@ -722,7 +738,9 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   naming something new or guessing a name. Kind `content_reference` (only when
   asked for; `portal` if not EMPLOYEE) lists a portal's content references, each with its project
   `path`. Kind `portal_folder` (only when asked for) lists a portal's folders with the directory a
-  content reference in each goes in.
+  content reference in each goes in. The read-only PeopleTools kinds (`component_interface`, `url_definition`,
+  `field_format`, `style`, `color`, the `related_content_*` kinds, `search_attribute`, `search_definition`,
+  `search_category`) are searched only when asked for; the related content ones match the content reference name.
   Kind `tablespace` (only when asked for, by `name`) lists the tablespaces a table record can use.
 - `get_signature`: a signature (parameter names and types, optional and repeated parameters, return type)
   instead of guessing one: a builtin function (`kind: function`), a builtin object's method or property

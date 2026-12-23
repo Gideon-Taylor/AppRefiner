@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Color",
+  "description": "colors/<COLOR>.yaml (PSCOLORDEFN, the system-wide row). Values named *_code are stored codes not decoded yet; keep them as they are. Read-only: AppRefiner doesn't apply changes to this file; change the definition in App Designer or PIA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "color"
+  ],
+  "properties": {
+    "color": {
+      "type": "string"
+    },
+    "oprid": {
+      "type": "string",
+      "description": "Set only when the stored color belongs to one user."
+    },
+    "value": {
+      "type": "string",
+      "pattern": "^#[0-9A-F]{6}$",
+      "description": "The color as #RRGGBB (from COLORREF)."
+    },
+    "system_color_code": {
+      "type": "integer",
+      "description": "WINCOLORREF: the Windows system color it follows, when not -1."
+    }
+  }
+}

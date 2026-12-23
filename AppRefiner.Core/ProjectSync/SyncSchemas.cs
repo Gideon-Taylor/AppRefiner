@@ -52,6 +52,18 @@ namespace AppRefiner.ProjectSync
             (Pattern(@"bi_publisher/reports/[^/]+\.yaml"), "bip_report"),
             (Pattern(@"bi_publisher/templates/[^/]+/template\.yaml"), "bip_template"),
             (Pattern(@"bi_publisher/data_sources/[^/]+/data_source\.yaml"), "bip_data_source"),
+            (Pattern(@"url_definitions/[^/]+\.yaml"), "url_definition"),
+            (Pattern(@"component_interfaces/[^/]+/component_interface\.yaml"), "component_interface"),
+            (Pattern(@"styles/[^/]+\.yaml"), "style"),
+            (Pattern(@"colors/[^/]+\.yaml"), "color"),
+            (Pattern(@"field_formats/[^/]+\.yaml"), "field_format"),
+            (Pattern(@"related_content/services/[^/]+\.yaml"), "related_content_definition"),
+            (Pattern(@"related_content/content_references/[^/]+/[^/]+/related_content\.yaml"), "related_content_service"),
+            (Pattern(@"related_content/content_references/[^/]+/[^/]+/[^/]+\.layout\.yaml"), "related_content_layout"),
+            (Pattern(@"related_content/content_references/[^/]+/[^/]+/[^/]+\.[0-9]+\.yaml"), "related_content_configuration"),
+            (Pattern(@"search/attributes/[^/]+\.yaml"), "search_attribute"),
+            (Pattern(@"search/definitions/[^/]+\.yaml"), "search_definition"),
+            (Pattern(@"search/categories/[^/]+\.yaml"), "search_category"),
         };
 
         private static Regex Pattern(string path) => new("^" + path + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

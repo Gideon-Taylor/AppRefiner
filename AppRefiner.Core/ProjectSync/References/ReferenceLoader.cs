@@ -211,15 +211,15 @@ namespace AppRefiner.ProjectSync.References
             var projectFields = ProjectKeyValues(state, ProjectObjectType.Field, PSCLASSID.FIELD);
 
             var nodes = new Dictionary<string, ReferenceNode>();
-            // (who, text, how to scan it, depth of who)
-            var queue = new Queue<(string Source, string Text, ScanKind Kind, int Depth)>();
+            // (who, the file's path, text, how to scan it, depth of who)
+            var queue = new Queue<(string Source, string Path, string Text, ScanKind Kind, int Depth)>();
 
             foreach (string path in projectPaths.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
             {
                 if (KindOf(path) is not ScanKind kind) continue;
                 string absolute = SyncPaths.Absolute(root, path);
                 if (!File.Exists(absolute)) continue;
-                queue.Enqueue((path, File.ReadAllText(absolute), kind, 0));
+                queue.Enqueue((path, path, File.ReadAllText(absolute), kind, 0));
                 plan.ProjectFilesScanned++;
             }
 
@@ -227,7 +227,7 @@ namespace AppRefiner.ProjectSync.References
             while (queue.Count > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var (source, text, scanKind, depth) = queue.Dequeue();
+                var (source, filePath, text, scanKind, depth) = queue.Dequeue();
                 if (depth > 0) plan.DefinitionsScanned++;
                 progress?.Report(new SyncProgress("Finding references", scanned++, 0,
                     $"{source}  ({plan.Nodes.Count} references found, {queue.Count} queued)"));
@@ -239,11 +239,12 @@ namespace AppRefiner.ProjectSync.References
                     {
                         ScanKind.PeopleCode => ReferenceScanner.ScanPeopleCode(text),
                         ScanKind.Sql => ReferenceScanner.ScanSql(text),
+                        ScanKind.FieldDefinition => ReferenceScanner.ScanFieldDefinition(text),
                         ScanKind.RoleDefinition => ReferenceScanner.ScanRoleDefinition(text),
                         ScanKind.PermissionListDefinition => ReferenceScanner.ScanPermissionListDefinition(text),
                         ScanKind.AppEngineProgram => ReferenceScanner.ScanCuratedDefinition(text),
                         ScanKind.AppEngineSection => ReferenceScanner.ScanCuratedDefinition(text),
-                        ScanKind.GenericDefinition => ReferenceScanner.ScanCuratedDefinition(text),
+                        ScanKind.GenericDefinition => ReferenceScanner.ScanCuratedDefinition(text, filePath),
                         _ => ReferenceScanner.ScanRecordDefinition(text),
                     };
                 }
@@ -274,7 +275,7 @@ namespace AppRefiner.ProjectSync.References
                     foreach (var file in node.Files)
                     {
                         if (KindOf(file.RelativePath) is ScanKind fileKind)
-                            queue.Enqueue((reference.Label, file.Content, fileKind, node.Depth));
+                            queue.Enqueue((reference.Label, file.RelativePath, file.Content, fileKind, node.Depth));
                     }
                 }
             }
@@ -356,6 +357,7 @@ namespace AppRefiner.ProjectSync.References
         /// <summary>A reference as <see cref="SyncFilter"/> sees it.</summary>
         private static SyncSubject SubjectFor(DefinitionReference reference)
         {
+            if (ToolsDefinition(reference) is { } tools) return tools.Handler.SubjectFor(tools.Keys);
             switch (reference.Kind)
             {
                 case ReferenceKind.AppClass:
@@ -414,6 +416,7 @@ namespace AppRefiner.ProjectSync.References
 
         private IReadOnlyList<SyncFile> Fetch(DefinitionReference reference)
         {
+            if (ToolsDefinition(reference) is { } tools) return tools.Handler.Export(tools.Keys, dataManager);
             switch (reference.Kind)
             {
                 case ReferenceKind.AppClass:
@@ -526,6 +529,55 @@ namespace AppRefiner.ProjectSync.References
                 : throw new ArgumentException($"{key}:{reference.Name} isn't PORTAL:NAME (e.g. {key}:EMPLOYEE:ZZ_ORDERS).");
         }
 
+        /// <summary>The read-only PeopleTools kinds (component interfaces, URLs, styles... related content, Search Framework): their sync handler.</summary>
+        private static GenericDefinitionSyncHandler? ToolsHandler(ReferenceKind kind) => kind switch
+        {
+            ReferenceKind.ComponentInterface => GenericDefinitions.ComponentInterface,
+            ReferenceKind.UrlDefinition => GenericDefinitions.UrlDefinition,
+            ReferenceKind.FieldFormat => GenericDefinitions.FieldFormat,
+            ReferenceKind.Style => GenericDefinitions.Style,
+            ReferenceKind.Color => GenericDefinitions.Color,
+            ReferenceKind.RelatedContentDefinition => GenericDefinitions.RelatedContentDefinition,
+            ReferenceKind.RelatedContentService => GenericDefinitions.RelatedContentService,
+            ReferenceKind.RelatedContentConfiguration => GenericDefinitions.RelatedContentConfiguration,
+            ReferenceKind.RelatedContentLayout => GenericDefinitions.RelatedContentLayout,
+            ReferenceKind.SearchAttribute => GenericDefinitions.SearchAttribute,
+            ReferenceKind.SearchDefinition => GenericDefinitions.SearchDefinition,
+            ReferenceKind.SearchCategory => GenericDefinitions.SearchCategory,
+            _ => null,
+        };
+
+        private static bool IsToolsKind(ReferenceKind kind) => ToolsHandler(kind) != null;
+
+        /// <summary>
+        /// A read-only PeopleTools kind's handler and keys; null for the other kinds. A related content name is
+        /// colon-separated (PORTAL:CREF, PORTAL:CREF:MENU_ID, PORTAL:CREF:SERVICE:INSTANCE); one with the wrong number
+        /// of parts is refused (<see cref="ArgumentException"/>), naming the form.
+        /// </summary>
+        private static (GenericDefinitionSyncHandler Handler, string[] Keys)? ToolsDefinition(DefinitionReference reference)
+        {
+            if (ToolsHandler(reference.Kind) is not { } handler) return null;
+            string name = reference.Name.Trim();
+            int parts = DefinitionReference.NameParts(reference.Kind);
+            if (parts == 1) return (handler, new[] { name });
+            return DefinitionReference.ColonKeys(name, parts) is { } keys
+                ? (handler, keys)
+                : throw new ArgumentException($"{KindKey(reference.Kind)}:{name} isn't {NameForm(reference.Kind)}.");
+        }
+
+        /// <summary>The name form of a kind whose name has parts, with an example; the kind's key and NAME for the others.</summary>
+        public static string NameForm(ReferenceKind kind)
+        {
+            string key = KindKey(kind);
+            return kind switch
+            {
+                ReferenceKind.RelatedContentService => $"{key}:PORTAL:CREF (e.g. {key}:EMPLOYEE:MDFALERTLOG_GBL)",
+                ReferenceKind.RelatedContentLayout => $"{key}:PORTAL:CREF:MENU_ID (e.g. {key}:EMPLOYEE:MDFALERTLOG_GBL:PSPMALERTS.75)",
+                ReferenceKind.RelatedContentConfiguration => $"{key}:PORTAL:CREF:SERVICE:INSTANCE (e.g. {key}:EMPLOYEE:MDFALERTLOG_GBL:PSPMDELETE:790522974)",
+                _ => $"{key}:NAME",
+            };
+        }
+
         private static GenericDefinitionSyncHandler GenericHandler(ReferenceKind kind) => kind switch
         {
             ReferenceKind.Service => GenericDefinitions.Service,
@@ -583,7 +635,7 @@ namespace AppRefiner.ProjectSync.References
             return PeopleCodeSyncHandler.ExportProgram(PeopleCodeSyncHandler.AppClassFields(actual), dataManager);
         }
 
-        private enum ScanKind { PeopleCode, Sql, RecordDefinition, RoleDefinition, PermissionListDefinition, AppEngineProgram, AppEngineSection, GenericDefinition }
+        private enum ScanKind { PeopleCode, Sql, RecordDefinition, FieldDefinition, RoleDefinition, PermissionListDefinition, AppEngineProgram, AppEngineSection, GenericDefinition }
 
         /// <summary>How a synced file is scanned for references, or null if it isn't.</summary>
         private static ScanKind? KindOf(string relativePath)
@@ -595,6 +647,8 @@ namespace AppRefiner.ProjectSync.References
                 return ScanKind.RecordDefinition;
             if (relativePath.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase))
             {
+                if (relativePath.StartsWith("fields/", StringComparison.OrdinalIgnoreCase) && relativePath.Count(c => c == '/') == 1)
+                    return ScanKind.FieldDefinition;
                 if (relativePath.StartsWith("roles/", StringComparison.OrdinalIgnoreCase)) return ScanKind.RoleDefinition;
                 if (relativePath.StartsWith("permission_lists/", StringComparison.OrdinalIgnoreCase)) return ScanKind.PermissionListDefinition;
                 if (relativePath.StartsWith("integration_broker/", StringComparison.OrdinalIgnoreCase)
@@ -609,7 +663,12 @@ namespace AppRefiner.ProjectSync.References
                     || (relativePath.StartsWith("pages/", StringComparison.OrdinalIgnoreCase) && relativePath.EndsWith("/" + PageSyncHandler.PageFileName, StringComparison.OrdinalIgnoreCase))
                     || relativePath.StartsWith(PortalRegistryLayout.RootDir + "/", StringComparison.OrdinalIgnoreCase)
                     || (relativePath.StartsWith("components/", StringComparison.OrdinalIgnoreCase)
-                        && relativePath.EndsWith("/" + ComponentSyncHandler.ComponentFileName, StringComparison.OrdinalIgnoreCase)))
+                        && relativePath.EndsWith("/" + ComponentSyncHandler.ComponentFileName, StringComparison.OrdinalIgnoreCase))
+                    || (relativePath.StartsWith("component_interfaces/", StringComparison.OrdinalIgnoreCase)
+                        && relativePath.EndsWith("/component_interface.yaml", StringComparison.OrdinalIgnoreCase))
+                    || relativePath.StartsWith("styles/", StringComparison.OrdinalIgnoreCase)
+                    || relativePath.StartsWith("related_content/", StringComparison.OrdinalIgnoreCase)
+                    || relativePath.StartsWith("search/", StringComparison.OrdinalIgnoreCase))
                     return ScanKind.GenericDefinition;
                 if (relativePath.StartsWith("app_engines/", StringComparison.OrdinalIgnoreCase))
                 {
@@ -680,6 +739,7 @@ namespace AppRefiner.ProjectSync.References
                 ReferenceKind.Tree => DefinitionReference.TreeKeys(name)?.Where(k => k.Length > 0).ToArray(),
                 ReferenceKind.ContentReference or ReferenceKind.PortalFolder => DefinitionReference.PortalKeys(name),
                 ReferenceKind.AccessGroup => new[] { name.ToUpperInvariant() },
+                var kind when DefinitionReference.NameParts(kind) > 1 => DefinitionReference.ColonKeys(name, DefinitionReference.NameParts(kind)),
                 ReferenceKind.Component => SplitComponent(name) is var (component, market) ? new[] { component, market } : null,
                 ReferenceKind.AppClass => name.Split(':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
                 ReferenceKind.FunctionLibrary or ReferenceKind.MessageCatalogEntry => name.Split('.', StringSplitOptions.TrimEntries),
@@ -699,6 +759,17 @@ namespace AppRefiner.ProjectSync.References
         /// <summary>Whether the project already has the file(s) this reference would be written as.</summary>
         private static bool IsInProject(DefinitionReference reference, HashSet<string> projectPaths)
         {
+            if (IsToolsKind(reference.Kind))
+            {
+                try
+                {
+                    return ToolsDefinition(reference) is { } tools && projectPaths.Contains(tools.Handler.PathFor(tools.Keys));
+                }
+                catch (ArgumentException)
+                {
+                    return false; // a malformed name; fetching it says why
+                }
+            }
             switch (reference.Kind)
             {
                 case ReferenceKind.AppClass:
@@ -909,6 +980,16 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.AccessGroup => "access_group",
             ReferenceKind.ContentReference => "content_reference",
             ReferenceKind.PortalFolder => "portal_folder",
+            ReferenceKind.ComponentInterface => "component_interface",
+            ReferenceKind.UrlDefinition => "url_definition",
+            ReferenceKind.FieldFormat => "field_format",
+            ReferenceKind.RelatedContentDefinition => "related_content_definition",
+            ReferenceKind.RelatedContentService => "related_content_service",
+            ReferenceKind.RelatedContentConfiguration => "related_content_configuration",
+            ReferenceKind.RelatedContentLayout => "related_content_layout",
+            ReferenceKind.SearchAttribute => "search_attribute",
+            ReferenceKind.SearchDefinition => "search_definition",
+            ReferenceKind.SearchCategory => "search_category",
             _ => kind.ToString().ToLowerInvariant(),
         };
 

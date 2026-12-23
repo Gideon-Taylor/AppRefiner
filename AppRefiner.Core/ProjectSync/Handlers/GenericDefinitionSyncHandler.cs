@@ -207,8 +207,92 @@ namespace AppRefiner.ProjectSync.Handlers
             keys => SyncPaths.Relative("integration_broker", "queues", keys[0] + ".yaml"),
             CuratedFormats.Queue);
 
+        public static readonly GenericDefinitionSyncHandler UrlDefinition = new("URL Definition", ProjectObjectType.UrlDefinition,
+            Spec("URL Definition", new[] { "URL_ID" }, "PSURLDEFN"),
+            keys => SyncPaths.Relative("url_definitions", keys[0] + ".yaml"),
+            ToolsDefinitionFormats.UrlDefinition);
+
+        /// <summary>Component interfaces, beside the CI PeopleCode (component_interfaces/&lt;CI&gt;/&lt;Method&gt;.pcode).</summary>
+        public static readonly GenericDefinitionSyncHandler ComponentInterface = new("Component Interface", ProjectObjectType.ComponentInterface,
+            Spec("Component Interface", new[] { "BCNAME" }, "PSBCDEFN", "PSBCITEM"),
+            keys => SyncPaths.Relative("component_interfaces", keys[0], "component_interface.yaml"),
+            ToolsDefinitionFormats.ComponentInterface);
+
+        /// <summary>Styles (the Windows-client styles, not style sheets); names can have spaces.</summary>
+        public static readonly GenericDefinitionSyncHandler Style = new("Style", ProjectObjectType.Style,
+            Spec("Style", new[] { "STYLENAME" }, "PSSTYLEDEFN"),
+            keys => SyncPaths.Relative("styles", keys[0] + ".yaml"),
+            ToolsDefinitionFormats.Style);
+
+        /// <summary>
+        /// Colors: the project item's keys are COLORNAME and a blank OPRID, so only COLORNAME is a key
+        /// here and the format picks the system-wide (blank OPRID) row.
+        /// </summary>
+        public static readonly GenericDefinitionSyncHandler Color = new("Color", ProjectObjectType.Color,
+            Spec("Color", new[] { "COLORNAME" }, "PSCOLORDEFN"),
+            keys => SyncPaths.Relative("colors", keys[0] + ".yaml"),
+            ToolsDefinitionFormats.Color);
+
+        public static readonly GenericDefinitionSyncHandler FieldFormat = new("Field Format", ProjectObjectType.FieldFormat,
+            Spec("Field Format", new[] { "FORMATFAMILY" }, "PSFMTDEFN", "PSFMTITEM"),
+            keys => SyncPaths.Relative("field_formats", keys[0] + ".yaml"),
+            ToolsDefinitionFormats.FieldFormat);
+
+        public static readonly GenericDefinitionSyncHandler RelatedContentDefinition = new("Related Content Definition", ProjectObjectType.RelatedContentDefinition,
+            Spec("Related Content Definition", new[] { "PTCS_SERVICEID" }, "PSPTCSSRVDEFN", "PSPTCS_PARAMS"),
+            keys => SyncPaths.Relative("related_content", "services", keys[0] + ".yaml"),
+            ToolsDefinitionFormats.RelatedContentDefinition);
+
+        /// <summary>Related content on a content reference: its settings, each assigned service and each menu layout, in one folder per content reference.</summary>
+        public static readonly GenericDefinitionSyncHandler RelatedContentService = new("Related Content Service", ProjectObjectType.RelatedContentService,
+            Spec("Related Content Service", new[] { "PORTAL_NAME", "PORTAL_OBJNAME" }, "PSPTCS_SRVCFG"),
+            keys => SyncPaths.Relative("related_content", "content_references", keys[0], keys[1], "related_content.yaml"),
+            ToolsDefinitionFormats.RelatedContentService,
+            subjectKey: 1);
+
+        public static readonly GenericDefinitionSyncHandler RelatedContentConfiguration = new("Related Content Configuration", ProjectObjectType.RelatedContentConfiguration,
+            Spec("Related Content Configuration", new[] { "PORTAL_NAME", "PORTAL_OBJNAME", "PTCS_SERVICEID", "PTCS_INSTANCEID" },
+                "PSPTCSSRVCONF", "PSPTCS_MAPFLDS"),
+            keys => SyncPaths.Relative("related_content", "content_references", keys[0], keys[1], $"{keys[2]}.{keys[3]}.yaml"),
+            ToolsDefinitionFormats.RelatedContentConfiguration,
+            subjectKey: 1, // the content reference
+            alsoMatchKeys: new[] { 2 }); // or the service
+
+        public static readonly GenericDefinitionSyncHandler RelatedContentLayout = new("Related Content Layout", ProjectObjectType.RelatedContentLayout,
+            Spec("Related Content Layout", new[] { "PORTAL_NAME", "PORTAL_OBJNAME", "PTCS_MENUID" },
+                "PSPTCS_MENU_TBL", "PSPTCS_MNUFLDRS", "PSPTCS_MNULINKS", "PSPTCS_MENULOC"),
+            keys => SyncPaths.Relative("related_content", "content_references", keys[0], keys[1], keys[2] + ".layout.yaml"),
+            ToolsDefinitionFormats.RelatedContentLayout,
+            subjectKey: 1);
+
+        public static readonly GenericDefinitionSyncHandler SearchAttribute = new("Search Attribute", ProjectObjectType.SearchAttribute,
+            Spec("Search Attribute", new[] { "PTSF_SRCATTR_NAME" }, "PSPTSF_ATTRS"),
+            keys => SyncPaths.Relative("search", "attributes", keys[0] + ".yaml"),
+            ToolsDefinitionFormats.SearchAttribute);
+
+        /// <summary>
+        /// Search definitions. The PSPTSF_GN_* tables are read but not formatted (rows there are reported);
+        /// deployment state (which nodes and engines it's deployed to) and language rows aren't read.
+        /// </summary>
+        public static readonly GenericDefinitionSyncHandler SearchDefinition = new("Search Definition", ProjectObjectType.SearchDefinition,
+            Spec("Search Definition", new[] { "PTSF_SBO_NAME" },
+                "PSPTSF_SD", "PSPTSF_SD_ATTR", "PSPTSF_SRCHATTR", "PSPTSF_SD_ATTRH", "PSPTSF_SD_SRACL", "PSPTSF_SD_DCATR",
+                "PSPTSF_SD_DCACL", "PSPTSF_SD_PNLGP", "PSPTSF_RECORDS", "PSPTSF_ADD_PRMS", "PSPTSF_ATT_PROP", "PSPTSF_TMPLATES",
+                "PSPTSF_GN_DCATR", "PSPTSF_GN_DSMAP", "PSPTSF_GN_DSPRC"),
+            keys => SyncPaths.Relative("search", "definitions", keys[0] + ".yaml"),
+            ToolsDefinitionFormats.SearchDefinition);
+
+        /// <summary>Search categories. Facet filter values (PSPTSF_FACET_DT) are read but not formatted; deployment state and language rows aren't read.</summary>
+        public static readonly GenericDefinitionSyncHandler SearchCategory = new("Search Category", ProjectObjectType.SearchCategory,
+            Spec("Search Category", new[] { "PTSF_SRCCAT_NAME" },
+                "PSPTSF_SRCCAT", "PSPTSF_SRCCATAT", "PSPTSF_CATDSPFD", "PSPTSF_CATADVFD", "PSPTSF_CATSRTFD", "PSPTSF_CATFACET", "PSPTSF_FACET_DT"),
+            keys => SyncPaths.Relative("search", "categories", keys[0] + ".yaml"),
+            ToolsDefinitionFormats.SearchCategory);
+
         public static IReadOnlyList<GenericDefinitionSyncHandler> All { get; } =
             new[] { Service, ServiceOperation, Message, Document, ProcessDefinition, Recurrence, PortalRegistry, MessageCatalog, FileLayout,
-                JobDefinition, Menu, Queue };
+                JobDefinition, Menu, Queue, UrlDefinition, ComponentInterface, Style, Color, FieldFormat,
+                RelatedContentDefinition, RelatedContentService, RelatedContentConfiguration, RelatedContentLayout,
+                SearchAttribute, SearchDefinition, SearchCategory };
     }
 }

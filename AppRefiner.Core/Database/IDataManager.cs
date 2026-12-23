@@ -513,6 +513,22 @@ namespace AppRefiner.Database
                 // One portal's entries (scope = PORTAL_NAME). The object name keeps its stored case (some are mixed).
                 "content_reference" => new("PSPRSMDEFN", new[] { "PORTAL_OBJNAME", "PORTAL_PRNTOBJNAME" }, "PORTAL_OBJNAME", "PORTAL_LABEL", "PORTAL_REFTYPE = 'C'", "PORTAL_NAME"),
                 "portal_folder" => new("PSPRSMDEFN", new[] { "PORTAL_OBJNAME", "PORTAL_PRNTOBJNAME" }, "PORTAL_OBJNAME", "PORTAL_LABEL", "PORTAL_REFTYPE = 'F'", "PORTAL_NAME"),
+                // The read-only PeopleTools kinds (checked against EP92U058). Style and color names keep their stored case;
+                // a color is the system-wide one (blank OPRID). The related content kinds match on the content reference
+                // and give every key (portal first), across portals.
+                "component_interface" => new("PSBCDEFN", new[] { "BCNAME" }, "BCNAME", "DESCR", null),
+                "url_definition" => new("PSURLDEFN", new[] { "URL_ID" }, "URL_ID", "DESCR", null),
+                "field_format" => new("PSFMTDEFN", new[] { "FORMATFAMILY" }, "FORMATFAMILY", "DESCR", null),
+                "style" => new("PSSTYLEDEFN", new[] { "STYLENAME" }, "STYLENAME", null, null),
+                "color" => new("PSCOLORDEFN", new[] { "COLORNAME" }, "COLORNAME", null, "OPRID = ' '"),
+                "related_content_definition" => new("PSPTCSSRVDEFN", new[] { "PTCS_SERVICEID" }, "PTCS_SERVICEID", "DESCR254", null),
+                "related_content_service" => new("PSPTCS_SRVCFG", new[] { "PORTAL_NAME", "PORTAL_OBJNAME" }, "PORTAL_OBJNAME", null, null),
+                "related_content_configuration" => new("PSPTCSSRVCONF", new[] { "PORTAL_NAME", "PORTAL_OBJNAME", "PTCS_SERVICEID", "PTCS_INSTANCEID" },
+                    "PORTAL_OBJNAME", "PTCS_INSTANCELBL", null),
+                "related_content_layout" => new("PSPTCS_MENU_TBL", new[] { "PORTAL_NAME", "PORTAL_OBJNAME", "PTCS_MENUID" }, "PORTAL_OBJNAME", null, null),
+                "search_attribute" => new("PSPTSF_ATTRS", new[] { "PTSF_SRCATTR_NAME" }, "PTSF_SRCATTR_NAME", null, null),
+                "search_definition" => new("PSPTSF_SD", new[] { "PTSF_SBO_NAME" }, "PTSF_SBO_NAME", "DESCR100", null),
+                "search_category" => new("PSPTSF_SRCCAT", new[] { "PTSF_SRCCAT_NAME" }, "PTSF_SRCCAT_NAME", "DESCR100", null),
                 _ => null
             };
         }

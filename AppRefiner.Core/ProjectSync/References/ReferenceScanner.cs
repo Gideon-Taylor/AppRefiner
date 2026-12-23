@@ -42,6 +42,10 @@ namespace AppRefiner.ProjectSync.References
     ///   IB queues: <c>queue</c> in service operation versions</item>
     /// <item>components: <c>Component.X</c> and <c>ItemName.X</c> (a menu item, usually named for its component), content reference
     ///   targets, process definitions' components, permission list pages; from a synced component file its records and search-page messages</item>
+    /// <item>component interfaces: <c>CompIntfc.X</c>, permission list grants; URL definitions: <c>URL.X</c>; field formats: a
+    ///   synced field file's format family</item>
+    /// <item>from the read-only PeopleTools files (component interfaces, styles, related content, Search Framework): see
+    ///   <c>ScanToolsDefinition</c></item>
     /// </list>
     /// Names in strings (<c>CreateSQL("...")</c>, <c>CreateRecord(@("Record." | &amp;x))</c>) can't
     /// be known statically and are not found.
@@ -125,6 +129,16 @@ namespace AppRefiner.ProjectSync.References
             return scan;
         }
 
+        /// <summary>A synced <c>fields/&lt;FIELD&gt;.yaml</c>: the field format family of a custom-format field.</summary>
+        public static ReferenceScan ScanFieldDefinition(string yaml)
+        {
+            var scan = new ReferenceScan();
+            var document = SyncYaml.Deserializer.Deserialize<Handlers.FieldDocument>(yaml);
+            if (!string.IsNullOrWhiteSpace(document?.FormatFamily))
+                scan.References.Add(new DefinitionReference(ReferenceKind.FieldFormat, document.FormatFamily.Trim().ToUpperInvariant()));
+            return scan;
+        }
+
         /// <summary>A synced <c>roles/&lt;ROLE&gt;.yaml</c>: its permission lists.</summary>
         public static ReferenceScan ScanRoleDefinition(string yaml)
         {
@@ -140,7 +154,7 @@ namespace AppRefiner.ProjectSync.References
         /// A synced <c>permission_lists/&lt;CLASSID&gt;.yaml</c>: the iScript programs its web
         /// library grants point at (<c>WEBLIB_X.FIELD.Event</c>) and the components of its pages
         /// (the menu item name, which is the component's name unless the menu renames it; the
-        /// market isn't stored, so GBL). Service operations and component interfaces aren't followed.
+        /// market isn't stored, so GBL), its menus and the component interfaces it grants. Service operations aren't followed.
         /// </summary>
         public static ReferenceScan ScanPermissionListDefinition(string yaml)
         {
@@ -160,6 +174,9 @@ namespace AppRefiner.ProjectSync.References
                 if (!string.IsNullOrWhiteSpace(page.Menu))
                     scan.References.Add(new DefinitionReference(ReferenceKind.Menu, page.Menu.Trim().ToUpperInvariant()));
             }
+            foreach (var ci in document?.ComponentInterfaces ?? new())
+                if (!string.IsNullOrWhiteSpace(ci.ComponentInterface))
+                    scan.References.Add(new DefinitionReference(ReferenceKind.ComponentInterface, ci.ComponentInterface.Trim().ToUpperInvariant()));
             return scan;
         }
 
@@ -179,9 +196,10 @@ namespace AppRefiner.ProjectSync.References
         /// service, permission_lists, roles, iscript (WEBLIB_X.FIELD.Event.IScript_Y), record,
         /// search_record / add_search_record, call_program, a message_set + message_number pair
         /// (message catalog), components (process definitions), a map with menu + component
-        /// (+ market: a content reference target), and a process of type Application Engine.
+        /// (+ market: a content reference target), and a process of type Application Engine. With the file's
+        /// <paramref name="relativePath"/>, also what the PeopleTools kinds name (<see cref="ScanToolsDefinition"/>).
         /// </summary>
-        public static ReferenceScan ScanCuratedDefinition(string yaml)
+        public static ReferenceScan ScanCuratedDefinition(string yaml, string? relativePath = null)
         {
             var scan = new ReferenceScan();
             object? root = SyncYaml.Deserializer.Deserialize<object>(yaml);
@@ -190,7 +208,9 @@ namespace AppRefiner.ProjectSync.References
             {
                 name = name?.Trim();
                 if (string.IsNullOrEmpty(name)) return;
-                bool keepCase = kind is ReferenceKind.AppClass or ReferenceKind.FunctionLibrary;
+                // Names as stored: classes, function library events, and kinds whose names are mixed case.
+                bool keepCase = kind is ReferenceKind.AppClass or ReferenceKind.FunctionLibrary or ReferenceKind.Style or ReferenceKind.Color
+                    or ReferenceKind.ContentReference or ReferenceKind.RelatedContentDefinition;
                 scan.References.Add(new DefinitionReference(kind, keepCase ? name : name.ToUpperInvariant()));
             }
             static string? Str(object? value) => value as string;
@@ -277,7 +297,108 @@ namespace AppRefiner.ProjectSync.References
                 }
             }
             Walk(root);
+            if (relativePath != null && root is IDictionary<object, object> tools)
+                ScanToolsDefinition(tools, relativePath.Replace('\\', '/'), Add);
             return scan;
+        }
+
+        /// <summary>
+        /// What the read-only PeopleTools files name beyond the generic keys: a component interface's component; a style's
+        /// colors; a related content service's page, query and iScript; the content reference and services of related
+        /// content on a content reference; a search definition's source query or connected query, attributes, queries,
+        /// App Engine steps, components and records; a search category's search definitions and attributes; a search
+        /// attribute's field.
+        /// </summary>
+        private static void ScanToolsDefinition(IDictionary<object, object> top, string path, Action<ReferenceKind, string?> add)
+        {
+            static string? Str(object? value) => value as string;
+            static IEnumerable<IDictionary<object, object>> Maps(object? value) =>
+                value is IEnumerable<object> list ? list.OfType<IDictionary<object, object>>() : Array.Empty<IDictionary<object, object>>();
+            static IEnumerable<string> Strings(object? value) =>
+                value is IEnumerable<object> list ? list.OfType<string>() : Array.Empty<string>();
+            string? Get(IDictionary<object, object> map, string key) => map.TryGetValue(key, out var value) ? Str(value) : null;
+            bool Under(string folder) => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
+
+            if (Under("component_interfaces/"))
+            {
+                add(ReferenceKind.Component, ComponentName(Get(top, "component"), Get(top, "market")));
+            }
+            else if (Under("styles/"))
+            {
+                if (top.TryGetValue("colors", out var colors) && colors is IDictionary<object, object> sets)
+                    foreach (var set in sets.Values.OfType<IDictionary<object, object>>())
+                    {
+                        add(ReferenceKind.Color, Get(set, "background"));
+                        add(ReferenceKind.Color, Get(set, "foreground"));
+                    }
+            }
+            else if (Under("related_content/services/"))
+            {
+                add(ReferenceKind.Page, Get(top, "page"));
+                add(ReferenceKind.Query, Get(top, "query"));
+                add(ReferenceKind.Component, ComponentName(Get(top, "component"), Get(top, "market")));
+                // An iScript or PeopleCode function: record, field and event.
+                if (Get(top, "record") is string record && Get(top, "field") is string field && Get(top, "event") is string ev)
+                    add(ReferenceKind.FunctionLibrary, $"{record.Trim().ToUpperInvariant()}.{field.Trim().ToUpperInvariant()}.{ev.Trim()}");
+            }
+            else if (Under("related_content/content_references/"))
+            {
+                if (Get(top, "portal") is string portal && Get(top, "content_reference") is string cref)
+                    add(ReferenceKind.ContentReference, $"{portal.Trim().ToUpperInvariant()}:{cref.Trim()}");
+                add(ReferenceKind.RelatedContentDefinition, Get(top, "service"));
+                add(ReferenceKind.Page, Get(top, "page"));
+                add(ReferenceKind.Component, ComponentName(Get(top, "component"), null));
+                // A layout's folders, each with its services, nested.
+                void Folders(object? value)
+                {
+                    foreach (var folder in Maps(value))
+                    {
+                        foreach (var service in Maps(folder.TryGetValue("services", out var s) ? s : null))
+                            add(ReferenceKind.RelatedContentDefinition, Get(service, "service"));
+                        Folders(folder.TryGetValue("folders", out var f) ? f : null);
+                    }
+                }
+                Folders(top.TryGetValue("folders", out var folders) ? folders : null);
+                foreach (var location in Maps(top.TryGetValue("locations", out var l) ? l : null))
+                    add(ReferenceKind.Page, Get(location, "page"));
+            }
+            else if (Under("search/definitions/"))
+            {
+                string? source = Get(top, "source");
+                if (Get(top, "source_type") == "query") add(ReferenceKind.Query, source);
+                else if (Get(top, "source_type") == "connected_query") add(ReferenceKind.ConnectedQuery, source);
+                add(ReferenceKind.Query, Get(top, "delete_query"));
+                foreach (var key in new[] { "pre_processing", "post_processing", "data_preparation" })
+                    if (top.TryGetValue(key, out var step) && step is IDictionary<object, object> stepMap)
+                        add(ReferenceKind.AppEngine, Get(stepMap, "app_engine"));
+                foreach (var key in new[] { "attributes", "record_attributes", "attribute_hierarchy", "document_security_attributes", "attachments" })
+                    foreach (var row in Maps(top.TryGetValue(key, out var rows) ? rows : null))
+                    {
+                        add(ReferenceKind.SearchAttribute, Get(row, "attribute"));
+                        add(ReferenceKind.Query, Get(row, "query"));
+                        add(ReferenceKind.Query, Get(row, "parent_query"));
+                    }
+                foreach (var component in Maps(top.TryGetValue("components", out var c) ? c : null))
+                    add(ReferenceKind.Component, ComponentName(Get(component, "component"), Get(component, "market")));
+                foreach (string record in Strings(top.TryGetValue("records", out var r) ? r : null))
+                    add(ReferenceKind.Record, record);
+            }
+            else if (Under("search/categories/"))
+            {
+                foreach (var definition in Maps(top.TryGetValue("search_definitions", out var d) ? d : null))
+                    add(ReferenceKind.SearchDefinition, Get(definition, "name"));
+                foreach (var field in Maps(top.TryGetValue("display_fields", out var f) ? f : null))
+                    add(ReferenceKind.SearchAttribute, Get(field, "attribute"));
+                foreach (var key in new[] { "advanced_fields", "sort_fields" })
+                    foreach (string attribute in Strings(top.TryGetValue(key, out var a) ? a : null))
+                        add(ReferenceKind.SearchAttribute, attribute);
+                foreach (var facet in Maps(top.TryGetValue("facets", out var fc) ? fc : null))
+                    add(ReferenceKind.SearchAttribute, Get(facet, "name"));
+            }
+            else if (Under("search/attributes/"))
+            {
+                add(ReferenceKind.Field, Get(top, "field"));
+            }
         }
 
         private sealed class Visitor : AstVisitorBase
@@ -335,6 +456,8 @@ namespace AppRefiner.ProjectSync.References
                         "COMPONENT" or "ITEMNAME" => ReferenceKind.Component,
                         "MENUNAME" => ReferenceKind.Menu,
                         "PAGE" or "PANEL" => ReferenceKind.Page,
+                        "URL" => ReferenceKind.UrlDefinition,
+                        "COMPINTFC" => ReferenceKind.ComponentInterface,
                         _ => null,
                     };
                     if (kind == ReferenceKind.Component)

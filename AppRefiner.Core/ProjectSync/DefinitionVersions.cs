@@ -74,6 +74,20 @@ namespace AppRefiner.ProjectSync
         private static readonly VersionSource Queues = new("PSQUEUEDEFN", new[] { "QUEUENAME" });
         private static readonly VersionSource Documents = new("PSLSDEFN", new[] { "IB_PACKAGEID", "IB_SCHEMANAME", "IB_VARIANTNAME" });
         private static readonly VersionSource TreeStructures = new("PSTREESTRCT", new[] { "TREE_STRCT_ID" });
+        private static readonly VersionSource UrlDefinitions = new("PSURLDEFN", new[] { "URL_ID" });
+        private static readonly VersionSource ComponentInterfaces = new("PSBCDEFN", new[] { "BCNAME" });
+        private static readonly VersionSource Styles = new("PSSTYLEDEFN", new[] { "STYLENAME" });
+        private static readonly VersionSource Colors = new("PSCOLORDEFN", new[] { "COLORNAME" });
+        private static readonly VersionSource FieldFormats = new("PSFMTDEFN", new[] { "FORMATFAMILY" });
+        private static readonly VersionSource RelatedContentDefinitions = new("PSPTCSSRVDEFN", new[] { "PTCS_SERVICEID" });
+        private static readonly VersionSource RelatedContentServices = new("PSPTCS_SRVCFG", new[] { "PORTAL_NAME", "PORTAL_OBJNAME" });
+        // Matched on the first three keys: the instance id is a number, which may not come back as the item's text.
+        private static readonly VersionSource RelatedContentConfigurations = new("PSPTCSSRVCONF",
+            new[] { "PORTAL_NAME", "PORTAL_OBJNAME", "PTCS_SERVICEID", "PTCS_INSTANCEID" }, Prefix: true);
+        private static readonly VersionSource RelatedContentLayouts = new("PSPTCS_MENU_TBL", new[] { "PORTAL_NAME", "PORTAL_OBJNAME", "PTCS_MENUID" });
+        private static readonly VersionSource SearchAttributes = new("PSPTSF_ATTRS", new[] { "PTSF_SRCATTR_NAME" });
+        private static readonly VersionSource SearchDefinitions = new("PSPTSF_SD", new[] { "PTSF_SBO_NAME" });
+        private static readonly VersionSource SearchCategories = new("PSPTSF_SRCCAT", new[] { "PTSF_SRCCAT_NAME" });
         private static readonly VersionSource MessageCatalog = new("PSMSGCATDEFN", new[] { "MESSAGE_SET_NBR", "MESSAGE_NBR" }, UpdateColumn: "LAST_UPDATE_DTTM");
 
         /// <summary>Every table tracked, for reading the current highest versions.</summary>
@@ -83,6 +97,8 @@ namespace AppRefiner.ProjectSync
             AePrograms, AeSections, Content, StyleSheets, PermissionLists, BipReports, Operations, PortalEntries,
             Routings, OperationVersions, Services, Messages, ProcessDefinitions, JobDefinitions, Recurrences,
             FileLayouts, Queues, Documents, TreeStructures, MessageCatalog, ConnectedQueries,
+            UrlDefinitions, ComponentInterfaces, Styles, Colors, FieldFormats, RelatedContentDefinitions, RelatedContentServices,
+            RelatedContentConfigurations, RelatedContentLayouts, SearchAttributes, SearchDefinitions, SearchCategories,
         };
 
         private static readonly HashSet<int> PeopleCodeTypes = new()
@@ -144,6 +160,18 @@ namespace AppRefiner.ProjectSync
                 // Content references and folders: portal, C/F, object name (positional, as the handler reads them).
                 ProjectObjectType.PortalRegistry when item.Keys.Count >= 3 =>
                     One(PortalEntries, item.Keys[0].Value?.Trim() ?? "", item.Keys[1].Value?.Trim() ?? "", item.Keys[2].Value?.Trim() ?? ""),
+                ProjectObjectType.UrlDefinition => One(UrlDefinitions, First()),
+                ProjectObjectType.ComponentInterface => One(ComponentInterfaces, First()),
+                ProjectObjectType.Style => One(Styles, First()),
+                ProjectObjectType.Color => One(Colors, First()),
+                ProjectObjectType.FieldFormat => One(FieldFormats, First()),
+                ProjectObjectType.RelatedContentDefinition => One(RelatedContentDefinitions, First()),
+                ProjectObjectType.RelatedContentService => One(RelatedContentServices, Positional(2)),
+                ProjectObjectType.RelatedContentConfiguration => One(RelatedContentConfigurations, Positional(3)),
+                ProjectObjectType.RelatedContentLayout => One(RelatedContentLayouts, Positional(3)),
+                ProjectObjectType.SearchAttribute => One(SearchAttributes, First()),
+                ProjectObjectType.SearchDefinition => One(SearchDefinitions, First()),
+                ProjectObjectType.SearchCategory => One(SearchCategories, First()),
                 _ => Array.Empty<(VersionSource, string[])>(),
             };
             return sources.Length > 0 ? sources : null;
@@ -248,6 +276,22 @@ namespace AppRefiner.ProjectSync
                 case ReferenceKind.Component:
                     // COMPONENT.MARKET; the loader may fall back to another market, so match the name only.
                     return new[] { (Components, new[] { name.Split('.')[0] }) };
+                case ReferenceKind.ComponentInterface: return new[] { (ComponentInterfaces, new[] { name }) };
+                case ReferenceKind.UrlDefinition: return new[] { (UrlDefinitions, new[] { name }) };
+                case ReferenceKind.FieldFormat: return new[] { (FieldFormats, new[] { name }) };
+                case ReferenceKind.Style: return new[] { (Styles, new[] { name }) };
+                case ReferenceKind.Color: return new[] { (Colors, new[] { name }) };
+                case ReferenceKind.RelatedContentDefinition: return new[] { (RelatedContentDefinitions, new[] { name }) };
+                case ReferenceKind.RelatedContentService:
+                    return DefinitionReference.ColonKeys(name, 2) is { } serviceKeys ? new[] { (RelatedContentServices, serviceKeys) } : null;
+                case ReferenceKind.RelatedContentLayout:
+                    return DefinitionReference.ColonKeys(name, 3) is { } layoutKeys ? new[] { (RelatedContentLayouts, layoutKeys) } : null;
+                case ReferenceKind.RelatedContentConfiguration:
+                    // Matched on portal, content reference and service (the source is a prefix one: see its declaration).
+                    return DefinitionReference.ColonKeys(name, 4) is { } configKeys ? new[] { (RelatedContentConfigurations, configKeys.Take(3).ToArray()) } : null;
+                case ReferenceKind.SearchAttribute: return new[] { (SearchAttributes, new[] { name }) };
+                case ReferenceKind.SearchDefinition: return new[] { (SearchDefinitions, new[] { name }) };
+                case ReferenceKind.SearchCategory: return new[] { (SearchCategories, new[] { name }) };
                 default:
                     return null;
             }
