@@ -478,9 +478,10 @@ namespace AppRefiner.ProjectSync.Handlers
                 foreach (var c in criteria.Values.SelectMany(l => l))
                 {
                     if (IsPlaceholder(c)) continue;
-                    int type = DbValue.Int(c, "EXPRTYPE"), condition = DbValue.Int(c, "CONDTYPE");
+                    int condition = DbValue.Int(c, "CONDTYPE");
                     foreach (int which in new[] { 1, 2 })
                     {
+                        int type = SideType(c, which).Type;
                         int exp = DbValue.Int(c, $"R{which}CRTEXPNUM");
                         if (exp <= 0) continue;
                         // Only an operand the criterion writes (as CriterionYaml does) shows its expression inline.
@@ -739,7 +740,7 @@ namespace AppRefiner.ProjectSync.Handlers
 
             private string RightSql(DataRow c, int which, string leftField, int depth)
             {
-                int type = DbValue.Int(c, "EXPRTYPE");
+                int type = SideType(c, which).Type;
                 int sel = DbValue.Int(c, $"R{which}CRTSELNUM"), fld = DbValue.Int(c, $"R{which}CRTFLDNUM"), exp = DbValue.Int(c, $"R{which}CRTEXPNUM");
                 switch (type)
                 {
@@ -944,11 +945,24 @@ namespace AppRefiner.ProjectSync.Handlers
                 return map;
             }
 
+            /// <summary>
+            /// EXPRTYPE of one operand. A between / not_between stores one code for both operands, 9 + 3 x right +
+            /// right_2 with a value 0, a field 1 and an expression or prompt 2 (delivered: 9, 13, 14, 17); that is
+            /// decoded here to the operand's own code (1, 2 or 3), with Between true. Any other row: EXPRTYPE as stored.
+            /// </summary>
+            private static (int Type, bool Between) SideType(DataRow c, int which)
+            {
+                int type = DbValue.Int(c, "EXPRTYPE");
+                if (DbValue.Int(c, "CONDTYPE") is not (10 or 11) || type is < 9 or > 17) return (type, false);
+                int kind = which == 1 ? (type - 9) / 3 : (type - 9) % 3;
+                return (kind switch { 0 => 1, 1 => 2, _ => 3 }, true);
+            }
+
             /// <summary>The right-hand side as one key saying what it is: value, field, expression, prompt, list, subquery, current_date.</summary>
             private YamlMap? Operand(DataRow c, int which, int condition)
             {
                 if (condition is 16 or 17 or 24 or 25) return null;
-                int type = DbValue.Int(c, "EXPRTYPE");
+                var (type, between) = SideType(c, which);
                 int sel = DbValue.Int(c, $"R{which}CRTSELNUM"), fld = DbValue.Int(c, $"R{which}CRTFLDNUM"), exp = DbValue.Int(c, $"R{which}CRTEXPNUM");
                 switch (type)
                 {
@@ -963,7 +977,10 @@ namespace AppRefiner.ProjectSync.Handlers
                             : null;
                     case 3 or 8 or 17:
                         // Query keeps these apart; the default is 8 for a bare prompt and 3 for an expression.
+                        // A between's code covers both operands and is the default for what they are: no type_code.
                         string text = ExpressionText(exp).Trim();
+                        if (between)
+                            return BarePrompt.IsMatch(text) ? new YamlMap().Set("prompt", text) : new YamlMap().Set("expression", exp);
                         return BarePrompt.IsMatch(text)
                             ? new YamlMap().Set("prompt", text).Set("type_code", type != 8 ? type : null)
                             : new YamlMap().Set("expression", exp).Set("type_code", type != 3 ? type : null);
