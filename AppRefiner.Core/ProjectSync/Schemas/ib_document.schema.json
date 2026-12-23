@@ -28,7 +28,8 @@
         }
       }
     },
-    "messages": { "type": "array", "description": "Messages whose versions use this document.", "items": { "type": "string" } }
+    "messages": { "type": "array", "description": "Messages whose versions use this document.", "items": { "type": "string" } },
+    "dependencies": { "type": "array", "description": "Documents this one refers to (App Designer's Dependency Documents, PSLSDEPCHLDDFN), as PACKAGE/DOCUMENT.VERSION. Read-only.", "items": { "type": "string" } }
   },
   "definitions": {
     "element": {

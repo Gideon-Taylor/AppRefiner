@@ -394,6 +394,14 @@ namespace AppRefiner.ProjectSync.Handlers
                         "ib_msgtype", "ib_notupgrade", "ib_occurovrd", "ib_partdfltind", "ib_parts", "ib_suppresstags");
                     return m.Text("msgname");
                 }).OfType<string>().Distinct().ToList());
+
+            // The documents it refers to ("Dependency Documents" in App Designer): PSLSDEPDEFN is the
+            // header (its descriptions repeat the document's), PSLSDEPCHLDDFN one row per document.
+            foreach (var header in rows.Rows("PSLSDEPDEFN")) header.Skip("descr", "descrlong", "objectownerid");
+            doc.Set("dependencies", rows.Rows("PSLSDEPCHLDDFN")
+                .OrderBy(d => d.Int("dataseqno") ?? 0)
+                .Select(d => DocumentRef(d.Text("ib_extpackageid"), d.Text("ib_extschemaname"), d.Text("ib_extvariantname")))
+                .OfType<string>().Distinct().ToList());
             return new FormatResult(doc, extra);
         }
 
