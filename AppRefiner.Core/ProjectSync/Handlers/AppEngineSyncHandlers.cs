@@ -50,6 +50,13 @@ namespace AppRefiner.ProjectSync.Handlers
         public static string SqlPath(string aeId, string sectionStem, string step, string actionName, SqlDefinitionVariant variant) =>
             SyncPaths.Relative("app_engines", aeId, SqlSyncHandler.VariantFileName($"{sectionStem}.{step}.{actionName}", variant));
 
+        /// <summary><c>app_engines/AE/SECTION[...].STEP.XSLT[.MKT][.PLATFORM].xsl</c>: one variant of an XSLT action's text.</summary>
+        public static string XsltPath(string aeId, string sectionStem, string step, SqlDefinitionVariant variant)
+        {
+            string name = SqlSyncHandler.VariantFileName($"{sectionStem}.{step}.XSLT", variant);
+            return SyncPaths.Relative("app_engines", aeId, name[..^".sql".Length] + ".xsl");
+        }
+
         /// <summary>File name part for an action's SQL (S, D, H, W Do While, N Do Until); null for actions without SQL.</summary>
         public static string? SqlActionName(string type) => type switch
         {
@@ -294,6 +301,18 @@ namespace AppRefiner.ProjectSync.Handlers
                         map.Set(sqlFiles.Count == 1 ? "file" : "files", sqlFiles.Count == 1 ? sqlFiles[0] : sqlFiles);
                         if (action.Type == "D") map.Set("select_type", AppEngineFormats.DoSelectType(a.Text("ae_do_select_type")));
                         if (action.Type == "S") map.Set("on_no_rows", AppEngineFormats.OnNoRows(st.Text("ae_on_norows")));
+                    }
+                    else if (action.Type == "X" && action.SqlId.Length > 0)
+                    {
+                        // The XSLT is a SQL object of SQLTYPE 6 (read-only: XSLT actions aren't applied).
+                        var xslFiles = new List<string>();
+                        foreach (var variant in dataManager.GetSqlDefinitionVariants(action.SqlId, "6"))
+                        {
+                            string path = AppEngineLayout.XsltPath(program.AeId, stem, step.Name, variant);
+                            files.Add(new SyncFile(path, variant.Text));
+                            xslFiles.Add(path);
+                        }
+                        map.Set(xslFiles.Count == 1 ? "file" : "files", xslFiles.Count == 1 ? xslFiles[0] : xslFiles);
                     }
                     else if (action.Type == "C")
                     {
