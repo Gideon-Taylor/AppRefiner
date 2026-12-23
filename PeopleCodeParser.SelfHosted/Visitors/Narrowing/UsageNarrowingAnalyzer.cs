@@ -131,12 +131,6 @@ public sealed class UsageNarrowingAnalyzer : ScopedAstVisitor<object>
 
     // Inside an assignment, the base walks these nodes' children with its skip flag still set, so
     // nested calls and operators below them are never visited. Their uses are recorded up front.
-    public override void VisitObjectCreation(ObjectCreationNode node)
-    {
-        RecordUsesWithin(node);
-        base.VisitObjectCreation(node);
-    }
-
     public override void VisitObjectCreateShortHand(ObjectCreateShortHand node)
     {
         RecordUsesWithin(node);
@@ -147,12 +141,6 @@ public sealed class UsageNarrowingAnalyzer : ScopedAstVisitor<object>
     {
         RecordUsesWithin(node);
         base.VisitPartialShortHandAssignment(node);
-    }
-
-    public override void VisitInterpolatedString(InterpolatedStringNode node)
-    {
-        RecordUsesWithin(node);
-        base.VisitInterpolatedString(node);
     }
 
     private void RecordUsesWithin(AstNode node)

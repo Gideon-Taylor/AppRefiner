@@ -705,6 +705,32 @@ public abstract class ScopedAstVisitor<T> : AstVisitorBase
     }
 
     /// <summary>
+    /// Visits object creation - when called via Accept() after VisitExpressionAsRead, only the
+    /// created type is left to visit: the arguments have already been traversed
+    /// </summary>
+    public override void VisitObjectCreation(ObjectCreationNode node)
+    {
+        if (skipChildTraversal)
+        {
+            node.Type.Accept(this);
+            return;
+        }
+        base.VisitObjectCreation(node);
+    }
+
+    /// <summary>
+    /// Visits an interpolated expression - skip check prevents re-traversal when called via Accept()
+    /// </summary>
+    public override void VisitInterpolation(Interpolation node)
+    {
+        if (skipChildTraversal)
+        {
+            return;
+        }
+        base.VisitInterpolation(node);
+    }
+
+    /// <summary>
     /// Visits literals - skip check prevents re-traversal when called via Accept()
     /// </summary>
     public override void VisitLiteral(LiteralNode node)
@@ -1198,10 +1224,50 @@ public abstract class ScopedAstVisitor<T> : AstVisitorBase
                 }
                 break;
 
+            case ObjectCreationNode creation:
+                // All constructor arguments are read
+                foreach (var arg in creation.Arguments)
+                {
+                    VisitExpressionAsRead(arg);
+                }
+                // Allow other visitors to process (e.g., type inference) but skip re-traversal
+                previousSkip = skipChildTraversal;
+                skipChildTraversal = true;
+                try
+                {
+                    expression.Accept(this);
+                }
+                finally
+                {
+                    skipChildTraversal = previousSkip;
+                }
+                break;
+
+            case InterpolatedStringNode interpolated:
+                // Every interpolated expression is read
+                foreach (var part in interpolated.Parts)
+                {
+                    if (part is Interpolation { Expression: { } inner })
+                    {
+                        VisitExpressionAsRead(inner);
+                    }
+                }
+                // Allow other visitors to process (e.g., type inference) but skip re-traversal
+                previousSkip = skipChildTraversal;
+                skipChildTraversal = true;
+                try
+                {
+                    expression.Accept(this);
+                }
+                finally
+                {
+                    skipChildTraversal = previousSkip;
+                }
+                break;
+
             default:
-                // For unknown expression types, use the base visitor. UsageNarrowingAnalyzer
-                // overrides the nodes that fall through here to record nested uses, so adding a
-                // node type here means checking the analyzer.
+                // For unknown expression types, use the base visitor. Expressions nested below
+                // them are not visited, so a node type with nested expressions needs its own case.
                 previousSkip = skipChildTraversal;
                 skipChildTraversal = true;
                 try
