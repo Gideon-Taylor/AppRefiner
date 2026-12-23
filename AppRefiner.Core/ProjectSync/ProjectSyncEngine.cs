@@ -106,8 +106,9 @@ namespace AppRefiner.ProjectSync
                 ProjectObjectType.ServiceOperationHandler or ProjectObjectType.ServiceOperationVersion when FirstValue().Length > 0 =>
                     GenericDefinitions.ServiceOperation.PathFor(new[] { FirstValue() }),
                 ProjectObjectType.ServiceOperationRouting => "its service operation's file (integration_broker/service_operations/, PSIBRTNGDEFN rows)",
-                // A document's formats and generated schema are part of its document file.
+                // A document's formats, the documents it depends on and its generated schema are part of its document file.
                 ProjectObjectType.XmlDocument or ProjectObjectType.DocumentSchema or ProjectObjectType.JsonDocument or ProjectObjectType.HtmlDocument
+                    or ProjectObjectType.RelationalDocument or ProjectObjectType.DependencyDocument
                     when item.Keys.Count >= 3 =>
                     GenericDefinitions.Document.PathFor(item.Keys.Take(3).Select(k => k.Value?.Trim() ?? string.Empty).ToList()),
                 _ => null,
