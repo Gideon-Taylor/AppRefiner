@@ -156,6 +156,8 @@ namespace AppRefiner.Database.Models
         public int Format { get; init; }
         public int FormatLength { get; init; }
         public string DisplayFormat { get; init; } = string.Empty;
+        /// <summary>PSDBFIELD.FORMATFAMILY: the field format family of a custom-format field (blank for the others).</summary>
+        public string FormatFamily { get; init; } = string.Empty;
         public int UseEdit { get; init; }
         public int UseEdit2 { get; init; }
         public string ObjectOwnerId { get; init; } = string.Empty;
@@ -177,6 +179,7 @@ namespace AppRefiner.Database.Models
                 Format = DbValue.Int(r, "FORMAT"),
                 FormatLength = DbValue.Int(r, "FORMATLENGTH"),
                 DisplayFormat = DbValue.Text(r, "DISPFMTNAME"),
+                FormatFamily = DbValue.Text(r, "FORMATFAMILY"),
                 UseEdit = DbValue.Int(r, "USEEDIT"),
                 UseEdit2 = DbValue.Int(r, "USEEDIT2"),
                 ObjectOwnerId = DbValue.Text(r, "OBJECTOWNERID"),

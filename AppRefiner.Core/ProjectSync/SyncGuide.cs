@@ -185,7 +185,7 @@ Fields:
   whose size changed need building (altering).
 - Delete a field: delete its file. It must be off every record first: remove it from their `record.yaml`
   files and submit those with the delete.
-- Not applied: `format_length`, `display_format` (custom formats), `use_edit` (edits are set per
+- Not applied: `format_length`, `display_format` and `format_family` (custom formats), `use_edit` (edits are set per
   record, in `record.yaml`).
 
 Records:
