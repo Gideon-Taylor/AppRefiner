@@ -224,14 +224,15 @@ namespace AppRefiner.ProjectSync.Handlers
             foreach (var routing in rows.Rows("PSIBRTNGDEFN").OrderBy(r => r.Text("routingdefnname"), StringComparer.Ordinal))
             {
                 string name = routing.Text("routingdefnname") ?? string.Empty;
+                int localFlag = routing.Int("ib_localidflg") ?? 0;
                 result.Add(new YamlMap()
                     .Set("name", name)
                     .Set("generated", routing.FlagIfSet("generated"))
                     .Set("active", routing.Text("eff_status") is string s ? s == "A" : null)
                     .Set("version", routing.Text("versionname"))
                     .Set("type", RoutingType(routing.Text("rtngtype")))
-                    .Set("from", routing.Text("sendernodename"))
-                    .Set("to", routing.Text("receivernodename"))
+                    .Set("from", RoutingEnd(routing.Text("sendernodename"), (localFlag & 1) != 0))
+                    .Set("to", RoutingEnd(routing.Text("receivernodename"), (localFlag & 2) != 0))
                     .Set("method", routing.Text("ib_restmethod"))
                     .Set("connector", new YamlMap()
                         .Set("gateway", routing.Text("conngatewayid"))
@@ -240,7 +241,7 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("parameters", parameters.Where(p => p.Text("routingdefnname") == name)
                         .Select(p => p.Text("parametername")).OfType<string>().ToList())
                     .Set("description", routing.Text("descr") is string d && d != "GENERATED" ? d : null));
-                routing.Skip("descr", "ib_localidflg", "logmsgdtlflg", "ib_deliverymode", "ib_delayprocessing",
+                routing.Skip("descr", "logmsgdtlflg", "ib_deliverymode", "ib_delayprocessing",
                     "ib_arr_secure_ep", "ib_schema_details", "ib_synchnonblock", "ib_unorder_segment");
             }
 
@@ -256,6 +257,16 @@ namespace AppRefiner.ProjectSync.Handlers
             foreach (var p in parameters) p.Skip("versionname");
             return result;
         }
+
+        /// <summary>
+        /// A routing end as written: ~~LOCAL~~ when PSIBRTNGDEFN.IB_LOCALIDFLG marks it as the database's default
+        /// local node (bit 1 the sender, bit 2 the receiver), so the file is portable between databases whose
+        /// local nodes have different names; otherwise the stored node name (~~ANY~~ included).
+        /// </summary>
+        internal static string? RoutingEnd(string? node, bool isLocal) => isLocal && node != null ? LocalNode : node;
+
+        /// <summary>A routing end that is the database's default local node; apply resolves it.</summary>
+        internal const string LocalNode = "~~LOCAL~~";
 
         /// <summary>PSAUTHWS: permission lists with full access (4), others with their code.</summary>
         private static YamlMap? Security(IReadOnlyList<RowView> grants)
