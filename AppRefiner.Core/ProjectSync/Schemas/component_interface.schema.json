@@ -1,0 +1,206 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Component interface",
+  "description": "component_interfaces/<CI>/component_interface.yaml (PSBCDEFN, PSBCITEM), beside the CI's PeopleCode. User-defined methods are the functions in its Methods PeopleCode. Values named *_code are stored codes not decoded yet; keep them as they are. Read-only: AppRefiner doesn't apply changes to this file; change the definition in App Designer or PIA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "component_interface"
+  ],
+  "properties": {
+    "component_interface": {
+      "type": "string"
+    },
+    "display_name": {
+      "type": "string",
+      "description": "BCDISPLAYNAME when it differs from the name."
+    },
+    "description": {
+      "type": "string"
+    },
+    "long_description": {
+      "type": "string"
+    },
+    "component": {
+      "type": "string"
+    },
+    "market": {
+      "type": "string"
+    },
+    "menu": {
+      "type": "string"
+    },
+    "search_record": {
+      "type": "string"
+    },
+    "add_search_record": {
+      "type": "string"
+    },
+    "owner_id": {
+      "type": "string"
+    },
+    "standard_methods": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "Cancel",
+          "Create",
+          "Find",
+          "Get",
+          "Save"
+        ]
+      },
+      "description": "The standard methods enabled (BCSTDMETHODS)."
+    },
+    "standard_methods_other_bits": {
+      "type": "integer",
+      "description": "BCSTDMETHODS bits beyond the five standard methods."
+    },
+    "keys": {
+      "$ref": "#/definitions/keys"
+    },
+    "properties": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/item"
+      },
+      "description": "Properties at the CI level (PSBCITEM type 4 under PS_ROOT)."
+    },
+    "collections": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/collection"
+      },
+      "description": "Collections (scrolls), each with its properties and nested collections, in definition order."
+    },
+    "other_items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/item"
+      },
+      "description": "Items of other PSBCITEM types, with type_code."
+    },
+    "unattached_items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/item"
+      },
+      "description": "Items whose parent collection wasn't found."
+    }
+  },
+  "definitions": {
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "record": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "subrecord": {
+          "type": "string"
+        },
+        "read_only": {
+          "const": true
+        },
+        "comment": {
+          "type": "string"
+        },
+        "access_code": {
+          "type": "integer",
+          "description": "Raw BCACCESS when it is neither 1 (read/write) nor 2 (read-only)."
+        },
+        "type_code": {
+          "type": "integer",
+          "description": "Raw BCTYPE of an item that isn't a key, property or collection."
+        },
+        "parent": {
+          "type": "string",
+          "description": "For unattached_items: the parent collection named, which wasn't found."
+        }
+      }
+    },
+    "keys": {
+      "description": "Get, find and create keys (PSBCITEM types 1, 2 and 5).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "get": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/item"
+          }
+        },
+        "find": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/item"
+          }
+        },
+        "create": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/item"
+          }
+        }
+      }
+    },
+    "collection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "record": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "subrecord": {
+          "type": "string"
+        },
+        "read_only": {
+          "const": true
+        },
+        "comment": {
+          "type": "string"
+        },
+        "access_code": {
+          "type": "integer"
+        },
+        "level": {
+          "type": "integer",
+          "description": "Scroll level of the collection (BCSCROLL)."
+        },
+        "keys": {
+          "$ref": "#/definitions/keys"
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/item"
+          }
+        },
+        "collections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/collection"
+          }
+        },
+        "other_items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/item"
+          }
+        }
+      }
+    }
+  }
+}

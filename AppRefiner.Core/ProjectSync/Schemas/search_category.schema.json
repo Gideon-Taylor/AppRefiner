@@ -1,0 +1,139 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Search category",
+  "description": "search/categories/<NAME>.yaml (PSPTSF_SRCCAT and its field and facet tables): a Search Framework search category. Facet filter values and deployment state aren't included. Values named *_code are stored codes not decoded yet; keep them as they are. Read-only: AppRefiner doesn't apply changes to this file; change the definition in App Designer or PIA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "search_category"
+  ],
+  "properties": {
+    "search_category": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "global_search": {
+      "const": true
+    },
+    "display_type_code": {
+      "type": "string"
+    },
+    "advanced_show_common_fields": {
+      "type": "boolean"
+    },
+    "facets_show_common": {
+      "type": "boolean"
+    },
+    "show_related_actions": {
+      "const": true
+    },
+    "allow_duplicates_code": {
+      "type": "string"
+    },
+    "search_engine_code": {
+      "type": "string"
+    },
+    "node": {
+      "type": "string"
+    },
+    "menu": {
+      "type": "string"
+    },
+    "component": {
+      "type": "string"
+    },
+    "market": {
+      "type": "string"
+    },
+    "basic_search_page": {
+      "type": "string"
+    },
+    "advanced_search_page": {
+      "type": "string"
+    },
+    "app_class": {
+      "type": "string"
+    },
+    "owner_id": {
+      "type": "string"
+    },
+    "search_definitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "The search definitions it searches (PSPTSF_SRCCATAT)."
+    },
+    "display_fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "attribute": {
+            "type": "string"
+          },
+          "display_type_code": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "advanced_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sort_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "facets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "associated_facet": {
+            "type": "string"
+          },
+          "order_code": {
+            "type": "string"
+          },
+          "min_documents": {
+            "type": "integer"
+          },
+          "max_children": {
+            "type": "integer"
+          },
+          "display_count": {
+            "const": true
+          },
+          "multi_select": {
+            "const": true
+          },
+          "expanded_mode_code": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

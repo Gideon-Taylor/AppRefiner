@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "URL definition",
+  "description": "url_definitions/<URL_ID>.yaml (PSURLDEFN). The encryption key isn't written. Read-only: AppRefiner doesn't apply changes to this file; change the definition in App Designer or PIA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "url_id"
+  ],
+  "properties": {
+    "url_id": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string",
+      "description": "The URL, or a record:// location for attachments."
+    },
+    "comments": {
+      "type": "string"
+    },
+    "client_server_flag": {
+      "type": "string",
+      "description": "Raw ICLIENT_SERVERFLAG."
+    },
+    "owner_id": {
+      "type": "string"
+    }
+  }
+}

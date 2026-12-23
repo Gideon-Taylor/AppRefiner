@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Field format",
+  "description": "field_formats/<FAMILY>.yaml (PSFMTDEFN, PSFMTITEM). Values named *_code are stored codes not decoded yet; keep them as they are. Read-only: AppRefiner doesn't apply changes to this file; change the definition in App Designer or PIA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format_family"
+  ],
+  "properties": {
+    "format_family": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "format_type_code": {
+      "type": "integer"
+    },
+    "options_code": {
+      "type": "integer"
+    },
+    "punctuation": {
+      "type": "string",
+      "description": "Punctuation characters allowed (PUNCCHARSET)."
+    },
+    "display_length": {
+      "type": "integer"
+    },
+    "formats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "stored_name": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "stored_format": {
+            "type": "string"
+          },
+          "display_format": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "The family's formats (PSFMTITEM)."
+    }
+  }
+}

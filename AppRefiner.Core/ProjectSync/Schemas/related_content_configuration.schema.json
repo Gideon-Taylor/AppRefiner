@@ -1,0 +1,158 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Related content configuration",
+  "description": "related_content/content_references/<PORTAL>/<CREF>/<SERVICE>.<INSTANCE>.yaml (PSPTCSSRVCONF, PSPTCS_MAPFLDS): one related content service assigned to a content reference. Values named *_code are stored codes not decoded yet; keep them as they are. Read-only: AppRefiner doesn't apply changes to this file; change the definition in App Designer or PIA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "portal",
+    "content_reference",
+    "service",
+    "instance"
+  ],
+  "properties": {
+    "portal": {
+      "type": "string"
+    },
+    "content_reference": {
+      "type": "string"
+    },
+    "service": {
+      "type": "string"
+    },
+    "instance": {
+      "type": [
+        "integer",
+        "string"
+      ]
+    },
+    "label": {
+      "type": "string"
+    },
+    "page": {
+      "type": "string"
+    },
+    "sequence": {
+      "type": "integer"
+    },
+    "service_kind_code": {
+      "type": "string"
+    },
+    "category_code": {
+      "type": "string"
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "default": {
+      "const": true
+    },
+    "hide_from_search": {
+      "const": true
+    },
+    "security_option_code": {
+      "type": "string"
+    },
+    "handler": {
+      "type": "string"
+    },
+    "url_target_code": {
+      "type": "string"
+    },
+    "open_option_code": {
+      "type": "string"
+    },
+    "related_actions_menu": {
+      "const": true
+    },
+    "related_actions_menu_sequence": {
+      "type": "integer"
+    },
+    "main_menu": {
+      "const": true
+    },
+    "main_menu_sequence": {
+      "type": "integer"
+    },
+    "initially_minimized": {
+      "const": true
+    },
+    "embeddable": {
+      "const": true
+    },
+    "allow_personalize": {
+      "type": "boolean"
+    },
+    "magic_button": {
+      "const": true
+    },
+    "unit_of_work_service": {
+      "type": "string"
+    },
+    "master_template": {
+      "type": "string"
+    },
+    "app_class": {
+      "type": "string"
+    },
+    "record": {
+      "type": "string"
+    },
+    "field": {
+      "type": "string"
+    },
+    "component_event": {
+      "type": "string"
+    },
+    "component_record_event": {
+      "type": "string"
+    },
+    "processing_sequence_code": {
+      "type": "string"
+    },
+    "content": {
+      "type": "string"
+    },
+    "oprid": {
+      "type": "string"
+    },
+    "owner_id": {
+      "type": "string"
+    },
+    "mappings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "parameter": {
+            "type": "string"
+          },
+          "page": {
+            "type": "string"
+          },
+          "page_field": {
+            "type": "string",
+            "description": "Stored page field reference (level.record.field.number)."
+          },
+          "map_type_code": {
+            "type": "string"
+          },
+          "refresh_service": {
+            "const": true
+          },
+          "map_null_value": {
+            "const": true
+          },
+          "field_menu": {
+            "const": true
+          },
+          "field_menu_sequence": {
+            "type": "integer"
+          }
+        }
+      },
+      "description": "How the service's parameters are filled (PSPTCS_MAPFLDS)."
+    }
+  }
+}

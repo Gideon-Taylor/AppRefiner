@@ -1,0 +1,93 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Related content layout",
+  "description": "related_content/content_references/<PORTAL>/<CREF>/<MENU_ID>.layout.yaml (PSPTCS_MENU_TBL and its folders and links): a related content menu layout. Values named *_code are stored codes not decoded yet; keep them as they are. Read-only: AppRefiner doesn't apply changes to this file; change the definition in App Designer or PIA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "portal",
+    "content_reference",
+    "menu_id"
+  ],
+  "properties": {
+    "portal": {
+      "type": "string"
+    },
+    "content_reference": {
+      "type": "string"
+    },
+    "menu_id": {
+      "type": "string"
+    },
+    "menu_type_code": {
+      "type": "string"
+    },
+    "page": {
+      "type": "string"
+    },
+    "page_field": {
+      "type": "string"
+    },
+    "owner_id": {
+      "type": "string"
+    },
+    "folders": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/folder"
+      },
+      "description": "The menu's folders, nested, each with its services in order (PSPTCS_MNUFLDRS, PSPTCS_MNULINKS)."
+    },
+    "locations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "type": "string"
+          },
+          "page_field": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Where the menu shows (PSPTCS_MENULOC)."
+    }
+  },
+  "definitions": {
+    "folder": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "services": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "service": {
+                "type": "string"
+              },
+              "instance": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              }
+            }
+          }
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/folder"
+          }
+        }
+      }
+    }
+  }
+}

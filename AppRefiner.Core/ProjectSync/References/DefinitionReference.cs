@@ -56,6 +56,30 @@ namespace AppRefiner.ProjectSync.References
         ContentReference,
         /// <summary>Portal registry folder, as PORTAL:NAME.</summary>
         PortalFolder,
+        /// <summary>Component interface, by BCNAME.</summary>
+        ComponentInterface,
+        /// <summary>URL definition, by URL_ID.</summary>
+        UrlDefinition,
+        /// <summary>Field format family, by FORMATFAMILY.</summary>
+        FieldFormat,
+        /// <summary>Windows-client style, by STYLENAME (mixed case, may have spaces).</summary>
+        Style,
+        /// <summary>Color definition, by COLORNAME (mixed case).</summary>
+        Color,
+        /// <summary>Related content service definition, by PTCS_SERVICEID.</summary>
+        RelatedContentDefinition,
+        /// <summary>A content reference's related content settings, as PORTAL:CREF.</summary>
+        RelatedContentService,
+        /// <summary>A related content service assigned to a content reference, as PORTAL:CREF:SERVICE:INSTANCE.</summary>
+        RelatedContentConfiguration,
+        /// <summary>A related content menu layout, as PORTAL:CREF:MENU_ID.</summary>
+        RelatedContentLayout,
+        /// <summary>Search Framework attribute, by PTSF_SRCATTR_NAME.</summary>
+        SearchAttribute,
+        /// <summary>Search Framework search definition, by PTSF_SBO_NAME.</summary>
+        SearchDefinition,
+        /// <summary>Search Framework search category, by PTSF_SRCCAT_NAME.</summary>
+        SearchCategory,
     }
 
     /// <summary>
@@ -116,6 +140,28 @@ namespace AppRefiner.ProjectSync.References
             return parts.Length == 2 && parts[0].Length > 0 && parts[1].Length > 0 ? new[] { parts[0].ToUpperInvariant(), parts[1] } : null;
         }
 
+        /// <summary>
+        /// The keys of a name made of <paramref name="count"/> colon-separated parts (PORTAL:CREF[:...]), or null if it
+        /// has another number of parts or a blank one. The first part, a portal, is upper-cased; the rest are kept as typed
+        /// (content reference names can be mixed case).
+        /// </summary>
+        public static string[]? ColonKeys(string name, int count)
+        {
+            string[] parts = name.Split(':').Select(p => p.Trim()).ToArray();
+            if (parts.Length != count || parts.Any(p => p.Length == 0)) return null;
+            parts[0] = parts[0].ToUpperInvariant();
+            return parts;
+        }
+
+        /// <summary>How many colon-separated parts a kind's name has: 1 for a plain name, more for the related content kinds.</summary>
+        public static int NameParts(ReferenceKind kind) => kind switch
+        {
+            ReferenceKind.RelatedContentService => 2,
+            ReferenceKind.RelatedContentLayout => 3,
+            ReferenceKind.RelatedContentConfiguration => 4,
+            _ => 1,
+        };
+
         public static string KindName(ReferenceKind kind) => kind switch
         {
             ReferenceKind.AppClass => "App class",
@@ -146,6 +192,18 @@ namespace AppRefiner.ProjectSync.References
             ReferenceKind.AccessGroup => "Access group",
             ReferenceKind.ContentReference => "Content reference",
             ReferenceKind.PortalFolder => "Portal folder",
+            ReferenceKind.ComponentInterface => "Component interface",
+            ReferenceKind.UrlDefinition => "URL definition",
+            ReferenceKind.FieldFormat => "Field format",
+            ReferenceKind.Style => "Style",
+            ReferenceKind.Color => "Color",
+            ReferenceKind.RelatedContentDefinition => "Related content service definition",
+            ReferenceKind.RelatedContentService => "Related content settings",
+            ReferenceKind.RelatedContentConfiguration => "Related content configuration",
+            ReferenceKind.RelatedContentLayout => "Related content layout",
+            ReferenceKind.SearchAttribute => "Search attribute",
+            ReferenceKind.SearchDefinition => "Search definition",
+            ReferenceKind.SearchCategory => "Search category",
             _ => kind.ToString(),
         };
 

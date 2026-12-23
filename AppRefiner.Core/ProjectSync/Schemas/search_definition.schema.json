@@ -1,0 +1,375 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Search definition",
+  "description": "search/definitions/<NAME>.yaml (PSPTSF_SD and its attribute, security, component and attachment tables): a Search Framework search definition. Deployment state isn't included. Values named *_code are stored codes not decoded yet; keep them as they are. Read-only: AppRefiner doesn't apply changes to this file; change the definition in App Designer or PIA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "search_definition"
+  ],
+  "properties": {
+    "search_definition": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "source_type": {
+      "type": "string",
+      "description": "query, connected_query, or type_<code>."
+    },
+    "source": {
+      "type": "string",
+      "description": "The query or connected query indexed."
+    },
+    "title": {
+      "type": "string"
+    },
+    "body": {
+      "type": "string"
+    },
+    "keywords": {
+      "type": "string"
+    },
+    "content_url": {
+      "type": "string"
+    },
+    "image_url": {
+      "type": "string"
+    },
+    "last_update_field": {
+      "type": "string"
+    },
+    "delete_query": {
+      "type": "string"
+    },
+    "delete_url": {
+      "type": "string"
+    },
+    "delete_last_update_field": {
+      "type": "string"
+    },
+    "global_search": {
+      "const": true
+    },
+    "source_security": {
+      "const": true
+    },
+    "document_security": {
+      "const": true
+    },
+    "security_join": {
+      "const": true
+    },
+    "show_related_actions": {
+      "const": true
+    },
+    "feed": {
+      "type": "string"
+    },
+    "app_class": {
+      "type": "string"
+    },
+    "search_app_class": {
+      "type": "string"
+    },
+    "pre_processing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "app_engine": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        }
+      }
+    },
+    "post_processing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "app_engine": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        }
+      }
+    },
+    "data_preparation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "app_engine": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "staging": {
+          "type": "string"
+        },
+        "temp_table": {
+          "type": "string"
+        }
+      }
+    },
+    "access_group_filter_records": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "owner_id": {
+      "type": "string"
+    },
+    "attributes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "query_field": {
+            "type": "string"
+          },
+          "parent_query": {
+            "type": "string"
+          },
+          "attribute": {
+            "type": "string"
+          },
+          "index": {
+            "const": true
+          },
+          "display": {
+            "const": true
+          },
+          "attachment": {
+            "const": true
+          },
+          "clustered": {
+            "const": true
+          },
+          "faceted": {
+            "const": true
+          },
+          "encrypted": {
+            "const": true
+          },
+          "vector": {
+            "const": true
+          },
+          "date_separator": {
+            "type": "string",
+            "description": "When not /."
+          }
+        }
+      },
+      "description": "Query fields mapped to attributes, in order (PSPTSF_SD_ATTR)."
+    },
+    "record_attributes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "record": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "label_id": {
+            "type": "string"
+          },
+          "attribute": {
+            "type": "string"
+          },
+          "language_field": {
+            "const": true
+          },
+          "index": {
+            "const": true
+          },
+          "display": {
+            "const": true
+          },
+          "attachment": {
+            "const": true
+          },
+          "clustered": {
+            "const": true
+          },
+          "faceted": {
+            "const": true
+          },
+          "encrypted": {
+            "const": true
+          },
+          "vector": {
+            "const": true
+          },
+          "date_separator": {
+            "type": "string",
+            "description": "When not /."
+          }
+        }
+      },
+      "description": "Record fields mapped to attributes (PSPTSF_SRCHATTR)."
+    },
+    "attribute_hierarchy": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "query_field": {
+            "type": "string"
+          },
+          "parent_query": {
+            "type": "string"
+          },
+          "parent_field": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "source_security_entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type_code": {
+            "type": "string"
+          },
+          "privilege_code": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "document_security_attributes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "attribute": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "query_field": {
+            "type": "string"
+          },
+          "privilege_code": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "document_security_app_class": {
+      "type": "string"
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "component": {
+            "type": "string"
+          },
+          "market": {
+            "type": "string"
+          },
+          "criteria": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source_type": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "attachments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type_code": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "url_id_type_code": {
+            "type": "string"
+          },
+          "url_id": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "query_url_field": {
+            "type": "string"
+          },
+          "file_path": {
+            "type": "string"
+          },
+          "query_path_field": {
+            "type": "string"
+          },
+          "query_file_field": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "templates": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

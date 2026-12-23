@@ -1,0 +1,85 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Style",
+  "description": "styles/<STYLE>.yaml (PSSTYLEDEFN): a Windows-client style, not a style sheet. Values named *_code are stored codes not decoded yet; keep them as they are. Read-only: AppRefiner doesn't apply changes to this file; change the definition in App Designer or PIA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "style"
+  ],
+  "properties": {
+    "style": {
+      "type": "string"
+    },
+    "colors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "standard": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "background": {
+              "type": "string",
+              "description": "A color definition name (colors/)."
+            },
+            "foreground": {
+              "type": "string"
+            }
+          }
+        },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "background": {
+              "type": "string",
+              "description": "A color definition name (colors/)."
+            },
+            "foreground": {
+              "type": "string"
+            }
+          }
+        },
+        "override": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "background": {
+              "type": "string",
+              "description": "A color definition name (colors/)."
+            },
+            "foreground": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "font": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "face": {
+          "type": "string"
+        },
+        "height": {
+          "type": "integer",
+          "description": "Stored font height (negative: character height in pixels)."
+        },
+        "weight_code": {
+          "type": "integer"
+        },
+        "slant_code": {
+          "type": "integer"
+        },
+        "underline_code": {
+          "type": "integer"
+        },
+        "strikeout_code": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}
