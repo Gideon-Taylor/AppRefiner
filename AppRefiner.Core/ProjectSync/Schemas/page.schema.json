@@ -81,7 +81,7 @@
     "page_size": {
       "type": "string",
       "pattern": "^(windows_640x480|windows_800x600|custom|auto|portal_800x600|no_portal_800x600|no_portal_1024x768|portal_1024x768|homepage_240|homepage_490|code_[0-9]+)$",
-      "description": "Page Size on App Designer's Use tab (the size bits of PSPNLDEFN.PNLUSE). auto is a secondary page's size. Left out on a new page: custom when size is given; else portal_800x600 on a standard page or subpage, auto on a secondary page, custom on a fluid page. Changed on an existing page (size stays as the file gives it); left out of a file that had it, it stays as stored. code_N is a stored combination with no name: only shown, not set from a file."
+      "description": "Page Size on App Designer's Use tab (the size bits of PSPNLDEFN.PNLUSE). auto is a secondary page's size. Left out on a new page: custom when size is given; else portal_800x600 on a standard page, auto on a secondary page, custom (sized to its controls) on a subpage or a fluid page. Changed on an existing page (size stays as the file gives it); left out of a file that had it, it stays as stored. code_N is a stored combination with no name: only shown, not set from a file."
     },
     "ok_cancel_buttons": {
       "type": "boolean",

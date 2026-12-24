@@ -70,8 +70,11 @@ namespace AppRefiner.ProjectSync.Handlers
         /// <summary>Whether a page of this type has OK &amp; Cancel buttons and a Close Box when its file doesn't say: a secondary page does.</summary>
         public static bool ButtonsByDefault(int pnlType) => pnlType == 2;
 
-        /// <summary>The page size a new page of this type gets when its file gives neither <c>page_size</c> nor <c>size</c> (a fluid page: custom).</summary>
-        public static string DefaultSize(int pnlType, bool fluid) => fluid ? Custom : pnlType == 2 ? Auto : Portal800;
+        /// <summary>
+        /// The page size a new page of this type gets when its file gives neither <c>page_size</c> nor <c>size</c>: a standard
+        /// page App Designer's portal_800x600, a secondary page auto, a subpage and a fluid page custom (sized to their controls).
+        /// </summary>
+        public static string DefaultSize(int pnlType, bool fluid) => fluid ? Custom : pnlType == 2 ? Auto : pnlType == 0 ? Portal800 : Custom;
 
         private static readonly string[] Types =
         {

@@ -627,9 +627,9 @@ whose dependency is in your other files waits for it. Review applies them in thi
    `horizontal_rule`. `label:` replaces the field's label. A `push_button` is a button; `style: hyperlink`
    makes it a link. Leave `level` out: nesting sets it. A `drop_down` on a field with a prompt table (and
    no translate values) lists that table's rows: give `prompt_field:`, the table's field it shows (`DESCR`).
-   The page's Use tab: `page_size` is `portal_800x600` (570 x 330) on a new standard page or subpage that
-   gives neither it nor `size:`, and `custom` when only `size:` is given; `page_size: auto` is a secondary
-   page's size, and what a new one gets. `adjust_layout_for_hidden_fields: true` is for any page.
+   The page's Use tab: `page_size` is `portal_800x600` (570 x 330) on a new standard page that
+   gives neither it nor `size:`, and `custom` when only `size:` is given; a new subpage is `custom`, sized
+   to its controls; `page_size: auto` is a secondary page's size, and what a new one gets. `adjust_layout_for_hidden_fields: true` is for any page.
    `ok_cancel_buttons`, `close_box` and `disable_modal_display_unless_domodal: true` are for secondary
    pages: a secondary page has both buttons unless the file says `false`. `popup_menu:` names a popup menu,
    on the page or on a control.
