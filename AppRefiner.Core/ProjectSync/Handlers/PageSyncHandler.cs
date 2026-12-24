@@ -10,8 +10,8 @@ namespace AppRefiner.ProjectSync.Handlers
     /// a tree (what code can reach: fields, grids and their columns, buttons and where they go,
     /// names for GetGrid / GetPageField), plus the components that use the page and where it sits
     /// in each one's buffer. Each control's position is written as <c>at: [left, top]</c> and
-    /// <c>size: [width, height]</c> in absolute page pixels (what PSPNLFIELD stores); fonts and
-    /// styles are left out.
+    /// <c>size: [width, height]</c> in absolute page pixels (what PSPNLFIELD stores); fonts are left out.
+    /// The page's Use tab (PNLUSE) is written by name (<see cref="PageUse"/>).
     /// <para>
     /// Nesting: grids, scroll areas and scroll bars contain the controls after them at a deeper
     /// level (as the component structure counts them); frames and group boxes contain the
@@ -65,9 +65,14 @@ namespace AppRefiner.ProjectSync.Handlers
             extensions = fluid ? Extensions(page, dataManager) : new();
 
             int width = DbValue.Int(d, "PANELRIGHT"), height = DbValue.Int(d, "PANELBOTTOM");
+            // The Use tab. page_size is always written; the two button keys only when they aren't what the page type has
+            // by default (a secondary page has both, the others neither); bit 4096 has no name and isn't written.
+            int pnlType = DbValue.Int(d, "PNLTYPE"), pnlUse = DbValue.Int(d, "PNLUSE");
+            bool buttonsByDefault = PageUse.ButtonsByDefault(pnlType);
+            bool okCancel = (pnlUse & PageUse.NoOkCancelButtons) == 0, closeBox = (pnlUse & PageUse.NoCloseBox) == 0;
             var doc = new YamlMap()
                 .Set("page", page)
-                .Set("type", PageType(DbValue.Int(d, "PNLTYPE")))
+                .Set("type", PageUse.PageType(pnlType))
                 .Set("fluid", fluid ? true : null)
                 .Set("fluid_style", fluid ? DbValue.Text(d, FluidStyles.PageColumns[0].Column) : null)
                 .Set("fluid_styles", fluid ? FormFactorStyles(FluidStyles.PageColumns.Skip(1).Select(c => DbValue.Text(d, c.Column)).ToArray()) : null)
@@ -76,6 +81,12 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("long_description", DbValue.LongText(d, "DESCRLONG"))
                 .Set("style_sheet", DbValue.Text(d, "STYLESHEETNAME"))
                 .Set("deferred_processing", DbValue.Int(d, "DEFERPROC") == 1 ? true : null)
+                .Set("page_size", PageUse.SizeText(pnlUse))
+                .Set("ok_cancel_buttons", okCancel != buttonsByDefault ? (object)okCancel : null)
+                .Set("close_box", closeBox != buttonsByDefault ? (object)closeBox : null)
+                .Set("adjust_layout_for_hidden_fields", (pnlUse & PageUse.AdjustLayoutForHiddenFields) != 0 ? true : null)
+                .Set("disable_modal_display_unless_domodal", (pnlUse & PageUse.DisableModalDisplayUnlessDoModal) != 0 ? true : null)
+                .Set("popup_menu", DbValue.Text(d, "POPUPMENU"))
                 .Set("size", width > 0 && height > 0 ? new YamlMap().Set("width", width).Set("height", height) : null)
                 .Set("owner_id", DbValue.Text(d, "OBJECTOWNERID"))
                 .Set("used_by", usedBy)
@@ -124,15 +135,6 @@ namespace AppRefiner.ProjectSync.Handlers
             return key.Value?.Trim() ?? string.Empty;
         }
 
-        /// <summary>PSPNLDEFN.PNLTYPE: 0 standard, 1 subpage, 2 secondary.</summary>
-        private static string PageType(int type) => type switch
-        {
-            0 => "standard",
-            1 => "subpage",
-            2 => "secondary",
-            var other => $"code_{other}",
-        };
-
         // ------------------------------------------------------------------ controls
 
         // PSPNLFIELD.FIELDTYPE, from App Designer examples across a whole database.
@@ -167,6 +169,16 @@ namespace AppRefiner.ProjectSync.Handlers
         private static bool IsBox(int type) => type is 1 or 2;
 
         private const int DisplayOnly = 1, Invisible = 2, DisplayControl = 8, Related = 16;
+
+        /// <summary>DSPLFORMAT bits of what a drop-down's list shows (translate long 0x40000, short 0x20000): they follow prompt_field, so display_format_code leaves them out.</summary>
+        public const int DropDownListBits = 0x40000 | 0x20000;
+
+        /// <summary>
+        /// The DSPLFORMAT a new control of this page.yaml type gets (<see cref="PageControlDefaults.ByType"/>), 0 for a type with
+        /// none: <c>display_format_code</c> is written, and applied, only when the stored value isn't this.
+        /// </summary>
+        public static int DefaultDisplayFormat(string type) =>
+            PageControlDefaults.ByType.TryGetValue(type, out var defaults) && defaults.TryGetValue("DsplFormat", out var format) ? Convert.ToInt32(format) : 0;
 
         private sealed class Control
         {
@@ -319,7 +331,9 @@ namespace AppRefiner.ProjectSync.Handlers
 
             var map = new YamlMap();
             map[type] = value; // the key says what it is, even with nothing to name it by
-            if (pageFieldName.Length > 0 && pageFieldName != value) map.Set("name", pageFieldName);
+            // The page field name. On a scroll, subpage or secondary page it is written even when it is the value above: left
+            // out, a rebuilt control would have none (a grid named for its record, a subpage named for its page).
+            if (pageFieldName.Length > 0 && (pageFieldName != value || IsScroll(c.Type) || c.Type is 11 or 18)) map.Set("name", pageFieldName);
             // Absolute page pixels. Grid columns sit at 0,0 (the grid places them): size only, [width, row height].
             // Static text, check boxes and radio buttons store no size (right = bottom = 0).
             if (c.Positioned) map.Set("at", new FlowList(c.Left, c.Top));
@@ -327,6 +341,8 @@ namespace AppRefiner.ProjectSync.Handlers
             if (c.Type != 0) map.Set("label", label); // static text's text is its value
             if (fromCatalog) map.Set("message_set", messageSet).Set("message_number", messageNumber);
             if (IsScroll(c.Type)) map.Set("level", c.Level).Set("record", record);
+            // The scroll's occurs count at its own level (the controls inside carry a copy, which isn't written).
+            if (IsScroll(c.Type) && c.Level is >= 1 and <= 3 && c.Int($"OCCURSCOUNT{c.Level}") is > 1 and var rows) map.Set("rows", rows);
             if (c.Type == 11) map.Set("record", record); // subpage record substitution
             if (c.Type == 25 && field == null) map.Set("record", record); // HTML area placed under a record without a field
 
@@ -334,12 +350,21 @@ namespace AppRefiner.ProjectSync.Handlers
             map.Set("display_only", (use & DisplayOnly) != 0 ? true : null)
                .Set("invisible", (use & Invisible) != 0 ? true : null)
                .Set("display_control", (use & DisplayControl) != 0 ? true : null);
+            // SECUREINVISIBLE is the inverse of "Modifiable by JavaScript" under Invisible: 1 (not modifiable) is App Designer's default.
+            if ((use & Invisible) != 0 && DbValue.NullableInt(c.Row, "SECUREINVISIBLE") == 0) map.Set("invisible_modifiable_by_javascript", true);
             if ((use & Related) != 0) map.Set("related_to", Associated(c, allTop));
             int known = DisplayOnly | Invisible | DisplayControl | Related
                         | (IsScroll(c.Type) || IsBox(c.Type) ? 0x8000000 | 0x4000000 : 0)   // container style bits
                         | (c.Type is 13 or 26 or 29 ? 0x80000 : 0);                          // seen on every row of these
             if ((use & ~known) != 0) map.Set("field_use_code", use & ~known);
 
+            if (DbValue.NullableInt(c.Row, "DEFERPROC") == 0) map.Set("deferred_processing", false);
+            if (DbValue.NullableInt(c.Row, "DSPLFORMAT") is int format)
+            {
+                int mask = c.Type == 5 ? ~DropDownListBits : ~0;
+                if ((format & mask) != (DefaultDisplayFormat(type) & mask)) map.Set("display_format_code", format & mask);
+            }
+            map.Set("field_style", c.Text("FIELDSTYLE")).Set("label_style", c.Text("LABELSTYLE")).Set("popup_menu", c.Text("POPUPMENU"));
             if (c.Type == 5 && c.Text("PROMPTFIELD") is { Length: > 0 } promptField) map.Set("prompt_field", promptField);
             if (c.Type == 7) map.Set("on_value", c.Text("ONVALUE")).Set("off_value", c.Text("OFFVALUE"));
             if (c.Type == 8) map.Set("value", c.Text("ONVALUE"));
