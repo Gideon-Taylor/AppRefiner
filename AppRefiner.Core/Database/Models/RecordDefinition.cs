@@ -21,6 +21,8 @@ namespace AppRefiner.Database.Models
         public string RelatedLanguageRecName { get; init; } = string.Empty;
         public string QuerySecurityRecName { get; init; } = string.Empty;
         public string AuditRecName { get; init; } = string.Empty;
+        /// <summary>PSRECDEFN.OPTDELRECNAME: the optimization delete record.</summary>
+        public string OptDelRecName { get; init; } = string.Empty;
         public string SetControlField { get; init; } = string.Empty;
         public string ObjectOwnerId { get; init; } = string.Empty;
         public List<RecordFieldDefinition> Fields { get; } = new();
@@ -49,6 +51,7 @@ namespace AppRefiner.Database.Models
                 RelatedLanguageRecName = DbValue.Text(r, "RELLANGRECNAME"),
                 QuerySecurityRecName = DbValue.Text(r, "QRYSECRECNAME"),
                 AuditRecName = DbValue.Text(r, "AUDITRECNAME"),
+                OptDelRecName = DbValue.Text(r, "OPTDELRECNAME"),
                 SetControlField = DbValue.Text(r, "SETCNTRLFLD"),
                 ObjectOwnerId = DbValue.Text(r, "OBJECTOWNERID"),
             };
@@ -72,6 +75,8 @@ namespace AppRefiner.Database.Models
                     DefaultRecName = DbValue.Text(row, "DEFRECNAME"),
                     DefaultFieldName = DbValue.Text(row, "DEFFIELDNAME"),
                     SetControlField = DbValue.Text(row, "SETCNTRLFLD"),
+                    CurCtlFieldName = DbValue.Text(row, "CURCTLFIELDNAME"),
+                    CurrCtlUse = DbValue.Int(row, "CURRCTLUSE"),
                     LabelId = DbValue.Text(row, "LABEL_ID"),
                     IsSubrecord = isSubrecord,
                     FieldType = type == null ? null : DbValue.NullableInt(type, "FIELDTYPE"),
@@ -128,6 +133,10 @@ namespace AppRefiner.Database.Models
         public string DefaultRecName { get; init; } = string.Empty;
         public string DefaultFieldName { get; init; } = string.Empty;
         public string SetControlField { get; init; } = string.Empty;
+        /// <summary>PSRECFIELD.CURCTLFIELDNAME: the field holding this amount's currency code.</summary>
+        public string CurCtlFieldName { get; init; } = string.Empty;
+        /// <summary>PSRECFIELD.CURRCTLUSE: 1 an amount with a currency control field, 2 a currency code another field names, 0 neither.</summary>
+        public int CurrCtlUse { get; init; }
         public string LabelId { get; init; } = string.Empty;
         public bool IsSubrecord { get; init; }
         /// <summary>PSDBFIELD.FIELDTYPE; null for a subrecord (no PSDBFIELD row).</summary>

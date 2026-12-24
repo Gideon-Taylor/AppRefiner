@@ -216,8 +216,15 @@ Records:
   and subrecords have none.
 - Change a record: the `fields` list order is the record's field order. You can add, remove and
   reorder fields and subrecords (`subrecord: true`), and change a field's flags, `prompt_table`,
-  `default_value` / `default_from`, `set_control_field` and `label_id`, and the record's `description`,
-  `long_description` and related records.
+  `default_value` / `default_from`, `set_control_field`, `currency_control_field` and `label_id`, and the
+  record's `description`, `long_description` and related records (`optimization_delete_record` among them).
+- `optimization_delete_record` is the record's optimization delete record: one that exists, or one whose
+  `record.yaml` you submit too. The optimization trigger flag isn't in the file: saving the record sets it
+  when there's a delete record and clears it when there's none.
+- `currency_control_field` on an amount field names the field of the same record that holds its currency
+  code. The currency use code follows from `currency_control_field` (1 on the amount, 2 on the field it
+  names, which you don't mark); `currency_control_use_code` appears only on rows that don't fit, with the
+  stored code, and is applied as given.
 - Delete a record: delete its `record.yaml` (and `view.sql`). Refused while pages, components, other
   records or record PeopleCode use it.
 - Every field on a record must exist, or be created by a `fields/<FIELD>.yaml` you submit too. A field's
