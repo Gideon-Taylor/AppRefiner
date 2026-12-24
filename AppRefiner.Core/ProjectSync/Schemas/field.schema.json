@@ -9,7 +9,7 @@
     "field": { "type": "string", "pattern": "^[A-Z0-9_#@$]+$" },
     "type": {
       "anyOf": [
-        { "enum": ["char", "long", "number", "signed_number", "date", "time", "datetime", "image", "image_ref"] },
+        { "enum": ["char", "long", "number", "signed_number", "date", "time", "datetime", "image", "image_ref", "attachment"], "description": "image, image_ref and attachment fields aren't created from a file, and a field's type never changes. attachment is App Designer's Attachment field type (stored as an image field with image format 16)." },
         { "type": "string", "pattern": "^fieldtype_[0-9]+$" }
       ]
     },
@@ -19,6 +19,13 @@
     "format_length": { "type": "integer", "description": "Not applied from the file." },
     "display_format": { "type": "string", "description": "Custom format's display format; not applied from the file." },
     "format_family": { "type": "string", "description": "Custom format's field format family (field_formats/<FAMILY>.yaml); not applied from the file." },
+    "image_format": {
+      "description": "An image field's format (PSDBFIELD.IMAGE_FMT): bmp, cut, dib, eps, gif, jpg, pct, pcx, rle, tga, png, svg; any other stored code as code_N. Not applied from the file: it is set in the field's properties in App Designer.",
+      "anyOf": [
+        { "enum": ["bmp", "cut", "dib", "eps", "gif", "jpg", "pct", "pcx", "rle", "tga", "png", "svg"] },
+        { "type": "string", "pattern": "^code_[0-9]+$" }
+      ]
+    },
     "description": { "type": "string", "description": "Long description." },
     "owner_id": { "type": "string", "description": "Owner ID (a translate value of OBJECTOWNERID, e.g. PPT); applied on create and change." },
     "labels": {

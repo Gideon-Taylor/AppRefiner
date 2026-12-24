@@ -47,6 +47,23 @@ namespace AppRefiner.ProjectSync
         }
     }
 
+    /// <summary>
+    /// Text written as a literal block (<c>html: |-</c>) where a map's value is long text; reads back as a string. The
+    /// emitter falls back to a quoted scalar when the text can't be a block (a line that ends in a space, a control character).
+    /// </summary>
+    internal sealed class LiteralText : IYamlConvertible
+    {
+        private readonly string text;
+
+        public LiteralText(string text) => this.text = text;
+
+        public void Read(IParser parser, Type expectedType, ObjectDeserializer nestedObjectDeserializer) =>
+            throw new NotSupportedException("LiteralText is only written.");
+
+        public void Write(IEmitter emitter, ObjectSerializer nestedObjectSerializer) =>
+            emitter.Emit(new Scalar(null, null, text, text.Contains('\n') ? ScalarStyle.Literal : ScalarStyle.Any, true, false));
+    }
+
     /// <summary>Numbers written as a flow sequence (<c>at: [20, 36]</c>); reads back as any int list.</summary>
     internal sealed class FlowList : List<int>
     {

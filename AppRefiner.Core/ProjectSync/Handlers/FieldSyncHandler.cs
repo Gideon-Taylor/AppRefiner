@@ -61,6 +61,28 @@ namespace AppRefiner.ProjectSync.Handlers
             _ => $"fieldtype_{fieldType}",
         };
 
+        /// <summary>PSDBFIELD.IMAGE_FMT of an Attachment field (FIELDTYPE 8, as an image field has): App Designer's own field type.</summary>
+        public const int AttachmentFormat = 16;
+
+        /// <summary>A field's type word: <see cref="TypeName(int)"/>, with an image field whose IMAGE_FMT is 16 as <c>attachment</c>.</summary>
+        public static string TypeName(int fieldType, int imageFormat) =>
+            fieldType == 8 && imageFormat == AttachmentFormat ? "attachment" : TypeName(fieldType);
+
+        private static readonly string?[] ImageFormats = { null, "bmp", "cut", "dib", "eps", "gif", "jpg", "pct", "pcx", "rle", "tga" };
+
+        /// <summary>
+        /// PSDBFIELD.IMAGE_FMT by name: bmp 1, cut 2, dib 3, eps 4, gif 5, jpg 6, pct 7, pcx 8, rle 9, tga 10, png 17, svg 18;
+        /// any other code as <c>code_N</c>. Null for 0 (not an image field) and 16 (an attachment field: its type says so).
+        /// </summary>
+        public static string? ImageFormatName(int imageFormat) => imageFormat switch
+        {
+            0 or AttachmentFormat => null,
+            >= 1 and <= 10 => ImageFormats[imageFormat],
+            17 => "png",
+            18 => "svg",
+            _ => $"code_{imageFormat}",
+        };
+
         /// <summary>Compact type for record files: <c>char(10)</c>, <c>number(5,2)</c>, <c>date</c>.</summary>
         internal static string TypeText(int fieldType, int length, int decimals) => fieldType switch
         {
@@ -77,7 +99,8 @@ namespace AppRefiner.ProjectSync.Handlers
             return new FieldDocument
             {
                 Field = field.FieldName,
-                Type = TypeName(field.FieldType),
+                Type = TypeName(field.FieldType, field.ImageFormat),
+                ImageFormat = field.FieldType == 8 ? ImageFormatName(field.ImageFormat) : null,
                 Length = hasLength ? field.Length : null,
                 Decimals = numeric ? field.DecimalPos : null,
                 Format = field.Format,
@@ -121,6 +144,8 @@ namespace AppRefiner.ProjectSync.Handlers
         public string? DisplayFormat { get; set; }
         /// <summary>The custom format's family (field_formats/&lt;FAMILY&gt;.yaml); not applied from the file.</summary>
         public string? FormatFamily { get; set; }
+        /// <summary>An image field's format (PSDBFIELD.IMAGE_FMT by name, <see cref="FieldSyncHandler.ImageFormatName"/>); not applied from the file.</summary>
+        public string? ImageFormat { get; set; }
         [YamlMember(ScalarStyle = ScalarStyle.Literal)]
         public string? Description { get; set; }
         public string? OwnerId { get; set; }

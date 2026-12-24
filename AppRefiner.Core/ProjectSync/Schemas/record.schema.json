@@ -27,6 +27,11 @@
       "pattern": "^[A-Z0-9_#@$]+$",
       "description": "Tables and temporary tables only: the tablespace the table is built in (PSRECTBLSPC; upper case, one of PSTBLSPCCAT's spaces, find_definitions kind tablespace). Left out of a new table, the review window's choice is used (PTAPP by default). Changing it on an existing table needs a rebuild (Alter); leaving it out keeps the current one. Never on views, derived records or subrecords."
     },
+    "ddl_parameters": {
+      "type": "array",
+      "description": "The record's DDL parameter overrides (PSRECDDLPARM), by platform then name. Kept as stored. Don't edit: they are set in App Designer (Tools > Data Administration > Record DDL), and a new record doesn't get them from the file.",
+      "items": { "$ref": "#/definitions/ddl_parameter" }
+    },
     "owner_id": { "type": "string", "description": "OBJECTOWNERID." },
     "view_sql": {
       "type": "array",
@@ -79,7 +84,7 @@
         "subrecord": { "const": true, "description": "This entry is a subrecord, not a field." },
         "type": {
           "type": "string",
-          "description": "The field's type, for reference (it belongs to the field definition): char(n), long, long(n), number(n,d), signed_number(n,d), date, time, datetime, image, image_ref.",
+          "description": "The field's type, for reference (it belongs to the field definition): char(n), long, long(n), number(n,d), signed_number(n,d), date, time, datetime, image, image_ref (an attachment field shows as image here).",
           "pattern": "^(char\\([0-9]+\\)|long(\\([0-9]+\\))?|(number|signed_number)\\([0-9]+,[0-9]+\\)|date|time|datetime|image|image_ref|fieldtype_[0-9]+)$"
         },
         "key": { "const": true },
@@ -122,11 +127,35 @@
         "unique": { "const": true },
         "active": { "type": "boolean" },
         "clustered": { "const": true },
+        "custom_order": { "const": true, "description": "The index's key order was set by hand (PSINDEXDEFN.CUSTKEYORDER 1) instead of following the record's field order. Kept as stored. Don't edit: it is set in App Designer (Tools > Data Administration > Indexes, Custom Order), and a new record's key index follows its fields." },
         "keys": {
           "type": "array",
           "description": "Key fields in order; a ' desc' suffix marks a descending key.",
           "items": { "type": "string", "pattern": "^[A-Z0-9_#@$]+( desc)?$" }
+        },
+        "ddl_parameters": {
+          "type": "array",
+          "description": "The index's DDL parameter overrides (PSIDXDDLPARM), by platform then name. Kept as stored. Don't edit: they are set in App Designer (Tools > Data Administration > Indexes, Edit DDL).",
+          "items": { "$ref": "#/definitions/ddl_parameter" }
         }
+      }
+    },
+    "ddl_parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "name", "value"],
+      "description": "One DDL parameter override. Kept as stored. Don't edit.",
+      "properties": {
+        "platform": {
+          "description": "The database platform the override is for (PLATFORMID by name).",
+          "anyOf": [
+            { "enum": ["sqlbase", "db2", "oracle", "informix", "db2_unix", "allbase", "sybase", "microsoft", "db2_400"] },
+            { "type": "string", "pattern": "^code_[0-9]+$" }
+          ]
+        },
+        "name": { "type": "string", "description": "The parameter (PARMNAME), e.g. INIT, NEXT." },
+        "value": { "type": "string", "description": "Its value (PARMVALUE), as text." },
+        "sizing_set": { "type": "integer", "description": "SIZINGSET, written only when it isn't 0." }
       }
     }
   }

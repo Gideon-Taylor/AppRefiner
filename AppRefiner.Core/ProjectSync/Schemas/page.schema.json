@@ -260,7 +260,11 @@
         },
         "html_area": {
           "type": "string",
-          "description": "REC.FIELD whose value is the HTML, or its label. Not created from a file."
+          "description": "REC.FIELD whose value is the HTML, or its label; '' when it has constant text and no label (see html). Not created from a file."
+        },
+        "html": {
+          "type": "string",
+          "description": "An html_area's constant text (PSPNLHTMLAREA.HTMLAREA), whole, as a literal block; line breaks are LF. Only on an html_area bound to no record or field. Changed on an existing html_area: the new text replaces the stored one. Taken out of a file that had it, it stays as stored. Not created from a file (an html_area isn't)."
         },
         "scroll_area": {
           "type": "string",
@@ -466,6 +470,10 @@
         "dynamic_url": {
           "const": true,
           "description": "The URL comes from the bound field's value. Not created or changed from a file."
+        },
+        "new_window": {
+          "const": true,
+          "description": "A link button (action: external_link or internal_link) opens in a new window (PSPNLFIELD.OPENNEWWINDOW 1). Left out: it opens in the same window. Changed on an existing link button: added it is turned on, taken out it is turned off. Not created from a file (a link button isn't)."
         },
         "to": {
           "type": "object",
