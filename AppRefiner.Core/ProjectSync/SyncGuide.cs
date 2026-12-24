@@ -630,8 +630,9 @@ whose dependency is in your other files waits for it. Review applies them in thi
    `label_type: long` or `short` follows the field's label and its translations, and `label_id` picks a
    label other than the field's default; under them `label:` is the text that label gives, not a setting
    (set `label_type: text` to give your own text). `none` hides the label. `xlat_long` and `xlat_short`
-   are a radio button's translate value; `image` and `message` are set in App Designer. A `push_button`
-   is a button; `style: hyperlink` makes it a link. Leave `level` out: nesting sets it. A `drop_down` on
+   are a radio button's translate value; `image` and `message` are set in App Designer (a new control
+   copied with one gets its type's default label). A `group_box: REC.FIELD` with `long` or `short`
+   follows that field's label. A `push_button` is a button; `style: hyperlink` makes it a link. Leave `level` out: nesting sets it. A `drop_down` on
    a field with a prompt table (and no translate values) lists that table's rows: give `prompt_field:`,
    the table's field it shows (`DESCR`).
    The page's Use tab: `page_size` is `portal_800x600` (570 x 330) on a new standard page that
