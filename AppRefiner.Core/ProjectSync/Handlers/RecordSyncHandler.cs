@@ -115,6 +115,18 @@ namespace AppRefiner.ProjectSync.Handlers
             return byIndex;
         }
 
+        /// <summary>
+        /// The PSRECFIELD.CURRCTLUSE a field's currency control implies: 1 when it names a currency control field (it's an
+        /// amount), else 2 when another field of the record names it (it's a currency code), else 0. Sync writes
+        /// <c>currency_control_use_code</c> only where the stored use isn't this; apply sets this unless the file gives one.
+        /// </summary>
+        public static int ImpliedCurrencyUse(string field, string controlField, IEnumerable<string> controlFieldsOfTheRecord)
+        {
+            if (!string.IsNullOrWhiteSpace(controlField)) return 1;
+            string name = (field ?? string.Empty).Trim();
+            return name.Length > 0 && controlFieldsOfTheRecord.Any(c => string.Equals((c ?? string.Empty).Trim(), name, StringComparison.OrdinalIgnoreCase)) ? 2 : 0;
+        }
+
         /// <summary>SQL view, dynamic view, query view.</summary>
         private static bool HasViewText(int recType) => recType is 1 or 5 or 6;
 
@@ -158,6 +170,7 @@ namespace AppRefiner.ProjectSync.Handlers
             RelatedLanguageRecord = SyncYaml.NullIfEmpty(record.RelatedLanguageRecName),
             QuerySecurityRecord = SyncYaml.NullIfEmpty(record.QuerySecurityRecName),
             AuditRecord = SyncYaml.NullIfEmpty(record.AuditRecName),
+            OptimizationDeleteRecord = SyncYaml.NullIfEmpty(record.OptDelRecName),
             SetControlField = SyncYaml.NullIfEmpty(record.SetControlField),
             Tablespace = SyncYaml.NullIfEmpty(tablespace ?? string.Empty),
             DdlParameters = recordDdl.TryGetValue(string.Empty, out var ddl) ? ddl : null,
@@ -165,7 +178,7 @@ namespace AppRefiner.ProjectSync.Handlers
             ViewSql = viewFiles,
             // A query view is defined by the (view-type) public query of the same name.
             Query = record.RecType == 6 ? QuerySyncHandler.PathFor(record.RecName, string.Empty, ".yaml") : null,
-            Fields = record.Fields.Select(ToDocument).ToList(),
+            Fields = record.Fields.Select(f => ToDocument(f, record.Fields.Select(o => o.CurCtlFieldName))).ToList(),
             Indexes = record.Indexes.Select(i => new RecordIndexDocument
             {
                 Id = i.IndexId,
@@ -186,8 +199,9 @@ namespace AppRefiner.ProjectSync.Handlers
             Raw = new RecordRawDocument { Rectype = record.RecType, Recuse = record.RecUse, Auxflagmask = record.AuxFlagMask },
         };
 
-        private static RecordFieldDocument ToDocument(RecordFieldDefinition f)
+        private static RecordFieldDocument ToDocument(RecordFieldDefinition f, IEnumerable<string> controlFields)
         {
+            int impliedUse = ImpliedCurrencyUse(f.FieldName, f.CurCtlFieldName, controlFields);
             bool Bit(int mask) => (f.UseEdit & mask) != 0;
             bool defaultFromField = f.DefaultRecName.Length > 0;
             return new RecordFieldDocument
@@ -215,6 +229,8 @@ namespace AppRefiner.ProjectSync.Handlers
                 DefaultValue = defaultFromField ? null : SyncYaml.NullIfEmpty(f.DefaultFieldName),
                 DefaultFrom = defaultFromField ? $"{f.DefaultRecName}.{f.DefaultFieldName}" : null,
                 SetControlField = SyncYaml.NullIfEmpty(f.SetControlField),
+                CurrencyControlField = SyncYaml.NullIfEmpty(f.CurCtlFieldName),
+                CurrencyControlUseCode = f.CurrCtlUse == impliedUse ? null : f.CurrCtlUse,
                 LabelId = SyncYaml.NullIfEmpty(f.LabelId),
                 UseEdit = SyncYaml.NullIfZero(f.UseEdit),
                 UseEdit2 = SyncYaml.NullIfZero(f.UseEdit2),
@@ -257,6 +273,8 @@ namespace AppRefiner.ProjectSync.Handlers
         public string? RelatedLanguageRecord { get; set; }
         public string? QuerySecurityRecord { get; set; }
         public string? AuditRecord { get; set; }
+        /// <summary>The optimization delete record (PSRECDEFN.OPTDELRECNAME). The optimization trigger flag (OPTTRIGFLAG) isn't in the file: the save sets it from this.</summary>
+        public string? OptimizationDeleteRecord { get; set; }
         public string? SetControlField { get; set; }
         /// <summary>Tables and temporary tables: the tablespace the table is built in (PSRECTBLSPC, the generic row).</summary>
         public string? Tablespace { get; set; }
@@ -300,6 +318,10 @@ namespace AppRefiner.ProjectSync.Handlers
         /// <summary>REC.FIELD the default is taken from.</summary>
         public string? DefaultFrom { get; set; }
         public string? SetControlField { get; set; }
+        /// <summary>The field holding this amount's currency code (PSRECFIELD.CURCTLFIELDNAME).</summary>
+        public string? CurrencyControlField { get; set; }
+        /// <summary>PSRECFIELD.CURRCTLUSE, only where it isn't what <see cref="RecordSyncHandler.ImpliedCurrencyUse"/> gives.</summary>
+        public int? CurrencyControlUseCode { get; set; }
         public string? LabelId { get; set; }
         public int? UseEdit { get; set; }
         public int? UseEdit2 { get; set; }

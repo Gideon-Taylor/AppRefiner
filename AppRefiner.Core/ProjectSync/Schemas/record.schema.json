@@ -21,6 +21,7 @@
     "related_language_record": { "type": "string" },
     "query_security_record": { "type": "string" },
     "audit_record": { "type": "string" },
+    "optimization_delete_record": { "type": "string", "description": "The optimization delete record (PSRECDEFN.OPTDELRECNAME): a record that exists, or one whose record.yaml is submitted too. The optimization trigger flag (OPTTRIGFLAG) isn't in the file: saving the record sets it when there's a delete record and clears it when there's none." },
     "set_control_field": { "type": "string" },
     "tablespace": {
       "type": "string",
@@ -107,6 +108,8 @@
         "default_value": { "type": "string", "description": "Constant default or system variable such as %DATE." },
         "default_from": { "type": "string", "description": "REC.FIELD the default comes from.", "pattern": "^[^.]+\\.[^.]+$" },
         "set_control_field": { "type": "string" },
+        "currency_control_field": { "type": "string", "description": "An amount's currency control field: the field of this record that holds its currency code (PSRECFIELD.CURCTLFIELDNAME). The currency use code follows from it: 1 on this field, 2 on the field it names." },
+        "currency_control_use_code": { "type": "integer", "enum": [0, 1, 2], "description": "PSRECFIELD.CURRCTLUSE, written only when it isn't the one currency_control_field implies (1 on a field that names a currency control field, 2 on a field another one names, else 0). Leave it out to get the implied one." },
         "label_id": { "type": "string", "description": "Which of the field's labels this record uses." },
         "use_edit": { "type": "integer", "description": "Raw PSRECFIELD.USEEDIT bits; the flags above are decoded from it." },
         "use_edit2": { "type": "integer", "description": "Raw PSRECFIELD.USEEDIT2 (8.61+)." }
