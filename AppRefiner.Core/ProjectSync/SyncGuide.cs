@@ -129,6 +129,10 @@ Each file belongs to exactly one App Designer definition, and its path identifie
 - Leave git alone: don't commit, stage, stash, reset or check out anything, and don't create a
   repository. AppRefiner's commit in this folder is the baseline your changes are compared with;
   committing would make them look like no change at all. Plain file edits are all it needs.
+- After an AppRefiner upgrade, sync may write keys your files don't have yet: call `sync_project` before
+  you carry on with pending work. A file you had changed keeps your version, so take the database's
+  (`get_definition`, or the `databaseVersion` copy a refused `submit_changes` gives) and make your change
+  again in it. Never submit your old file: every key it lacks reads as a key you took out.
 - To propose a new definition, create a file at the path it would have.
 - To propose deleting a definition, delete its file.
 - Any other file outside `.docs/` reads as a proposed new definition (apart from `AGENTS.md`,
@@ -224,17 +228,19 @@ Records:
 - `currency_control_field` on an amount field names the field of the same record that holds its currency
   code. The currency use code follows from `currency_control_field` (1 on the amount, 2 on the field it
   names, which you don't mark); `currency_control_use_code` appears only on rows that don't fit, with the
-  stored code, and is applied as given.
-- Delete a record: delete its `record.yaml` (and `view.sql`). Refused while pages, components, other
-  records or record PeopleCode use it.
+  stored code, and is applied as given. A `currency_control_field` that names a field which isn't on the
+  record or its subrecords is applied with a warning; a name that is no field is refused.
+- Delete a record: delete its `record.yaml` (and `view.sql`). Refused while pages, components or
+  record PeopleCode use it, or other records use it or name it as their optimization delete record.
 - Every field on a record must exist, or be created by a `fields/<FIELD>.yaml` you submit too. A field's
   `type` in `record.yaml` is only shown for reference: change the field's own file to change it.
 - Not applied from `record.yaml`: `indexes` other than the key index `_` (which follows the key
   flags), `peoplecode`, `raw`, `owner_id`. Changing the record's type or name is refused.
-- Read-only, set in App Designer: `ddl_parameters` (the record's and each index's DDL parameters:
-  Tools > Data Administration) and an index's `custom_order` (its key order set by hand: Change Record
-  Indexes). A change to them is refused, and a new record's DDL parameters and custom key order aren't
-  set from the file.
+- Read-only, set in App Designer: `ddl_parameters` (the record's: Tools > Data Administration >
+  Record DDL; an index's: Tools > Data Administration > Indexes > Change Record Indexes, Edit DDL) and
+  an index's `custom_order` (its key order set by hand: Tools > Data Administration > Indexes > Change
+  Record Indexes, Custom Order). A change to them is refused, and a new record's DDL parameters and
+  custom key order aren't set from the file.
 - After Apply the developer still builds the record (creates or alters the table) in App Designer.
 
 SQL objects (`sql/`) are applied by AppRefiner too:
@@ -645,17 +651,21 @@ whose dependency is in your other files waits for it. Review applies them in thi
    (set `label_type: text` to give your own text). `none` hides the label. `xlat_long` and `xlat_short`
    are a radio button's translate value; `image` and `message` are set in App Designer (a new control
    copied with one gets its type's default label). A `group_box: REC.FIELD` with `long` or `short`
-   follows that field's label. A `push_button` is a button; `style: hyperlink` makes it a link. Leave `level` out: nesting sets it. A `drop_down` on
-   a field with a prompt table (and no translate values) lists that table's rows: give `prompt_field:`,
-   the table's field it shows (`DESCR`).
+   follows that field's label. A `push_button` is a button; `style: hyperlink` makes it a link. Leave
+   `level` out: nesting sets it. A `drop_down` on a field with a prompt table (and no translate values)
+   lists that table's rows: give `prompt_field:`, the table's field it shows (`DESCR`).
    The page's Use tab: `page_size` is `portal_800x600` (570 x 330) on a new standard page that
    gives neither it nor `size:`, and `custom` when only `size:` is given; a new subpage is `custom`, sized
-   to its controls; `page_size: auto` is a secondary page's size, and what a new one gets. `adjust_layout_for_hidden_fields: true` is for any page.
+   to its controls; `page_size: auto` is a secondary page's size, and what a new one gets (a fluid page
+   can have `page_size: auto` too). `page_size: code_N` is a stored size with no name: a new page copied
+   with it gets its type's default size. `adjust_layout_for_hidden_fields: true` is for any page.
    `ok_cancel_buttons`, `close_box` and `disable_modal_display_unless_domodal: true` are for secondary
-   pages: a secondary page has both buttons unless the file says `false`. `popup_menu:` names a popup menu,
-   on the page or on a control.
+   pages: a secondary page has both buttons unless the file says `false` (a fluid page has neither
+   button unless the file says `true`). `popup_menu:` names a popup menu that exists (one isn't created
+   from a file: make it in App Designer first), on the page or on a control.
    On a control: `field_style` and `label_style` are style classes; `rows` is how many rows a grid or
-   scroll area shows; `name:` is its page field name. A control's `deferred_processing: false` turns off
+   scroll area shows; `name:` is its page field name (delivered pages give two subpages or grids the
+   same one; a copy keeps that, with a warning). A control's `deferred_processing: false` turns off
    Allow Deferred Processing, which is on when left out. A new `invisible: true` control isn't modifiable
    by JavaScript unless `invisible_modifiable_by_javascript: true` says so. `display_format_code` is a
    stored number to copy from a synced control of the same type, not to compose.
@@ -797,7 +807,9 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   file takes it back until you submit it again. `format_sql` and `layout_page` rewrite your file: one you
   had submitted isn't submitted any more (the result says so), so submit it again. It's refused if `check_files` finds errors, a definition
   file can't be applied as written, or someone saved the file in App Designer since your baseline (it
-  then gives you the saved version to merge). Otherwise it waits up to a minute for the answer: accepted,
+  then gives you the saved version to merge, as `databaseVersion`). A conflict whose `why` says the sync
+  format changed is no save: copy that version over your file and make your change again in it.
+  Otherwise it waits up to a minute for the answer: accepted,
   accepted with changes (re-read the file) or declined with a reason.
   - A file that fails to apply comes back once in `returnedFiles` with the error: fix it and submit it
     again. If it fails again, the developer fixes it.

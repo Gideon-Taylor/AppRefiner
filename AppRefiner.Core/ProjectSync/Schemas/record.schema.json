@@ -108,7 +108,7 @@
         "default_value": { "type": "string", "description": "Constant default or system variable such as %DATE." },
         "default_from": { "type": "string", "description": "REC.FIELD the default comes from.", "pattern": "^[^.]+\\.[^.]+$" },
         "set_control_field": { "type": "string" },
-        "currency_control_field": { "type": "string", "description": "An amount's currency control field: the field of this record that holds its currency code (PSRECFIELD.CURCTLFIELDNAME). The currency use code follows from it: 1 on this field, 2 on the field it names." },
+        "currency_control_field": { "type": "string", "description": "An amount's currency control field: the field of this record that holds its currency code (PSRECFIELD.CURCTLFIELDNAME). The currency use code follows from it: 1 on this field, 2 on the field it names. Naming a field that isn't on the record or its subrecords is applied with a Warning (delivered records do); a name that is no field is refused." },
         "currency_control_use_code": { "type": "integer", "enum": [0, 1, 2], "description": "PSRECFIELD.CURRCTLUSE, written only when it isn't the one currency_control_field implies (1 on a field that names a currency control field, 2 on a field another one names, else 0). Leave it out to get the implied one." },
         "label_id": { "type": "string", "description": "Which of the field's labels this record uses." },
         "use_edit": { "type": "integer", "description": "Raw PSRECFIELD.USEEDIT bits; the flags above are decoded from it." },
@@ -130,7 +130,7 @@
         "unique": { "const": true },
         "active": { "type": "boolean" },
         "clustered": { "const": true },
-        "custom_order": { "const": true, "description": "The index's key order was set by hand (PSINDEXDEFN.CUSTKEYORDER 1) instead of following the record's field order. Kept as stored. Don't edit: it is set in App Designer (Tools > Data Administration > Indexes, Custom Order), and a new record's key index follows its fields." },
+        "custom_order": { "const": true, "description": "The index's key order was set by hand (PSINDEXDEFN.CUSTKEYORDER 1) instead of following the record's field order. Kept as stored. Don't edit: it is set in App Designer (Tools > Data Administration > Indexes > Change Record Indexes, Custom Order), and a new record's key index follows its fields." },
         "keys": {
           "type": "array",
           "description": "Key fields in order; a ' desc' suffix marks a descending key.",
@@ -138,7 +138,7 @@
         },
         "ddl_parameters": {
           "type": "array",
-          "description": "The index's DDL parameter overrides (PSIDXDDLPARM), by platform then name. Kept as stored. Don't edit: they are set in App Designer (Tools > Data Administration > Indexes, Edit DDL).",
+          "description": "The index's DDL parameter overrides (PSIDXDDLPARM), by platform then name. Kept as stored. Don't edit: they are set in App Designer (Tools > Data Administration > Indexes > Change Record Indexes, Edit DDL).",
           "items": { "$ref": "#/definitions/ddl_parameter" }
         }
       }
