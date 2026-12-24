@@ -111,7 +111,8 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("fluid_search_code", fluid ? FluidCode(c, "incsearch") : null)
                 .Set("fluid_footer_code", fluid ? FluidCode(c, "incfooter") : null)
                 .Set("fluid_component_type_code", fluid ? FluidCode(c, "comp_type") : null)
-                .Set("fluid_use_code", fluid ? FluidCode(c, "pnlgrpuse") : null)
+                // PNLGRPUSE on either kind, when it isn't the kind's default (1 classic, 0 fluid). It was fluid_use_code (fluid only).
+                .Set("use_code", c?.Int("pnlgrpuse") is int use && use != (fluid ? 0 : 1) ? use : null)
                 .Set("toolbar", c == null ? null : ComponentToolbar.ToolbarYaml(c.Int("showtbar") ?? 0, c.Int("tbarbtns") ?? 0))
                 .Set("pagebar", c == null ? null : ComponentToolbar.PagebarYaml(c.Int("showtbar") ?? 0))
                 .Set("multi_page_navigation", c == null ? null : ComponentToolbar.NavigationYaml(c.Int("pnlnavflags") ?? 0, c.Int("tbarbtns") ?? 0))
@@ -135,8 +136,8 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("secondary_pages", builder.SecondaryPages)
                 .Set("structure", builder.ToYaml());
             c?.Skip("loadloc", "saveloc"); // layout chrome
-            // Classic components store fluid columns too (PNLGRPUSE 1 on most): only a fluid component shows them.
-            c?.Skip("comp_type", "pnlgrpuse", "smallffopt", "layoutmode", "incfooter", "incside", "incheader", "incsearch");
+            // Classic components store fluid columns too: only a fluid component shows them.
+            c?.Skip("comp_type", "smallffopt", "layoutmode", "incfooter", "incside", "incheader", "incsearch");
 
             warnings.AddRange(rows.Unused());
             string yaml =

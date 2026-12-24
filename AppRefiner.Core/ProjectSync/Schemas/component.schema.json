@@ -41,7 +41,8 @@
     "fluid_search_code": { "type": "integer", "description": "Fluid components: INCSEARCH (%Metadata ExcludeSearch), not decoded yet. Read-only: kept as stored (a new component's isn't applied). Left out: 0." },
     "fluid_footer_code": { "type": "integer", "description": "Fluid components: INCFOOTER, not decoded yet. Read-only: kept as stored (a new component's isn't applied). Left out: 0." },
     "fluid_component_type_code": { "type": "integer", "description": "Fluid components: COMP_TYPE (%Metadata ComponentType), not decoded yet. Read-only: kept as stored (a new component's isn't applied). Left out: 0." },
-    "fluid_use_code": { "type": "integer", "description": "Fluid components: PNLGRPUSE (%Metadata Use), not decoded yet. Read-only: kept as stored (a new component's isn't applied). Left out: 0." },
+    "use_code": { "type": "integer", "description": "PNLGRPUSE (%Metadata Use), not decoded yet. Read-only: kept as stored (a new component's isn't applied). Left out: 1 on a classic component, 0 on a fluid one." },
+    "fluid_use_code": { "type": "integer", "description": "Old key, replaced by use_code. Still read." },
     "toolbar": {
       "type": "object",
       "additionalProperties": false,

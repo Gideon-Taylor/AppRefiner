@@ -675,6 +675,8 @@ whose dependency is in your other files waits for it. Review applies them in thi
    `next_page_in_component` button only the first page can be reached), `processing_mode: interactive`.
    On an existing component any of these keys left out (a whole block or a key inside it) is unchanged;
    `[]`, `0` or `false` written out clears it. `disable_save: true` hides Save whatever `buttons` says.
+   `use_code` (PNLGRPUSE, on classic and fluid components, not decoded yet) is read-only: a change to it
+   is refused, and a new component's isn't applied.
 5. `menus/<MENU>/menu.yaml`: an item in a bar (`item`, `label`, `component`, `market`). Add it to an
    existing menu, or make a new one (`menu`, `label`, `bars`).
 6. `permission_lists/<CLASSID>.yaml`: `pages` rows (`menu`, `bar`, `component`: the menu item's name,
@@ -727,7 +729,7 @@ Start a fluid page with one page-wide layout group box and list every control in
 everything after the first group box inside it, whatever its at.
 A component file with `fluid: true` makes a new fluid component: put fluid pages on it, and its toolbar's
 `fluid_header` gets all six actions unless you name them. An existing component's `fluid` isn't changed,
-and its `fluid_*_code` values are read-only; `small_form_factor_optimized` can be set on a fluid one.
+and its `fluid_*_code` values and `use_code` are read-only; `small_form_factor_optimized` can be set on a fluid one.
 A fluid content reference: give `fluid: true` and a parent folder under PORTAL_GROUPLETS (Fluid Pages);
 a new fluid content reference gets the fluid defaults.
 
