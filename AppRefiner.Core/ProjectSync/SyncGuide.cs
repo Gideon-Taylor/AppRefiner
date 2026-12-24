@@ -624,9 +624,16 @@ whose dependency is in your other files waits for it. Review applies them in thi
    `REC.FIELD`; `static_text` takes its text; `group_box` and `frame` a label. A `grid` (its
    `columns:`) or `scroll_area` (its `controls:`) takes `record:` and holds the next scroll level down.
    `group_box` and `frame` hold `controls:` at the same level. Also `subpage`, `secondary_page` and
-   `horizontal_rule`. `label:` replaces the field's label. A `push_button` is a button; `style: hyperlink`
-   makes it a link. Leave `level` out: nesting sets it. A `drop_down` on a field with a prompt table (and
-   no translate values) lists that table's rows: give `prompt_field:`, the table's field it shows (`DESCR`).
+   `horizontal_rule`. A bound control with no `label:` shows the field's label. `label:` alone gives a
+   fixed text label, which no longer follows the field. `label_type` says where a label comes from:
+   `none`, `text`, `short`, `long`, `xlat_short`, `xlat_long`, `image` or `message`.
+   `label_type: long` or `short` follows the field's label and its translations, and `label_id` picks a
+   label other than the field's default; under them `label:` is the text that label gives, not a setting
+   (set `label_type: text` to give your own text). `none` hides the label. `xlat_long` and `xlat_short`
+   are a radio button's translate value; `image` and `message` are set in App Designer. A `push_button`
+   is a button; `style: hyperlink` makes it a link. Leave `level` out: nesting sets it. A `drop_down` on
+   a field with a prompt table (and no translate values) lists that table's rows: give `prompt_field:`,
+   the table's field it shows (`DESCR`).
    The page's Use tab: `page_size` is `portal_800x600` (570 x 330) on a new standard page that
    gives neither it nor `size:`, and `custom` when only `size:` is given; a new subpage is `custom`, sized
    to its controls; `page_size: auto` is a secondary page's size, and what a new one gets. `adjust_layout_for_hidden_fields: true` is for any page.
