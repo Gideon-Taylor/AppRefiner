@@ -165,6 +165,26 @@ namespace AppRefiner.ProjectSync.Handlers
             var other => $"control_{other}",
         };
 
+        // PSPNLFIELD.LBLTYPE: the Label tab's Type. Apply reads the same names (LabelTypeCode).
+        private static readonly string[] LabelTypes = { "none", "text", "short", "long", "xlat_short", "xlat_long", "image", "message" };
+
+        /// <summary>
+        /// A PSPNLFIELD.LBLTYPE as page.yaml's <c>label_type</c> spells it: none 0, text 1, short 2 and long 3 (the record
+        /// field's label), xlat_short 4 and xlat_long 5 (a radio button's translate value), image 6, message 7 (the message
+        /// catalog); <c>code_N</c> for anything else.
+        /// </summary>
+        public static string LabelTypeName(int lblType) => lblType >= 0 && lblType < LabelTypes.Length ? LabelTypes[lblType] : $"code_{lblType}";
+
+        /// <summary>The LBLTYPE a <c>label_type</c> value stands for (<c>code_N</c> is N); null when it is neither a name nor a code.</summary>
+        public static int? LabelTypeCode(string name)
+        {
+            string value = (name ?? string.Empty).Trim().ToLowerInvariant();
+            int known = Array.IndexOf(LabelTypes, value);
+            if (known >= 0) return known;
+            return value.StartsWith("code_", StringComparison.Ordinal) && value.Length > 5 && value.Skip(5).All(char.IsAsciiDigit)
+                   && int.TryParse(value[5..], out int code) ? code : null;
+        }
+
         private static bool IsScroll(int type) => type is 10 or 19 or 27 or 32;
         private static bool IsBox(int type) => type is 1 or 2;
 
@@ -339,6 +359,14 @@ namespace AppRefiner.ProjectSync.Handlers
             if (c.Positioned) map.Set("at", new FlowList(c.Left, c.Top));
             if (c.HasRectangle) map.Set("size", new FlowList(c.Right - c.Left, c.Bottom - c.Top));
             if (c.Type != 0) map.Set("label", label); // static text's text is its value
+            // The label type, whenever it isn't text. A frame or horizontal rule storing 0 is left out: it is what those two
+            // store (every rule, all but three frames) and what a new one gets. label_id: the label picked on the Label tab,
+            // when it isn't the field's default.
+            if (DbValue.NullableInt(c.Row, "LBLTYPE") is int lblType && lblType != 1 && !(lblType == 0 && c.Type is 1 or 23))
+            {
+                map.Set("label_type", LabelTypeName(lblType));
+                if (lblType is 2 or 3 && DbValue.NullableInt(c.Row, "USEDEFAULTLABEL") == 0) map.Set("label_id", c.Text("LABEL_ID"));
+            }
             if (fromCatalog) map.Set("message_set", messageSet).Set("message_number", messageNumber);
             if (IsScroll(c.Type)) map.Set("level", c.Level).Set("record", record);
             // The scroll's occurs count at its own level (the controls inside carry a copy, which isn't written).

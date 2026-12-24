@@ -299,7 +299,18 @@
         },
         "label": {
           "type": "string",
-          "description": "The label shown; on a bound control it replaces the field's label. At most 60 characters."
+          "description": "The text the label shows. At most 60 characters. It is a setting only when `label_type` is `text` or `none` (or left out: a file with `label:` and no `label_type` gives a text label); under the other types it is the text the field's label, translate value, image or message gives, as synced."
+        },
+        "label_type": {
+          "anyOf": [
+            { "enum": ["none", "text", "short", "long", "xlat_short", "xlat_long", "image", "message"] },
+            { "type": "string", "pattern": "^code_[0-9]+$" }
+          ],
+          "description": "Where the label comes from (PSPNLFIELD.LBLTYPE). `text`: the fixed text in `label:` (what a file with `label:` and no `label_type` means; not written by sync). `long` / `short`: the bound field's long or short label, which follows the field's label and its translations (bound controls only; `label_id` picks which label). `none`: no label is shown. `xlat_long` / `xlat_short`: a radio button's translate value name. `image`, `message` (the message catalog; see `message_set`) and `code_N` are read-only: set them in App Designer. Left out on a new control with no `label:`: the control type's default (`long` for a bound control, `xlat_long` for a radio button). Taking it out of a file that had it isn't applied."
+        },
+        "label_id": {
+          "type": "string",
+          "description": "With `label_type: long` or `short`: the field label to use (PSPNLFIELD.LABEL_ID, one of the field's labels in fields/<FIELD>.yaml), when it isn't the field's default label. At most 18 characters. Left out: the default label."
         },
         "level": {
           "type": "integer",
