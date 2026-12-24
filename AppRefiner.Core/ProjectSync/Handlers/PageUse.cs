@@ -5,9 +5,10 @@ namespace AppRefiner.ProjectSync.Handlers
     /// EP92U058 8.63, 2026-12-23). Sync writes the names; apply builds PNLUSE from them.
     /// <list type="bullet">
     /// <item>Bit 1 set = <b>no</b> OK &amp; Cancel buttons, bit 2 set = <b>no</b> Close Box (both inverted). App Designer
-    /// offers the two boxes on secondary pages only; every other page has both bits set.</item>
+    /// offers the two boxes on secondary pages only; every other page has both bits set. Fluid secondary pages store
+    /// every combination, so a fluid page has neither by default, whatever its type (a new one is 16395).</item>
     /// <item>The page size is one bit (<see cref="SizeBits"/>): none <c>windows_640x480</c>, 4 <c>windows_800x600</c>,
-    /// 8 <c>custom</c>, 16 <c>auto</c> (secondary pages), 32 <c>portal_800x600</c>, 64 <c>no_portal_800x600</c>,
+    /// 8 <c>custom</c>, 16 <c>auto</c> (secondary pages, and fluid pages of any type), 32 <c>portal_800x600</c>, 64 <c>no_portal_800x600</c>,
     /// 128 <c>no_portal_1024x768</c>, 2048 <c>portal_1024x768</c>, 512 <c>homepage_240</c>, 1024 <c>homepage_490</c>. Any
     /// other combination is <c>code_N</c> of the size bits (delivered pages store 2080) and isn't set from a file.</item>
     /// <item>256 Adjust Layout for Hidden Fields, 8192 Disable Display in Modal Window When Not Launched by DoModal
@@ -67,8 +68,15 @@ namespace AppRefiner.ProjectSync.Handlers
             return null;
         }
 
-        /// <summary>Whether a page of this type has OK &amp; Cancel buttons and a Close Box when its file doesn't say: a secondary page does.</summary>
-        public static bool ButtonsByDefault(int pnlType) => pnlType == 2;
+        /// <summary>
+        /// Whether a page of this type has OK &amp; Cancel buttons and a Close Box when its file doesn't say: a classic
+        /// secondary page does. A fluid page doesn't, whatever its type (a new fluid page is PNLUSE 16395).
+        /// </summary>
+        public static bool ButtonsByDefault(int pnlType, bool fluid) => pnlType == 2 && !fluid;
+
+        /// <summary>Whether <c>value</c> is <c>code_N</c>: a stored size (or type) with no name, which a file doesn't set.</summary>
+        public static bool IsCode(string? value) =>
+            (value ?? "").Trim().ToLowerInvariant() is { Length: > 5 } v && v.StartsWith("code_", System.StringComparison.Ordinal) && v.Skip(5).All(char.IsAsciiDigit);
 
         /// <summary>
         /// The page size a new page of this type gets when its file gives neither <c>page_size</c> nor <c>size</c>: a standard

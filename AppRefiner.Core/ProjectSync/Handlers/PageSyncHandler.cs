@@ -74,10 +74,10 @@ namespace AppRefiner.ProjectSync.Handlers
             extensions = fluid ? Extensions(page, dataManager) : new();
 
             int width = DbValue.Int(d, "PANELRIGHT"), height = DbValue.Int(d, "PANELBOTTOM");
-            // The Use tab. page_size is always written; the two button keys only when they aren't what the page type has
-            // by default (a secondary page has both, the others neither); bit 4096 has no name and isn't written.
+            // The Use tab. page_size is always written; the two button keys only when they aren't what the page has by
+            // default (a classic secondary page has both, every other page neither); bit 4096 has no name and isn't written.
             int pnlType = DbValue.Int(d, "PNLTYPE"), pnlUse = DbValue.Int(d, "PNLUSE");
-            bool buttonsByDefault = PageUse.ButtonsByDefault(pnlType);
+            bool buttonsByDefault = PageUse.ButtonsByDefault(pnlType, fluid);
             bool okCancel = (pnlUse & PageUse.NoOkCancelButtons) == 0, closeBox = (pnlUse & PageUse.NoCloseBox) == 0;
             var doc = new YamlMap()
                 .Set("page", page)
