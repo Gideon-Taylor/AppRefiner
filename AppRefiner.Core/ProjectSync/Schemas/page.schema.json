@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PeopleSoft page",
-  "description": "pages/<PAGE>/page.yaml (PSPNLDEFN, PSPNLFIELD). The page's controls as a tree, in tab order: grids, scroll areas and scroll bars hold the controls at the level below them; frames and group boxes hold the controls inside them. Each control is a map whose first key is its type, with the field it's bound to (REC.FIELD) or its name as the value. at and size are the control's position and size in App Designer pixels, absolute on the page (not relative to a container); fonts and styles aren't included. used_by says where the page sits in each component's buffer, which is the context its PeopleCode runs in. AppRefiner applies this file: create, edit and delete. Writable: description, long_description, style_sheet, size, deferred_processing (edits), and the controls (add, delete, move, resize, relabel, name, flags, related_to, push button actions). A new control's type is static_text, frame, group_box, edit_box, drop_down, long_edit, check_box, radio_button, push_button, horizontal_rule, grid, scroll_area, subpage or secondary_page; other types are only shown. Existing controls keep their order and scroll level. The records, fields and pages the controls name must exist, or be created by your record / page files in the same changes (then this waits for them). A page that components use, or that other pages place, isn't deleted.",
+  "description": "pages/<PAGE>/page.yaml (PSPNLDEFN, PSPNLFIELD). The page's controls as a tree, in tab order: grids, scroll areas and scroll bars hold the controls at the level below them; frames and group boxes hold the controls inside them. Each control is a map whose first key is its type, with the field it's bound to (REC.FIELD) or its name as the value. at and size are the control's position and size in App Designer pixels, absolute on the page (not relative to a container); fonts aren't included. used_by says where the page sits in each component's buffer, which is the context its PeopleCode runs in. AppRefiner applies this file: create, edit and delete. Writable: description, long_description, style_sheet, size, deferred_processing (edits), the Use tab (page_size, ok_cancel_buttons, close_box, adjust_layout_for_hidden_fields, disable_modal_display_unless_domodal), popup_menu, and the controls (add, delete, move, resize, relabel, name, flags, related_to, push button actions, popup_menu, field_style, label_style, deferred_processing, display_format_code, rows, invisible_modifiable_by_javascript). A new control's type is static_text, frame, group_box, edit_box, drop_down, long_edit, check_box, radio_button, push_button, horizontal_rule, grid, scroll_area, subpage or secondary_page; other types are only shown. Existing controls keep their order and scroll level. The records, fields and pages the controls name must exist, or be created by your record / page files in the same changes (then this waits for them). A page that components use, or that other pages place, isn't deleted.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,13 +12,22 @@
       "type": "string"
     },
     "type": {
-      "description": "A new page is standard (the default), subpage or secondary. Not changed on an existing page.",
+      "description": "PSPNLDEFN.PNLTYPE. A new page is standard (the default), subpage or secondary; the other types (popup, and the fluid-only header, side_page_1, footer, layout, search, prompt, master_detail_target, side_page_2) are only shown: make such a page in App Designer. Not changed on an existing page.",
       "anyOf": [
         {
           "enum": [
             "standard",
             "subpage",
-            "secondary"
+            "secondary",
+            "popup",
+            "header",
+            "side_page_1",
+            "footer",
+            "layout",
+            "search",
+            "prompt",
+            "master_detail_target",
+            "side_page_2"
           ]
         },
         {
@@ -58,7 +67,7 @@
     },
     "size": {
       "type": "object",
-      "description": "The page's width and height in pixels. Left out on a new page: the controls' extent plus 8.",
+      "description": "The page's width and height in pixels (PANELRIGHT, PANELBOTTOM). Left out on a new page: App Designer's width and height for its page_size (portal_800x600: 570 x 330), and for custom, auto and windows_640x480 the controls' extent plus 8.",
       "additionalProperties": false,
       "properties": {
         "width": {
@@ -68,6 +77,31 @@
           "type": "integer"
         }
       }
+    },
+    "page_size": {
+      "type": "string",
+      "pattern": "^(windows_640x480|windows_800x600|custom|auto|portal_800x600|no_portal_800x600|no_portal_1024x768|portal_1024x768|homepage_240|homepage_490|code_[0-9]+)$",
+      "description": "Page Size on App Designer's Use tab (the size bits of PSPNLDEFN.PNLUSE). auto is a secondary page's size. Left out on a new page: custom when size is given; else portal_800x600 on a standard page or subpage, auto on a secondary page, custom on a fluid page. Changed on an existing page (size stays as the file gives it); left out of a file that had it, it stays as stored. code_N is a stored combination with no name: only shown, not set from a file."
+    },
+    "ok_cancel_buttons": {
+      "type": "boolean",
+      "description": "Secondary pages: OK & Cancel buttons (PNLUSE bit 1, stored inverted). Left out: the page type's default, which is on for a secondary page and off for every other type (App Designer greys the box out there). Sync writes it only when it isn't the default; taken out of a file that had it, the default comes back. true on a new page that isn't secondary is refused."
+    },
+    "close_box": {
+      "type": "boolean",
+      "description": "Secondary pages: the Close Box (PNLUSE bit 2, stored inverted). Left out: the page type's default, which is on for a secondary page and off for every other type. Sync writes it only when it isn't the default; taken out of a file that had it, the default comes back. true on a new page that isn't secondary is refused."
+    },
+    "adjust_layout_for_hidden_fields": {
+      "const": true,
+      "description": "Adjust Layout for Hidden Fields (PNLUSE bit 256). Left out: off. Taken out of a file that had it, it is turned off."
+    },
+    "disable_modal_display_unless_domodal": {
+      "const": true,
+      "description": "Secondary pages: Disable Display in Modal Window When Not Launched by DoModal PeopleCode (PNLUSE bit 8192). Left out: off. Taken out of a file that had it, it is turned off. Refused on a new page that isn't secondary."
+    },
+    "popup_menu": {
+      "type": "string",
+      "description": "The page's popup menu (PSPNLDEFN.POPUPMENU): a menu of type popup that exists, or is in your changes. At most 30 characters. Left out: none. Taken out of a file that had it, it is cleared."
     },
     "owner_id": {
       "type": "string",
@@ -261,7 +295,7 @@
         },
         "name": {
           "type": "string",
-          "description": "Page field name (GetPageField, GetGrid, GetColumn), when it differs from the value above. A-Z, 0-9 and _, at most 18 characters, unique on the page."
+          "description": "Page field name (PSPNLFIELD.PNLFIELDNAME; GetPageField, GetGrid, GetColumn), when it differs from the value above; always written on a grid, scroll area, scroll bar, subpage and secondary page that has one. A-Z, 0-9 and _, at most 18 characters, unique on the page. Left out: none (a new grid or scroll area whose value isn't its record takes the value). Taking it out of a file that had it isn't applied; a grid's or scroll area's name isn't changed on an existing one."
         },
         "label": {
           "type": "string",
@@ -280,6 +314,35 @@
         },
         "invisible": {
           "const": true
+        },
+        "invisible_modifiable_by_javascript": {
+          "const": true,
+          "description": "On an invisible: true control: Modifiable by JavaScript (PSPNLFIELD.SECUREINVISIBLE 0). Left out: not modifiable (SECUREINVISIBLE 1, App Designer's default), which is what a new invisible control gets. Taken out of a file that had it, the control is made not modifiable. Refused on a control that isn't invisible: true."
+        },
+        "deferred_processing": {
+          "const": false,
+          "description": "Allow Deferred Processing turned off on this control (PSPNLFIELD.DEFERPROC 0). Left out: on (1). Taken out of a file that had it, it is turned on again."
+        },
+        "display_format_code": {
+          "type": "integer",
+          "description": "PSPNLFIELD.DSPLFORMAT, not decoded: a stored number to copy from a synced control of the same type, not to compose. Written when it isn't what a new control of the type gets, which is what a new control gets when this is left out. A drop-down's two list bits (0x40000, 0x20000) aren't part of it: they follow prompt_field. Left out of a file that had it, it stays as stored."
+        },
+        "field_style": {
+          "type": "string",
+          "description": "The control's style class (PSPNLFIELD.FIELDSTYLE). At most 30 characters. Left out: the default style. Taken out of a file that had it, it is cleared."
+        },
+        "label_style": {
+          "type": "string",
+          "description": "The label's style class (PSPNLFIELD.LABELSTYLE). At most 30 characters. Left out: the default style. Taken out of a file that had it, it is cleared."
+        },
+        "popup_menu": {
+          "type": "string",
+          "description": "The control's popup menu (PSPNLFIELD.POPUPMENU): a menu of type popup that exists, or is in your changes. At most 30 characters. Left out: none. Taken out of a file that had it, it is cleared."
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "On a grid, scroll_area, scroll_bar or analytic_grid: the scroll's occurs count, the rows shown (PSPNLFIELD.OCCURSCOUNT1..3 at the scroll's level). Written when above 1. Left out on a new grid: one row per 15 px of its height below the header; on a new scroll area: 1. Left out of a file that had it, it stays as stored."
         },
         "display_control": {
           "const": true,

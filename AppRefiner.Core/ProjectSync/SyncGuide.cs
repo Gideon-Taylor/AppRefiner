@@ -52,7 +52,7 @@ longer name, so code that refers to one has to be rewritten.
 | `app_packages/<PKG>/<SUB...>/<Class>.pcode` | Application class PeopleCode |
 | `records/<REC>/<FIELD>.<Event>.pcode` | Record field PeopleCode (FieldFormula on WEBLIB_/FUNCLIB_ records holds iScripts and function libraries) |
 | `pages/<PAGE>/<Event>.pcode` | Page PeopleCode |
-| `pages/<PAGE>/page.yaml` | Page: its controls as a tree (fields, grids and columns, buttons and where they go, names for GetGrid / GetPageField), and the components that use it with where it sits in each one's buffer. Each control has `at: [left, top]` and `size: [width, height]` in absolute page pixels |
+| `pages/<PAGE>/page.yaml` | Page: its controls as a tree (fields, grids and columns, buttons and where they go, names for GetGrid / GetPageField), and the components that use it with where it sits in each one's buffer. Each control has `at: [left, top]` and `size: [width, height]` in absolute page pixels. Also the page's Use tab (`page_size`, the secondary page buttons), popup menus, style classes and a scroll's `rows` |
 | `pages/<PAGE>/layout.txt` | Approximate ASCII sketch of the page as a user sees it (group boxes, grids by tab, labels, buttons), drawn from App Designer positions. For orientation only; generated, never applied |
 | `components/<COMP>.<MARKET>/[<REC>/][<FIELD>.]<Event>.pcode` | Component, component record and component record field PeopleCode |
 | `components/<COMP>.<MARKET>/component.yaml` | Component: properties, pages, and its structure (the component buffer: records and fields at each scroll level, with the PeopleCode path to each scroll's rowset) |
@@ -627,6 +627,17 @@ whose dependency is in your other files waits for it. Review applies them in thi
    `horizontal_rule`. `label:` replaces the field's label. A `push_button` is a button; `style: hyperlink`
    makes it a link. Leave `level` out: nesting sets it. A `drop_down` on a field with a prompt table (and
    no translate values) lists that table's rows: give `prompt_field:`, the table's field it shows (`DESCR`).
+   The page's Use tab: `page_size` is `portal_800x600` (570 x 330) on a new standard page or subpage that
+   gives neither it nor `size:`, and `custom` when only `size:` is given; `page_size: auto` is a secondary
+   page's size, and what a new one gets. `adjust_layout_for_hidden_fields: true` is for any page.
+   `ok_cancel_buttons`, `close_box` and `disable_modal_display_unless_domodal: true` are for secondary
+   pages: a secondary page has both buttons unless the file says `false`. `popup_menu:` names a popup menu,
+   on the page or on a control.
+   On a control: `field_style` and `label_style` are style classes; `rows` is how many rows a grid or
+   scroll area shows; `name:` is its page field name. A control's `deferred_processing: false` turns off
+   Allow Deferred Processing, which is on when left out. A new `invisible: true` control isn't modifiable
+   by JavaScript unless `invisible_modifiable_by_javascript: true` says so. `display_format_code` is a
+   stored number to copy from a synced control of the same type, not to compose.
 3. `records/<REC>/<FIELD>.FieldChange.pcode`: a push button's code (its `action` is `peoplecode` when
    left out). It waits for your record file and is applied after it in the same Apply (page, component
    and menu PeopleCode wait for their file the same way). Run `check_files` on it.
