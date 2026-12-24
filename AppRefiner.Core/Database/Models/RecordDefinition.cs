@@ -94,6 +94,7 @@ namespace AppRefiner.Database.Models
                     Unique = DbValue.Int(row, "UNIQUEFLAG") == 1,
                     Active = DbValue.Int(row, "ACTIVEFLAG") == 1,
                     Clustered = DbValue.Int(row, "CLUSTERFLAG") == 1,
+                    CustKeyOrder = DbValue.Int(row, "CUSTKEYORDER") == 1,
                 };
                 if (keysByIndex.TryGetValue(id, out var indexKeys))
                     foreach (var k in indexKeys)
@@ -142,6 +143,8 @@ namespace AppRefiner.Database.Models
         public bool Unique { get; init; }
         public bool Active { get; init; }
         public bool Clustered { get; init; }
+        /// <summary>PSINDEXDEFN.CUSTKEYORDER: the key order was set by hand (Change Record Indexes, Custom Order).</summary>
+        public bool CustKeyOrder { get; init; }
         /// <summary>Key fields in KEYPOSN order; Ascending from PSKEYDEFN.ASCDESC (1 = ascending).</summary>
         public List<(string Field, bool Ascending)> Keys { get; } = new();
     }
@@ -158,6 +161,8 @@ namespace AppRefiner.Database.Models
         public string DisplayFormat { get; init; } = string.Empty;
         /// <summary>PSDBFIELD.FORMATFAMILY: the field format family of a custom-format field (blank for the others).</summary>
         public string FormatFamily { get; init; } = string.Empty;
+        /// <summary>PSDBFIELD.IMAGE_FMT: an image field's format (0 on every other type); 16 marks an attachment field.</summary>
+        public int ImageFormat { get; init; }
         public int UseEdit { get; init; }
         public int UseEdit2 { get; init; }
         public string ObjectOwnerId { get; init; } = string.Empty;
@@ -180,6 +185,7 @@ namespace AppRefiner.Database.Models
                 FormatLength = DbValue.Int(r, "FORMATLENGTH"),
                 DisplayFormat = DbValue.Text(r, "DISPFMTNAME"),
                 FormatFamily = DbValue.Text(r, "FORMATFAMILY"),
+                ImageFormat = DbValue.Int(r, "IMAGE_FMT"),
                 UseEdit = DbValue.Int(r, "USEEDIT"),
                 UseEdit2 = DbValue.Int(r, "USEEDIT2"),
                 ObjectOwnerId = DbValue.Text(r, "OBJECTOWNERID"),

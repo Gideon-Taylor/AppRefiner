@@ -200,6 +200,8 @@ Fields:
   files and submit those with the delete.
 - Not applied: `format_length`, `display_format` and `format_family` (custom formats), `use_edit` (edits are set per
   record, in `record.yaml`).
+- `image`, `image_ref` and `attachment` fields aren't created from a file. An image field's `image_format`
+  (`jpg`, `png`, ...) is read-only: a change to it is refused; set it in the field's properties in App Designer.
 
 Records:
 
@@ -222,6 +224,10 @@ Records:
   `type` in `record.yaml` is only shown for reference: change the field's own file to change it.
 - Not applied from `record.yaml`: `indexes` other than the key index `_` (which follows the key
   flags), `peoplecode`, `raw`, `owner_id`. Changing the record's type or name is refused.
+- Read-only, set in App Designer: `ddl_parameters` (the record's and each index's DDL parameters:
+  Tools > Data Administration) and an index's `custom_order` (its key order set by hand: Change Record
+  Indexes). A change to them is refused, and a new record's DDL parameters and custom key order aren't
+  set from the file.
 - After Apply the developer still builds the record (creates or alters the table) in App Designer.
 
 SQL objects (`sql/`) are applied by AppRefiner too:
@@ -698,6 +704,9 @@ labels, lines the fields up and writes `at` / `size` in. `preview_page` returns 
 any overlaps listed; check it before you submit.
 
 Edits: existing page controls can be moved, resized, relabelled and deleted, and new ones added anywhere.
+On an existing link button (`action: external_link` or `internal_link`) `new_window: true` opens the link
+in a new window, and taking it out turns that off. On an existing `html_area` with constant text, `html:`
+is that text: change it and the new text replaces the stored one. Neither control is created from a file.
 Existing controls, component pages and menu items keep their order. Read the schemas for what else is
 refused. Deletes go in reverse order: a page a component uses, a component a menu opens, or a menu item
 a permission list or content reference names is refused while that use stays.

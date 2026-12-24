@@ -54,10 +54,19 @@ namespace AppRefiner.ProjectSync.Handlers
             if (Definition(dataManager, page) is not DataRow d) return Array.Empty<SyncFile>();
 
             var fields = dataManager.QueryRecordRows("PSPNLFIELD", string.Empty, new[] { "PNLNAME" }, new[] { page }, GenericDefinitionReader.MaxRowsPerTable);
-            var controls = BuildTree(fields.Rows.Cast<DataRow>().OrderBy(r => DbValue.Int(r, "FIELDNUM")).Select(r => new Control(r))
-                // Static text / HTML areas with no record, field or label (spacers): nothing to say.
+            var all = fields.Rows.Cast<DataRow>().OrderBy(r => DbValue.Int(r, "FIELDNUM")).Select(r => new Control(r)).ToList();
+            // The constant text of the page's HTML areas: one read, and only when the page has an HTML area.
+            htmlAreas = all.Any(c => c.Type == 25) ? HtmlAreas(page, dataManager) : new();
+            foreach (int id in htmlAreas.Keys.Where(id => !all.Any(c => c.Type == 25 && c.Int("PNLFLDID") == id)).OrderBy(id => id).ToList())
+            {
+                Warn($"PSPNLHTMLAREA has HTML for page field id {id}, which isn't an HTML area of the page; it isn't written");
+                htmlAreas.Remove(id);
+            }
+            var controls = BuildTree(all
+                // Static text / HTML areas with no record, field or label (spacers): nothing to say. An HTML area with constant
+                // text is kept.
                 .Where(c => !(c.Type is 0 or 25 && c.Text("RECNAME").Length == 0 && c.Field == null && c.Text("LBLTEXT").Length == 0
-                              && c.Int("GRDLBLMSGSET") <= 0))
+                              && c.Int("GRDLBLMSGSET") <= 0 && !(c.Type == 25 && htmlAreas.ContainsKey(c.Int("PNLFLDID")))))
                 .ToList());
             var (embeddedIn, usedBy) = Usage(page, dataManager);
             // Fluid control settings, one PSPNLFIELDEXT row per control (classic pages have them too: only fluid pages show them).
@@ -373,6 +382,8 @@ namespace AppRefiner.ProjectSync.Handlers
             if (IsScroll(c.Type) && c.Level is >= 1 and <= 3 && c.Int($"OCCURSCOUNT{c.Level}") is > 1 and var rows) map.Set("rows", rows);
             if (c.Type == 11) map.Set("record", record); // subpage record substitution
             if (c.Type == 25 && field == null) map.Set("record", record); // HTML area placed under a record without a field
+            // An HTML area's constant text (PSPNLHTMLAREA), whole, as a literal block.
+            if (c.Type == 25 && htmlAreas.TryGetValue(c.Int("PNLFLDID"), out string? html)) map.Set("html", new LiteralText(html));
 
             int use = c.Int("FIELDUSE");
             map.Set("display_only", (use & DisplayOnly) != 0 ? true : null)
@@ -408,6 +419,20 @@ namespace AppRefiner.ProjectSync.Handlers
 
         /// <summary>The page's PSPNLFIELDEXT rows by PNLFLDID (fluid pages only; empty otherwise).</summary>
         private Dictionary<int, DataRow> extensions = new();
+
+        /// <summary>The constant text of the page's HTML areas by PNLFLDID (PSPNLHTMLAREA.HTMLAREA; read only when the page has an HTML area).</summary>
+        private Dictionary<int, string> htmlAreas = new();
+
+        /// <summary>The page's PSPNLHTMLAREA rows: line breaks as LF, trailing white space off; a blank row isn't one.</summary>
+        public static Dictionary<int, string> HtmlAreas(string page, IDataManager dataManager)
+        {
+            var rows = dataManager.QueryRecordRows("PSPNLHTMLAREA", string.Empty, new[] { "PNLNAME" }, new[] { page }, GenericDefinitionReader.MaxRowsPerTable);
+            var byId = new Dictionary<int, string>();
+            foreach (DataRow row in rows.Rows)
+                if (DbValue.LongText(row, "HTMLAREA") is { Length: > 0 } html && DbValue.Text(row, "PNLNAME").Equals(page, StringComparison.OrdinalIgnoreCase))
+                    byId.TryAdd(DbValue.Int(row, "PNLFLDID"), html);
+            return byId;
+        }
 
         private static Dictionary<int, DataRow> Extensions(string page, IDataManager dataManager)
         {
@@ -478,7 +503,8 @@ namespace AppRefiner.ProjectSync.Handlers
                 case 15:
                     map.Set("action", "external_link")
                        .Set("url_id", c.Text("URL_ID"))
-                       .Set("dynamic_url", c.Int("URLDYNAMIC") == 1 ? true : null);
+                       .Set("dynamic_url", c.Int("URLDYNAMIC") == 1 ? true : null)
+                       .Set("new_window", c.Int("OPENNEWWINDOW") == 1 ? true : null);
                     break;
                 case 16:
                     map.Set("action", "internal_link")
@@ -489,7 +515,8 @@ namespace AppRefiner.ProjectSync.Handlers
                            .Set("component", c.Text("GOTOPNLGRPNAME"))
                            .Set("market", c.Text("GOTOMKTNAME"))
                            .Set("page", c.Text("GOTOPNLNAME"))
-                           .Set("action_code", c.Int("GOTOPNLACTION") is > 0 and var gotoAction ? gotoAction : null));
+                           .Set("action_code", c.Int("GOTOPNLACTION") is > 0 and var gotoAction ? gotoAction : null))
+                       .Set("new_window", c.Int("OPENNEWWINDOW") == 1 ? true : null);
                     break;
                 case 17:
                     map.Set("action", "process").Set("process_type", c.Text("PRCSTYPE")).Set("process", c.Text("PRCSNAME"));
