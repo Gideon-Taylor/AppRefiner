@@ -611,6 +611,42 @@ namespace AppRefiner.Properties {
 
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("True")]
+        public bool InsertAppPackages {
+            get {
+                return ((bool)(this["InsertAppPackages"]));
+            }
+            set {
+                this["InsertAppPackages"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool InsertViewRecords {
+            get {
+                return ((bool)(this["InsertViewRecords"]));
+            }
+            set {
+                this["InsertViewRecords"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool InsertPortalFolders {
+            get {
+                return ((bool)(this["InsertPortalFolders"]));
+            }
+            set {
+                this["InsertPortalFolders"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("False")]
         public bool ProjectRecoveryEnabled {
             get {

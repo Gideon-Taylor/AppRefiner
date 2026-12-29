@@ -90,6 +90,9 @@ namespace AppRefiner
         private readonly ProjectRecoveryService projectRecovery = new(
             Settings.Default.ProjectRecoveryEnabled, Settings.Default.ProjectRecoveryRetentionDays);
 
+        /// <summary>Adds the definitions a newly inserted project item needs (its packages, record or folders).</summary>
+        private readonly LiveProject.ImprovedInsertService improvedInsert = new(ImprovedInsertKinds());
+
         /// <summary>Project recovery, for commands that recover on request.</summary>
         internal ProjectRecoveryService ProjectRecovery => projectRecovery;
         private Dictionary<string, (int FirstLine, int CursorPosition)> lastKnownPositions = new();
@@ -254,6 +257,9 @@ namespace AppRefiner
             chkAutoPairing.Checked = generalSettings.AutoPair; // Assuming chkAutoPairing corresponds to AutoPair
             chkPromptForDB.Checked = generalSettings.PromptForDB;
             chkProjectRecovery.Checked = Settings.Default.ProjectRecoveryEnabled;
+            chkInsertAppPackages.Checked = Settings.Default.InsertAppPackages;
+            chkInsertViewRecords.Checked = Settings.Default.InsertViewRecords;
+            chkInsertPortalFolders.Checked = Settings.Default.InsertPortalFolders;
             LoadProjectSyncSettings();
             numProjectRecoveryDays.Value = Math.Clamp(Settings.Default.ProjectRecoveryRetentionDays,
                 (int)numProjectRecoveryDays.Minimum, (int)numProjectRecoveryDays.Maximum);
@@ -582,6 +588,9 @@ namespace AppRefiner
             chkAutoPairing.CheckedChanged += GeneralSetting_Changed;
             chkPromptForDB.CheckedChanged += GeneralSetting_Changed;
             chkProjectRecovery.CheckedChanged += ProjectRecovery_CheckedChanged;
+            chkInsertAppPackages.CheckedChanged += ImprovedInsert_CheckedChanged;
+            chkInsertViewRecords.CheckedChanged += ImprovedInsert_CheckedChanged;
+            chkInsertPortalFolders.CheckedChanged += ImprovedInsert_CheckedChanged;
             numProjectRecoveryDays.ValueChanged += ProjectRecoveryDays_ValueChanged;
             txtProjectSyncFolder.Leave += ProjectSyncFolder_Leave;
             btnProjectSyncBrowse.Click += ProjectSyncBrowse_Click;
@@ -1261,9 +1270,10 @@ namespace AppRefiner
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            // Stop project recovery's watches while the hooks can still remove their patch.
-            // Snapshots stay on disk for running sessions.
+            // Stop the project watches while the hooks can still remove their patch.
+            // Recovery snapshots stay on disk for running sessions.
             projectRecovery.Dispose();
+            improvedInsert.Dispose();
 
             // Ask the hook DLL in each attached App Designer process to tear itself down
             // (remove subclasses/child windows, release its self-reference) BEFORE we
@@ -3197,6 +3207,7 @@ namespace AppRefiner
                 // sends this. Its exit code follows separately and can't tell the two apart.
                 try
                 {
+                    improvedInsert.OnClosed((uint)m.WParam.ToInt64());
                     projectRecovery.OnClosedNormally((uint)m.WParam.ToInt64());
                 }
                 catch (Exception ex)
@@ -4295,14 +4306,45 @@ namespace AppRefiner
         /// <param name="process">The App Designer process to offer a connection for</param>
         /// <summary>
         /// An App Designer may have come to the foreground: offer the DB connection prompt, then
-        /// let project recovery start watching it and offer any recoverable changes.
+        /// let improved insert and project recovery start watching it, and offer any recoverable changes.
         /// </summary>
         private void OnAppDesignerForeground(AppDesignerProcess? process)
         {
             if (process == null) return;
             MaybePromptForDbConnection(process);
+            MaybeStartImprovedInsert(process);
             MaybeRunProjectRecovery(process);
         }
+
+        private void MaybeStartImprovedInsert(AppDesignerProcess process)
+        {
+            if (!improvedInsert.Enabled) return;
+            if (string.IsNullOrEmpty(process.DBName)) RefreshDbNameFromCaption(process);
+            try
+            {
+                improvedInsert.OnActivated(process);
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"ImprovedInsert: activation failed for process {process.ProcessId}: {ex.Message}");
+            }
+        }
+
+        private void ImprovedInsert_CheckedChanged(object? sender, EventArgs e)
+        {
+            Settings.Default.InsertAppPackages = chkInsertAppPackages.Checked;
+            Settings.Default.InsertViewRecords = chkInsertViewRecords.Checked;
+            Settings.Default.InsertPortalFolders = chkInsertPortalFolders.Checked;
+            Settings.Default.Save();
+            improvedInsert.SetKinds(ImprovedInsertKinds());
+            if (activeAppDesigner != null) MaybeStartImprovedInsert(activeAppDesigner);
+        }
+
+        /// <summary>The Improved Insert rules switched on in the settings.</summary>
+        private static LiveProject.RequiredItemKinds ImprovedInsertKinds() =>
+            (Settings.Default.InsertAppPackages ? LiveProject.RequiredItemKinds.AppPackages : 0) |
+            (Settings.Default.InsertViewRecords ? LiveProject.RequiredItemKinds.ViewRecords : 0) |
+            (Settings.Default.InsertPortalFolders ? LiveProject.RequiredItemKinds.PortalFolders : 0);
 
         private void MaybeRunProjectRecovery(AppDesignerProcess process)
         {
@@ -5505,6 +5547,7 @@ namespace AppRefiner
         {
             try
             {
+                improvedInsert.OnClosed(processId);
                 projectRecovery.OnExited(processId, startUtc, exitCode);
             }
             catch (Exception ex)

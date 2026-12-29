@@ -111,6 +111,11 @@
             numProjectRecoveryDays = new NumericUpDown();
             lblProjectRecoveryDays = new Label();
             lblProjectRecoveryManual = new Label();
+            grpImprovedInsert = new GroupBox();
+            chkInsertAppPackages = new CheckBox();
+            chkInsertViewRecords = new CheckBox();
+            chkInsertPortalFolders = new CheckBox();
+            lblImprovedInsertHelp = new Label();
             grpProjectSync = new GroupBox();
             lblProjectSyncFolder = new Label();
             txtProjectSyncFolder = new TextBox();
@@ -175,6 +180,7 @@
             grpProjectRecovery.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).BeginInit();
             grpProjectSync.SuspendLayout();
+            grpImprovedInsert.SuspendLayout();
             tabPage4.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)dataGridView3).BeginInit();
             tabPage3.SuspendLayout();
@@ -910,6 +916,7 @@
             // 
             tabPageProjectTools.Controls.Add(grpProjectRecovery);
             tabPageProjectTools.Controls.Add(grpProjectSync);
+            tabPageProjectTools.Controls.Add(grpImprovedInsert);
             tabPageProjectTools.Location = new Point(4, 24);
             tabPageProjectTools.Name = "tabPageProjectTools";
             tabPageProjectTools.Padding = new Padding(3);
@@ -988,6 +995,58 @@
             lblProjectRecoveryManual.Size = new Size(508, 28);
             lblProjectRecoveryManual.TabIndex = 5;
             lblProjectRecoveryManual.Text = "Those aren't offered automatically; recover them with Recover Project... on the Instances tab or \"Project: Recover Unsaved Changes\" in the command palette.";
+            // 
+            // grpImprovedInsert
+            // 
+            grpImprovedInsert.Controls.Add(chkInsertAppPackages);
+            grpImprovedInsert.Controls.Add(chkInsertViewRecords);
+            grpImprovedInsert.Controls.Add(chkInsertPortalFolders);
+            grpImprovedInsert.Controls.Add(lblImprovedInsertHelp);
+            grpImprovedInsert.Location = new Point(8, 366);
+            grpImprovedInsert.Name = "grpImprovedInsert";
+            grpImprovedInsert.Size = new Size(546, 136);
+            grpImprovedInsert.TabIndex = 2;
+            grpImprovedInsert.TabStop = false;
+            grpImprovedInsert.Text = "Improved Insert";
+            // 
+            // chkInsertAppPackages
+            // 
+            chkInsertAppPackages.AutoSize = true;
+            chkInsertAppPackages.Location = new Point(10, 22);
+            chkInsertAppPackages.Name = "chkInsertAppPackages";
+            chkInsertAppPackages.Size = new Size(250, 19);
+            chkInsertAppPackages.TabIndex = 0;
+            chkInsertAppPackages.Text = "App class: insert its application packages";
+            chkInsertAppPackages.UseVisualStyleBackColor = true;
+            // 
+            // chkInsertViewRecords
+            // 
+            chkInsertViewRecords.AutoSize = true;
+            chkInsertViewRecords.Location = new Point(10, 46);
+            chkInsertViewRecords.Name = "chkInsertViewRecords";
+            chkInsertViewRecords.Size = new Size(175, 19);
+            chkInsertViewRecords.TabIndex = 1;
+            chkInsertViewRecords.Text = "View SQL: insert its record";
+            chkInsertViewRecords.UseVisualStyleBackColor = true;
+            // 
+            // chkInsertPortalFolders
+            // 
+            chkInsertPortalFolders.AutoSize = true;
+            chkInsertPortalFolders.Location = new Point(10, 70);
+            chkInsertPortalFolders.Name = "chkInsertPortalFolders";
+            chkInsertPortalFolders.Size = new Size(470, 19);
+            chkInsertPortalFolders.TabIndex = 2;
+            chkInsertPortalFolders.Text = "Content reference or folder: insert its parent folders (needs a database connection)";
+            chkInsertPortalFolders.UseVisualStyleBackColor = true;
+            // 
+            // lblImprovedInsertHelp
+            // 
+            lblImprovedInsertHelp.ForeColor = SystemColors.GrayText;
+            lblImprovedInsertHelp.Location = new Point(10, 96);
+            lblImprovedInsertHelp.Name = "lblImprovedInsertHelp";
+            lblImprovedInsertHelp.Size = new Size(526, 34);
+            lblImprovedInsertHelp.TabIndex = 3;
+            lblImprovedInsertHelp.Text = "When you insert one of these into a project, what it needs is inserted too. You can remove what was added; it isn't put back.";
             // 
             // grpProjectSync
             // 
@@ -1465,6 +1524,8 @@
             ((System.ComponentModel.ISupportInitialize)numProjectRecoveryDays).EndInit();
             grpProjectSync.ResumeLayout(false);
             grpProjectSync.PerformLayout();
+            grpImprovedInsert.ResumeLayout(false);
+            grpImprovedInsert.PerformLayout();
             tabPage4.ResumeLayout(false);
             ((System.ComponentModel.ISupportInitialize)dataGridView3).EndInit();
             tabPage3.ResumeLayout(false);
@@ -1501,6 +1562,11 @@
         private GroupBox grpProjectRecovery;
         private CheckBox chkProjectRecovery;
         private Label lblProjectRecoveryHelp;
+        private GroupBox grpImprovedInsert;
+        private CheckBox chkInsertAppPackages;
+        private CheckBox chkInsertViewRecords;
+        private CheckBox chkInsertPortalFolders;
+        private Label lblImprovedInsertHelp;
         private GroupBox grpProjectSync;
         private Label lblProjectSyncFolder;
         private TextBox txtProjectSyncFolder;

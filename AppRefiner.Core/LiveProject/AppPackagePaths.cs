@@ -3,7 +3,7 @@ namespace AppRefiner.LiveProject
     /// <summary>
     /// The application packages an app class lives in, as project items: their keys (mirroring PSPACKAGEDEFN:
     /// APPLICATION_PACKAGE, PACKAGEROOT, PACKAGEQUALIFYPATH) and which of them a project lacks. App Designer adds an
-    /// app class to a project without its packages; AppRefiner's AppPackagePathCompleter and code assist add them.
+    /// app class to a project without its packages; Improved Insert (<see cref="RequiredItems"/>) and code assist add them.
     /// </summary>
     public static class AppPackagePaths
     {
@@ -63,7 +63,7 @@ namespace AppRefiner.LiveProject
 
         // An app class item's keys are the package path (root, then each subpackage) followed by
         // APPLICATION_CLASS, with METHOD=OnExecute usually implicit.
-        private static List<string>? PackageSegments(IReadOnlyList<LiveProjectKey> keys)
+        internal static List<string>? PackageSegments(IReadOnlyList<LiveProjectKey> keys)
         {
             int classIndex = -1;
             for (int i = 0; i < keys.Count; i++)

@@ -30,17 +30,32 @@ namespace AppRefiner.ProjectSync.Handlers
             var row = definition.Tables.FirstOrDefault(t => t.RecName.Equals("PSPRSMDEFN", StringComparison.OrdinalIgnoreCase))?.Rows.FirstOrDefault();
             if (row == null || !row.TryGetValue("portal_prntobjname", out var firstParent)) return FallbackPath(keys);
 
+            return PathFor(keys, FolderChain(dataManager, portal, keys[2], firstParent.Trim()));
+        }
+
+        /// <summary>
+        /// The folders an entry (<paramref name="refType"/> C or F) is in, outermost first, without the root
+        /// folder. Empty if it's directly in the root folder or doesn't exist.
+        /// </summary>
+        public static IReadOnlyList<string> ParentFolders(IDataManager dataManager, string portal, string refType, string name)
+        {
+            DataTable rows = dataManager.QueryRecordRows("PSPRSMDEFN", string.Empty, EntryKeys, new[] { portal, refType, name }, 1);
+            string? parent = rows.Rows.Count > 0 ? DbValue.Text(rows.Rows[0], "PORTAL_PRNTOBJNAME") : null;
+            return FolderChain(dataManager, portal, name, parent?.Trim() ?? string.Empty);
+        }
+
+        private static List<string> FolderChain(IDataManager dataManager, string portal, string name, string parent)
+        {
             var folders = new List<string>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { keys[2] };
-            string parent = firstParent.Trim();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { name };
             while (parent.Length > 0 && folders.Count < MaxDepth && seen.Add(parent))
             {
-                string grandParent = ParentOf(dataManager, portal, parent) ?? string.Empty;
+                string grandParent = ParentOf(dataManager, portal, parent)?.Trim() ?? string.Empty;
                 if (grandParent.Length == 0) break; // the root folder isn't a level (also stops at a missing folder)
                 folders.Insert(0, parent);
                 parent = grandParent;
             }
-            return PathFor(keys, folders);
+            return folders;
         }
 
         private static string PathFor(IReadOnlyList<string> keys, IReadOnlyList<string> folders)
