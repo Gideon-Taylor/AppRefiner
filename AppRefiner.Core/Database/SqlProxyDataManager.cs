@@ -336,6 +336,18 @@ namespace AppRefiner.Database
             return (maxSecond, changed);
         }
 
+        /// <summary>
+        /// The key values of a PeopleTools record's rows whose first key column starts with <paramref name="prefix"/>
+        /// (LIKE, so _ and % in it match more: check again), at most the proxy's row limit.
+        /// </summary>
+        public DataTable ListDefinitionKeys(string table, IReadOnlyList<string> keyColumns, string prefix)
+        {
+            GenericDefinitionReader.RequireSafe(keyColumns.Append(table).ToArray());
+            string columns = string.Join(", ", keyColumns);
+            return Query($"SELECT DISTINCT {columns} FROM %Table({table}) WHERE {keyColumns[0]} LIKE :1 ORDER BY {columns}",
+                new[] { S(prefix + "%") }, MultiChunkMaxRows);
+        }
+
         public string GetSqlDefinition(string objectName)
         {
             DataTable result = Query(
