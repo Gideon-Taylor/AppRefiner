@@ -10,6 +10,8 @@ Inspired by modern IDEs like Visual Studio Code, the Command Palette offers a qu
 
 Press `Ctrl+Shift+P` while working in PeopleSoft Application Designer to open the Command Palette.
 
+You can also open it from the **AppRefiner** menu on Application Designer's menu bar. That menu lists the commands themselves too, grouped into submenus, and works without a PeopleCode editor open. Commands that can't run at the moment are greyed out.
+
 ## Command Palette Features
 
 ### Command Search and Execution

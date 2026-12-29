@@ -13,6 +13,8 @@ namespace AppRefiner.Commands.BuiltIn
         public override string CommandDescription => "Re-read cached component interface definitions from the database";
         public override bool RequiresActiveEditor => true;
 
+        public override string? MenuCategory => "Database";
+
         public override void Execute(CommandContext context)
         {
             var editor = context.ActiveEditor;

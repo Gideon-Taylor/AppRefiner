@@ -145,6 +145,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="AppMenu.h" />
     <ClInclude Include="AutoIndent.h" />
     <ClInclude Include="AutoPairing.h" />
     <ClInclude Include="ComboBoxButton.h" />
@@ -163,6 +164,7 @@
     <ClInclude Include="SqlProxySqlPolicy.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="AppMenu.cpp" />
     <ClCompile Include="AutoIndent.cpp" />
     <ClCompile Include="AutoPairing.cpp" />
     <ClCompile Include="ComboBoxButton.cpp" />

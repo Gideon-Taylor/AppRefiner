@@ -36,6 +36,8 @@ namespace AppRefiner.Commands.BuiltIn
 
         public override bool RequiresActiveEditor => true;
 
+        public override string? MenuCategory => "Database";
+
         public override void InitializeShortcuts(IShortcutRegistrar registrar, string commandId)
         {
             // Try to register Ctrl+Alt+U for "Update cache"

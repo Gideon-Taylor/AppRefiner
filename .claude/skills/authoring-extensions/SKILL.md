@@ -44,7 +44,15 @@ Built-in commands live in `Commands/BuiltIn/`; plugins may also supply them. All
 `BaseCommand` (namespace `AppRefiner.Commands`) and appear in the command palette.
 
 **Required:** `CommandName`, `CommandDescription`.
-**Optional:** `RequiresActiveEditor` (default `true`), `DynamicEnabledCheck` (a `Func<bool>`).
+**Optional:** `RequiresActiveEditor` (default `true`), `DynamicEnabledCheck` (a `Func<bool>`),
+`IsEnabled(CommandContext)` when the decision needs the context, `MenuCategory`.
+
+Commands are also listed in the AppRefiner menu on App Designer's menu bar, with no registration.
+`MenuCategory` picks the submenu and defaults to the `Category: ` prefix of `CommandName`. Plugin
+commands ignore it and go under Plugins, in a submenu named after the plugin (`<AssemblyTitle>` in its
+project file, which defaults to the assembly name). Enabled checks run while App Designer waits for the menu to open,
+so they must be quick and never query the database. From that menu `ActiveEditor` is null unless the
+editor is in the document in front, so use `context.ActiveEditor`, not a remembered editor.
 
 ### Keyboard shortcuts
 

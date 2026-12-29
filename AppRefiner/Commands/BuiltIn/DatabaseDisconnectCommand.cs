@@ -9,25 +9,15 @@ namespace AppRefiner.Commands.BuiltIn
 
         public override string CommandDescription => "Disconnect from current database";
 
-        public override bool RequiresActiveEditor => true;
+        public override bool RequiresActiveEditor => false;
 
-        public override Func<bool>? DynamicEnabledCheck => () =>
-        {
-            // Only enabled when there's an active editor with a database connection
-            // Note: We can't access context here, so this is a simplified check
-            return true; // Real check happens in Execute
-        };
+        public override bool IsEnabled(CommandContext context) => context.ActiveAppDesigner?.DataManager != null;
 
         public override void Execute(CommandContext context)
         {
-            if (context.ActiveEditor != null && context.ActiveEditor.AppDesignerProcess.DataManager != null)
+            if (context.ActiveAppDesigner != null)
             {
-                context.ActiveEditor.AppDesignerProcess.DataManager.Disconnect();
-                context.ActiveEditor.AppDesignerProcess.DataManager = null;
-                foreach (var editor in context.ActiveEditor.AppDesignerProcess.Editors.Values)
-                {
-                    editor.DataManager = null;
-                }
+                context.MainForm?.DisconnectDatabase(context.ActiveAppDesigner);
             }
         }
     }

@@ -13,7 +13,9 @@ namespace AppRefiner.Commands.BuiltIn
 
         public override bool RequiresActiveEditor => true;
 
-        public override Func<bool>? DynamicEnabledCheck => () => true; // Will check SQL type in Execute
+        public override string? MenuCategory => "Editor";
+
+        public override bool IsEnabled(CommandContext context) => context.ActiveEditor?.Type == EditorType.SQL;
 
         public override void Execute(CommandContext context)
         {

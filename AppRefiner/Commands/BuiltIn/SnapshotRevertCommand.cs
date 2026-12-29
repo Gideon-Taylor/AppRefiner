@@ -13,6 +13,8 @@ namespace AppRefiner.Commands.BuiltIn
 
         public override bool RequiresActiveEditor => true;
 
+        public override string? MenuCategory => "Editor";
+
         public override Func<bool>? DynamicEnabledCheck => () => true; // Will check in Execute
 
         public override void Execute(CommandContext context)

@@ -11,6 +11,8 @@ namespace AppRefiner.Commands.BuiltIn
 
         public override bool RequiresActiveEditor => false;
 
+        public override string? MenuCategory => "Navigate";
+
         public override void InitializeShortcuts(IShortcutRegistrar registrar, string commandId)
         {
             if (registrar.TryRegisterShortcut(commandId,

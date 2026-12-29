@@ -14,7 +14,9 @@ namespace AppRefiner.Commands.BuiltIn
 
         public override bool RequiresActiveEditor => false;
 
-        public override Func<bool>? DynamicEnabledCheck => () => true; // Will check in Execute
+        // A connection that has dropped can be replaced without disconnecting first
+        public override bool IsEnabled(CommandContext context) =>
+            context.ActiveAppDesigner != null && context.ActiveAppDesigner.DataManager is not { IsConnected: true };
 
         public override void Execute(CommandContext context)
         {

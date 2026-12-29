@@ -56,6 +56,22 @@ namespace AppRefiner.Dialogs
 
         public string? TextToInsert { get; private set; }
 
+        private readonly bool browseOnly;
+
+        /// <summary>Hides the insert controls, for use when there is no editor to insert into.</summary>
+        public bool BrowseOnly
+        {
+            get => browseOnly;
+            init
+            {
+                browseOnly = value;
+                functionCombo.Visible = !value && callContext == null;
+                insertButton.Visible = !value;
+                buttonRowPanel.Visible = !value;
+                insertNoteLabel.Visible = !value;
+            }
+        }
+
         private MessageCatalogEntry? SelectedEntry =>
             messagesListView.SelectedItems.Count > 0
                 ? (MessageCatalogEntry)messagesListView.SelectedItems[0].Tag!
@@ -525,6 +541,8 @@ namespace AppRefiner.Dialogs
 
         private void AcceptSelection()
         {
+            if (browseOnly) return;
+
             var entry = SelectedEntry;
             if (entry == null) return;
 

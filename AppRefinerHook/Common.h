@@ -39,6 +39,8 @@
 #define WM_AR_SQLPROXY_ATTACH (WM_USER + 1013)
 // SQL proxy: UI-thread pump — dequeue in-process work only (never carries SQL)
 #define WM_AR_SQLPROXY_PUMP (WM_USER + 1014)
+// Main menu: the hook posts this to the main window to apply contents that arrived while a menu was open
+#define WM_AR_MENU_APPLY_PENDING (WM_USER + 1040)
 
 /* TODO define messages with a mask to indicate "this is a scintilla event message" */
 #define WM_SCN_EVENT_MASK 0x7000
@@ -109,6 +111,18 @@
 #define WM_AR_DEFINITION_SUGGEST 2525       // Definition-name suggestions when an identifier char is typed after <keyword>. (Field.X, SQL.X, ...)
 #define WM_AR_ANNOTATION_SUGGEST 2526       // Annotation-type suggestions when a space is typed after "/* as"
 
+// "AppRefiner" menu on App Designer's menu bar (AppMenu.cpp, AppDesignerMenu.cs).
+// 2540-2549 are reserved for it.
+#define WM_AR_MENU_QUERY 2540               // Sent as the menu opens (wParam=main window, lParam=active MDI child); receiver sends the enabled IDs back
+#define WM_AR_MENU_COMMAND 2541             // Menu item clicked (posted; wParam=command ID, lParam=PACK(main window, active MDI child))
+#define WM_AR_MENU_READY 2542               // Main window is ready for the menu contents (posted; lParam=main window)
+// WM_COPYDATA dwData tags for menu data sent to the main window (UTF-16, no terminator)
+#define AR_MENU_COPYDATA_CONTENTS 0x41524D43 // 'ARMC': one line per entry, see BuildPopup
+#define AR_MENU_COPYDATA_STATES 0x41524D53   // 'ARMS': space-separated IDs of the enabled items
+// Command IDs. 0x7000-0x7FFF is unused by PeopleTools 8.63 menus and accelerators.
+#define IDM_AR_MENU_FIRST 0x7000
+#define IDM_AR_MENU_LAST 0x7FFF
+
 // Status flags for WM_AR_SUBCLASS_ACK (low 32 bits of wParam)
 #define AR_SUB_ACK_PARENT_SUBCLASSED   0x0001  // SetWindowSubclass on the parent succeeded
 #define AR_SUB_ACK_SCI_FOUND_DIRECT    0x0002  // Scintilla child found as direct child
@@ -155,3 +169,4 @@ const UINT_PTR SUBCLASS_ID = 1001;
 const UINT_PTR SCINTILLA_SUBCLASS_ID = 1002;
 const UINT_PTR MAIN_WINDOW_SUBCLASS_ID = 1003;
 const UINT_PTR RESULTS_LIST_SUBCLASS_ID = 1004;
+const UINT_PTR MDI_CLIENT_SUBCLASS_ID = 1005;

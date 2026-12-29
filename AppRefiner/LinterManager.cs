@@ -122,11 +122,14 @@ namespace AppRefiner
         }
 
         private void ShowMessageBox(ScintillaEditor activeEditor, string message, string caption, MessageBoxButtons buttons, Action<DialogResult>? callback = null)
+            => ShowMessageBox(activeEditor.AppDesignerProcess, message, caption, buttons, callback);
+
+        private void ShowMessageBox(AppDesignerProcess appDesigner, string message, string caption, MessageBoxButtons buttons, Action<DialogResult>? callback = null)
         {
             Task.Delay(100).ContinueWith(_ =>
             {
                 // Show message box with specific error
-                var mainHandle = activeEditor.AppDesignerProcess.MainWindowHandle;
+                var mainHandle = appDesigner.MainWindowHandle;
                 var handleWrapper = new WindowWrapper(mainHandle);
                 new MessageBoxDialog(message, caption, buttons, mainHandle, callback).ShowDialog(handleWrapper);
             });
@@ -341,30 +344,30 @@ namespace AppRefiner
         }
 
         // --- Project Linting with Callback Support ---
-        public void LintProject(ScintillaEditor editorContext,
+        public void LintProject(AppDesignerProcess appDesigner,
             Action<string>? updateHeader = null,
             Action<string>? updateStatus = null,
             Action<int, int>? updateProgress = null,
             Func<bool>? shouldCancel = null)
         {
-            if (editorContext?.DataManager == null)
+            if (appDesigner.DataManager == null)
             {
-                ShowMessageBox(editorContext, "Database connection required for project linting.", "Database Required", MessageBoxButtons.OK);
+                ShowMessageBox(appDesigner, "Database connection required for project linting.", "Database Required", MessageBoxButtons.OK);
                 return;
             }
-            IDataManager dataManager = editorContext.DataManager;
+            IDataManager dataManager = appDesigner.DataManager;
 
-            string projectName = ScintillaManager.GetProjectName(editorContext);
+            string projectName = ScintillaManager.GetProjectName(appDesigner);
             if (projectName == "Untitled" || string.IsNullOrEmpty(projectName))
             {
-                ShowMessageBox(editorContext, string.IsNullOrEmpty(projectName) ? "Unable to determine the project name." : "Please open a project first.",
+                ShowMessageBox(appDesigner, string.IsNullOrEmpty(projectName) ? "Unable to determine the project name." : "Please open a project first.",
                                "Project Linting Error", MessageBoxButtons.OK);
                 return;
             }
 
             if (string.IsNullOrEmpty(lintReportPath) || !Directory.Exists(lintReportPath))
             {
-                ShowMessageBox(editorContext, $"Lint report directory is not set or does not exist: {lintReportPath}",
+                ShowMessageBox(appDesigner, $"Lint report directory is not set or does not exist: {lintReportPath}",
                                "Lint Report Path Error", MessageBoxButtons.OK);
                 return;
             }
@@ -444,15 +447,15 @@ namespace AppRefiner
             updateHeader?.Invoke("Finalizing Report");
             updateStatus?.Invoke("Generating HTML report...");
 
-            GenerateHtmlReport(editorContext, reportPath, projectName, allReports);
+            GenerateHtmlReport(appDesigner, reportPath, projectName, allReports);
 
             updateStatus?.Invoke("Complete!");
 
             // Show completion message
-            FinalizeProjectLinting(editorContext, reportPath, allReports.Count);
+            FinalizeProjectLinting(appDesigner, reportPath, allReports.Count);
         }
 
-        private void FinalizeProjectLinting(ScintillaEditor editorContext, string reportPath, int issueCount)
+        private void FinalizeProjectLinting(AppDesignerProcess appDesigner, string reportPath, int issueCount)
         {
             mainForm.Invoke(() =>
             {
@@ -460,7 +463,7 @@ namespace AppRefiner
                   ? $"Project linting complete. {issueCount} issues found.\n\nWould you like to open the report?"
                   : "Project linting complete. No issues found.\n\nWould you like to open the report?";
 
-                ShowMessageBox(editorContext, message, "Project Linting Complete", MessageBoxButtons.YesNo, (result) =>
+                ShowMessageBox(appDesigner, message, "Project Linting Complete", MessageBoxButtons.YesNo, (result) =>
                 {
                     if (result == DialogResult.Yes)
                     {
@@ -470,14 +473,14 @@ namespace AppRefiner
                         }
                         catch (Exception ex)
                         {
-                            ShowMessageBox(editorContext, $"Error opening report: {ex.Message}", "Error", MessageBoxButtons.OK);
+                            ShowMessageBox(appDesigner, $"Error opening report: {ex.Message}", "Error", MessageBoxButtons.OK);
                         }
                     }
                 });
             });
         }
 
-        public void GenerateHtmlReport(ScintillaEditor editorContext, string reportPath, string projectName,
+        public void GenerateHtmlReport(AppDesignerProcess appDesigner, string reportPath, string projectName,
             List<(PeopleCodeItem Program, Report LintReport)> reportData)
         {
             try
@@ -534,7 +537,7 @@ namespace AppRefiner
                         using var reader = new StreamReader(stream);
                         templateHtml = reader.ReadToEnd();
                     }
-                    else { ShowMessageBox(editorContext, "Lint report template not found.", "Template Missing", MessageBoxButtons.OK); return; }
+                    else { ShowMessageBox(appDesigner, "Lint report template not found.", "Template Missing", MessageBoxButtons.OK); return; }
                 }
 
                 string finalHtml = templateHtml.Replace("{{projectName}}", projectName)
@@ -545,7 +548,7 @@ namespace AppRefiner
             }
             catch (Exception ex)
             {
-                ShowMessageBox(editorContext, $"Error creating report: {ex.Message}", "Report Error", MessageBoxButtons.OK);
+                ShowMessageBox(appDesigner, $"Error creating report: {ex.Message}", "Report Error", MessageBoxButtons.OK);
             }
         }
 

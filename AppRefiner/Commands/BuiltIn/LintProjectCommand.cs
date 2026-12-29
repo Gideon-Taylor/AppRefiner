@@ -11,19 +11,20 @@ namespace AppRefiner.Commands.BuiltIn
 
         public override string CommandDescription => "Run all linters on the entire project and generate a report";
 
-        public override bool RequiresActiveEditor => true;
+        public override bool RequiresActiveEditor => false;
 
-        public override Func<bool>? DynamicEnabledCheck => () => true; // Will check database in Execute
+        public override bool IsEnabled(CommandContext context) => context.ActiveAppDesigner?.DataManager != null;
 
         public override void Execute(CommandContext context)
         {
-            if (context.ActiveEditor != null && context.LinterManager != null && context.ActiveEditor.DataManager != null)
+            var appDesigner = context.ActiveAppDesigner;
+            if (appDesigner?.DataManager != null && context.LinterManager != null)
             {
-                var mainHandle = context.ActiveEditor.AppDesignerProcess.MainWindowHandle;
+                var mainHandle = appDesigner.MainWindowHandle;
 
                 context.MainForm?.Invoke(() =>
                 {
-                    using var lintDialog = new LintProjectProgressDialog(context.LinterManager, context.ActiveEditor, mainHandle);
+                    using var lintDialog = new LintProjectProgressDialog(context.LinterManager, appDesigner, mainHandle);
                     lintDialog.ShowDialog(new WindowWrapper(mainHandle));
                 });
             }

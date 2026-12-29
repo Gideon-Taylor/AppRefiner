@@ -50,6 +50,10 @@ namespace AppRefiner
         [DllImport("user32.dll")]
         internal static extern IntPtr GetParent(IntPtr hWnd);
 
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
+
         // Required for SendMessage with string
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         internal static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);

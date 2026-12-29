@@ -9,7 +9,9 @@ namespace AppRefiner.Commands.BuiltIn
 
         public override string CommandDescription => "Declare an external function";
 
-        public override bool RequiresActiveEditor => false;
+        public override bool RequiresActiveEditor => true; // inserts the declaration
+
+        public override string? MenuCategory => "Refactor";
 
         public override void Execute(CommandContext context)
         {

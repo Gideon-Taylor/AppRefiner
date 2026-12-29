@@ -12,7 +12,7 @@ namespace AppRefiner.Dialogs
         private readonly Button cancelButton;
         private readonly IntPtr parentHandle;
         private readonly LinterManager linterManager;
-        private readonly ScintillaEditor editorContext;
+        private readonly AppDesignerProcess appDesigner;
         private DialogHelper.ModalDialogMouseHandler? mouseHandler;
         private BackgroundWorker? backgroundWorker;
         private bool isCancelled = false;
@@ -29,10 +29,10 @@ namespace AppRefiner.Dialogs
             public int Bottom;
         }
 
-        public LintProjectProgressDialog(LinterManager linterManager, ScintillaEditor editorContext, IntPtr parentHwnd)
+        public LintProjectProgressDialog(LinterManager linterManager, AppDesignerProcess appDesigner, IntPtr parentHwnd)
         {
             this.linterManager = linterManager ?? throw new ArgumentNullException(nameof(linterManager));
-            this.editorContext = editorContext ?? throw new ArgumentNullException(nameof(editorContext));
+            this.appDesigner = appDesigner ?? throw new ArgumentNullException(nameof(appDesigner));
             this.parentHandle = parentHwnd;
             this.headerPanel = new Panel();
             this.headerLabel = new Label();
@@ -219,7 +219,7 @@ namespace AppRefiner.Dialogs
 
             // Delegate to LinterManager with callbacks
             linterManager.LintProject(
-                editorContext,
+                appDesigner,
                 updateHeaderCallback,
                 updateStatusCallback,
                 updateProgressCallback,

@@ -7,7 +7,9 @@ namespace AppRefiner.Commands.BuiltIn
     {
         public override string CommandName => "Browse Message Catalog";
         public override string CommandDescription => "Browse and search the PeopleSoft Message Catalog";
-        public override bool RequiresActiveEditor => true;
+        public override bool RequiresActiveEditor => false;
+
+        public override string? MenuCategory => "Database";
 
         public override void InitializeShortcuts(IShortcutRegistrar registrar, string commandId)
         {
@@ -32,11 +34,12 @@ namespace AppRefiner.Commands.BuiltIn
 
         public override void Execute(CommandContext context)
         {
-            var editor = context.ActiveEditor;
-            if (editor == null) return;
+            var appDesigner = context.ActiveAppDesigner;
+            if (appDesigner == null) return;
 
-            var dataManager = editor.DataManager;
-            var mainHandle = editor.AppDesignerProcess.MainWindowHandle;
+            var editor = context.ActiveEditor;
+            var dataManager = appDesigner.DataManager;
+            var mainHandle = appDesigner.MainWindowHandle;
 
             if (dataManager == null)
             {
@@ -51,8 +54,9 @@ namespace AppRefiner.Commands.BuiltIn
 
             context.MainForm?.Invoke(() =>
             {
-                using var dialog = new MessageCatalogDialog(dataManager, mainHandle);
+                using var dialog = new MessageCatalogDialog(dataManager, mainHandle) { BrowseOnly = editor == null };
                 if (dialog.ShowDialog(new WindowWrapper(mainHandle)) == DialogResult.OK
+                    && editor != null
                     && !string.IsNullOrEmpty(dialog.TextToInsert))
                 {
                     ScintillaManager.InsertTextAtCursor(editor, dialog.TextToInsert);

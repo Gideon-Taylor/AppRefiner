@@ -2,6 +2,7 @@
 #include "MinimapOverlay.h"
 #include "MinimapManager.h"
 #include "ComboBoxButton.h"
+#include "AppMenu.h"
 #include "SqlProxyIpc.h"
 #include <winver.h>  // For version info APIs (GetFileVersionInfo, etc.)
 
@@ -96,6 +97,8 @@ void TearDownAndUnload() {
 
     // 2. Destroy all combo buttons and unregister the combo-button window class.
     ComboBoxButton::CleanupAll();
+
+    AppMenu::Uninstall();
 
     // 3. Remove every subclass this DLL installed (includes the main window subclass
     //    currently executing; removing a subclass from within its own proc is allowed).
@@ -997,6 +1000,11 @@ LRESULT CALLBACK MainWindowSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
             return 1; // handled; do not call DefSubclassProc (this proc was just removed)
         }
 
+        LRESULT menuResult = 0;
+        if (AppMenu::HandleMainWindowMessage(hWnd, uMsg, wParam, lParam, &menuResult)) {
+            return menuResult;
+        }
+
         // SQL proxy attach: synchronous so AppRefiner can use SendMessage and get a return value.
         // wParam = AttachInfo* in this process, lParam = byte size.
         // SAM work is scheduled later via PostThreadMessage(WM_AR_SQLPROXY_PUMP) → GetMsgHook.
@@ -1527,6 +1535,7 @@ LRESULT CALLBACK GetMsgHook(int nCode, WPARAM wParam, LPARAM lParam) {
                 // Subclass the main window, passing callbackWindow as dwRefData
                 if (SetWindowSubclass(hMainWindow, MainWindowSubclassProc, MAIN_WINDOW_SUBCLASS_ID, (DWORD_PTR)callbackWindow)) {
                     RegisterSubclass(hMainWindow, MainWindowSubclassProc, MAIN_WINDOW_SUBCLASS_ID);
+                    AppMenu::Install(hMainWindow, callbackWindow);
                 }
 
                 char debugMsg[100];

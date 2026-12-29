@@ -1700,14 +1700,13 @@ namespace AppRefiner
         }
 
         /// <summary>
-        /// Gets the project name for the current editor
+        /// Gets the name of the project open in an App Designer
         /// </summary>
-        /// <param name="editor">The editor to get the project name for</param>
+        /// <param name="appDesigner">The App Designer to get the project name for</param>
         /// <returns>The project name or a default name if it cannot be determined</returns>
-        public static string GetProjectName(ScintillaEditor editor)
+        public static string GetProjectName(AppDesignerProcess appDesigner)
         {
-            // Get the caption from the main window of the editor's process
-            string caption = WindowHelper.GetMainWindowCaption(editor.AppDesignerProcess.ProcessId);
+            string caption = WindowHelper.GetMainWindowCaption(appDesigner.ProcessId);
 
             if (!string.IsNullOrEmpty(caption))
             {

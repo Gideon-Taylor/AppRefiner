@@ -327,16 +327,16 @@ namespace AppRefiner
             }
             cmbTemplates.SelectedIndexChanged += CmbTemplates_SelectedIndexChanged;
 
-            RegisterCommands(commandManager);
-
             // Wire up keyboard service with context factory so shortcuts get proper context
             applicationKeyboardService?.SetCommandContextFactory(CreateCommandContext);
 
-            // Initialize shortcuts for plugin commands (after RegisterCommands and context factory setup)
+            // Initialize shortcuts for plugin commands (after context factory setup)
             if (applicationKeyboardService != null)
             {
                 commandManager?.InitializeCommandShortcuts(applicationKeyboardService);
             }
+            RefreshCommandSurfaces();
+
             // Initialize the tooltip providers
             TooltipManager.Initialize();
             InitTooltipOptions(); // Needs to run before LoadTooltipStates
@@ -1847,33 +1847,7 @@ namespace AppRefiner
                             currentRefactorInfo.Description,
                         () =>
                         {
-                            if (activeEditor != null)
-                            {
-                                try
-                                {
-                                    // Create an instance of the refactor
-                                    var refactor = (BaseRefactor?)Activator.CreateInstance(
-                                            currentRefactorInfo.RefactorType,
-                                            [activeEditor] // Assuming constructor takes ScintillaEditor
-                                );
-
-                                    if (refactor != null)
-                                    {
-                                        // Execute via the manager
-                                        refactorManager.ExecuteRefactor(refactor, activeEditor);
-                                    }
-                                    else
-                                    {
-                                        Debug.LogError($"Failed to create instance of refactor: {currentRefactorInfo.RefactorType.FullName}");
-                                        MessageBox.Show(this, "Error creating refactor instance.", "Refactor Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                    }
-                                }
-                                catch (Exception ex)
-                                {
-                                    Debug.LogException(ex, $"Error instantiating or executing refactor: {currentRefactorInfo.RefactorType.FullName}");
-                                    MessageBox.Show(this, $"Error running refactor: {ex.Message}", "Refactor Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                }
-                            }
+                            if (activeEditor != null) RunRefactor(currentRefactorInfo, activeEditor);
                         }
                     ));
                 }
@@ -1953,11 +1927,11 @@ namespace AppRefiner
 
             applicationKeyboardService?.UnregisterCommandShortcuts();
             commandManager?.DiscoverAndCacheCommands();
-            RegisterCommands(commandManager);
             if (applicationKeyboardService != null)
             {
                 commandManager?.InitializeCommandShortcuts(applicationKeyboardService);
             }
+            RefreshCommandSurfaces();
 
             languageExtensionManager?.InitializeLanguageExtensions();
 
@@ -3187,6 +3161,8 @@ namespace AppRefiner
                 HandleWindowDestroyedEvent(null, destroyedHwnd);
             }
 
+            if (HandleAppDesignerMenuMessage(ref m)) return;
+
             const int WM_AR_COMBO_BUTTON_CLICKED = 2519;
             if (m.Msg == WM_AR_COMBO_BUTTON_CLICKED)
             {
@@ -3222,6 +3198,142 @@ namespace AppRefiner
                         Debug.Log($"Unknown context menu option: {optionId}");
                         break;
                 }
+            }
+        }
+
+        // "AppRefiner" menu on App Designer's menu bar; layouts are in AppRefinerHook/Common.h
+        private const int AR_MENU_QUERY = 2540;   // wParam=main window, lParam=active MDI child
+        private const int AR_MENU_COMMAND = 2541; // wParam=command ID, lParam=PACK(main window, active MDI child)
+        private const int AR_MENU_READY = 2542;   // lParam=main window
+        private readonly AppDesignerMenu appDesignerMenu = new();
+
+        private bool HandleAppDesignerMenuMessage(ref Message m)
+        {
+            switch (m.Msg)
+            {
+                case AR_MENU_QUERY:
+                    // App Designer's UI thread is waiting on this
+                    if (CreateMenuContext(m.WParam, m.LParam) is CommandContext queryContext)
+                    {
+                        appDesignerMenu.SendEnabledItems(m.WParam, Handle, queryContext);
+                    }
+                    return true;
+
+                case AR_MENU_COMMAND:
+                    int id = m.WParam.ToInt32();
+                    IntPtr mainWindow = UnpackHwnd(m.LParam);
+                    IntPtr mdiChild = new(UnpackValue(m.LParam));
+                    BeginInvoke(() => RunMenuCommand(id, mainWindow, mdiChild));
+                    return true;
+
+                case AR_MENU_READY:
+                    appDesignerMenu.SendContents(m.LParam, Handle);
+                    return true;
+            }
+            return false;
+        }
+
+        private AppDesignerProcess? FindAppDesigner(IntPtr mainWindow)
+        {
+            NativeMethods.GetWindowThreadProcessId(mainWindow, out var processId);
+            return AppDesignerProcesses.GetValueOrDefault(processId);
+        }
+
+        /// <summary>
+        /// Context for a command run from an App Designer's main menu. activeEditor stays set
+        /// after focus moves to a record, page, etc., so it only counts here if it is in the
+        /// document that App Designer has in front.
+        /// </summary>
+        private CommandContext? CreateMenuContext(IntPtr mainWindow, IntPtr mdiChild)
+        {
+            var process = FindAppDesigner(mainWindow);
+            if (process == null) return null;
+
+            bool editorInFront = mdiChild != IntPtr.Zero && activeEditor != null
+                && NativeMethods.IsChild(mdiChild, activeEditor.hWnd);
+
+            return CreateCommandContext() with
+            {
+                ActiveAppDesigner = process,
+                MainWindowHandle = process.MainWindowHandle,
+                ActiveEditor = editorInFront ? activeEditor : null
+            };
+        }
+
+        private void RunMenuCommand(int id, IntPtr mainWindow, IntPtr mdiChild)
+        {
+            var action = appDesignerMenu.Find(id);
+            if (action == null || CreateMenuContext(mainWindow, mdiChild) is not CommandContext context)
+            {
+                Debug.Log($"Ignored menu command 0x{id:X} from window 0x{mainWindow.ToInt64():X}: outdated menu or untracked App Designer");
+                return;
+            }
+
+            // Handlers that go through MainForm work on the active App Designer
+            activeAppDesigner = context.ActiveAppDesigner;
+            try
+            {
+                action.Execute(context);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, "Error running menu command");
+                ShowAppDesignerMessage(context.MainWindowHandle, $"Error executing command: {ex.Message}", "Command Error");
+            }
+        }
+
+        private static void ShowAppDesignerMessage(IntPtr mainHandle, string message, string title)
+        {
+            Task.Delay(100).ContinueWith(_ =>
+            {
+                var handleWrapper = new WindowWrapper(mainHandle);
+                new MessageBoxDialog(message, title, MessageBoxButtons.OK, mainHandle).ShowDialog(handleWrapper);
+            });
+        }
+
+        private void ShowAppRefinerWindow()
+        {
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+        }
+
+        /// <summary>
+        /// Rebuilds the palette's command list and the App Designer menus. Runs after shortcuts
+        /// are registered, because both show the shortcut each command actually got.
+        /// </summary>
+        private void RefreshCommandSurfaces()
+        {
+            RegisterCommands(commandManager);
+
+            if (commandManager == null || refactorManager == null) return;
+            appDesignerMenu.Rebuild(commandManager, refactorManager.AvailableRefactors.ToList(),
+                ShowCommandPalette, RunRefactor, ShowAppRefinerWindow);
+            foreach (var process in AppDesignerProcesses.Values)
+            {
+                appDesignerMenu.SendContents(process.MainWindowHandle, Handle);
+            }
+        }
+
+        private void RunRefactor(RefactorInfo refactorInfo, ScintillaEditor editor)
+        {
+            var mainHandle = editor.AppDesignerProcess.MainWindowHandle;
+            try
+            {
+                if (Activator.CreateInstance(refactorInfo.RefactorType, [editor]) is BaseRefactor refactor)
+                {
+                    refactorManager?.ExecuteRefactor(refactor, editor);
+                }
+                else
+                {
+                    Debug.LogError($"Failed to create instance of refactor: {refactorInfo.RefactorType.FullName}");
+                    ShowAppDesignerMessage(mainHandle, "Error creating refactor instance.", "Refactor Error");
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, $"Error instantiating or executing refactor: {refactorInfo.RefactorType.FullName}");
+                ShowAppDesignerMessage(mainHandle, $"Error running refactor: {ex.Message}", "Refactor Error");
             }
         }
 

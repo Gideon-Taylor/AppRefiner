@@ -45,6 +45,30 @@ namespace AppRefiner.Commands
         protected string? RegisteredShortcutText { get; private set; }
 
         /// <summary>
+        /// Submenu of App Designer's AppRefiner menu that lists this command. Defaults to the
+        /// "Category: " prefix of <see cref="CommandName"/>, or null without one. Not used
+        /// for plugin commands, which are listed under Plugins in a submenu named after the plugin.
+        /// </summary>
+        public virtual string? MenuCategory
+        {
+            get
+            {
+                int colon = CommandName.IndexOf(':');
+                return colon > 0 ? CommandName[..colon].Trim() : null;
+            }
+        }
+
+        /// <summary>
+        /// The command's text in the AppRefiner menu: its name without the category prefix.
+        /// </summary>
+        public string MenuText => CommandName[(CommandName.IndexOf(':') + 1)..].Trim();
+
+        /// <summary>
+        /// The registered shortcut's display text, or null if none was registered.
+        /// </summary>
+        public string? ShortcutText => RegisteredShortcutText;
+
+        /// <summary>
         /// Called during initialization to allow the command to register keyboard shortcuts.
         /// Override this method to register shortcuts and query availability.
         /// Use the registrar to check if shortcuts are available and register them.
