@@ -49,7 +49,20 @@ namespace AppRefiner.Commands.BuiltIn
             var mainHandle = process.MainWindowHandle;
             long memoryBefore = process.PrivateMemorySize64;
             IReadOnlyList<ProbeResult> results = Array.Empty<ProbeResult>();
-            bool stopped = false;
+            string? stopped = null;
+            // Not %TEMP%: a remote desktop server can clear that at sign-out.
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppRefiner", "sc-probe",
+                SyncPaths.Segment(string.IsNullOrWhiteSpace(appDesigner.DBName) ? "unknown" : appDesigner.DBName));
+            Directory.CreateDirectory(folder);
+            string file = Path.Combine(folder, $"import-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            string heading = $"AppRefiner {typeof(DebugImportProbeCommand).Assembly.GetName().Version}, database {appDesigner.DBName}, {DateTime.Now:yyyy-MM-dd HH:mm}\r\n" +
+                $"Prefixes {string.Join(", ", prefixes)}; {(sample == 0 ? "everything" : $"up to {sample} of each type")}\r\n";
+            // Saved as it goes: if App Designer hangs, closing AppRefiner still leaves what was measured.
+            void Save(IReadOnlyList<ProbeResult> soFar)
+            {
+                try { File.WriteAllText(file, heading + "\r\n" + ImportProbe.Report(soFar, "Still running, or ended without finishing")); }
+                catch (IOException ex) { Debug.Log($"ImportProbe: couldn't save progress: {ex.Message}"); }
+            }
             var watch = new ResponseWatch(mainHandle);
             var elapsed = Stopwatch.StartNew();
 
@@ -59,7 +72,7 @@ namespace AppRefiner.Commands.BuiltIn
                 try
                 {
                     (results, stopped) = ImportProbe.Run(proxy, (type, prefix) => proxy.ListDefinitionKeys(type.Table, type.KeyColumns, prefix),
-                        ImportProbe.Types, prefixes, sample, progress.Progress, progress.Token);
+                        ImportProbe.Types, prefixes, sample, progress.Progress, progress.Token, Save);
                 }
                 finally
                 {
@@ -70,22 +83,16 @@ namespace AppRefiner.Commands.BuiltIn
             }, mainHandle);
             dialog.ShowDialog(new WindowWrapper(mainHandle));
 
-            var report = new StringBuilder();
-            report.Append($"AppRefiner {typeof(DebugImportProbeCommand).Assembly.GetName().Version}, database {appDesigner.DBName}, {DateTime.Now:yyyy-MM-dd HH:mm}\r\n");
-            report.Append($"Prefixes {string.Join(", ", prefixes)}; {(sample == 0 ? "everything" : $"up to {sample} of each type")}; ran for {elapsed.Elapsed.TotalSeconds:F0} s\r\n\r\n");
+            var report = new StringBuilder(heading);
+            report.Append($"Ran for {elapsed.Elapsed.TotalSeconds:F0} s\r\n\r\n");
             if (dialog.Error != null) report.Append($"FAILED: {dialog.Error.Message}\r\n\r\n");
             report.Append(ImportProbe.Report(results, stopped));
             report.Append($"\r\nApp Designer's longest time without responding: {watch.Longest.TotalSeconds:F1} s\r\n");
-            report.Append($"Time spent waiting over 1 s for it to respond: {(elapsed.Elapsed > TimeSpan.Zero ? watch.Slow / elapsed.Elapsed : 0):P0} of the run\r\n");
+            report.Append($"Time spent waiting over 1 s for it to respond: {(elapsed.Elapsed > TimeSpan.Zero ? Math.Min(1, watch.Slow / elapsed.Elapsed) : 0):P0} of the run\r\n");
             process.Refresh();
             report.Append(process.HasExited ? "App Designer has CLOSED\r\n"
                 : $"App Designer memory: {memoryBefore / 1048576.0:N0} MB before, {process.PrivateMemorySize64 / 1048576.0:N0} MB after\r\n");
 
-            // Not %TEMP%: a remote desktop server can clear that at sign-out.
-            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppRefiner", "sc-probe",
-                SyncPaths.Segment(string.IsNullOrWhiteSpace(appDesigner.DBName) ? "unknown" : appDesigner.DBName));
-            Directory.CreateDirectory(folder);
-            string file = Path.Combine(folder, $"import-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
             File.WriteAllText(file, report.ToString());
             Debug.Log($"ImportProbe: report saved to {file}");
             report.Append($"\r\nSaved to {file}");

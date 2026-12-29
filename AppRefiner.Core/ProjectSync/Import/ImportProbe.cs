@@ -27,6 +27,9 @@ namespace AppRefiner.ProjectSync.Import
         /// <summary>The most rows the hook's SQL proxy returns for one query (kMaxRows in SqlProxyProtocol.h).</summary>
         public const int RowCap = 10000;
 
+        /// <summary>This many failed reads in a row mean the connection is gone, not that the definitions are bad.</summary>
+        public const int FailuresToGiveUp = 20;
+
         private static ProbeType Named(string name, string table, string key, Func<string, IDataManager, IReadOnlyList<SyncFile>> export) =>
             new(name, table, new[] { key }, _ => true, (k, dm) => export(k[0], dm));
 
@@ -61,14 +64,22 @@ namespace AppRefiner.ProjectSync.Import
         /// <param name="list">Lists a type's key columns for one prefix, at most <see cref="RowCap"/> rows.</param>
         /// <param name="sample">The most definitions of each type to export, spread over the names; 0 = all.</param>
         /// <param name="token">Stops after the query or definition in hand; what was done so far is returned.</param>
-        public static (IReadOnlyList<ProbeResult> Results, bool Stopped) Run(IDataManager dataManager,
+        /// <param name="save">Given the results so far, at most every <paramref name="saveEvery"/> (15 s) and after each type.</param>
+        /// <returns>What was done, and why it ended early (null when it didn't).</returns>
+        public static (IReadOnlyList<ProbeResult> Results, string? Stopped) Run(IDataManager dataManager,
             Func<ProbeType, string, DataTable> list, IReadOnlyList<ProbeType> types, IReadOnlyList<string> prefixes,
-            int sample, IProgress<SyncProgress>? progress, CancellationToken token)
+            int sample, IProgress<SyncProgress>? progress, CancellationToken token,
+            Action<IReadOnlyList<ProbeResult>>? save = null, TimeSpan? saveEvery = null)
         {
+            const string StoppedEarly = "Stopped early";
             var results = new List<ProbeResult>();
+            var sinceSave = Stopwatch.StartNew();
+            var interval = saveEvery ?? TimeSpan.FromSeconds(15);
+            int failedInARow = 0;
             foreach (var type in types)
             {
-                if (token.IsCancellationRequested) return (results, true);
+                if (token.IsCancellationRequested) return (results, StoppedEarly);
+                bool allListed = true;
                 var failures = new List<string>();
                 var found = new List<string[]>();
                 var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -77,7 +88,7 @@ namespace AppRefiner.ProjectSync.Import
                 var clock = Stopwatch.StartNew();
                 foreach (string prefix in prefixes)
                 {
-                    if (token.IsCancellationRequested) break;
+                    if (token.IsCancellationRequested) { allListed = false; break; }
                     progress?.Report(new SyncProgress($"Listing {type.Name}", found.Count, 0, prefix));
                     try
                     {
@@ -104,52 +115,69 @@ namespace AppRefiner.ProjectSync.Import
                 long bytes = 0;
                 TimeSpan exportTime = TimeSpan.Zero, slowest = TimeSpan.Zero;
                 string slowestName = string.Empty;
-                for (int i = 0; i < count && !token.IsCancellationRequested; i++)
+                int tried = 0;
+                ProbeResult SoFar() => new(type.Name, found.Count, cutOff, exported, empty, failures.ToList(), bytes, listTime, exportTime, slowest, slowestName);
+                for (int i = 0; i < count && !token.IsCancellationRequested && failedInARow < FailuresToGiveUp; i++)
                 {
                     var key = found[(int)((long)i * found.Count / count)];
                     string name = string.Join(".", type.Name == "PeopleCode" ? ProgramFields(key).Select(f => f.Item2) : key.Take(1));
                     progress?.Report(new SyncProgress($"Reading {type.Name}", i, count, name));
                     clock.Restart();
+                    tried++;
                     try
                     {
                         var files = type.Export(key, dataManager);
                         if (files.Count == 0) empty++;
                         else exported++;
                         bytes += files.Sum(f => (long)f.ToBytes().Length);
+                        failedInARow = 0;
+                        // Good reads only: one that fails at once would make the rest look quick.
+                        exportTime += clock.Elapsed;
                     }
                     catch (Exception ex)
                     {
                         Debug.LogException(ex, $"ImportProbe: exporting {type.Name} {name} failed");
                         failures.Add($"{name}: {ex.Message}");
+                        failedInARow++;
                     }
                     var took = clock.Elapsed;
-                    exportTime += took;
                     if (took > slowest) (slowest, slowestName) = (took, name);
+                    if (save != null && sinceSave.Elapsed >= interval)
+                    {
+                        save(results.Append(SoFar()).ToList());
+                        sinceSave.Restart();
+                    }
                 }
-                results.Add(new ProbeResult(type.Name, found.Count, cutOff, exported, empty, failures, bytes, listTime, exportTime, slowest, slowestName));
-                if (token.IsCancellationRequested) return (results, true);
+                results.Add(SoFar());
+                save?.Invoke(results.ToList());
+                if (failedInARow >= FailuresToGiveUp)
+                    return (results, $"Gave up after {FailuresToGiveUp} failed reads in a row (is App Designer still running and connected?)");
+                if (token.IsCancellationRequested && (tried < count || !allListed)) return (results, StoppedEarly);
             }
-            return (results, false);
+            return (results, null);
         }
 
-        public static string Report(IReadOnlyList<ProbeResult> results, bool stopped)
+        public static string Report(IReadOnlyList<ProbeResult> results, string? stopped)
         {
             var text = new StringBuilder();
-            if (stopped) text.Append("Stopped early: later types weren't read, so the estimate is too low.\r\n\r\n");
+            if (stopped != null) text.Append($"{stopped}: not everything was read, so the estimate is too low.\r\n\r\n");
             double total = 0;
+            bool anyUnknown = false;
             foreach (var r in results)
             {
-                int attempted = r.Exported + r.Empty + r.Failures.Count;
+                int attempted = r.Exported + r.Empty;
                 double each = attempted == 0 ? 0 : r.ExportTime.TotalSeconds / attempted;
                 double full = r.ListTime.TotalSeconds + each * r.Found;
                 total += full;
                 text.Append($"{r.Type}: {r.Found:N0} found{(r.CutOff ? $" (cut off at {RowCap:N0} rows; there are more)" : "")}, listed in {r.ListTime.TotalSeconds:F1} s\r\n");
                 text.Append($"  {r.Exported:N0} exported, {r.Empty:N0} empty, {r.Failures.Count:N0} failed, {r.Bytes / 1024.0:N0} KB in {r.ExportTime.TotalSeconds:F1} s ({each * 1000:F0} ms each)\r\n");
                 if (r.SlowestName.Length > 0) text.Append($"  slowest {r.Slowest.TotalSeconds:F1} s: {r.SlowestName}\r\n");
-                text.Append($"  all of them: about {Duration(full)}\r\n");
+                bool unknown = attempted == 0 && r.Found > 0;
+                anyUnknown |= unknown || r.Failures.Count > 0;
+                text.Append(unknown ? "  none could be read, so this can't estimate the time\r\n" : $"  all of them: about {Duration(full)}\r\n");
                 foreach (string failure in r.Failures) text.Append($"  FAILED {failure}\r\n");
             }
-            text.Append($"\r\nEstimated full import: {Duration(total)}{(results.Any(r => r.CutOff) ? " or more (a type was cut off)" : "")} for these types\r\n");
+            text.Append($"\r\nEstimated full import: {Duration(total)}{(results.Any(r => r.CutOff) ? " or more (a type was cut off)" : anyUnknown ? " or more (some couldn't be read)" : "")} for these types\r\n");
             return text.ToString();
         }
 
