@@ -10,8 +10,9 @@ namespace AppRefiner.ProjectSync
     /// Which definition a synced file belongs to, and back: every file the handlers write has exactly one owner.
     /// <para>
     /// Files a handler writes beside its main file belong to the same definition: a record's <c>view*.sql</c>, a section's
-    /// action <c>.sql</c> and <c>.xsl</c>, a query's <c>.sql</c>, a page's <c>layout.txt</c>, a document's schemas, a data
-    /// source's files, a template's files, both style sheet extensions.
+    /// action <c>.sql</c> and <c>.xsl</c>, a query's <c>.sql</c>, a document's schemas, a data source's files, a template's
+    /// files, both style sheet extensions. A page's <c>layout.txt</c> isn't written any more (2026-12-29) and is still the
+    /// page's: a folder synced before has one, and it needs an owner to be removed with.
     /// </para>
     /// <para>
     /// The ids' keys (<see cref="DefinitionId"/>) are the project item's, except where an item packs values or leaves one out:

@@ -41,8 +41,9 @@ namespace AppRefiner.ProjectSync.Handlers
         public const int UseDisplayOnly = DisplayOnly, UseInvisible = Invisible;
 
         /// <summary>
-        /// The layout.txt drawing of controls given as rows rather than read from PSPNLFIELD (a page file's controls):
-        /// labels from LBLTEXT, field lengths from <paramref name="fieldLength"/> (as character fields).
+        /// A drawing of controls given as rows (a page file's controls): labels from LBLTEXT, field lengths from
+        /// <paramref name="fieldLength"/> (as character fields). The caller gives what the page doesn't store, such as a
+        /// label's text from the message catalog. Sync itself no longer writes the drawing (<see cref="LayoutFileName"/>).
         /// </summary>
         public static string SketchControls(string page, IEnumerable<SketchNode> top, int pageWidthPx, Func<string, int?>? fieldLength)
         {
@@ -52,7 +53,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 control.Children.AddRange(Build(n.Children));
                 return control;
             }).ToList();
-            return new LayoutSketch(null, c => c.Text("LBLTEXT"), fieldLength).Render(page, Build(top), pageWidthPx);
+            return new LayoutSketch(c => c.Text("LBLTEXT"), fieldLength).Render(page, Build(top), pageWidthPx);
         }
 
         /// <summary>page.yaml type key to PSPNLFIELD.FIELDTYPE (a push button as a PeopleCode button: the sketch draws them alike).</summary>
@@ -62,7 +63,7 @@ namespace AppRefiner.ProjectSync.Handlers
             .GroupBy(t => t.Name).ToDictionary(g => g.Key, g => g.First().Code, StringComparer.Ordinal);
 
         /// <summary>
-        /// An approximate ASCII sketch of a page (pages/&lt;PAGE&gt;/layout.txt), drawn from the same
+        /// An approximate ASCII sketch of a page, drawn from the same
         /// control tree as page.yaml: containers (frames, group boxes, grids, scroll areas) are boxes,
         /// other controls are grouped into lines by their top and placed by their left (7 px a
         /// character). Grids are a header of column labels over one row of cells. Invisible controls
@@ -73,15 +74,13 @@ namespace AppRefiner.ProjectSync.Handlers
             private const double PxPerChar = 7.0;
             private const int SameLinePx = 8;
 
-            private readonly IDataManager? dataManager;
             private readonly Func<Control, string> labelOf;
             private readonly Func<string, int?>? fieldLength;
             private readonly Dictionary<string, (int Type, int Length, int Decimals)?> fieldInfo = new(StringComparer.OrdinalIgnoreCase);
 
-            /// <summary>Field types and lengths from the database, or (no database) lengths from <paramref name="fieldLength"/>, as character fields.</summary>
-            public LayoutSketch(IDataManager? dataManager, Func<Control, string> labelOf, Func<string, int?>? fieldLength = null)
+            /// <summary>Field lengths from <paramref name="fieldLength"/>, as character fields.</summary>
+            public LayoutSketch(Func<Control, string> labelOf, Func<string, int?>? fieldLength = null)
             {
-                this.dataManager = dataManager;
                 this.labelOf = labelOf;
                 this.fieldLength = fieldLength;
             }
@@ -358,23 +357,7 @@ namespace AppRefiner.ProjectSync.Handlers
             {
                 if (field.Length == 0) return null;
                 if (fieldInfo.TryGetValue(field, out var cached)) return cached;
-                (int, int, int)? info = null;
-                if (dataManager == null)
-                {
-                    info = fieldLength?.Invoke(field) is int length && length > 0 ? (0, length, 0) : null;
-                    fieldInfo[field] = info;
-                    return info;
-                }
-                try
-                {
-                    var rows = dataManager.QueryRecordRows("PSDBFIELD", string.Empty, new[] { "FIELDNAME" }, new[] { field }, 1);
-                    if (rows.Rows.Count > 0)
-                        info = (DbValue.Int(rows.Rows[0], "FIELDTYPE"), DbValue.Int(rows.Rows[0], "LENGTH"), DbValue.Int(rows.Rows[0], "DECIMALPOS"));
-                }
-                catch (Exception ex)
-                {
-                    Debug.Log($"ProjectSync: field {field} for a page sketch failed: {ex.Message}");
-                }
+                (int, int, int)? info = fieldLength?.Invoke(field) is int length && length > 0 ? (0, length, 0) : null;
                 fieldInfo[field] = info;
                 return info;
             }

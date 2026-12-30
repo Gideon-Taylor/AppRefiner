@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PeopleSoft page",
-  "description": "pages/<PAGE>/page.yaml (PSPNLDEFN, PSPNLFIELD). The page's controls as a tree, in tab order: grids, scroll areas and scroll bars hold the controls at the level below them; frames and group boxes hold the controls inside them. Each control is a map whose first key is its type, with the field it's bound to (REC.FIELD) or its name as the value. at and size are the control's position and size in App Designer pixels, absolute on the page (not relative to a container); fonts aren't included. used_by says where the page sits in each component's buffer, which is the context its PeopleCode runs in. AppRefiner applies this file: create, edit and delete. Writable: description, long_description, style_sheet, size, deferred_processing (edits), the Use tab (page_size, ok_cancel_buttons, close_box, adjust_layout_for_hidden_fields, disable_modal_display_unless_domodal), popup_menu, and the controls (add, delete, move, resize, relabel, label_type, label_id, name, flags, related_to, push button actions, popup_menu, field_style, label_style, deferred_processing, display_format_code, rows, invisible_modifiable_by_javascript, and on an existing control new_window and html). A new control's type is static_text, frame, group_box, edit_box, drop_down, long_edit, check_box, radio_button, push_button, horizontal_rule, grid, scroll_area, subpage or secondary_page; other types are only shown. Existing controls keep their order and scroll level. The records, fields and pages the controls name must exist, or be created by your record / page files in the same changes (then this waits for them). A page that components use, or that other pages place, isn't deleted.",
+  "description": "pages/<PAGE>/page.yaml (PSPNLDEFN, PSPNLFIELD). The page's controls as a tree, in tab order: grids, scroll areas and scroll bars hold the controls at the level below them; frames and group boxes hold the controls inside them. Each control is a map whose first key is its type, with the field it's bound to (REC.FIELD) or its name as the value. at and size are the control's position and size in App Designer pixels, absolute on the page (not relative to a container); fonts aren't included. The file holds what the page itself stores. The components and pages that use it aren't in it: find_usages page:<PAGE> lists them, with where the page sits in each component's buffer (the context its PeopleCode runs in). Text taken from the message catalog isn't in it either: the control has message_set and message_number, and message_catalog/<SET>/<NUMBER>.yaml has the text. AppRefiner applies this file: create, edit and delete. Writable: description, long_description, style_sheet, size, deferred_processing (edits), the Use tab (page_size, ok_cancel_buttons, close_box, adjust_layout_for_hidden_fields, disable_modal_display_unless_domodal), popup_menu, and the controls (add, delete, move, resize, relabel, label_type, label_id, name, flags, related_to, push button actions, popup_menu, field_style, label_style, deferred_processing, display_format_code, rows, invisible_modifiable_by_javascript, and on an existing control new_window and html). A new control's type is static_text, frame, group_box, edit_box, drop_down, long_edit, check_box, radio_button, push_button, horizontal_rule, grid, scroll_area, subpage or secondary_page; other types are only shown. Existing controls keep their order and scroll level. The records, fields and pages the controls name must exist, or be created by your record / page files in the same changes (then this waits for them). A page that components use, or that other pages place, isn't deleted.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -109,7 +109,7 @@
     },
     "used_by": {
       "type": "array",
-      "description": "Components that use this page, directly or through the pages that embed it. Read-only: a component's pages put it there.",
+      "description": "No longer written (files synced before 2026-12-29 have it) and ignored: leave it out. The components that use the page are in the database, not here: find_usages page:<PAGE> lists them. A component's `pages:` (its component.yaml) puts a page on it.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -155,7 +155,7 @@
     },
     "embedded_in": {
       "type": "array",
-      "description": "Pages that place this page directly, as a subpage or secondary page, and the level of that control on them. Read-only.",
+      "description": "No longer written (files synced before 2026-12-29 have it) and ignored: leave it out. find_usages page:<PAGE> lists the pages that place this one; the subpage or secondary page control in the placing page's page.yaml puts it there.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -189,7 +189,7 @@
       "properties": {
         "static_text": {
           "type": "string",
-          "description": "The text shown (from the message catalog when message_set / message_number are given). A new one needs its text here."
+          "description": "The text shown. Empty (static_text: \"\") when the text comes from the message catalog: message_set / message_number name the message, whose text is in message_catalog/<SET>/<NUMBER>.yaml and isn't copied here (layout_page and preview_page read it from the database). A new one needs its text here."
         },
         "frame": {
           "type": "string",
@@ -303,7 +303,7 @@
         },
         "label": {
           "type": "string",
-          "description": "The text the label shows. At most 60 characters. It is a setting only when `label_type` is `text` or `none` (or left out: a file with `label:` and no `label_type` gives a text label); under the other types it is the text the field's label, translate value, image or message gives, as synced."
+          "description": "The text the label shows. At most 60 characters. It is a setting only when `label_type` is `text` or `none` (or left out: a file with `label:` and no `label_type` gives a text label); under the other types it is the text the page stores for the field's label, translate value or image, as synced. A label from the message catalog (`label_type: message`) has no `label:`: the message has the text (see `message_set`)."
         },
         "label_type": {
           "anyOf": [
@@ -535,7 +535,7 @@
         },
         "message_set": {
           "type": "integer",
-          "description": "Message catalog set the text / label comes from. Not set or changed from a file: give the text itself."
+          "description": "Message catalog set the text / label comes from; message_number is the message. The message's text isn't written in this file: it is the message's (message_catalog/<SET>/<NUMBER>.yaml), shared by everything that names the message. Not set or changed from a file: give the text itself, in `label:` or `static_text:`, for text of the page's own."
         },
         "message_number": {
           "type": "integer"

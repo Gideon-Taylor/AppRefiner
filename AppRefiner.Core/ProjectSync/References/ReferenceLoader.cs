@@ -255,6 +255,9 @@ namespace AppRefiner.ProjectSync.References
                     continue;
                 }
                 if (scan.ParseErrors > 0) plan.ParseWarnings.Add($"{source}: {scan.ParseErrors} parse errors");
+                // A page's components and a component's records aren't in their files: they are looked up.
+                if (scanKind == ScanKind.GenericDefinition)
+                    scan.References.UnionWith(ReferenceScanner.ScanUsage(filePath, dataManager, plan.ParseWarnings).References);
 
                 foreach (var reference in scan.References.Concat(ResolveBareNames(scan)))
                 {

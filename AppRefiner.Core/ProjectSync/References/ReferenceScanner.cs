@@ -1,3 +1,7 @@
+using AppRefiner.Database;
+using AppRefiner.Database.Models;
+using AppRefiner.ProjectSync.Handlers;
+using AppRefiner.ProjectSync.Usage;
 using PeopleCodeParser.SelfHosted.Lexing;
 using PeopleCodeParser.SelfHosted.Nodes;
 using PeopleCodeParser.SelfHosted.Visitors;
@@ -36,12 +40,13 @@ namespace AppRefiner.ProjectSync.References
     /// <item>roles: <c>IsUserInRole("X")</c>; permission lists: <c>IsUserInPermissionList("X")</c>, and a role file's lists</item>
     /// <item>in a synced permission list file: the iScript programs it grants</item>
     /// <item>App Engine: <c>CallAppEngine("X")</c>; from program files their state / temp records, from section files the programs they call (call_program)</item>
-    /// <item>pages: <c>Page.X</c>, and from a synced page file its subpages, secondary pages, the records its controls are bound to and
-    ///   the components it's used in</item>
+    /// <item>pages: <c>Page.X</c>, and from a synced page file its subpages, secondary pages and the records its controls are bound
+    ///   to; the components it's used in are looked up (<see cref="ScanUsage"/>)</item>
     /// <item>menus: <c>MenuName.X</c>, content reference targets, permission list pages; job definitions: a job step of type PSJob;
     ///   IB queues: <c>queue</c> in service operation versions</item>
     /// <item>components: <c>Component.X</c> and <c>ItemName.X</c> (a menu item, usually named for its component), content reference
-    ///   targets, process definitions' components, permission list pages; from a synced component file its records and search-page messages</item>
+    ///   targets, process definitions' components, permission list pages; from a synced component file its search records and
+    ///   search-page messages; the records of its buffer are looked up (<see cref="ScanUsage"/>)</item>
     /// <item>component interfaces: <c>CompIntfc.X</c>, permission list grants; URL definitions: <c>URL.X</c>; field formats: a
     ///   synced field file's format family</item>
     /// <item>from the read-only PeopleTools files (component interfaces, styles, related content, Search Framework): see
@@ -236,7 +241,7 @@ namespace AppRefiner.ProjectSync.References
                             && Str(set) is string s1 && Str(number) is string n1 && int.TryParse(s1, out int setNumber) && int.TryParse(n1, out int messageNumber))
                             Add(ReferenceKind.MessageCatalogEntry, $"{setNumber}.{messageNumber}");
                         // A content reference target (menu + component), a menu item (item + component) or a
-                        // page's used_by entry (component + placements).
+                        // page's used_by entry (component + placements; in a file synced before 2026-12-29).
                         if ((map.ContainsKey("menu") || map.ContainsKey("item") || map.ContainsKey("placements")) && map.TryGetValue("component", out var targetComponent))
                             Add(ReferenceKind.Component, ComponentName(Str(targetComponent), map.TryGetValue("market", out var m) ? Str(m) : null));
                         if (map.ContainsKey("component") && map.TryGetValue("menu", out var targetMenu))
@@ -299,6 +304,45 @@ namespace AppRefiner.ProjectSync.References
             Walk(root);
             if (relativePath != null && root is IDictionary<object, object> tools)
                 ScanToolsDefinition(tools, relativePath.Replace('\\', '/'), Add);
+            return scan;
+        }
+
+        /// <summary>
+        /// What a page's or a component's file doesn't list, since a file holds only what its own definition stores, looked
+        /// up in the database: the components a page is on, itself or through the pages that place it, and the records of
+        /// a component's buffer (its pages' and their subpages' records). Files synced before 2026-12-29 listed both
+        /// (<c>used_by</c>, <c>structure</c>), and <see cref="ScanCuratedDefinition"/> still reads those keys there. Any other
+        /// file: nothing. What can't be read, or may be incomplete, is said in <paramref name="warnings"/>, and the rest
+        /// still comes.
+        /// </summary>
+        public static ReferenceScan ScanUsage(string relativePath, IDataManager dataManager, List<string> warnings)
+        {
+            var scan = new ReferenceScan();
+            string path = relativePath.Replace('\\', '/');
+            string file = path[(path.LastIndexOf('/') + 1)..];
+            if (DefinitionFiles.FromPath(path) is not { } id) return scan;
+            try
+            {
+                if (id.ObjectType == ProjectObjectType.Page && id.Keys.Count == 1 && file.Equals(PageSyncHandler.PageFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    var problems = new List<string>();
+                    foreach (var (component, market, _) in PageUsage.Components(id.Keys[0], new UsageReads(dataManager, GenericDefinitionReader.MaxRowsPerTable, problems)))
+                        if (ComponentName(component, market) is string name) scan.References.Add(new DefinitionReference(ReferenceKind.Component, name));
+                    warnings.AddRange(problems.Select(p => $"{path}: the components that use page {id.Keys[0]} may not all be found ({p})"));
+                }
+                else if (id.ObjectType == ProjectObjectType.Component && id.Keys.Count == 2 && file.Equals(ComponentSyncHandler.ComponentFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    var problems = new List<string>();
+                    if (ComponentStructure.Read(dataManager, id.Keys[0], id.Keys[1], problems) is { } structure)
+                        scan.References.UnionWith(ScanCuratedDefinition(SyncYaml.Serializer.Serialize(structure)).References);
+                    warnings.AddRange(problems.Select(p => $"{path}: the records of component {id.Keys[0]}.{id.Keys[1]} may not all be found ({p})"));
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.Log($"ProjectSync references: usage lookup for {path} failed: {ex}");
+                warnings.Add($"{path}: what uses it couldn't be looked up, so references through it may be missing ({ex.Message})");
+            }
             return scan;
         }
 

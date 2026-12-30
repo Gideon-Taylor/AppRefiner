@@ -52,10 +52,9 @@ longer name, so code that refers to one has to be rewritten.
 | `app_packages/<PKG>/<SUB...>/<Class>.pcode` | Application class PeopleCode |
 | `records/<REC>/<FIELD>.<Event>.pcode` | Record field PeopleCode (FieldFormula on WEBLIB_/FUNCLIB_ records holds iScripts and function libraries) |
 | `pages/<PAGE>/<Event>.pcode` | Page PeopleCode |
-| `pages/<PAGE>/page.yaml` | Page: its controls as a tree (fields, grids and columns, buttons and where they go, names for GetGrid / GetPageField), and the components that use it with where it sits in each one's buffer. Each control has `at: [left, top]` and `size: [width, height]` in absolute page pixels. Also the page's Use tab (`page_size`, the secondary page buttons), popup menus, style classes and a scroll's `rows` |
-| `pages/<PAGE>/layout.txt` | Approximate ASCII sketch of the page as a user sees it (group boxes, grids by tab, labels, buttons), drawn from App Designer positions. For orientation only; generated, never applied |
+| `pages/<PAGE>/page.yaml` | Page: its controls as a tree (fields, grids and columns, buttons and where they go, names for GetGrid / GetPageField). Each control has `at: [left, top]` and `size: [width, height]` in absolute page pixels. Also the page's Use tab (`page_size`, the secondary page buttons), popup menus, style classes and a scroll's `rows`. Not in the file: the components and pages that use the page (call `find_usages` `page:<PAGE>`), the text of a label or static text that comes from the message catalog (the control has `message_set` and `message_number`; the text is in `message_catalog/<SET>/<NUMBER>.yaml`), and a drawing of the page (call `preview_page`) |
 | `components/<COMP>.<MARKET>/[<REC>/][<FIELD>.]<Event>.pcode` | Component, component record and component record field PeopleCode |
-| `components/<COMP>.<MARKET>/component.yaml` | Component: properties, pages, and its structure (the component buffer: records and fields at each scroll level, with the PeopleCode path to each scroll's rowset) |
+| `components/<COMP>.<MARKET>/component.yaml` | Component: properties and pages. Not in the file: its structure (the component buffer: records and fields at each scroll level, with the PeopleCode path to each scroll's rowset), subpages and secondary pages, which come from its pages (call `get_component_structure` `<COMP>.<MARKET>`) |
 | `menus/<MENU>/<BAR>.<ITEM>.<Event>.pcode` | Menu PeopleCode |
 | `menus/<MENU>/menu.yaml` | Menu: properties, bars and their items, each with the component it opens |
 | `component_interfaces/<CI>/<Method>.pcode` | Component interface PeopleCode |
@@ -692,7 +691,8 @@ whose dependency is in your other files waits for it. Review applies them in thi
    and menu PeopleCode wait for their file the same way). Run `check_files` on it.
 4. `components/<COMP>.<MARKET>/component.yaml`: `component`, `market`, `description`, `search_record`
    (`INSTALLATION` when the component has no keys), `actions` (at least one) and `pages` (each `page`
-   and `label`). Leave `structure`, `subpages` and `secondary_pages` out: they come from the pages.
+   and `label`). Leave `structure`, `subpages` and `secondary_pages` out: they come from the pages, and
+   no synced component.yaml has them (one synced before 2026-12-29 does; they are ignored there).
    Left out, a new component gets App Designer's Internet tab settings as: `processing_mode: deferred`;
    `toolbar` shown with `buttons` `save`, `cancel`, `refresh`, `notify` (plus `return_to_list`,
    `next_in_list`, `previous_in_list` when it has a `search_page` or its search record has keys);
@@ -753,7 +753,21 @@ the components the page is on (itself or through other pages) with its level, sc
 buffer, the components it is the search page of, and the pages that have it as a subpage or secondary page. Before
 you write PeopleCode that walks a component's rowsets, call `get_component_structure` with `<COMP>.<MARKET>`: the
 records and fields at each scroll level, with the path to each rowset. Both ask the database, so they don't show
-changes you haven't had applied, and where a file has the same facts they are as of the last sync.
+changes you haven't had applied. The files don't have these facts: a page.yaml has no `used_by` or `embedded_in`, and
+a component.yaml no `structure`, `subpages` or `secondary_pages`. A file holds only what its own definition stores,
+so that a change to one definition never changes another's file. A file synced before 2026-12-29 may still have
+those keys: they are as of that sync, nothing reads them, and you can leave them or take them out. Changing one
+changes nothing: a component's `pages:` puts a page on it, a subpage or secondary page control on the placing page
+puts a page on a page, and a component's buffer follows its pages' controls.
+
+Text from the message catalog: a label or static text with `label_type: message` has `message_set` and
+`message_number` and no text (`static_text: ""`, no `label:`). The text is the message's: read it in the
+message's own file under `message_catalog/` (`get_definition` `message_catalog_entry:<SET>.<NUMBER>` fetches it).
+It is shared by every page and program that names the message, and AppRefiner doesn't apply message catalog
+changes: to reword it, ask the developer. `layout_page` and `preview_page` read the message's text from the database to
+measure and draw the control. For text of the page's own, write `label:` (or the text after `static_text:`) with
+`label_type: text`. A `pages/<PAGE>/layout.txt` in a folder synced before 2026-12-29 is an old drawing: it isn't
+written any more, nothing is applied from it, and the next sync removes it; call `preview_page` for a drawing.
 
 Fluid pages (`fluid: true`) use the same page.yaml: you give at / size, and inside the page's first group
 box a control belongs to the group box whose rectangle holds it, as on classic pages. On a fluid page the
@@ -824,7 +838,8 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   `RECORD.FIELD`, with the `Declare Function` line to paste). Leave `member` out to list what's there.
 - `find_usages`: what uses a definition (`page:`, `service:`, `service_operation:`, `document:`, `access_group:`,
   `record:`, `field:` or `app_engine:`, named as for `get_definition`), read from the database, not from your
-  changed files. Call it before you change or delete something others may use. `exists` says whether the
+  changed files. It is the only place a page's components and parent pages are listed: page.yaml doesn't have
+  them. Call it before you change or delete something others may use. `exists` says whether the
   definition is there, and `problems` what couldn't be read: with any there, a use may be missing. "No uses found"
   isn't proof that nothing uses it: names in PeopleCode text, SQL text and HTML are never looked at, for a field the records
   that have it through a subrecord aren't listed (the subrecord is), and for a record the records that include it
@@ -833,7 +848,7 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   and `placementsIncomplete` marks a component where the page may have more places. A use with no `definition` is part of a larger one: read it at its `file`.
 - `get_component_structure`: a component's buffer (`<COMP>.<MARKET>`): the records and fields at each scroll level
   with the PeopleCode path to each rowset, and its subpages and secondary pages, worked out from its pages in the
-  database. Call it before writing PeopleCode that walks the component's rowsets.
+  database. component.yaml doesn't have them. Call it before writing PeopleCode that walks the component's rowsets.
 - `get_record_fields`: a record's fields with their types and lengths, and which are keys, search keys and list
   box items, from the database. Call it before writing SQL or PeopleCode on a record. A long answer of this or
   `get_component_structure` comes in parts: when it has `parts`, call again with `part` 2, 3... for the rest.
@@ -878,7 +893,8 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   into your file. Controls you placed stay put. Re-read the file after it (and submit it again if you
   had submitted it: `submitAgain`).
 - `preview_page`: a picture of a page file at App Designer's pixels, with its layout problems
-  (overlaps, outside the page, labels running into controls) listed. Changes nothing.
+  (overlaps, outside the page, labels running into controls) listed, and a text sketch of it. Changes nothing.
+  A label that comes from the message catalog is drawn with the message's text, read from the database.
 
 Every answer lists `changedByAppRefiner`: files AppRefiner changed since your last call (a program
 saved in App Designer and read back, a change the developer rejected) or that it has something to

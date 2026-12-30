@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PeopleSoft component",
-  "description": "components/<COMP>.<MARKET>/component.yaml (PSPNLGRPDEFN, PSPNLGROUP, and the pages' PSPNLFIELD rows). Component PeopleCode is in the .pcode files beside it. structure is derived from the pages (read-only): to change it, change the pages. AppRefiner applies this file: create, edit and delete components, classic or fluid (fluid: true on a new one). A new component needs a search_record, at least one action and at least one page. Its pages and search records must exist, or be created by your page / record files in the same changes (then it waits for them). A component that menu items or content references outside your changes still open, or that component interfaces are built on, isn't deleted.",
+  "description": "components/<COMP>.<MARKET>/component.yaml (PSPNLGRPDEFN, PSPNLGROUP). Component PeopleCode is in the .pcode files beside it. The file holds what the component itself stores. Its buffer (the records and fields at each scroll level), subpages and secondary pages come from its pages and aren't in it: get_component_structure reads them from the database; to change them, change the pages. AppRefiner applies this file: create, edit and delete components, classic or fluid (fluid: true on a new one). A new component needs a search_record, at least one action and at least one page. Its pages and search records must exist, or be created by your page / record files in the same changes (then it waits for them). A component that menu items or content references outside your changes still open, or that component interfaces are built on, isn't deleted.",
   "type": "object",
   "additionalProperties": false,
   "required": ["component", "market"],
@@ -117,9 +117,9 @@
         }
       }
     },
-    "subpages": { "type": "array", "description": "Subpages used on the pages (directly or nested). Read-only.", "items": { "type": "string" } },
-    "secondary_pages": { "type": "array", "description": "Secondary pages reachable from the pages (DoModal / secondary page buttons). Read-only.", "items": { "type": "string" } },
-    "structure": { "$ref": "#/definitions/scroll", "description": "The component buffer: level 0 and its scrolls. Read-only." }
+    "subpages": { "type": "array", "description": "No longer written (files synced before 2026-12-29 have it) and ignored: leave it out. get_component_structure lists the subpages; a subpage control in a page's page.yaml puts one there.", "items": { "type": "string" } },
+    "secondary_pages": { "type": "array", "description": "No longer written (files synced before 2026-12-29 have it) and ignored: leave it out. get_component_structure lists the secondary pages; the pages' controls put them there.", "items": { "type": "string" } },
+    "structure": { "$ref": "#/definitions/scroll", "description": "No longer written (files synced before 2026-12-29 have it) and not applied: leave it out. get_component_structure gives the component buffer (level 0 and its scrolls) from the database; the pages' page.yaml files change it." }
   },
   "definitions": {
     "message": {
