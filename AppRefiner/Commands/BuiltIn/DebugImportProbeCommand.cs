@@ -2,6 +2,7 @@
 using AppRefiner.Database;
 using AppRefiner.Dialogs;
 using AppRefiner.ProjectSync;
+using AppRefiner.ProjectSync.Catalog;
 using AppRefiner.ProjectSync.Import;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -10,8 +11,9 @@ using System.Text;
 namespace AppRefiner.Commands.BuiltIn
 {
     /// <summary>
-    /// Debug: times importing every definition with given prefixes through the SQL proxy (see <see cref="ImportProbe"/>),
-    /// and how responsive App Designer stays meanwhile. Only reads.
+    /// Debug: lists every definition (or those with given prefixes) through the SQL proxy, exports a sample and checks that
+    /// each file leads back to its definition (see <see cref="ImportProbe"/>), times it, and measures how responsive App
+    /// Designer stays meanwhile. Only reads the database; writes only its report.
     /// </summary>
     public class DebugImportProbeCommand : BaseCommand
     {
@@ -19,7 +21,7 @@ namespace AppRefiner.Commands.BuiltIn
 
         public override string CommandName => "Debug: Source Control - Time an Import";
 
-        public override string CommandDescription => "Read the definitions with your prefixes through the SQL proxy and time it. App Designer will be slow or stop responding meanwhile";
+        public override string CommandDescription => "List every definition through the SQL proxy, export a sample, check it and time it. App Designer will be slow or stop responding meanwhile";
 
         public override bool RequiresActiveEditor => false;
 
@@ -36,12 +38,14 @@ namespace AppRefiner.Commands.BuiltIn
         {
             if (appDesigner.DataManager is not SqlProxyDataManager { IsConnected: true } proxy) return "Connect through the SQL proxy first.";
 
-            string? prefixText = DebugProjectUi.Prompt(appDesigner, Title,
-                "Prefixes, separated by commas (add FUNCLIB_ and WEBLIB_ forms if you want those). App Designer may stop responding while this runs, so save your work first:");
+            string? prefixText = DebugProjectUi.PromptOrEmpty(appDesigner, Title,
+                "Prefixes, separated by commas. Leave empty to list everything in the database. Save your work first: App Designer may stop responding while this runs.");
             if (prefixText == null) return null;
             var prefixes = SyncFilter.ParsePrefixes(prefixText).ToList();
-            if (prefixes.Count == 0) return "Enter at least one prefix.";
-            string? sampleText = DebugProjectUi.Prompt(appDesigner, Title, "How many of each type to read (0 = all of them):", "50");
+            // Only an empty answer means everything: that can take long.
+            if (prefixes.Count == 0 && prefixText.Trim().Length > 0) return $"'{prefixText}' has no prefix in it. Leave it empty to list everything.";
+            var filter = new CatalogFilter(prefixes, Array.Empty<(int, int, int)>(), Customized: false);
+            string? sampleText = DebugProjectUi.Prompt(appDesigner, Title, "How many of each kind to export and check. All are listed either way. 0 = export all of them, which can take hours on a whole database:", "50");
             if (sampleText == null) return null;
             if (!int.TryParse(sampleText.Trim(), out int sample) || sample < 0) return $"'{sampleText}' isn't a number of definitions.";
 
@@ -55,13 +59,14 @@ namespace AppRefiner.Commands.BuiltIn
                 SyncPaths.FolderName(string.IsNullOrWhiteSpace(appDesigner.DBName) ? "unknown" : appDesigner.DBName));
             Directory.CreateDirectory(folder);
             string file = Path.Combine(folder, $"import-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
-            string heading = $"AppRefiner {typeof(DebugImportProbeCommand).Assembly.GetName().Version}, database {appDesigner.DBName}, {DateTime.Now:yyyy-MM-dd HH:mm}\r\n" +
-                $"Prefixes {string.Join(", ", prefixes)}; {(sample == 0 ? "everything" : $"up to {sample} of each type")}\r\n";
+            string heading = $"AppRefiner {typeof(DebugImportProbeCommand).Assembly.GetName().Version}, database {appDesigner.DBName}, PeopleTools {appDesigner.ToolsVersion ?? "unknown"}, {DateTime.Now:yyyy-MM-dd HH:mm}\r\n" +
+                $"Listing {(filter.IsEmpty ? "everything" : $"prefixes {string.Join(", ", prefixes)} (row counts are only compared when listing everything)")}; exporting {(sample == 0 ? "all of it" : $"up to {sample} of each kind")}\r\n";
             // Saved as it goes: if App Designer hangs, closing AppRefiner still leaves what was measured.
             void Save(IReadOnlyList<ProbeResult> soFar)
             {
+                results = soFar;
                 try { File.WriteAllText(file, heading + "\r\n" + ImportProbe.Report(soFar, "Still running, or ended without finishing")); }
-                catch (IOException ex) { Debug.Log($"ImportProbe: couldn't save progress: {ex.Message}"); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Debug.Log($"ImportProbe: couldn't save progress: {ex.Message}"); }
             }
             var watch = new ResponseWatch(mainHandle);
             var elapsed = Stopwatch.StartNew();
@@ -71,8 +76,7 @@ namespace AppRefiner.Commands.BuiltIn
                 watch.Start();
                 try
                 {
-                    (results, stopped) = ImportProbe.Run(proxy, (type, prefix) => proxy.ListDefinitionKeys(type.Table, type.KeyColumns, prefix),
-                        ImportProbe.Types, prefixes, sample, progress.Progress, progress.Token, Save);
+                    (results, stopped) = ImportProbe.Run(proxy, DefinitionCatalog.For(proxy), ProjectSyncEngine.DefaultHandlers, filter, sample, progress.Progress, progress.Token, Save);
                 }
                 finally
                 {
@@ -86,16 +90,23 @@ namespace AppRefiner.Commands.BuiltIn
             var report = new StringBuilder(heading);
             report.Append($"Ran for {elapsed.Elapsed.TotalSeconds:F0} s\r\n\r\n");
             if (dialog.Error != null) report.Append($"FAILED: {dialog.Error.Message}\r\n\r\n");
-            report.Append(ImportProbe.Report(results, stopped));
+            report.Append(ImportProbe.Report(results, stopped ?? (dialog.Error != null ? "Failed part way" : null)));
             report.Append($"\r\nApp Designer's longest time without responding: {watch.Longest.TotalSeconds:F1} s\r\n");
             report.Append($"Time spent waiting over 1 s for it to respond: {(elapsed.Elapsed > TimeSpan.Zero ? Math.Min(1, watch.Slow / elapsed.Elapsed) : 0):P0} of the run\r\n");
             process.Refresh();
             report.Append(process.HasExited ? "App Designer has CLOSED\r\n"
                 : $"App Designer memory: {memoryBefore / 1048576.0:N0} MB before, {process.PrivateMemorySize64 / 1048576.0:N0} MB after\r\n");
 
-            File.WriteAllText(file, report.ToString());
-            Debug.Log($"ImportProbe: report saved to {file}");
-            report.Append($"\r\nSaved to {file}");
+            try
+            {
+                File.WriteAllText(file, report.ToString());
+                Debug.Log($"ImportProbe: report saved to {file}");
+                report.Append($"\r\nSaved to {file}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                report.Append($"\r\nCOULDN'T BE SAVED to {file} ({ex.Message}): copy this text\r\n");
+            }
             return report.ToString();
         }
 

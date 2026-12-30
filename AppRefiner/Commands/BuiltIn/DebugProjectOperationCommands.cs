@@ -34,12 +34,17 @@ namespace AppRefiner.Commands.BuiltIn
             }).Unwrap();
         }
 
-        public static string? Prompt(AppDesignerProcess appDesigner, string title, string prompt, string initialValue = "")
+        /// <summary>Asks for a line of text; null if cancelled or left empty.</summary>
+        public static string? Prompt(AppDesignerProcess appDesigner, string title, string prompt, string initialValue = "") =>
+            PromptOrEmpty(appDesigner, title, prompt, initialValue) is { Length: > 0 } text ? text : null;
+
+        /// <summary>Asks for a line of text that may be left empty; null only if cancelled.</summary>
+        public static string? PromptOrEmpty(AppDesignerProcess appDesigner, string title, string prompt, string initialValue = "")
         {
             var mainHandle = System.Diagnostics.Process.GetProcessById((int)appDesigner.ProcessId).MainWindowHandle;
             var handleWrapper = new WindowWrapper(mainHandle);
             using var dialog = new TextPromptDialog(title, prompt, initialValue, mainHandle);
-            return dialog.ShowDialog(handleWrapper) == DialogResult.OK && dialog.Value.Length > 0 ? dialog.Value : null;
+            return dialog.ShowDialog(handleWrapper) == DialogResult.OK ? dialog.Value : null;
         }
 
         public static void ShowText(AppDesignerProcess appDesigner, string title, string text)

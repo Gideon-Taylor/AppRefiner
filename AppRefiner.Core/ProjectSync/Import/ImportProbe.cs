@@ -1,26 +1,69 @@
 // DEBUG-ONLY: source control experiment. See docs/debug-only-code.md.
 using AppRefiner.Database;
+using AppRefiner.ProjectSync.Catalog;
 using AppRefiner.ProjectSync.Handlers;
-using System.Data;
+using AppRefiner.Services;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using T = AppRefiner.ProjectSync.ProjectObjectType;
 
 namespace AppRefiner.ProjectSync.Import
 {
-    /// <summary>One kind of definition the probe lists and exports. The first key column is the name prefixes apply to.</summary>
-    /// <param name="Include">Whether a listed row (its key values) is one to export.</param>
-    public sealed record ProbeType(string Name, string Table, IReadOnlyList<string> KeyColumns,
-        Func<string[], bool> Include, Func<string[], IDataManager, IReadOnlyList<SyncFile>> Export);
+    /// <summary>What a check found: how many in all, and the first <see cref="ImportProbe.ShownPerKind"/> of them.</summary>
+    public sealed record ProbeFindings(int Count, IReadOnlyList<string> Shown)
+    {
+        public static ProbeFindings None { get; } = new(0, Array.Empty<string>());
+    }
 
-    /// <param name="CutOff">A listing reached the proxy's row limit, so there are more than <paramref name="Found"/>.</param>
-    /// <param name="Empty">Listed, but the export found nothing.</param>
-    public sealed record ProbeResult(string Type, int Found, bool CutOff, int Exported, int Empty,
-        IReadOnlyList<string> Failures, long Bytes, TimeSpan ListTime, TimeSpan ExportTime, TimeSpan Slowest, string SlowestName);
+    /// <summary>One object type of a kind that lists several (PeopleCode).</summary>
+    public sealed record ProbeTypeCount(string Type, int Found, int Exported);
+
+    /// <summary>What the probe found out about one kind of the catalog.</summary>
+    public sealed record ProbeResult(string Kind)
+    {
+        public int Found { get; init; }
+        /// <summary>As <see cref="CatalogList.Read"/>, <see cref="CatalogList.MissingEntries"/> and <see cref="CatalogList.OpridUnread"/>.</summary>
+        public bool Read { get; init; } = true;
+        public string? MissingEntries { get; init; }
+        public string? OpridUnread { get; init; }
+        /// <summary>Whether who last saved each definition is known, in words.</summary>
+        public string LastSaved { get; init; } = "known";
+        public TimeSpan ListTime { get; init; }
+        /// <summary>The object types found, when there is more than one.</summary>
+        public IReadOnlyList<ProbeTypeCount> Types { get; init; } = Array.Empty<ProbeTypeCount>();
+
+        /// <summary>How many were chosen for export: all of them, or the sample.</summary>
+        public int ToExport { get; init; }
+        public int Exported { get; init; }
+        /// <summary>Listed, but the export found nothing.</summary>
+        public ProbeFindings Empty { get; init; } = ProbeFindings.None;
+        public ProbeFindings Failures { get; init; } = ProbeFindings.None;
+        public long Bytes { get; init; }
+        /// <summary>First exports that worked only.</summary>
+        public TimeSpan ExportTime { get; init; }
+        public TimeSpan Slowest { get; init; }
+        public string SlowestName { get; init; } = string.Empty;
+
+        /// <summary>Files whose path isn't the listed definition's.</summary>
+        public ProbeFindings Mismatches { get; init; } = ProbeFindings.None;
+        /// <summary>Paths another definition (of any kind before it) had written.</summary>
+        public ProbeFindings SharedPaths { get; init; } = ProbeFindings.None;
+        public ProbeFindings CaseCollisions { get; init; } = ProbeFindings.None;
+        /// <summary>How many were exported a second time and compared.</summary>
+        public int ComparedTwice { get; init; }
+        public ProbeFindings Unstable { get; init; } = ProbeFindings.None;
+
+        /// <summary>App Engine programs: the exported programs' sections, looked for in the section list.</summary>
+        public int SectionsChecked { get; init; }
+        public ProbeFindings UnlistedSections { get; init; } = ProbeFindings.None;
+    }
 
     /// <summary>
-    /// Times what importing a whole database would take: lists the definitions whose names start with given prefixes
-    /// and exports a sample of them (or all) with the project sync handlers, keeping nothing.
+    /// Checks the definition catalog and the sync files on a real database, and times what importing it would take: lists
+    /// every kind, exports a sample of each (or all) with the project sync handlers, and checks that each file's path leads
+    /// back to its definition, that no two definitions share a path, and that a second export is the same. Files are never
+    /// written and their text isn't kept, only their paths.
     /// </summary>
     public static class ImportProbe
     {
@@ -30,25 +73,13 @@ namespace AppRefiner.ProjectSync.Import
         /// <summary>This many failed reads in a row mean the connection is gone, not that the definitions are bad.</summary>
         public const int FailuresToGiveUp = 20;
 
-        private static ProbeType Named(string name, string table, string key, Func<string, IDataManager, IReadOnlyList<SyncFile>> export) =>
-            new(name, table, new[] { key }, _ => true, (k, dm) => export(k[0], dm));
+        /// <summary>The most findings of one check shown for a kind; all are counted.</summary>
+        public const int ShownPerKind = 20;
 
-        public static IReadOnlyList<ProbeType> Types { get; } = new[]
-        {
-            Named("Record", "PSRECDEFN", "RECNAME", RecordSyncHandler.ExportRecord),
-            Named("Field", "PSDBFIELD", "FIELDNAME", FieldSyncHandler.ExportField),
-            Named("Page", "PSPNLDEFN", "PNLNAME", (name, dm) => new PageSyncHandler().Export(name, dm)),
-            // Type 0 only: a view's SQL is in its record's files.
-            new ProbeType("SQL", "PSSQLDEFN", new[] { "SQLID", "SQLTYPE" }, k => k[1] == "0", (k, dm) => SqlSyncHandler.ExportSql(k[0], dm)),
-            Named("App Engine", "PSAEAPPLDEFN", "AE_APPLID", AppEngineLayout.ExportAll),
-            new ProbeType("PeopleCode", "PSPCMPROG", new[]
-            {
-                "OBJECTVALUE1", "OBJECTID1", "OBJECTID2", "OBJECTVALUE2", "OBJECTID3", "OBJECTVALUE3", "OBJECTID4", "OBJECTVALUE4",
-                "OBJECTID5", "OBJECTVALUE5", "OBJECTID6", "OBJECTVALUE6", "OBJECTID7", "OBJECTVALUE7",
-            }, _ => true, (k, dm) => PeopleCodeSyncHandler.ExportProgram(ProgramFields(k), dm)),
-        };
+        /// <summary>The most definitions of a kind exported a second time.</summary>
+        public const int ComparedPerKind = 200;
 
-        /// <summary>A PeopleCode row's keys (in <see cref="Types"/>' column order) as program fields, without the unused pairs.</summary>
+        /// <summary>A PeopleCode row's keys (value and id of the first, then id and value of each other) as program fields, without the unused pairs.</summary>
         public static List<Tuple<int, string>> ProgramFields(string[] row)
         {
             var fields = new List<Tuple<int, string>>();
@@ -61,126 +92,422 @@ namespace AppRefiner.ProjectSync.Import
             return fields;
         }
 
-        /// <param name="list">Lists a type's key columns for one prefix, at most <see cref="RowCap"/> rows.</param>
-        /// <param name="sample">The most definitions of each type to export, spread over the names; 0 = all.</param>
+        /// <summary>
+        /// Lists every kind first, then exports: whatever goes wrong with an export, every list is in the results.
+        /// </summary>
+        /// <param name="sample">The most definitions of each kind to export, spread over the names; 0 = all.</param>
         /// <param name="token">Stops after the query or definition in hand; what was done so far is returned.</param>
-        /// <param name="save">Given the results so far, at most every <paramref name="saveEvery"/> (15 s) and after each type.</param>
+        /// <param name="save">Given the results so far: after each kind, and at most every <paramref name="saveEvery"/> (15 s) between.</param>
         /// <returns>What was done, and why it ended early (null when it didn't).</returns>
-        public static (IReadOnlyList<ProbeResult> Results, string? Stopped) Run(IDataManager dataManager,
-            Func<ProbeType, string, DataTable> list, IReadOnlyList<ProbeType> types, IReadOnlyList<string> prefixes,
-            int sample, IProgress<SyncProgress>? progress, CancellationToken token,
+        public static (IReadOnlyList<ProbeResult> Results, string? Stopped) Run(IDataManager dataManager, DefinitionCatalog catalog,
+            IReadOnlyList<IProjectSyncHandler> handlers, CatalogFilter filter, int sample, IProgress<SyncProgress>? progress, CancellationToken token,
             Action<IReadOnlyList<ProbeResult>>? save = null, TimeSpan? saveEvery = null)
         {
-            const string StoppedEarly = "Stopped early";
-            var results = new List<ProbeResult>();
-            var sinceSave = Stopwatch.StartNew();
+            var tallies = new List<Tally>();
+            var paths = new WrittenPaths();
             var interval = saveEvery ?? TimeSpan.FromSeconds(15);
-            int failedInARow = 0;
-            foreach (var type in types)
+            List<ProbeResult> SoFar() => tallies.Select(t => t.Result(paths)).ToList();
+
+            HashSet<DefinitionId>? sections = null;
+            var clock = Stopwatch.StartNew();
+            foreach (var list in catalog.ListAll(filter, progress, token))
             {
-                if (token.IsCancellationRequested) return (results, StoppedEarly);
-                bool allListed = true;
-                var failures = new List<string>();
-                var found = new List<string[]>();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                bool cutOff = false;
+                tallies.Add(new Tally(list, sample, clock.Elapsed));
+                if (list.Entries.Count > 0 && list.Entries[0].Id.ObjectType == T.AppEngineSection) sections = list.Entries.Select(e => e.Id).ToHashSet();
+                save?.Invoke(SoFar());
+                clock.Restart();
+            }
+            bool cut = token.IsCancellationRequested;
 
-                var clock = Stopwatch.StartNew();
-                foreach (string prefix in prefixes)
+            var sinceSave = Stopwatch.StartNew();
+            int failedInARow = 0;
+            foreach (var tally in tallies)
+            {
+                var chosen = tally.Chosen;
+                for (int i = 0; i < chosen.Count && !token.IsCancellationRequested && failedInARow < FailuresToGiveUp; i++)
                 {
-                    if (token.IsCancellationRequested) { allListed = false; break; }
-                    progress?.Report(new SyncProgress($"Listing {type.Name}", found.Count, 0, prefix));
-                    try
-                    {
-                        var rows = list(type, prefix);
-                        cutOff |= rows.Rows.Count >= RowCap;
-                        foreach (DataRow row in rows.Rows)
-                        {
-                            var key = row.ItemArray.Select(v => v?.ToString()?.Trim() ?? string.Empty).ToArray();
-                            // LIKE takes _ as any character, so the prefix is checked again here.
-                            if (key[0].StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && type.Include(key) && seen.Add(string.Join("\u001f", key)))
-                                found.Add(key);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.LogException(ex, $"ImportProbe: listing {type.Name} for {prefix} failed");
-                        failures.Add($"listing {prefix}: {ex.Message}");
-                    }
-                }
-                var listTime = clock.Elapsed;
-
-                int count = sample > 0 ? Math.Min(sample, found.Count) : found.Count;
-                int exported = 0, empty = 0;
-                long bytes = 0;
-                TimeSpan exportTime = TimeSpan.Zero, slowest = TimeSpan.Zero;
-                string slowestName = string.Empty;
-                int tried = 0;
-                ProbeResult SoFar() => new(type.Name, found.Count, cutOff, exported, empty, failures.ToList(), bytes, listTime, exportTime, slowest, slowestName);
-                for (int i = 0; i < count && !token.IsCancellationRequested && failedInARow < FailuresToGiveUp; i++)
-                {
-                    var key = found[(int)((long)i * found.Count / count)];
-                    string name = string.Join(".", type.Name == "PeopleCode" ? ProgramFields(key).Select(f => f.Item2) : key.Take(1));
-                    progress?.Report(new SyncProgress($"Reading {type.Name}", i, count, name));
-                    clock.Restart();
-                    tried++;
-                    try
-                    {
-                        var files = type.Export(key, dataManager);
-                        if (files.Count == 0) empty++;
-                        else exported++;
-                        bytes += files.Sum(f => (long)f.ToBytes().Length);
-                        failedInARow = 0;
-                        // Good reads only: one that fails at once would make the rest look quick.
-                        exportTime += clock.Elapsed;
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.LogException(ex, $"ImportProbe: exporting {type.Name} {name} failed");
-                        failures.Add($"{name}: {ex.Message}");
-                        failedInARow++;
-                    }
-                    var took = clock.Elapsed;
-                    if (took > slowest) (slowest, slowestName) = (took, name);
+                    progress?.Report(new SyncProgress($"Reading {tally.Kind}", i, chosen.Count, chosen[i].Id.ToString()));
+                    // Every so many, so that those compared are spread over those exported.
+                    bool compare = i == 0 || Spread(i, chosen.Count, ComparedPerKind) != Spread(i - 1, chosen.Count, ComparedPerKind);
+                    if (!Export(chosen[i], tally, compare)) failedInARow++;
                     if (save != null && sinceSave.Elapsed >= interval)
                     {
-                        save(results.Append(SoFar()).ToList());
+                        save(SoFar());
                         sinceSave.Restart();
                     }
                 }
-                results.Add(SoFar());
-                save?.Invoke(results.ToList());
+                cut |= token.IsCancellationRequested && tally.Tried < chosen.Count;
+                if (chosen.Count > 0 && !cut) save?.Invoke(SoFar());
                 if (failedInARow >= FailuresToGiveUp)
-                    return (results, $"Gave up after {FailuresToGiveUp} failed reads in a row (is App Designer still running and connected?)");
-                if (token.IsCancellationRequested && (tried < count || !allListed)) return (results, StoppedEarly);
+                    return (SoFar(), $"Gave up after {FailuresToGiveUp} failed reads in a row (is App Designer still running and connected?)");
+                tally.Release();
             }
-            return (results, null);
+            return (SoFar(), cut ? "Stopped early" : null);
+
+            // One definition: false when it couldn't be read.
+            bool Export(CatalogEntry entry, Tally tally, bool compare)
+            {
+                tally.Tried++;
+                clock.Restart();
+                IReadOnlyList<SyncFile> files;
+                try
+                {
+                    var handler = handlers.FirstOrDefault(h => h.CanHandle(entry.Item)) ?? throw new InvalidOperationException("no handler exports it");
+                    IReadOnlyList<SyncFile> Read()
+                    {
+                        var read = handler.Export(entry.Item, dataManager);
+                        handler.TakeWarnings(); // or a handler would keep them
+                        return read;
+                    }
+
+                    files = Read();
+                    long bytes = files.Sum(f => (long)f.ToBytes().Length);
+                    var took = clock.Elapsed;
+                    failedInARow = 0;
+                    tally.Slow(took, entry);
+                    // Good reads only: one that fails at once would make the rest look quick.
+                    tally.ExportTime += took;
+                    tally.Bytes += bytes;
+                    if (files.Count == 0)
+                    {
+                        tally.Empty.Add(() => entry.Id.ToString());
+                        return true;
+                    }
+                    tally.Export(entry);
+                    foreach (var file in files) CheckPath(file.RelativePath, entry, tally);
+
+                    if (compare && !token.IsCancellationRequested)
+                    {
+                        // The handlers keep some of what they read for a while: the second export must come from the database.
+                        DefinitionCaches.ForgetSyncCopies("import probe: second export");
+                        IReadOnlyList<SyncFile> again;
+                        try
+                        {
+                            again = Read();
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.LogException(ex, $"ImportProbe: exporting {entry.Id} again failed");
+                            tally.Failures.Add(() => $"{entry.Id}, the second time: {OneLine(ex.Message)}");
+                            return false;
+                        }
+                        tally.ComparedTwice++;
+                        if (Difference(files, again) is string difference) tally.Unstable.Add(() => $"{entry.Id}: {difference}");
+                    }
+                    if (sections != null && entry.Id.ObjectType == T.AppEngineProgram) CheckSections(entry, tally);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    tally.Slow(clock.Elapsed, entry);
+                    Debug.LogException(ex, $"ImportProbe: exporting {entry.Id} failed");
+                    tally.Failures.Add(() => $"{entry.Id}: {OneLine(ex.Message)}");
+                    return false;
+                }
+            }
+
+            void CheckPath(string path, CatalogEntry entry, Tally tally)
+            {
+                var owner = DefinitionFiles.FromPath(path);
+                // A BI Publisher file a template uses is written in the template's folder, as the template's.
+                bool inTemplate = entry.Id.ObjectType == T.BipFile && owner?.ObjectType == T.BipTemplate;
+                if (!entry.Id.Equals(owner) && !inTemplate)
+                    tally.Mismatches.Add(() => $"{path}: listed as {entry.Id}, but the path is {owner?.ToString() ?? "no definition's"}");
+                var (other, otherCase) = paths.Add(path, entry.Id);
+                if (other != null) tally.SharedPaths.Add(() => $"{path}: written by {other} and {entry.Id}");
+                if (otherCase != null)
+                {
+                    tally.CaseVariants.Add(otherCase);
+                    tally.CaseVariants.Add(path);
+                }
+            }
+
+            // Sections are listed from their detail table; a variant that only has steps would be missing from it.
+            void CheckSections(CatalogEntry entry, Tally tally)
+            {
+                string aeId = entry.Id.Keys[0];
+                foreach (var section in AppEngineLayout.Load(aeId, dataManager)?.Sections ?? new())
+                {
+                    if (DefinitionFiles.FromPath(AppEngineLayout.SectionPath(aeId, section)) is not { } id) continue;
+                    tally.SectionsChecked++;
+                    if (!sections.Contains(id)) tally.UnlistedSections.Add(() => id.ToString());
+                }
+            }
         }
 
+        /// <summary>Which of <paramref name="most"/> evenly spread places the i-th of <paramref name="count"/> is in.</summary>
+        private static long Spread(int i, int count, int most) => (long)i * Math.Min(most, count) / count;
+
+        /// <summary>
+        /// At most <paramref name="sample"/> entries (0 = all), spread over the names. A kind with several object types gets
+        /// as many of each as there are, up to an equal share: a type with a few among thousands is still tried.
+        /// </summary>
+        private static IReadOnlyList<CatalogEntry> Choose(IReadOnlyList<CatalogEntry> entries, int sample)
+        {
+            if (sample <= 0 || entries.Count <= sample) return entries;
+            var chosen = new List<CatalogEntry>(sample);
+            var types = entries.GroupBy(e => e.Id.ObjectType).Select(g => g.ToList()).OrderBy(g => g.Count).ToList();
+            for (int t = 0; t < types.Count; t++)
+            {
+                int take = Math.Min(types[t].Count, (sample - chosen.Count) / (types.Count - t));
+                for (int i = 0; i < take; i++) chosen.Add(types[t][(int)((long)i * types[t].Count / take)]);
+            }
+            return chosen;
+        }
+
+        /// <summary>The first difference between two exports of a definition, or null.</summary>
+        private static string? Difference(IReadOnlyList<SyncFile> first, IReadOnlyList<SyncFile> second)
+        {
+            var a = first.OrderBy(f => f.RelativePath, StringComparer.Ordinal).ToList();
+            var b = second.OrderBy(f => f.RelativePath, StringComparer.Ordinal).ToList();
+            if (!a.Select(f => f.RelativePath).SequenceEqual(b.Select(f => f.RelativePath), StringComparer.Ordinal))
+            {
+                string Only(List<SyncFile> these, List<SyncFile> those) =>
+                    string.Join(", ", these.Select(f => f.RelativePath).Except(those.Select(f => f.RelativePath), StringComparer.Ordinal).Take(3).DefaultIfEmpty("none"));
+                return $"{a.Count} files, then {b.Count} (only the first time: {Only(a, b)}; only the second time: {Only(b, a)})";
+            }
+            for (int i = 0; i < a.Count; i++)
+            {
+                if (a[i].ToBytes().AsSpan().SequenceEqual(b[i].ToBytes())) continue;
+                if (a[i].Bytes != null || b[i].Bytes != null) return $"{a[i].RelativePath}: {a[i].ToBytes().Length:N0} bytes, then {b[i].ToBytes().Length:N0}, not the same";
+                string[] was = SyncPaths.NormalizeLineEndings(a[i].Content).Split('\n'), now = SyncPaths.NormalizeLineEndings(b[i].Content).Split('\n');
+                int line = 0;
+                while (line < was.Length && line < now.Length && was[line] == now[line]) line++;
+                string At(string[] lines) => line < lines.Length ? $"'{OneLine(lines[line], 100)}'" : "the end of the file";
+                return $"{a[i].RelativePath}, line {line + 1}: {At(was)}, then {At(now)}";
+            }
+            return null;
+        }
+
+        private static string OneLine(string text, int most = 300)
+        {
+            text = string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            return text.Length <= most ? text : text[..most] + "...";
+        }
+
+        // ------------------------------------------------------------------ the report
+
+        /// <summary>
+        /// The report: why it ended early if it did, a summary, each kind, the estimate, then the lists that may be missing
+        /// definitions and, apart, the kinds whose operator column couldn't be read. Definitions are written as
+        /// <see cref="DefinitionId"/> does: <c>type:KEY|KEY</c>.
+        /// </summary>
         public static string Report(IReadOnlyList<ProbeResult> results, string? stopped)
         {
             var text = new StringBuilder();
-            if (stopped != null) text.Append($"{stopped}: not everything was read, so the estimate is too low.\r\n\r\n");
+            if (stopped != null) text.Append($"{stopped}: not everything was read, so the totals and the estimate are too low.\r\n\r\n");
+
+            var kinds = DefinitionCatalog.Kinds;
+            bool Listed(ProbeResult r) => r.Read && (r.MissingEntries == null || r.Found > 0);
+            var incomplete = results.Where(r => r.MissingEntries != null).ToList();
+            var noOperator = results.Where(r => r.OpridUnread != null).ToList();
+            var notListed = results.Where(r => !Listed(r)).Select(r => r.Kind).ToList();
+            int compared = results.Sum(r => r.ComparedTwice), empty = results.Sum(r => r.Empty.Count);
+            void Line(string label, string value) => text.Append($"  {label + ":",-23} {value}\r\n");
+
+            text.Append("SUMMARY\r\n");
+            Line("Kinds listed", $"{results.Count(Listed)} of {kinds.Count}{(notListed.Count == 0 ? "" : $" (not: {string.Join(", ", notListed)})")}");
+            Line("Definitions found", $"{results.Sum(r => (long)r.Found):N0}");
+            Line("Exported", $"{results.Sum(r => (long)r.Exported):N0} of {results.Sum(r => (long)r.ToExport):N0} chosen{(empty == 0 ? "" : $" (listed, but nothing to export: {empty:N0})")}");
+            Line("Failed", $"{results.Sum(r => (long)r.Failures.Count):N0}");
+            Line("Mismatches", $"{results.Sum(r => (long)r.Mismatches.Count):N0} (files whose path isn't the listed definition)");
+            Line("Shared paths", $"{results.Sum(r => (long)r.SharedPaths.Count):N0} (written by two definitions, among those exported)");
+            Line("Case-only collisions", $"{results.Sum(r => (long)r.CaseCollisions.Count):N0} (among those exported)");
+            Line("Unstable exports", $"{results.Sum(r => (long)r.Unstable.Count):N0} of {compared:N0} exported twice");
+            Line("Incomplete lists", $"{incomplete.Count}{(incomplete.Count == 0 ? "" : " (at the end)")}");
+            Line("Operator not read", $"{noOperator.Count}{(noOperator.Count == 0 ? "" : " (kinds, at the end; no definitions are missing because of it)")}");
+            if (results.Any(r => r.SectionsChecked > 0)) Line("AE sections not listed", $"{results.Sum(r => r.UnlistedSections.Count):N0} of {results.Sum(r => r.SectionsChecked):N0} in the exported programs");
+            var next = kinds.Select(k => k.Name).Except(results.Select(r => r.Kind)).ToList();
+            if (next.Count > 0) text.Append($"  Not listed yet: {string.Join(", ", next)}\r\n");
+            text.Append("\r\nDefinitions are written as object type:key|key.\r\n");
+
             double total = 0;
-            bool anyUnknown = false;
+            bool more = incomplete.Count > 0;
             foreach (var r in results)
             {
-                int attempted = r.Exported + r.Empty;
-                double each = attempted == 0 ? 0 : r.ExportTime.TotalSeconds / attempted;
+                int good = r.Exported + r.Empty.Count;
+                double each = good == 0 ? 0 : r.ExportTime.TotalSeconds / good;
                 double full = r.ListTime.TotalSeconds + each * r.Found;
                 total += full;
-                text.Append($"{r.Type}: {r.Found:N0} found{(r.CutOff ? $" (cut off at {RowCap:N0} rows; there are more)" : "")}, listed in {r.ListTime.TotalSeconds:F1} s\r\n");
-                text.Append($"  {r.Exported:N0} exported, {r.Empty:N0} empty, {r.Failures.Count:N0} failed, {r.Bytes / 1024.0:N0} KB in {r.ExportTime.TotalSeconds:F1} s ({each * 1000:F0} ms each)\r\n");
+                more |= (good == 0 && r.Found > 0) || r.Failures.Count > 0;
+
+                text.Append($"\r\n{r.Kind}: ");
+                if (!r.Read)
+                {
+                    text.Append(r.MissingEntries == null ? "not read: nothing of this kind can match the prefixes\r\n" : "not read\r\n");
+                    continue;
+                }
+                text.Append($"{r.Found:N0} found, listed in {r.ListTime.TotalSeconds:F1} s\r\n");
+                if (r.MissingEntries != null) text.Append("  INCOMPLETE LIST: the reason is at the end\r\n");
+                text.Append($"  who last saved it: {r.LastSaved}\r\n");
+                foreach (var type in r.Types) text.Append($"  {type.Type}: {type.Found:N0} found, {type.Exported:N0} exported\r\n");
+                if (r.Found == 0) continue;
+                if (good + r.Failures.Count == 0)
+                {
+                    text.Append("  none exported (not reached), so this can't estimate the time\r\n");
+                    continue;
+                }
+                text.Append($"  {r.Exported:N0} exported of {r.ToExport:N0} chosen, {r.Empty.Count:N0} with nothing to export, {r.Failures.Count:N0} failed, {r.Bytes / 1024.0:N0} KB in {r.ExportTime.TotalSeconds:F1} s ({each * 1000:F0} ms each)\r\n");
                 if (r.SlowestName.Length > 0) text.Append($"  slowest {r.Slowest.TotalSeconds:F1} s: {r.SlowestName}\r\n");
-                bool unknown = attempted == 0 && r.Found > 0;
-                anyUnknown |= unknown || r.Failures.Count > 0;
-                text.Append(unknown ? "  none could be read, so this can't estimate the time\r\n" : $"  all of them: about {Duration(full)}\r\n");
-                foreach (string failure in r.Failures) text.Append($"  FAILED {failure}\r\n");
+                text.Append(good == 0 ? "  none could be read, so this can't estimate the time\r\n" : $"  all of them: about {Duration(full)}\r\n");
+                if (r.ComparedTwice > 0) text.Append($"  exported twice: {r.ComparedTwice:N0}, {(r.Unstable.Count == 0 ? "all the same" : $"{r.Unstable.Count:N0} different")}\r\n");
+                if (r.SectionsChecked > 0) text.Append($"  sections of the exported programs not in the App Engine Section list: {r.UnlistedSections.Count:N0} of {r.SectionsChecked:N0}\r\n");
+                Findings("FAILED", r.Failures);
+                Findings("NOTHING TO EXPORT", r.Empty);
+                Findings("MISMATCH", r.Mismatches);
+                Findings("SHARED PATH", r.SharedPaths);
+                Findings("CASE-ONLY COLLISION", r.CaseCollisions);
+                Findings("UNSTABLE", r.Unstable);
+                Findings("SECTION NOT LISTED", r.UnlistedSections);
             }
-            text.Append($"\r\nEstimated full import: {Duration(total)}{(results.Any(r => r.CutOff) ? " or more (a type was cut off)" : anyUnknown ? " or more (some couldn't be read)" : "")} for these types\r\n");
+            text.Append($"\r\nEstimated full import: {Duration(total)}{(more ? " or more (some couldn't be listed or read)" : "")}\r\n");
+
+            void AtTheEnd(string heading, List<ProbeResult> of, Func<ProbeResult, string?> reason)
+            {
+                if (of.Count == 0) return;
+                text.Append($"\r\n{heading}\r\n");
+                foreach (var r in of) text.Append($"  {r.Kind} ({kinds.FirstOrDefault(k => k.Name == r.Kind)?.Record}): {OneLine(reason(r)!, 600)}\r\n");
+            }
+            AtTheEnd("LISTS THAT MAY BE MISSING DEFINITIONS", incomplete, r => r.MissingEntries);
+            AtTheEnd("WHO LAST SAVED IT COULDN'T BE READ (nothing is missing from a list because of this)", noOperator, r => r.OpridUnread);
             return text.ToString();
+
+            void Findings(string label, ProbeFindings findings)
+            {
+                if (findings.Count == 0) return;
+                text.Append($"  {label}: {findings.Count:N0}{(findings.Count > findings.Shown.Count ? $", the first {findings.Shown.Count}" : "")}\r\n");
+                foreach (string shown in findings.Shown) text.Append($"    {shown}\r\n");
+            }
         }
 
-        private static string Duration(double seconds) => seconds < 120 ? $"{seconds:F0} s" : $"{seconds / 60:F1} min";
+        private static string Duration(double seconds) => seconds < 120 ? $"{seconds:F0} s" : seconds < 7200 ? $"{seconds / 60:F1} min" : $"{seconds / 3600:F1} hours";
+
+        // ------------------------------------------------------------------ while it runs
+
+        /// <summary>Counts findings and keeps the first few; the text is only made for those.</summary>
+        private sealed class Counter
+        {
+            private readonly List<string> shown = new();
+            private int count;
+
+            public void Add(Func<string> finding)
+            {
+                if (count++ < ShownPerKind) shown.Add(finding());
+            }
+
+            public ProbeFindings Findings => count == 0 ? ProbeFindings.None : new(count, shown.ToList());
+        }
+
+        /// <summary>Every path written so far and the first definition that wrote it.</summary>
+        private sealed class WrittenPaths
+        {
+            private readonly Dictionary<string, (string Path, DefinitionId Owner)> first = new(StringComparer.OrdinalIgnoreCase);
+            // The few paths that differ only by case from one in first.
+            private readonly Dictionary<string, DefinitionId> variants = new(StringComparer.Ordinal);
+
+            /// <returns>The definition that wrote this path before, and a path written before that differs from it only by case.</returns>
+            public (DefinitionId? Other, string? OtherCase) Add(string path, DefinitionId owner)
+            {
+                if (first.TryAdd(path, (path, owner))) return (null, null);
+                var known = first[path];
+                if (known.Path == path) return (known.Owner, null);
+                return variants.TryAdd(path, owner) ? (null, known.Path) : (variants[path], null);
+            }
+
+            public DefinitionId? OwnerOf(string path) =>
+                variants.TryGetValue(path, out var owner) ? owner : first.TryGetValue(path, out var known) ? known.Owner : null;
+        }
+
+        /// <summary>One kind while the probe runs. Of its list it keeps the entries to export and the counts.</summary>
+        private sealed class Tally
+        {
+            private readonly CatalogList list;
+            private readonly int found;
+            private readonly string lastSaved;
+            private readonly TimeSpan listTime;
+            private readonly int toExport;
+            private readonly List<(int Type, string Name, int Found)> types;
+            private readonly Dictionary<int, int> exportedByType = new();
+            private int exported;
+            private TimeSpan slowest;
+            private string slowestName = string.Empty;
+
+            public Tally(CatalogList list, int sample, TimeSpan listTime)
+            {
+                found = list.Entries.Count;
+                lastSaved = Saved(list);
+                this.listTime = listTime;
+                types = list.Entries.GroupBy(e => e.Id.ObjectType).Select(g => (g.Key, g.First().Item.ObjectTypeName, g.Count())).OrderBy(t => t.Key).ToList();
+                Chosen = Choose(list.Entries, sample);
+                toExport = Chosen.Count;
+                this.list = list with { Entries = Array.Empty<CatalogEntry>() };
+            }
+
+            public string Kind => list.Kind;
+            public IReadOnlyList<CatalogEntry> Chosen { get; private set; }
+            public int Tried;
+            public long Bytes;
+            public TimeSpan ExportTime;
+            public int ComparedTwice, SectionsChecked;
+            public readonly Counter Failures = new(), Empty = new(), Mismatches = new(), SharedPaths = new(), Unstable = new(), UnlistedSections = new();
+            public readonly HashSet<string> CaseVariants = new(StringComparer.Ordinal);
+
+            public void Export(CatalogEntry entry)
+            {
+                exported++;
+                exportedByType[entry.Id.ObjectType] = exportedByType.GetValueOrDefault(entry.Id.ObjectType) + 1;
+            }
+
+            public void Slow(TimeSpan took, CatalogEntry entry)
+            {
+                if (took > slowest) (slowest, slowestName) = (took, entry.Id.ToString());
+            }
+
+            /// <summary>The kind is done: its entries aren't needed any more.</summary>
+            public void Release() => Chosen = Array.Empty<CatalogEntry>();
+
+            private static string Saved(CatalogList list)
+            {
+                string? column = DefinitionCatalog.Kinds.FirstOrDefault(k => k.Name == list.Kind)?.OpridColumn;
+                if (!list.Read) return "not read";
+                if (column == null) return "not stored, as far as the catalog knows";
+                if (list.OpridUnread != null) return $"NOT KNOWN, {column} couldn't be read";
+                int all = list.Entries.Count, known = list.Entries.Count(e => !string.IsNullOrWhiteSpace(e.LastUpdOprid));
+                if (all == 0) return list.MissingEntries != null ? "not known, nothing could be listed" : $"{column} can be read, but nothing was found";
+                return known == all ? "known" : $"known for {known:N0} of {all:N0} (blank for the rest)";
+            }
+
+            public ProbeResult Result(WrittenPaths paths)
+            {
+                var collisions = new Counter();
+                foreach (var group in DefinitionFiles.CaseCollisions(CaseVariants))
+                    collisions.Add(() => string.Join(" and ", group.Select(p => $"{p} ({paths.OwnerOf(p)})")));
+                return new ProbeResult(list.Kind)
+                {
+                    Found = found,
+                    Read = list.Read,
+                    MissingEntries = list.MissingEntries,
+                    OpridUnread = list.OpridUnread,
+                    LastSaved = lastSaved,
+                    ListTime = listTime,
+                    Types = types.Count < 2 ? Array.Empty<ProbeTypeCount>() : types.Select(t => new ProbeTypeCount(t.Name, t.Found, exportedByType.GetValueOrDefault(t.Type))).ToList(),
+                    ToExport = toExport,
+                    Exported = exported,
+                    Empty = Empty.Findings,
+                    Failures = Failures.Findings,
+                    Bytes = Bytes,
+                    ExportTime = ExportTime,
+                    Slowest = slowest,
+                    SlowestName = slowestName,
+                    Mismatches = Mismatches.Findings,
+                    SharedPaths = SharedPaths.Findings,
+                    CaseCollisions = collisions.Findings,
+                    ComparedTwice = ComparedTwice,
+                    Unstable = Unstable.Findings,
+                    SectionsChecked = SectionsChecked,
+                    UnlistedSections = UnlistedSections.Findings,
+                };
+            }
+        }
     }
 }

@@ -339,18 +339,6 @@ namespace AppRefiner.Database
         }
 
         /// <summary>
-        /// The key values of a PeopleTools record's rows whose first key column starts with <paramref name="prefix"/>
-        /// (LIKE, so _ and % in it match more: check again), at most the proxy's row limit. Upper-cased, as definition names are.
-        /// </summary>
-        public DataTable ListDefinitionKeys(string table, IReadOnlyList<string> keyColumns, string prefix)
-        {
-            GenericDefinitionReader.RequireSafe(keyColumns.Append(table).ToArray());
-            string columns = string.Join(", ", keyColumns);
-            return Query($"SELECT DISTINCT {columns} FROM %Table({table}) WHERE {keyColumns[0]} LIKE :1 ORDER BY {columns}",
-                new[] { S(prefix.ToUpperInvariant() + "%") }, MultiChunkMaxRows);
-        }
-
-        /// <summary>
         /// The query for a range of a catalog kind's rows: its key columns (a date through %DateOut, as YYYY-MM-DD), then
         /// its operator column if it has one, where from &lt;= page column &lt; to, in page column order. An end that is null
         /// is left out; <paramref name="fromExclusive"/> makes the lower end &gt;. A blank text value is bound as one space,
