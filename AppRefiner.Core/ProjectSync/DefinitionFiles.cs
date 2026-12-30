@@ -62,6 +62,12 @@ namespace AppRefiner.ProjectSync
         /// template's folder and <see cref="FromPath"/> gives the template; that can't be told from the item without the
         /// database.
         /// </para>
+        /// <para>
+        /// Two items export more than their id names. An App Engine section item with a blank market (or only the section's
+        /// name) exports every variant of the section, although its id names one (market <c>GBL</c>). A tree item without
+        /// a date exports the latest, whose file has its date, while the item's id has none.
+        /// </para>
+        /// A PeopleCode item with a key that has no value (null) has no id.
         /// </summary>
         public static DefinitionId? FromItem(LiveProjectItem item)
         {
@@ -100,6 +106,8 @@ namespace AppRefiner.ProjectSync
             // A program's file path has all its keys, unpacked, so the path says which program it is.
             if (kind.IsPeopleCode)
             {
+                // Without a value a key would be left out of the path, which would then be another program's.
+                if (item.Keys.Any(k => k.Value == null)) return null;
                 var fields = PeopleCodeSyncHandler.ToProgramFields(item);
                 return fields.Any(f => f.Item1 != 0) ? FromPath(PeopleCodeSyncHandler.PathFor(fields)) : null;
             }
@@ -150,7 +158,8 @@ namespace AppRefiner.ProjectSync
         /// A project item of the definition that the handlers export, or null: no type of ours, keys that aren't the type's,
         /// or App Engine PeopleCode (43), which can't be exported without its effective date; the catalog supplies that item.
         /// A section's item has no date and exports the latest; its market is written <c>GBL</c> rather than blank, because
-        /// a blank market means every market.
+        /// a blank market means every market. Also null when a value is wider than its place in a packed key (a section
+        /// over 8, its market over 3, its DBTYPE over 9; a component record field over 18): the key would be read wrongly.
         /// </summary>
         public static LiveProjectItem? ToItem(DefinitionId id)
         {
@@ -161,6 +170,7 @@ namespace AppRefiner.ProjectSync
             switch (id.ObjectType)
             {
                 case T.AppEngineSection:
+                    if (k[1].Length > 8 || k[2].Length > 3 || k[3].Length > 9) return null;
                     keys = new()
                     {
                         Key(C.AEAPPLICATIONID, k[0]),
@@ -169,6 +179,7 @@ namespace AppRefiner.ProjectSync
                     break;
                 case T.ComponentRecFieldPeopleCode:
                     // Four keys at most: the field (18) and the event share the last.
+                    if (k[3].Length > 18) return null;
                     keys = new() { Key(C.COMPONENT, k[0]), Key(C.MARKET, k[1]), Key(C.RECORD, k[2]), Key(C.FIELD, k[3].PadRight(18) + k[4]) };
                     break;
                 case T.AppPackagePeopleCode:
