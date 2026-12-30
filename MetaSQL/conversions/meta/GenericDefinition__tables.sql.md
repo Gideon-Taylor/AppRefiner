@@ -30,6 +30,8 @@ SELECT *
   through PSLSDEFNKEY_SBR: IB_PACKAGEID, IB_SCHEMANAME, IB_VARIANTNAME).
 - Only tables that GetRecordsWithField reports for every key column are queried, so a table
   missing on a tools release is skipped instead of failing.
+- When nothing matches, the proxy can answer with one row: zeros in the number columns, blanks in the rest.
+  SqlProxyDataManager drops a result's only row when its key columns can't be the values bound.
 - Oracle/SQL Server build the table name themselves: SQLTABLENAME, else RECNAME for PS* records,
   else PS_ + RECNAME.
 

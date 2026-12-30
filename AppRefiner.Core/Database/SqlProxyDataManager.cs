@@ -124,11 +124,19 @@ namespace AppRefiner.Database
         /// <summary>
         /// Execute static Meta-SQL with ordered positional binds (not Dictionary rewrite).
         /// </summary>
-        private DataTable Query(string sql, IReadOnlyList<SqlProxyBind>? binds = null, int? maxRows = null)
+        /// <param name="asked">
+        /// Result columns that show a row to be real, for a query with number columns: a key column and the value bound to it,
+        /// or a column and null when no real row has it blank (<see cref="DropNoMatchRow"/>).
+        /// </param>
+        private DataTable Query(string sql, IReadOnlyList<SqlProxyBind>? binds = null, int? maxRows = null, params (string Column, string? Value)[] asked)
         {
             EnsureConnected();
-            return DropBlankRows(connection.ExecuteQuery(sql, binds ?? Array.Empty<SqlProxyBind>(), maxRows));
+            return DropNoMatchRow(DropBlankRows(connection.ExecuteQuery(sql, binds ?? Array.Empty<SqlProxyBind>(), maxRows)), asked);
         }
+
+        /// <summary>A query for the rows whose <paramref name="keyColumn"/>, which is in the result, is <paramref name="key"/>: its only bind.</summary>
+        private DataTable QueryByKey(string sql, string keyColumn, string key, int? maxRows = null) =>
+            Query(sql, new[] { S(key) }, maxRows, (keyColumn, key));
 
         /// <summary>
         /// The proxy can hand back one row with every column empty when a query matches nothing
@@ -142,6 +150,30 @@ namespace AppRefiner.Database
                 bool blank = table.Rows[i].ItemArray.All(v => v is null or DBNull || (v is string s && s.Trim().Length == 0));
                 if (blank) table.Rows.RemoveAt(i);
             }
+            return table;
+        }
+
+        /// <summary>
+        /// The row for a query that matches nothing can also have zeros, in its number columns. A result's only row is removed
+        /// when none of the <paramref name="asked"/> columns has a value (each is blank or 0) and at least one of them can't be
+        /// so in a row that matched: it is blank and a value was asked for, or it is 0 and another number was. The other
+        /// columns don't count, a row with any of its keys is kept, and so is one whose keys were asked for as blank or 0 or
+        /// aren't in the result.
+        /// </summary>
+        private static DataTable DropNoMatchRow(DataTable table, IReadOnlyList<(string Column, string? Value)> asked)
+        {
+            if (table.Rows.Count != 1) return table;
+            static bool Zero(string text) => decimal.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal number) && number == 0;
+            bool noMatch = false;
+            foreach (var (column, value) in asked)
+            {
+                if (!table.Columns.Contains(column)) continue;
+                string stored = Convert.ToString(table.Rows[0][column], System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? string.Empty;
+                string? wanted = value?.Trim();
+                if (stored.Length > 0 && !Zero(stored)) return table;
+                noMatch |= stored.Length == 0 ? wanted?.Length != 0 : wanted?.Length > 0 && !Zero(wanted);
+            }
+            if (noMatch) table.Rows.RemoveAt(0);
             return table;
         }
 
@@ -181,7 +213,8 @@ namespace AppRefiner.Database
             DataTable result = Query(
                 SqlProxyQueryCatalog.GetSqlDefinitionVariants,
                 new[] { S(sqlId), S(sqlType) },
-                MultiChunkMaxRows);
+                MultiChunkMaxRows,
+                ("MARKET", null), ("SQLTEXT", null));
             return SqlDefinitionVariant.Assemble(result);
         }
 
@@ -213,30 +246,30 @@ namespace AppRefiner.Database
 
         public RecordDefinition? GetRecordDefinition(string recordName)
         {
-            DataTable defn = Query(SqlProxyQueryCatalog.GetRecordDefinitionDefn, new[] { S(recordName) }, 1);
+            DataTable defn = QueryByKey(SqlProxyQueryCatalog.GetRecordDefinitionDefn, "RECNAME", recordName, 1);
             if (defn.Rows.Count == 0) return null;
 
-            DataTable fields = Query(SqlProxyQueryCatalog.GetRecordDefinitionFields, new[] { S(recordName) }, MultiChunkMaxRows);
-            DataTable fieldTypes = Query(SqlProxyQueryCatalog.GetRecordDefinitionFieldTypes, new[] { S(recordName) }, MultiChunkMaxRows);
-            DataTable indexes = Query(SqlProxyQueryCatalog.GetRecordDefinitionIndexes, new[] { S(recordName) }, MultiChunkMaxRows);
-            DataTable keys = Query(SqlProxyQueryCatalog.GetRecordDefinitionKeys, new[] { S(recordName) }, MultiChunkMaxRows);
+            DataTable fields = QueryByKey(SqlProxyQueryCatalog.GetRecordDefinitionFields, "RECNAME", recordName, MultiChunkMaxRows);
+            DataTable fieldTypes = Query(SqlProxyQueryCatalog.GetRecordDefinitionFieldTypes, new[] { S(recordName) }, MultiChunkMaxRows, ("FIELDNAME", null));
+            DataTable indexes = QueryByKey(SqlProxyQueryCatalog.GetRecordDefinitionIndexes, "RECNAME", recordName, MultiChunkMaxRows);
+            DataTable keys = QueryByKey(SqlProxyQueryCatalog.GetRecordDefinitionKeys, "RECNAME", recordName, MultiChunkMaxRows);
             DataTable peopleCode = Query(SqlProxyQueryCatalog.GetRecordDefinitionPeopleCode, new[] { S(recordName) }, MultiChunkMaxRows);
             return RecordDefinition.Assemble(defn, fields, fieldTypes, indexes, keys, peopleCode);
         }
 
         public FieldDefinition? GetFieldDefinition(string fieldName)
         {
-            DataTable defn = Query(SqlProxyQueryCatalog.GetFieldDefinitionDefn, new[] { S(fieldName) }, 1);
+            DataTable defn = QueryByKey(SqlProxyQueryCatalog.GetFieldDefinitionDefn, "FIELDNAME", fieldName, 1);
             if (defn.Rows.Count == 0) return null;
 
-            DataTable labels = Query(SqlProxyQueryCatalog.GetFieldDefinitionLabels, new[] { S(fieldName) }, MultiChunkMaxRows);
+            DataTable labels = QueryByKey(SqlProxyQueryCatalog.GetFieldDefinitionLabels, "FIELDNAME", fieldName, MultiChunkMaxRows);
             DataTable translates = Query(SqlProxyQueryCatalog.GetFieldDefinitionTranslates, new[] { S(fieldName) }, MultiChunkMaxRows);
             return FieldDefinition.Assemble(defn, labels, translates);
         }
 
         public RoleDefinition? GetRoleDefinition(string roleName)
         {
-            DataTable defn = Query(SqlProxyQueryCatalog.GetRoleDefinitionDefn, new[] { S(roleName) }, 1);
+            DataTable defn = QueryByKey(SqlProxyQueryCatalog.GetRoleDefinitionDefn, "ROLENAME", roleName, 1);
             if (defn.Rows.Count == 0) return null;
 
             DataTable classes = Query(SqlProxyQueryCatalog.GetRoleDefinitionClasses, new[] { S(roleName) }, MultiChunkMaxRows);
@@ -245,18 +278,18 @@ namespace AppRefiner.Database
 
         public PermissionListDefinition? GetPermissionListDefinition(string classId)
         {
-            DataTable defn = Query(SqlProxyQueryCatalog.GetPermissionListDefinitionDefn, new[] { S(classId) }, 1);
+            DataTable defn = QueryByKey(SqlProxyQueryCatalog.GetPermissionListDefinitionDefn, "CLASSID", classId, 1);
             if (defn.Rows.Count == 0) return null;
 
-            DataTable items = Query(SqlProxyQueryCatalog.GetPermissionListDefinitionItems, new[] { S(classId) }, MultiChunkMaxRows);
-            DataTable serviceOperations = Query(SqlProxyQueryCatalog.GetPermissionListDefinitionServiceOperations, new[] { S(classId) }, MultiChunkMaxRows);
-            DataTable componentInterfaces = Query(SqlProxyQueryCatalog.GetPermissionListDefinitionComponentInterfaces, new[] { S(classId) }, MultiChunkMaxRows);
+            DataTable items = QueryByKey(SqlProxyQueryCatalog.GetPermissionListDefinitionItems, "CLASSID", classId, MultiChunkMaxRows);
+            DataTable serviceOperations = QueryByKey(SqlProxyQueryCatalog.GetPermissionListDefinitionServiceOperations, "CLASSID", classId, MultiChunkMaxRows);
+            DataTable componentInterfaces = QueryByKey(SqlProxyQueryCatalog.GetPermissionListDefinitionComponentInterfaces, "CLASSID", classId, MultiChunkMaxRows);
             return PermissionListDefinition.Assemble(defn, items, serviceOperations, componentInterfaces);
         }
 
         public AppEngineDefinition? GetAppEngineDefinition(string aeId)
         {
-            DataTable Run(string sql, int maxRows = MultiChunkMaxRows) => Query(sql, new[] { S(aeId) }, maxRows);
+            DataTable Run(string sql, int maxRows = MultiChunkMaxRows) => QueryByKey(sql, "AE_APPLID", aeId, maxRows);
 
             DataTable defn = Run(SqlProxyQueryCatalog.GetAppEngineDefinitionDefn, 1);
             if (defn.Rows.Count == 0) return null;
@@ -270,7 +303,7 @@ namespace AppRefiner.Database
                     : new DataTable(),
                 Run(SqlProxyQueryCatalog.GetAppEngineDefinitionSteps),
                 Run(SqlProxyQueryCatalog.GetAppEngineDefinitionActions),
-                Run(SqlProxyQueryCatalog.GetAppEngineDefinitionPeopleCode));
+                QueryByKey(SqlProxyQueryCatalog.GetAppEngineDefinitionPeopleCode, "OBJECTVALUE1", aeId, MultiChunkMaxRows));
         }
 
         public List<(string RecName, string SqlTableName)> GetRecordsWithField(string fieldName)
@@ -306,7 +339,7 @@ namespace AppRefiner.Database
             GenericDefinitionReader.RequireSafe(keyColumns.Append(recName).ToArray());
             string where = string.Join(" AND ", keyColumns.Select((column, i) => $"{column} = :{i + 1}"));
             string sql = SqlProxyQueryCatalog.QueryRecordRowsTemplate.Replace("{RECNAME}", recName).Replace("{WHERE}", where);
-            return Query(sql, keyValues.Select(S).ToList(), maxRows);
+            return Query(sql, keyValues.Select(S).ToList(), maxRows, keyColumns.Select((column, i) => (column, (string?)keyValues[i])).ToArray());
         }
 
         public (int MaxVersion, DataTable Changed) GetDefinitionVersionChanges(string table, IReadOnlyList<string> keyColumns, int afterVersion, int maxRows)
@@ -348,7 +381,8 @@ namespace AppRefiner.Database
             GenericDefinitionReader.RequireSafe(keyColumns.Append(table).ToArray());
             string columns = string.Join(", ", keyColumns);
             return Query($"SELECT DISTINCT {columns} FROM %Table({table}) WHERE {keyColumns[0]} LIKE :1 ORDER BY {columns}",
-                new[] { S(prefix.ToUpperInvariant() + "%") }, MultiChunkMaxRows);
+                new[] { S(prefix.ToUpperInvariant() + "%") }, MultiChunkMaxRows,
+                keyColumns.Select((column, i) => (column, i == 0 && prefix.Trim().Length > 0 ? prefix : null)).ToArray());
         }
 
         /// <summary>
@@ -522,7 +556,9 @@ namespace AppRefiner.Database
 
             DataTable projectItems = Query(
                 SqlProxyQueryCatalog.GetPeopleCodeItemMetadataForProject,
-                new[] { S(projectName) });
+                new[] { S(projectName) },
+                null,
+                ("OBJECTVALUE1", null));
 
             foreach (DataRow row in projectItems.Rows)
             {
@@ -645,7 +681,9 @@ namespace AppRefiner.Database
 
             DataTable nameData = Query(
                 SqlProxyQueryCatalog.GetNameReferencesForProgram,
-                binds);
+                binds,
+                null,
+                ("NAMENUM", null), ("RECNAME", null), ("REFNAME", null));
 
             foreach (DataRow row in nameData.Rows)
             {
@@ -925,7 +963,8 @@ namespace AppRefiner.Database
                     S(paddedValues[6]),
                 };
 
-                DataTable result = Query(SqlProxyQueryCatalog.GetProgramObjectIds, binds);
+                DataTable result = Query(SqlProxyQueryCatalog.GetProgramObjectIds, binds, null,
+                    paddedValues.Select((value, i) => ($"OBJECTVALUE{i + 1}", (string?)value)).ToArray());
 
                 foreach (DataRow row in result.Rows)
                 {
@@ -987,10 +1026,7 @@ namespace AppRefiner.Database
         {
             try
             {
-                DataTable result = Query(
-                    SqlProxyQueryCatalog.GetRecordFieldsRecExists,
-                    new[] { S(recordName) },
-                    maxRows: 1);
+                DataTable result = QueryByKey(SqlProxyQueryCatalog.GetRecordFieldsRecExists, "RECNAME", recordName, 1);
 
                 if (result.Rows.Count == 0)
                 {
@@ -1014,7 +1050,9 @@ namespace AppRefiner.Database
             {
                 DataTable result = Query(
                     SqlProxyQueryCatalog.GetRecordFields,
-                    new[] { S(recordName) });
+                    new[] { S(recordName) },
+                    null,
+                    ("FIELDNAME", null));
 
                 if (result.Rows.Count == 0)
                 {
@@ -1053,7 +1091,7 @@ namespace AppRefiner.Database
             // LoadPeopleCodeItemContent throws on query failure.
             return compIntfcCache.Get(
                 ciName,
-                name => Query(SqlProxyQueryCatalog.GetComponentInterfaceDefn, new[] { S(name) }, maxRows: 1),
+                name => QueryByKey(SqlProxyQueryCatalog.GetComponentInterfaceDefn, "BCNAME", name, 1),
                 ReadComponentInterfaceItems,
                 LoadPeopleCodeItemContent);
         }
@@ -1065,10 +1103,7 @@ namespace AppRefiner.Database
         /// </summary>
         private DataTable ReadComponentInterfaceItems(string ciName)
         {
-            DataTable items = Query(
-                SqlProxyQueryCatalog.GetComponentInterfaceItems,
-                new[] { S(ciName) },
-                MultiChunkMaxRows);
+            DataTable items = QueryByKey(SqlProxyQueryCatalog.GetComponentInterfaceItems, "BCNAME", ciName, MultiChunkMaxRows);
 
             if (items.Rows.Count >= MultiChunkMaxRows)
             {
@@ -1229,10 +1264,7 @@ namespace AppRefiner.Database
         {
             try
             {
-                DataTable result = Query(
-                    SqlProxyQueryCatalog.GetFieldType,
-                    new[] { S(fieldName) },
-                    maxRows: 1);
+                DataTable result = QueryByKey(SqlProxyQueryCatalog.GetFieldType, "FIELDNAME", fieldName, 1);
 
                 if (result.Rows.Count == 0)
                 {
@@ -1285,6 +1317,9 @@ namespace AppRefiner.Database
             return sets;
         }
 
+        /// <summary>A message with none of these isn't one: number 0, no severity and no text.</summary>
+        private static readonly (string Column, string? Value)[] NoMessage = { ("MESSAGE_NBR", null), ("MSG_SEVERITY", null), ("MESSAGE_TEXT", null) };
+
         public List<MessageCatalogEntry> GetMessagesForSet(int setNumber)
         {
             EnsureConnected();
@@ -1294,7 +1329,9 @@ namespace AppRefiner.Database
             {
                 DataTable result = Query(
                     SqlProxyQueryCatalog.GetMessagesForSet,
-                    new[] { I(setNumber) });
+                    new[] { I(setNumber) },
+                    null,
+                    NoMessage);
 
                 foreach (DataRow row in result.Rows)
                 {
@@ -1361,7 +1398,8 @@ namespace AppRefiner.Database
                     DataTable result = Query(
                         SqlProxyQueryCatalog.SearchMessageCatalog,
                         new[] { S(pattern), S(pattern) },
-                        maxRows: limit);
+                        limit,
+                        NoMessage);
                     AppendMessageCatalogRows(messages, result, limit);
                 }
                 else
@@ -1376,7 +1414,8 @@ namespace AppRefiner.Database
                         DataTable result = Query(
                             SqlProxyQueryCatalog.SearchMessageCatalogInSet,
                             new[] { S(pattern), S(pattern), I(setNumber) },
-                            maxRows: remaining);
+                            remaining,
+                            NoMessage);
                         AppendMessageCatalogRows(messages, result, limit);
                     }
                 }
@@ -1481,7 +1520,9 @@ namespace AppRefiner.Database
             // :1 root, :2 path, :3 class (SqlProxyQueryCatalog.GetEventMapXrefs)
             DataTable result = Query(
                 SqlProxyQueryCatalog.GetEventMapXrefs,
-                new[] { S(root), S(path), S(className) });
+                new[] { S(root), S(path), S(className) },
+                null,
+                ("PORTAL_OBJNAME", null));
 
             List<EventMapInfo> infos = new();
             foreach (DataRow row in result.Rows)
@@ -1595,7 +1636,7 @@ namespace AppRefiner.Database
 
             try
             {
-                DataTable result = Query(sql, binds);
+                DataTable result = Query(sql, binds, null, ("PORTAL_OBJNAME", null));
 
                 foreach (DataRow row in result.Rows)
                 {
