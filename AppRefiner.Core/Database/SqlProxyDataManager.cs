@@ -1,6 +1,8 @@
 using AppRefiner.Database.Models;
 using AppRefiner.Database.SqlProxy;
 using AppRefiner.Database.SqlProxyQueries;
+using AppRefiner.ProjectSync.Catalog;
+using AppRefiner.ProjectSync.Import;
 using PeopleCodeTypeInfo.Contracts;
 using PeopleCodeTypeInfo.Types;
 using System.Data;
@@ -346,6 +348,74 @@ namespace AppRefiner.Database
             string columns = string.Join(", ", keyColumns);
             return Query($"SELECT DISTINCT {columns} FROM %Table({table}) WHERE {keyColumns[0]} LIKE :1 ORDER BY {columns}",
                 new[] { S(prefix.ToUpperInvariant() + "%") }, MultiChunkMaxRows);
+        }
+
+        /// <summary>
+        /// The query for a range of a catalog kind's rows: its key columns (a date through %DateOut, as YYYY-MM-DD), then
+        /// its operator column if it has one, where from &lt;= page column &lt; to, in page column order. An end that is null
+        /// is left out; <paramref name="fromExclusive"/> makes the lower end &gt;. A blank text value is bound as one space,
+        /// and a numeric page column's value as a number. Every name must be a plain identifier.
+        /// </summary>
+        public static (string Sql, IReadOnlyList<SqlProxyBind> Binds) CatalogRangeQuery(CatalogKind kind, string? from, bool fromExclusive, string? to)
+        {
+            RequireCatalogNames(kind);
+            string select = string.Join(", ", kind.KeyColumns.Select(c => kind.DateColumns.Contains(c) ? $"%DateOut({c}) AS {c}" : c));
+            if (kind.OpridColumn != null) select += ", " + kind.OpridColumn;
+
+            var where = new List<string>();
+            var binds = new List<SqlProxyBind>();
+            if (kind.Filter != null) where.Add(kind.Filter);
+            void End(string? value, string comparison)
+            {
+                if (value == null) return;
+                string text = value.Trim();
+                if (!kind.NumericPage)
+                    binds.Add(S(text.Length == 0 ? " " : text));
+                else if (decimal.TryParse(text, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal number)
+                         && number == decimal.Truncate(number) && number >= int.MinValue && number <= int.MaxValue)
+                    binds.Add(I((int)number));
+                else
+                    throw new ArgumentException($"'{value}' isn't a whole number, as {kind.PageColumn} is.");
+                where.Add($"{kind.PageColumn} {comparison} :{binds.Count}");
+            }
+            End(from, fromExclusive ? ">" : ">=");
+            End(to, "<");
+
+            string condition = where.Count == 0 ? string.Empty : " WHERE " + string.Join(" AND ", where);
+            return ($"SELECT {select} FROM %Table({kind.Record}){condition} ORDER BY {kind.PageColumn}", binds);
+        }
+
+        /// <summary>The query for how many rows a catalog kind has, under its fixed filter.</summary>
+        public static (string Sql, IReadOnlyList<SqlProxyBind> Binds) CatalogCountQuery(CatalogKind kind)
+        {
+            RequireCatalogNames(kind);
+            return ($"SELECT COUNT(*) AS DEFN_COUNT FROM %Table({kind.Record}){(kind.Filter == null ? string.Empty : " WHERE " + kind.Filter)}", Array.Empty<SqlProxyBind>());
+        }
+
+        /// <summary>A catalog kind's names go into SQL text; its filter is a fixed literal of the kinds table.</summary>
+        private static void RequireCatalogNames(CatalogKind kind) =>
+            GenericDefinitionReader.RequireSafe(kind.KeyColumns.Concat(kind.DateColumns).Append(kind.Record).Append(kind.PageColumn)
+                .Concat(kind.OpridColumn == null ? Array.Empty<string>() : new[] { kind.OpridColumn }).ToArray());
+
+        /// <summary>
+        /// A range of a catalog kind's rows (<see cref="CatalogRangeQuery"/>), at most the proxy's row limit
+        /// (<see cref="ImportProbe.RowCap"/>): a result that long may have been cut off.
+        /// </summary>
+        public DataTable ListCatalogRange(CatalogKind kind, string? from, bool fromExclusive, string? to)
+        {
+            var (sql, binds) = CatalogRangeQuery(kind, from, fromExclusive, to);
+            return Query(sql, binds, ImportProbe.RowCap);
+        }
+
+        /// <summary>How many rows a catalog kind has, under its fixed filter. Throws when the count can't be read.</summary>
+        public int CountCatalog(CatalogKind kind)
+        {
+            var (sql, binds) = CatalogCountQuery(kind);
+            DataTable result = Query(sql, binds, 1);
+            string text = result.Rows.Count == 0 ? string.Empty : Convert.ToString(result.Rows[0][0], System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? string.Empty;
+            return decimal.TryParse(text, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal rows)
+                ? (int)rows
+                : throw new InvalidOperationException($"Counting {kind.Record} returned '{text}'.");
         }
 
         public string GetSqlDefinition(string objectName)
