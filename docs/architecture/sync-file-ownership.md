@@ -8,16 +8,27 @@ This is what makes the files usable in git: a commit that changes a field's labe
 record, page or query that uses the field. A file names the definitions it uses (a page names its records and fields, a
 role its permission lists); it doesn't copy anything from them.
 
-This document says, for every handler, which tables it reads and whose rows they are. It is checked: the table below is
-also data in a test in another plugin's test suite, which exports a definition through every handler against a database
-that records each read, and fails when
+This document says, for every handler, which tables it reads and whose rows they are. It is checked: the tables below
+are also data in a test in another plugin's test suite. The test exports definitions through every handler twice over:
+
+- against a database that records each read (table, key columns, key values), and
+- through the real SQL proxy data manager, over a channel that records every statement it sends. This is what holds
+  the data manager's own readers (a field, a role, a permission list, an App Engine program, a SQL object, an HTML
+  object, a PeopleCode program) to the list: their SQL is in the data manager, and a join added there is a table in a
+  statement. The direct Oracle and SQL Server data managers aren't run by the test; they were checked by reading, and
+  have the same tables, joins and keys.
+
+It fails when
 
 - a handler is registered that has no row here, or a row here has no handler;
 - a handler reads a table its row doesn't list, or reads a listed table by a key that isn't the definition's own;
+- a statement the SQL proxy data manager sends names a table, joined ones included, that the row doesn't list, binds
+  a column the row doesn't give as a key, or binds a value that isn't the definition's own or a name its rows give;
 - a row lists a table no export reads;
 - a file changes when every row that isn't the definition's own is changed, or when the database returns its rows in
   another order, or between two exports of the same data;
-- one of the exceptions below stops being true.
+- one of the exceptions below stops being true;
+- the tables read and not written (Known gaps) aren't the ones listed there.
 
 ## How the list was made
 
@@ -49,13 +60,13 @@ nothing but its own definition, whatever its file names.
 | `Role` | `roles/<ROLE>.yaml` | `ROLENAME`: `PSROLEDEFN`, `PSROLECLASS` | none | own. Permission lists by name only |
 | `Permission List` | `permission_lists/<LIST>.yaml` | `CLASSID`: `PSCLASSDEFN`, `PSAUTHITEM`, `PSAUTHWS`, `PSAUTHBUSCOMP`, `SCRTY_ACC_GRP` | none | own. Every grant is a row keyed by the list; what it grants is named, never described |
 | `App Engine` | `app_engines/<AE>/program.yaml` | `AE_APPLID`: `PSAEAPPLDEFN`, `PSAEAPPLSTATE`, `PSAEAPPLTEMPTBL` | none | own. No section and no PeopleCode list |
-| `App Engine Section` | `app_engines/<AE>/<SECTION>.section.yaml`, each SQL or XSLT action's file | `AE_APPLID`: `PSAEAPPLDEFN`, `PSAEAPPLSTATE`, `PSAEAPPLTEMPTBL`, `PSAESECTDEFN`, `PSAESECTDTLDEFN`, `PSAESTEPDEFN`, `PSAESTMTDEFN`; `OBJECTID1,OBJECTVALUE1`: `PSPCMPROG`; `SQLID,SQLTYPE`: `PSSQLTEXTDEFN` | none | own. The whole program is read in one call and only this section's rows are written; an action's SQL is stored under the action's own id |
+| `App Engine Section` | `app_engines/<AE>/<SECTION>.section.yaml`, each SQL or XSLT action's file | `AE_APPLID`: `PSAEAPPLDEFN`, `PSAEAPPLSTATE`, `PSAEAPPLTEMPTBL`, `PSAESECTDEFN`, `PSAESECTDTLDEFN`, `PSAESTEPDEFN`, `PSAESTMTDEFN`; `OBJECTID1,OBJECTVALUE1`: `PSPCMPROG`; `SQLID,SQLTYPE`: `PSSQLTEXTDEFN` | none | own. The whole program is read in one call. `PSAEAPPLDEFN`, `PSAEAPPLSTATE` and `PSAEAPPLTEMPTBL` are the program's, read and not written here (they are in `program.yaml`); of `PSPCMPROG` nothing is written either. Of the section tables only this section's rows are written; an action's SQL is stored under the action's own id |
 | `Component` | `components/<COMPONENT>.<MARKET>/component.yaml` | `PNLGRPNAME,MARKET`: `PSPNLGRPDEFN`, `PSPNLGROUP` | none | own. Pages by name and the component's own item labels |
 | `Page` | `pages/<PAGE>/page.yaml` | `PNLNAME`: `PSPNLDEFN`, `PSPNLFIELD`, `PSPNLHTMLAREA`, `PSPNLFIELDEXT` | none | own. Subpages by name, not expanded. A label is the page's stored copy (`LBLTEXT`); a message catalog label is its set and number, without the text |
 | `Message Schema` | `integration_broker/messages/<MSG>.<VERSION>.xsd` | `MSGNAME,APMSGVER`: `PSIBMSGSCHEMA` | none | own. The schema as PeopleTools stored it |
-| `Query` | `queries/<QUERY>.yaml` and `.sql` | `OPRID,QRYNAME`: `PSQRYDEFN`, `PSQRYSELECT`, `PSQRYRECORD`, `PSQRYFIELD`, `PSQRYEXPR`, `PSQRYCRITERIA`, `PSQRYBIND`, `PSQRYDEFNLANG`, `PSQRYFIELDLANG`, `PSQRYBINDLANG`, `PSQRYFIELDDEP`, `PSQRYHDFTTEXT`, `PSQRYXFORM` | `RECNAME`: `PSRECDEFN`, `PSRECFIELDDB`; `FIELDNAME`: `PSDBFIELD` | exception (finding 1): the `.yaml` is own; the `.sql` beside it is rebuilt from the records' table names, keys and security fields and the fields' types |
-| `Connected Query` | `connected_queries/<NAME>.yaml` | `OPRID,CONQRSNAME`: `PSCONQRSDEFN`, `PSCONQRSMAP`, `PSCONQRSFLDREL`, `PSCONQRSPROP`, `PSCONQRSDEFNLAN`, `PSCONQRSXFORM` | none | own. Member queries by name |
-| `Tree` | `trees/[<SETID>/][<VALUE>/]<TREE>.<EFFDT>.yaml` | `TREE_NAME`: `PSTREEDEFN`, `PSTREENODE`, `PSTREELEAF`, `PSTREELEVEL` | none | own. Read by tree name, then narrowed to the SetID, set control value and effective date. Groups, nodes and records by name |
+| `Query` | `queries/<QUERY>.yaml` and `.sql` | `OPRID,QRYNAME`: `PSQRYDEFN`, `PSQRYSELECT`, `PSQRYRECORD`, `PSQRYFIELD`, `PSQRYEXPR`, `PSQRYCRITERIA`, `PSQRYBIND`, `PSQRYDEFNLANG`, `PSQRYFIELDLANG`, `PSQRYBINDLANG`, `PSQRYFIELDDEP`, `PSQRYHDFTTEXT`, `PSQRYXFORM` | `RECNAME`: `PSRECDEFN`, `PSRECFIELDDB`; `FIELDNAME`: `PSDBFIELD` | exception (finding 1): the `.yaml` is own; the `.sql` beside it is rebuilt from the records' table names, keys and security fields and the fields' types. The six tables from `PSQRYDEFNLANG` on are read only to say whether the query has rows there (`has:`) |
+| `Connected Query` | `connected_queries/<NAME>.yaml` | `OPRID,CONQRSNAME`: `PSCONQRSDEFN`, `PSCONQRSMAP`, `PSCONQRSFLDREL`, `PSCONQRSPROP`, `PSCONQRSDEFNLAN`, `PSCONQRSXFORM` | none | own. Member queries by name. `PSCONQRSDEFNLAN` and `PSCONQRSXFORM` are read only to say whether there are rows (`has:`) |
+| `Tree` | `trees/[<SETID>/][<VALUE>/]<TREE>.<EFFDT>.yaml` | `TREE_NAME`: `PSTREEDEFN`, `PSTREENODE`, `PSTREELEAF`, `PSTREELEVEL` | none | own. Read by tree name, up to 200,000 rows of each table across every SetID and date (finding 10), then narrowed to the SetID, set control value and effective date. Groups, nodes and records by name |
 | `Access Group` | `access_groups/<GROUP>.yaml` | `ACCESS_GROUP`: `ACCESS_GRP_TBL` | none | own |
 | `Tree Structure` | `tree_structures/<STRUCTURE>.yaml` | `TREE_STRCT_ID`: `PSTREESTRCT` | none | own. Records and fields by name |
 | `BIP Report Definition` | `bi_publisher/reports/<REPORT>.yaml` | `REPORT_DEFN_ID`: `PSXPRPTDEFN`, `PSXPRPTOUTFMT`, `PSXPRPTTMPL`, `PSXPRPTTMPLCTRL`, `PSXPRPTVIEWER`, `PSXPRPTPROP`, `PSXPRPTSRCHKEYS`, `PSXPRPTSCOPEFLD` | none | own. Templates and the data source by name; `data_source.file` is a path made from the report's own columns |
@@ -70,7 +81,7 @@ nothing but its own definition, whatever its file names.
 | `Document` | `integration_broker/documents/<PACKAGE>/<DOCUMENT>.<VERSION>.yaml`, `.xsd`, `.schema.json` | `IB_PACKAGEID,IB_SCHEMANAME,IB_VARIANTNAME`: `PSLSDEFN`, `PSLSDEFNBODY`, `PSPHYSSCHDEFN`, `PSPHYSSCHBODY`, `PSDOCSCMADFN`, `PSDOCSCMADATA`, `PSDOCJSCMADATA`, `PSLSDEPDEFN`, `PSLSDEPCHLDDFN` | none | own. The schemas are the ones PeopleTools stored; no message list |
 | `Process Definition` | `process_definitions/<TYPE>/<PROCESS>.yaml` | `PRCSTYPE,PRCSNAME`: `PRCSDEFN`, `PRCSDEFNPNL`, `PRCSDEFNGRP`, `PRCSDEFNNOTIFY`, `PRCSDEFNMESSAGE`, `PRCSDEFNCNTDIST`, `PRCSDEFNURL`, `PRCSDEFNXFER`, `PRCSDEFNCOND`, `PRCSDEFNMETA`, `PRCSDEFNURLKEY` | none | own |
 | `Recurrence` | `recurrences/<NAME>.yaml` | `RECURNAME`: `PRCSRECUR`, `PRCSRECUREXEMPT`, `PRCSRECURDATE` | none | own |
-| `Portal Registry Entry` | `portal_registry/<PORTAL>/<folders>/<NAME>.yaml` | `PORTAL_NAME,PORTAL_REFTYPE,PORTAL_OBJNAME`: `PSPRSMDEFN`, `PSPRSMPERM`, `PSPRSMSYSATTR`, `PSPRSMSYSATTRVL`, `PSPRSMATTR`, `PSPRSMATTRVAL`, `PSPRSMNUI`, `PSPRSMHIDDEN`, `PSPRSMNAVINFO`, `PSPRSMHPASGPGLT` | `PORTAL_NAME,PORTAL_REFTYPE,PORTAL_OBJNAME`: `PSPRSMDEFN` | exception (finding 2): the content is own; the path is the chain of parent folders. `security` is the entry's own rows (finding 8) |
+| `Portal Registry Entry` | `portal_registry/<PORTAL>/<folders>/<NAME>.yaml`; a folder is `portal_registry/<PORTAL>/<folders>/<FOLDER>/_folder.yaml` | `PORTAL_NAME,PORTAL_REFTYPE,PORTAL_OBJNAME`: `PSPRSMDEFN`, `PSPRSMPERM`, `PSPRSMSYSATTR`, `PSPRSMSYSATTRVL`, `PSPRSMATTR`, `PSPRSMATTRVAL`, `PSPRSMNUI`, `PSPRSMHIDDEN`, `PSPRSMNAVINFO`, `PSPRSMHPASGPGLT` | `PORTAL_NAME,PORTAL_REFTYPE,PORTAL_OBJNAME`: `PSPRSMDEFN` | exception (finding 2): the content is own; the path is the chain of parent folders. `security` is the entry's own rows (finding 8) |
 | `Message Catalog Entry` | `message_catalog/<SET>/<NBR>.yaml` | `MESSAGE_SET_NBR,MESSAGE_NBR`: `PSMSGCATDEFN` | none | own |
 | `File Layout` | `file_layouts/<LAYOUT>.yaml` | `FLDDEFNNAME`: `PSFLDDEFN`, `PSFLDSEGDEFN`, `PSFLDFIELDDEFN` | none | own |
 | `Job Definition` | `job_definitions/<JOB>.yaml` | `PRCSJOBNAME`: `PRCSJOBDEFN`, `PRCSJOBITEM`, `PRCSJOBPNL`, `PRCSJOBGRP`, `PRCSJOBMESSAGE`, `PRCSJOBNOTIFY`, `PRCSJOBCNTDIST` | none | own. Processes by name |
@@ -79,7 +90,7 @@ nothing but its own definition, whatever its file names.
 | `URL Definition` | `url_definitions/<ID>.yaml` | `URL_ID`: `PSURLDEFN` | none | own |
 | `Component Interface` | `component_interfaces/<CI>/component_interface.yaml` | `BCNAME`: `PSBCDEFN`, `PSBCITEM` | none | own. The component by name; properties are the interface's own rows |
 | `Style` | `styles/<STYLE>.yaml` | `STYLENAME`: `PSSTYLEDEFN` | none | own |
-| `Color` | `colors/<COLOR>.yaml` | `COLORNAME`: `PSCOLORDEFN` | none | own. The row with no user; a user's override isn't written |
+| `Color` | `colors/<COLOR>.yaml` | `COLORNAME`: `PSCOLORDEFN` | none | own. The row with no user; when a color has none, the first of its users' rows (in the order of their content), with its `oprid`. Other users' rows aren't written |
 | `Field Format` | `field_formats/<FAMILY>.yaml` | `FORMATFAMILY`: `PSFMTDEFN`, `PSFMTITEM` | none | own |
 | `Related Content Definition` | `related_content/services/<ID>.yaml` | `PTCS_SERVICEID`: `PSPTCSSRVDEFN`, `PSPTCS_PARAMS` | none | own |
 | `Related Content Service` | `related_content/content_references/<PORTAL>/<CREF>/related_content.yaml` | `PORTAL_NAME,PORTAL_OBJNAME`: `PSPTCS_SRVCFG` | none | own |
@@ -126,7 +137,8 @@ the same tables with the same joins and keys.
 | `GetAppEngineDefinition` | `PSAEAPPLDEFN`, `PSAEAPPLSTATE`, `PSAEAPPLTEMPTBL`, `PSAESECTDEFN`, `PSAESECTDTLDEFN` (where the release has it), `PSAESTEPDEFN`, `PSAESTMTDEFN` by `AE_APPLID`; `PSPCMPROG` by object id 66 and the program's name |
 
 No handler writes a value that depends on today's date or on who is signed on. Where a definition has several effective
-dates the latest is read, not the one current today. Related language tables aren't read.
+dates the latest is read, not the one current today. Related language tables aren't written: a query's and a connected
+query's are read only to say whether there are rows (`has: language_rows`); no other handler reads one.
 
 ## Findings
 
@@ -137,8 +149,28 @@ Fixed with this audit:
 - **BI Publisher report: `search_keys`, `security.scope_fields`, `viewers.other`.** The same; written in the order of
   their names.
 
-Both could give two different files for one unchanged definition. A file synced before the fix changes once if the
-database happened to return the rows in another order than the sorted one.
+- **BI Publisher template and file: which date a file's name gets.** When two of a template's files have one name, each
+  is written with its version's date in front. A file two versions name got the date of whichever row the database
+  returned first, and two files could be given one path. The rows are put in order (date, then file id) first, so the
+  file takes the earliest date.
+- **BI Publisher file: which template's folder.** A file two templates use went with whichever row the database returned
+  first. It goes with the first template by name.
+- **BI Publisher report: `template_control`.** Ordered by the control value only; rows with one value are now in the
+  order of template and language.
+- **BI Publisher data source: the attached file's name.** Taken from whichever chunk row came first; it is the first
+  chunk's (`FILE_SEQ`).
+
+Each could give two different files, or paths, for one unchanged definition. A file synced before the fix changes once
+if the database happened to return the rows in another order than the one now used.
+
+What was looked at for the same fault in the handlers with readers of their own: every `Rows[0]`, `First()`,
+`FirstOrDefault()`, `TryAdd`, dictionary built from rows, and every sort, for a key that isn't unique among the rows it
+orders. The ones left are single rows read by a whole key, or sorts by a column that is part of the table's key
+(a page's `FIELDNUM`, a query's select, record, field, expression, criterion and prompt numbers, a connected query's
+`SEQNUM` and `SELCOUNT`, a tree's node and level numbers, a record's `FIELDNUM`, `INDEXID` and `KEYPOSN`, a style
+class's `SEQNO` then name, a content row's `ALTCONTNUM` and `SEQNUM`, an App Engine step's sequence then name and
+one action of each type in a step). The table-by-table handlers get their rows sorted by content from the reader. The
+test exports each of these with two or more rows wherever a list is written, with the rows in both orders.
 
 Exceptions, decided:
 
@@ -160,8 +192,8 @@ Open:
 4. **BI Publisher file: the path.** A file used by a template is written in that template's folder
    (`PSXPTMPLFILEDEF`, `PSXPTMPLTRINFO`, by the file's id), with the version's effective date in front when another file
    of the template has the same name. Its content is its own; its path changes when the template stops using it, or when
-   another of the template's files takes or gives up its name. A file two templates use is placed with whichever row
-   the database returns first. Left as it is, for the reason in 3.
+   another of the template's files takes or gives up its name. A file two templates use is in the folder of the first
+   by name. Left as it is, for the reason in 3.
 5. **Record: `tablespace` differs between data managers.** A record with no tablespace row for all platforms has one
    for each platform. The direct Oracle connection takes Oracle's row, the direct SQL Server connection SQL Server's,
    and the SQL proxy, which doesn't know the platform, the first by platform code. The same record can give two files.
@@ -180,6 +212,12 @@ Open:
    sync.
 9. **Caches.** An App Engine program read is kept 30 seconds and a portal folder's parent 60 seconds. An export inside
    that time after a change to another section, or after a folder moved, writes what was read before.
+10. **Tree: 200,000 rows.** A tree's node, leaf and level tables are each read by tree name alone, up to 200,000 rows,
+   and the rows of the SetID and effective date wanted are picked from those. A tree name with more rows than that
+   across all its SetIDs and dates is written without the rest, and nothing says so.
+11. **BI Publisher template: a file named twice counts as two.** A file that two versions of a template name is treated
+   as two files with one name, so it gets a date in front though no other file has its name. Left: changing it renames
+   files already synced.
 
 Kept on purpose, and not exceptions:
 
@@ -195,15 +233,35 @@ Kept on purpose, and not exceptions:
 
 ## Known gaps
 
-Stored values that are real content and aren't in any file yet, so a change to them doesn't show in a diff. The
-table-by-table handlers say in a sync warning which tables and columns of a definition aren't in its file; the other
-handlers don't:
+Stored values that are real content and aren't in any file yet, so a change to them doesn't show in a diff.
+
+Tables a handler reads and writes nothing of. The test works this list out from the handlers (for a table-by-table
+handler, the tables its format never asks for or reads no column of; for the others, the tables whose rows can change
+without a file changing) and fails when it isn't the one here:
+
+| Handler | Read and not written | What they are |
+|---|---|---|
+| `App Engine Section` | `PSAEAPPLDEFN`, `PSAEAPPLSTATE`, `PSAEAPPLTEMPTBL`, `PSPCMPROG` | the program's own rows, which are in `program.yaml`, and the list of its PeopleCode programs: not a gap, read because the program is read whole |
+| `Connected Query` | `PSCONQRSDEFNLAN`, `PSCONQRSXFORM` | language rows and XSLT: the file says only that there are some (`has:`) |
+| `HTML` | `PSCONTDEFN` | the HTML object's description and other properties; the file is the content alone |
+| `IB Queue` | `PSQUEUEOVRD` | a queue's overrides |
+| `Message` | `PSMSGNRSCHEMA`, `PSMSGPARTS`, `PSMSGSCHEMA` | a container message's parts, and the schemas stored with the message |
+| `Portal Registry Entry` | `PSPRSMHIDDEN`, `PSPRSMHPASGPGLT`, `PSPRSMNAVINFO` | where an entry is hidden, its homepage pagelet assignments, and its navigation rows |
+| `Process Definition` | `PRCSDEFNCOND`, `PRCSDEFNMETA`, `PRCSDEFNURL`, `PRCSDEFNURLKEY`, `PRCSDEFNXFER` | a process's conditions, metadata, URL with its keys, and page transfer |
+| `Query` | `PSQRYBINDLANG`, `PSQRYDEFNLANG`, `PSQRYFIELDDEP`, `PSQRYFIELDLANG`, `PSQRYHDFTTEXT`, `PSQRYXFORM` | language rows, field dependencies, header and footer text, XSLT: the file says only that there are some (`has:`) |
+| `Search Category` | `PSPTSF_FACET_DT` | facet details |
+| `Search Definition` | `PSPTSF_GN_DCATR`, `PSPTSF_GN_DSMAP`, `PSPTSF_GN_DSPRC` | generic data source attributes, mapping and process |
+| `Service Operation` | `PSIBRTNGSUBDEFN`, `PSOPRURIDATA`, `PSOPRVDCONTTYPE`, `PSOPRVERQUEPARM` | routing sub-definitions, REST URI data, a version's content types and queue parameters |
+
+Sync says so when it happens: a table-by-table handler and an App Engine section give a warning naming the tables and
+columns of the definition that have a value and aren't in its file, and a query and a connected query one naming what
+`has:` lists.
+
+Columns and rows not written, in tables that are:
 
 - an App Engine section's and step's long description, which developers use as comments;
-- a message's parts (`PSMSGPARTS`) and its stored schemas in `PSMSGSCHEMA` and `PSMSGNRSCHEMA`;
-- a portal entry's navigation rows (`PSPRSMNAVINFO`);
-- related language rows of every definition;
-- a color's row for one user.
+- a color's rows for users other than the one written;
+- related language rows of every definition (not read, apart from the two above).
 
 ## Adding or changing a handler
 

@@ -57,6 +57,8 @@ namespace AppRefiner.ProjectSync.Handlers
         /// <summary>
         /// Where each file of a template goes: its user file name in the template's folder, with
         /// the version's effective date in front when two of the template's files share a name.
+        /// A file more than one row names takes the earliest date (then language) of them: the rows are put in
+        /// order first, so that the order the database gives them in decides nothing.
         /// </summary>
         public static Dictionary<string, string> TemplateFilePaths(IDataManager dataManager, string template)
         {
@@ -67,6 +69,7 @@ namespace AppRefiner.ProjectSync.Handlers
             foreach (var t in All(dataManager, "PSXPTMPLTRINFO", new[] { "TMPLDEFN_ID" }, new[] { template }))
                 if (DbValue.Text(t, "XLIFF_FILEID") is { Length: > 0 } id) entries.Add((id, DbValue.Date(t, "EFFDT") + "." + DbValue.Text(t, "TMPLLANGCD")));
 
+            entries = entries.OrderBy(e => e.EffDt, StringComparer.Ordinal).ThenBy(e => e.FileId, StringComparer.Ordinal).ToList();
             var names = entries.Select(e => (e.FileId, e.EffDt, Name: FileName(dataManager, e.FileId) ?? e.FileId)).ToList();
             var duplicated = names.GroupBy(n => n.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -81,13 +84,18 @@ namespace AppRefiner.ProjectSync.Handlers
                 ? name
                 : null;
 
-        /// <summary>The template using a file, or null when none does.</summary>
+        /// <summary>
+        /// The template using a file, or null when none does. A file more than one template uses goes with the first of
+        /// them by name, not with whichever row the database gives first.
+        /// </summary>
         public static string? TemplateOf(IDataManager dataManager, string fileId)
         {
+            static string? First(IEnumerable<DataRow> rows) =>
+                rows.Select(r => DbValue.Text(r, "TMPLDEFN_ID")).Where(t => t.Length > 0).OrderBy(t => t, StringComparer.Ordinal).FirstOrDefault();
             foreach (var (column, _) in VersionFiles)
-                if (One(dataManager, "PSXPTMPLFILEDEF", new[] { column }, new[] { fileId }) is DataRow v)
-                    return DbValue.Text(v, "TMPLDEFN_ID");
-            return One(dataManager, "PSXPTMPLTRINFO", new[] { "XLIFF_FILEID" }, new[] { fileId }) is DataRow t ? DbValue.Text(t, "TMPLDEFN_ID") : null;
+                if (First(All(dataManager, "PSXPTMPLFILEDEF", new[] { column }, new[] { fileId })) is string template)
+                    return template;
+            return First(All(dataManager, "PSXPTMPLTRINFO", new[] { "XLIFF_FILEID" }, new[] { fileId }));
         }
 
         /// <summary>A PSFILEDATA file: its chunks joined, then base64 / zlib decoded when they are (they normally are).</summary>
@@ -195,6 +203,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 .ToList();
             var templateControl = BipLayout.All(dataManager, "PSXPRPTTMPLCTRL", key, value)
                 .OrderBy(r => DbValue.Text(r, "XPFIELDVALUE"), StringComparer.Ordinal)
+                .ThenBy(r => DbValue.Text(r, "TMPLDEFN_ID"), StringComparer.Ordinal).ThenBy(r => DbValue.Text(r, "TMPLLANGCD"), StringComparer.Ordinal)
                 .Select(r => new YamlMap().Set("value", DbValue.Text(r, "XPFIELDVALUE")).Set("template", DbValue.Text(r, "TMPLDEFN_ID")).Set("language", DbValue.Text(r, "TMPLLANGCD")))
                 .ToList();
             var viewers = BipLayout.All(dataManager, "PSXPRPTVIEWER", key, value).ToList();
@@ -385,7 +394,8 @@ namespace AppRefiner.ProjectSync.Handlers
 
             string? Attached(string table, string column)
             {
-                var rows = BipLayout.All(dataManager, table, KeyColumns, KeyValuesOf(keys)).ToList();
+                // In chunk order: the file's name is the first chunk's, whichever row the database gives first.
+                var rows = BipLayout.All(dataManager, table, KeyColumns, KeyValuesOf(keys)).OrderBy(r => DbValue.Int(r, "FILE_SEQ")).ToList();
                 if (rows.Count == 0) return null;
                 string name = DbValue.Text(rows[0], "ATTACHSYSFILENAME") is { Length: > 0 } n ? n : DbValue.Text(d, column);
                 if (name.Length == 0) return null;
