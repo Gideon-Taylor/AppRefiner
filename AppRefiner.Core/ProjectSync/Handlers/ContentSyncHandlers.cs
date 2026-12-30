@@ -10,7 +10,7 @@ namespace AppRefiner.ProjectSync.Handlers
     /// Definitions stored as content in PSCONTDEFN / PSCONTENT, like HTML: style sheets (CONTTYPE 9)
     /// as <c>style_sheets/&lt;NAME&gt;.css</c> and images (CONTTYPE 1) as
     /// <c>images/&lt;NAME&gt;.&lt;ext&gt;</c>, the image bytes exactly as stored. A
-    /// definition can have alternates (ALTCONTNUM; delivered ones start at 1, not 0): only the lowest it has is written.
+    /// definition can have alternates (ALTCONTNUM; on the one database looked at they are 1, not 0): only the lowest it has is written.
     /// Images, style sheets and HTML can share a name, so rows are always picked by CONTTYPE too.
     /// </summary>
     public sealed class ContentSyncHandler : IProjectSyncHandler
@@ -68,8 +68,7 @@ namespace AppRefiner.ProjectSync.Handlers
             }
             if (contType == 9)
             {
-                // Text is stored with a terminating null, which isn't part of it (as for HTML).
-                string css = StoredText.FromBytes(bytes).TrimEnd('\0');
+                string css = StyleSheetText(name, bytes);
                 WarnIfEmpty(css.Length);
                 return new[] { new SyncFile(SyncPaths.Relative("style_sheets", name + ".css"), css) };
             }
@@ -78,6 +77,20 @@ namespace AppRefiner.ProjectSync.Handlers
             string storedFormat = DbValue.Text(definition, "CONTFMT").ToLowerInvariant();
             string extension = ImageExtension(bytes) ?? (storedFormat.Length > 0 ? storedFormat : "bin");
             return new[] { SyncFile.Binary(SyncPaths.Relative("images", $"{name}.{extension}"), bytes) };
+        }
+
+        /// <summary>
+        /// A style sheet's text: UTF-16 with a terminating null that isn't part of it, as HTML is stored. Bytes that can't be
+        /// that are read by what they look like, with a warning.
+        /// </summary>
+        private string StyleSheetText(string name, byte[] bytes)
+        {
+            string text = Encoding.Unicode.GetString(bytes).TrimEnd('\0');
+            if (text.StartsWith('\uFEFF')) text = text[1..];
+            string? problem = bytes.Length % 2 != 0 ? "it has an odd number of bytes" : text.Contains('\0') ? "it has nulls inside" : null;
+            if (problem == null) return text;
+            warnings.Add($"{name}: the text stored in PSCONTENT isn't UTF-16 ({problem}): the file may not be the style sheet as App Designer shows it");
+            return StoredText.FromBytes(bytes).TrimEnd('\0');
         }
 
         /// <summary>The PSCONTDEFN row of this type with the lowest ALTCONTNUM, or null.</summary>
