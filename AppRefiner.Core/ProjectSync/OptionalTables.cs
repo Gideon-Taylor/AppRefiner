@@ -29,9 +29,20 @@ namespace AppRefiner.ProjectSync
         /// </summary>
         public static bool Listed(IDataManager dataManager, string record)
         {
+            bool ask = true;
+            return Listed(dataManager, record, ref ask);
+        }
+
+        /// <summary>
+        /// <see cref="Listed(IDataManager, string)"/> for one of many tables: <paramref name="ask"/> becomes false when a lookup
+        /// fails, and then PSRECDEFN isn't asked. What is already known about a table still holds; any other counts as listed.
+        /// </summary>
+        public static bool Listed(IDataManager dataManager, string record, ref bool ask)
+        {
             // No lock over the read: two threads that ask at once both read, and get the same answer.
             var known = Connections.GetOrCreateValue(dataManager).Listed;
             if (known.TryGetValue(record, out bool listed)) return listed;
+            if (!ask) return true;
             try
             {
                 if (InRecDefn(dataManager, record)) return known[record] = true;
@@ -44,6 +55,7 @@ namespace AppRefiner.ProjectSync
             }
             catch (Exception ex)
             {
+                ask = false;
                 Debug.Log($"ProjectSync: looking {record} up in PSRECDEFN failed; it is read as if listed: {ex}");
             }
             return true;
@@ -73,23 +85,21 @@ namespace AppRefiner.ProjectSync
 
         /// <summary>
         /// Looks <paramref name="records"/> up with one query, for the records that have <paramref name="field"/>. It only finds
-        /// records that are there: <see cref="Listed"/> asks about each of the others. False when the query fails.
+        /// records that are there: <see cref="Listed"/> asks about each of the others, and about all of them when the query fails.
         /// </summary>
-        public static bool LookUp(IDataManager dataManager, IEnumerable<string> records, string field)
+        public static void LookUp(IDataManager dataManager, IEnumerable<string> records, string field)
         {
             var known = Connections.GetOrCreateValue(dataManager).Listed;
             var wanted = records.Where(record => !known.ContainsKey(record)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (wanted.Count == 0) return true;
+            if (wanted.Count == 0) return;
             try
             {
                 foreach (var (record, _) in dataManager.GetRecordsWithField(field) ?? new())
                     if (wanted.Contains(record)) known[record] = true;
-                return true;
             }
             catch (Exception ex)
             {
                 Debug.Log($"ProjectSync: looking up the records with {field} failed: {ex}");
-                return false;
             }
         }
     }

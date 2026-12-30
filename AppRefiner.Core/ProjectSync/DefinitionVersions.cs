@@ -301,18 +301,20 @@ namespace AppRefiner.ProjectSync
         /// False for a tracked table this PeopleTools release doesn't have (<see cref="OptionalTables"/>). It has no
         /// definitions, so it is left out without a warning.
         /// </summary>
-        private static bool InRelease(IDataManager dataManager, VersionSource source) =>
-            source == Records || OptionalTables.Listed(dataManager, source.Table);
+        /// <param name="ask">Set to false by a lookup that fails: the rest of the check asks no more.</param>
+        private static bool InRelease(IDataManager dataManager, VersionSource source, ref bool ask) =>
+            source == Records || OptionalTables.Listed(dataManager, source.Table, ref ask);
 
         /// <summary>Reads each tracked table's highest VERSION now. A table that can't be read, or isn't in the release, is left out.</summary>
         public static Dictionary<string, int> Current(IDataManager dataManager, List<string> warnings)
         {
             var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            // One query for nearly all of them. If it fails, the tables are read without asking for each.
-            bool canAsk = OptionalTables.LookUp(dataManager, AllSources.Where(s => s != Records && s.UpdateColumn == null).Select(s => s.Table), "VERSION");
+            // One query for nearly all of them; the loop asks for each of the others.
+            bool ask = true;
+            OptionalTables.LookUp(dataManager, AllSources.Where(s => s != Records && s.UpdateColumn == null).Select(s => s.Table), "VERSION");
             foreach (var source in AllSources)
             {
-                if (canAsk && !InRelease(dataManager, source)) continue;
+                if (!InRelease(dataManager, source, ref ask)) continue;
                 try
                 {
                     result[source.Table] = source.Read(dataManager, int.MaxValue, 0).Max;
@@ -334,6 +336,7 @@ namespace AppRefiner.ProjectSync
         public static VersionChanges Since(IReadOnlyDictionary<string, int> previous, IDataManager dataManager, List<string> warnings)
         {
             var changes = new VersionChanges();
+            bool ask = true;
             foreach (var source in AllSources)
             {
                 if (!previous.TryGetValue(source.Table, out int last))
@@ -341,7 +344,7 @@ namespace AppRefiner.ProjectSync
                     // Not tracked last time (a source added since): re-read its definitions now, and
                     // record where it stands so the next sync can compare against it.
                     changes.Untracked.Add(source.Table);
-                    if (!InRelease(dataManager, source)) continue;
+                    if (!InRelease(dataManager, source, ref ask)) continue;
                     try
                     {
                         changes.Current[source.Table] = source.Read(dataManager, int.MaxValue, 0).Max;
