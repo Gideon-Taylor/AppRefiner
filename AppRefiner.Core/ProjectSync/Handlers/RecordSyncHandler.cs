@@ -134,7 +134,7 @@ namespace AppRefiner.ProjectSync.Handlers
         /// </summary>
         internal static Dictionary<string, List<DdlParameterDocument>> DdlParameters(string recordName, string table, IDataManager dataManager)
         {
-            var rows = dataManager.QueryRecordRows(table, string.Empty, new[] { "RECNAME" }, new[] { recordName }, GenericDefinitionReader.MaxRowsPerTable)
+            var rows = OwnRows.Read(dataManager, table, new[] { "RECNAME" }, new[] { recordName })
                 .Rows.Cast<System.Data.DataRow>()
                 .Where(r => DbValue.Text(r, "PARMNAME").Length > 0 && DbValue.Text(r, "RECNAME").Equals(recordName, StringComparison.OrdinalIgnoreCase))
                 .Select(r => (Index: DbValue.Text(r, "INDEXID"), Platform: DbValue.Int(r, "PLATFORMID"), SizingSet: DbValue.Int(r, "SIZINGSET"),

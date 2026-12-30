@@ -106,7 +106,7 @@ namespace AppRefiner.ProjectSync.Handlers
         /// <summary>PSCONTENT chunks of one alternate of this type, joined in SEQNUM order.</summary>
         private byte[] Content(IDataManager dataManager, string name, int alternate)
         {
-            var rows = dataManager.QueryRecordRows("PSCONTENT", string.Empty, new[] { "CONTNAME" }, new[] { name }, GenericDefinitionReader.MaxRowsPerTable);
+            var rows = OwnRows.Read(dataManager, "PSCONTENT", new[] { "CONTNAME" }, new[] { name });
             var chunks = rows.Rows.Cast<DataRow>()
                 .Where(r => !rows.Columns.Contains("CONTTYPE") || DbValue.Int(r, "CONTTYPE") == contType)
                 .Where(r => !rows.Columns.Contains("ALTCONTNUM") || DbValue.Int(r, "ALTCONTNUM") == alternate)
@@ -152,9 +152,9 @@ namespace AppRefiner.ProjectSync.Handlers
         /// </summary>
         private SyncFile ExportStandardStyleSheet(IDataManager dataManager, string name, DataRow sheet)
         {
-            var rows = dataManager.QueryRecordRows("PSSTYLECLASS", string.Empty, new[] { "STYLESHEETNAME" }, new[] { name }, GenericDefinitionReader.MaxRowsPerTable)
+            var rows = OwnRows.Read(dataManager, "PSSTYLECLASS", new[] { "STYLESHEETNAME" }, new[] { name })
                 .Rows.Cast<DataRow>().OrderBy(r => DbValue.Int(r, "SEQNO")).ThenBy(r => DbValue.Text(r, "STYLECLASSNAME"), StringComparer.Ordinal).ToList();
-            var fonts = dataManager.QueryRecordRows("PSSTYLECLASSFNT", string.Empty, new[] { "STYLESHEETNAME" }, new[] { name }, GenericDefinitionReader.MaxRowsPerTable)
+            var fonts = OwnRows.Read(dataManager, "PSSTYLECLASSFNT", new[] { "STYLESHEETNAME" }, new[] { name })
                 .Rows.Cast<DataRow>().OrderBy(r => DbValue.Int(r, "SEQNUM"))
                 .ToLookup(r => DbValue.Text(r, "STYLECLASSNAME"), r => DbValue.Text(r, "FONTNAME"), StringComparer.OrdinalIgnoreCase);
 

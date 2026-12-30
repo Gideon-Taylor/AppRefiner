@@ -43,7 +43,7 @@ namespace AppRefiner.ProjectSync.Handlers
         }
 
         public static IEnumerable<DataRow> All(IDataManager dataManager, string table, string[] keys, string[] values) =>
-            dataManager.QueryRecordRows(table, string.Empty, keys, values, GenericDefinitionReader.MaxRowsPerTable).Rows.Cast<DataRow>();
+            OwnRows.Read(dataManager, table, keys, values).Rows.Cast<DataRow>();
 
         /// <summary>The file columns of a template version, in a fixed order with the YAML key each one is written as.</summary>
         public static readonly (string Column, string Key)[] VersionFiles =

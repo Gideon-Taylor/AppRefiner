@@ -21,7 +21,12 @@ namespace AppRefiner.ProjectSync.Handlers
     {
         public const string AccessGroupStructure = "ACCESS_GROUP";
 
-        /// <summary>Trees can be far larger than the generic per-table limit (department trees run to thousands of nodes).</summary>
+        /// <summary>
+        /// The most rows read of one of a tree's tables on a direct connection, in one read (department trees run to
+        /// thousands of nodes). Through the SQL proxy a query returns at most 10,000 rows, and a tree with more is read in
+        /// ranges of its node numbers (<see cref="OwnRows.Whole"/>). Either way a tree that can't be read whole throws:
+        /// sync reports it as failed and writes no file for it.
+        /// </summary>
         internal const int MaxNodes = 200000;
 
         public string Kind => "Tree";
@@ -64,9 +69,9 @@ namespace AppRefiner.ProjectSync.Handlers
             string structure = DbValue.Text(d, "TREE_STRCT_ID");
             bool accessGroups = structure.Equals(AccessGroupStructure, StringComparison.OrdinalIgnoreCase);
 
-            var nodes = Rows(dataManager, "PSTREENODE", keys).OrderBy(r => DbValue.Int(r, "TREE_NODE_NUM")).ToList();
-            var leaves = Rows(dataManager, "PSTREELEAF", keys).ToLookup(r => DbValue.Int(r, "TREE_NODE_NUM"));
-            var levels = Rows(dataManager, "PSTREELEVEL", keys).OrderBy(r => DbValue.Int(r, "TREE_LEVEL_NUM")).ToList();
+            var nodes = Rows(dataManager, "PSTREENODE", keys, "TREE_NODE_NUM").OrderBy(r => DbValue.Int(r, "TREE_NODE_NUM")).ToList();
+            var leaves = Rows(dataManager, "PSTREELEAF", keys, "TREE_NODE_NUM").ToLookup(r => DbValue.Int(r, "TREE_NODE_NUM"));
+            var levels = Rows(dataManager, "PSTREELEVEL", keys, "TREE_LEVEL_NUM").OrderBy(r => DbValue.Int(r, "TREE_LEVEL_NUM")).ToList();
             var children = nodes.ToLookup(r => DbValue.Int(r, "PARENT_NODE_NUM"));
             var numbers = nodes.Select(r => DbValue.Int(r, "TREE_NODE_NUM")).ToHashSet();
             var roots = nodes.Where(r => !numbers.Contains(DbValue.Int(r, "PARENT_NODE_NUM"))).ToList();
@@ -142,9 +147,20 @@ namespace AppRefiner.ProjectSync.Handlers
 
         private static object? Positive(int value) => value > 0 ? value : null;
 
-        /// <summary>The tree's rows in a node table: read by tree name, then narrowed to this SetID and effective date.</summary>
-        private static IEnumerable<DataRow> Rows(IDataManager dataManager, string table, TreeKeys keys) =>
-            dataManager.QueryRecordRows(table, string.Empty, new[] { "TREE_NAME" }, new[] { keys.Tree }, MaxNodes)
+        /// <summary>The key columns every tree table is read by: the tree's own, without its effective date.</summary>
+        private static readonly string[] KeyColumns = { "SETID", "SETCNTRLVALUE", "TREE_NAME" };
+
+        /// <summary>The values of <see cref="KeyColumns"/>; a blank one as the one space it is stored as.</summary>
+        private static string[] KeyValues(TreeKeys keys) =>
+            new[] { keys.SetId, keys.SetCntrlValue, keys.Tree }.Select(v => v.Trim().Length == 0 ? " " : v).ToArray();
+
+        /// <summary>
+        /// The tree's rows in a node table, all of them: read by SetID, set control value and tree name (never another
+        /// SetID's tree of the same name), then narrowed to the effective date. <paramref name="pageColumn"/> is the number
+        /// column the SQL proxy reads it in ranges of when the tree's dates together have more rows than one query returns.
+        /// </summary>
+        private static IEnumerable<DataRow> Rows(IDataManager dataManager, string table, TreeKeys keys, string pageColumn) =>
+            OwnRows.Whole(dataManager, table, KeyColumns, KeyValues(keys), pageColumn, numericPage: true, MaxNodes)
                 .Rows.Cast<DataRow>()
                 .Where(r => Matches(r, keys));
 
@@ -155,7 +171,7 @@ namespace AppRefiner.ProjectSync.Handlers
 
         /// <summary>The PSTREEDEFN row; with no effective date given, the latest one.</summary>
         private static DataRow? Definition(IDataManager dataManager, TreeKeys keys) =>
-            dataManager.QueryRecordRows("PSTREEDEFN", string.Empty, new[] { "TREE_NAME" }, new[] { keys.Tree }, GenericDefinitionReader.MaxRowsPerTable)
+            OwnRows.Read(dataManager, "PSTREEDEFN", KeyColumns, KeyValues(keys))
                 .Rows.Cast<DataRow>()
                 .Where(r => Matches(r, keys))
                 .OrderByDescending(r => DbValue.Date(r, "EFFDT"), StringComparer.Ordinal)

@@ -65,7 +65,7 @@ namespace AppRefiner.ProjectSync.Handlers
             warnings.Clear();
             if (Definition(dataManager, page) is not DataRow d) return Array.Empty<SyncFile>();
 
-            var fields = dataManager.QueryRecordRows("PSPNLFIELD", string.Empty, new[] { "PNLNAME" }, new[] { page }, GenericDefinitionReader.MaxRowsPerTable);
+            var fields = OwnRows.Read(dataManager, "PSPNLFIELD", new[] { "PNLNAME" }, new[] { page });
             var all = fields.Rows.Cast<DataRow>().OrderBy(r => DbValue.Int(r, "FIELDNUM")).Select(r => new Control(r)).ToList();
             // The constant text of the page's HTML areas: one read, and only when the page has an HTML area.
             htmlAreas = all.Any(c => c.Type == 25) ? HtmlAreas(page, dataManager) : new();
@@ -394,7 +394,7 @@ namespace AppRefiner.ProjectSync.Handlers
         /// <summary>The page's PSPNLHTMLAREA rows: line breaks as LF, trailing white space off; a blank row isn't one.</summary>
         public static Dictionary<int, string> HtmlAreas(string page, IDataManager dataManager)
         {
-            var rows = dataManager.QueryRecordRows("PSPNLHTMLAREA", string.Empty, new[] { "PNLNAME" }, new[] { page }, GenericDefinitionReader.MaxRowsPerTable);
+            var rows = OwnRows.Read(dataManager, "PSPNLHTMLAREA", new[] { "PNLNAME" }, new[] { page });
             var byId = new Dictionary<int, string>();
             foreach (DataRow row in rows.Rows)
                 if (DbValue.LongText(row, "HTMLAREA") is { Length: > 0 } html && DbValue.Text(row, "PNLNAME").Equals(page, StringComparison.OrdinalIgnoreCase))
@@ -404,7 +404,7 @@ namespace AppRefiner.ProjectSync.Handlers
 
         private static Dictionary<int, DataRow> Extensions(string page, IDataManager dataManager)
         {
-            var rows = dataManager.QueryRecordRows("PSPNLFIELDEXT", string.Empty, new[] { "PNLNAME" }, new[] { page }, GenericDefinitionReader.MaxRowsPerTable);
+            var rows = OwnRows.Read(dataManager, "PSPNLFIELDEXT", new[] { "PNLNAME" }, new[] { page });
             var byId = new Dictionary<int, DataRow>();
             foreach (DataRow row in rows.Rows) byId.TryAdd(DbValue.Int(row, "PNLFLDID"), row);
             return byId;

@@ -68,7 +68,7 @@ nothing but its own definition, whatever its file names.
 | `Message Schema` | `integration_broker/messages/<MSG>.<VERSION>.xsd` | `MSGNAME,APMSGVER`: `PSIBMSGSCHEMA` | none | own. The schema as PeopleTools stored it |
 | `Query` | `queries/<QUERY>.yaml` and `.sql` | `OPRID,QRYNAME`: `PSQRYDEFN`, `PSQRYSELECT`, `PSQRYRECORD`, `PSQRYFIELD`, `PSQRYEXPR`, `PSQRYCRITERIA`, `PSQRYBIND`, `PSQRYDEFNLANG`, `PSQRYFIELDLANG`, `PSQRYBINDLANG`, `PSQRYFIELDDEP`, `PSQRYHDFTTEXT`, `PSQRYXFORM` | `RECNAME`: `PSRECDEFN`, `PSRECFIELDDB`; `FIELDNAME`: `PSDBFIELD` | exception (finding 1): the `.yaml` is own; the `.sql` beside it is rebuilt from the records' table names, keys and security fields and the fields' types. The six tables from `PSQRYDEFNLANG` on are read only to say whether the query has rows there (`has:`) |
 | `Connected Query` | `connected_queries/<NAME>.yaml` | `OPRID,CONQRSNAME`: `PSCONQRSDEFN`, `PSCONQRSMAP`, `PSCONQRSFLDREL`, `PSCONQRSPROP`, `PSCONQRSDEFNLAN`, `PSCONQRSXFORM` | none | own. Member queries by name. `PSCONQRSDEFNLAN` and `PSCONQRSXFORM` are read only to say whether there are rows (`has:`) |
-| `Tree` | `trees/[<SETID>/][<VALUE>/]<TREE>.<EFFDT>.yaml` | `TREE_NAME`: `PSTREEDEFN`, `PSTREENODE`, `PSTREELEAF`, `PSTREELEVEL` | none | own. Read by tree name, up to 200,000 rows of each table across every SetID and date (finding 10), then narrowed to the SetID, set control value and effective date. Groups, nodes and records by name |
+| `Tree` | `trees/[<SETID>/][<VALUE>/]<TREE>.<EFFDT>.yaml` | `SETID,SETCNTRLVALUE,TREE_NAME`: `PSTREEDEFN`, `PSTREENODE`, `PSTREELEAF`, `PSTREELEVEL` | none | own. Read by SetID, set control value and tree name, every effective date, then narrowed to the date; whole or not written (finding 10). Groups, nodes and records by name |
 | `Access Group` | `access_groups/<GROUP>.yaml` | `ACCESS_GROUP`: `ACCESS_GRP_TBL` | none | own |
 | `Tree Structure` | `tree_structures/<STRUCTURE>.yaml` | `TREE_STRCT_ID`: `PSTREESTRCT` | none | own. Records and fields by name |
 | `BIP Report Definition` | `bi_publisher/reports/<REPORT>.yaml` | `REPORT_DEFN_ID`: `PSXPRPTDEFN`, `PSXPRPTOUTFMT`, `PSXPRPTTMPL`, `PSXPRPTTMPLCTRL`, `PSXPRPTVIEWER`, `PSXPRPTPROP`, `PSXPRPTSRCHKEYS`, `PSXPRPTSCOPEFLD` | none | own. Templates and the data source by name; `data_source.file` is a path made from the report's own columns |
@@ -226,9 +226,18 @@ Open:
    sync.
 9. **Caches.** An App Engine program read is kept 30 seconds and a portal folder's parent 60 seconds. An export inside
    that time after a change to another section, or after a folder moved, writes what was read before.
-10. **Tree: 200,000 rows.** A tree's node, leaf and level tables are each read by tree name alone, up to 200,000 rows,
-   and the rows of the SetID and effective date wanted are picked from those. A tree name with more rows than that
-   across all its SetIDs and dates is written without the rest, and nothing says so.
+10. **A file is whole or it isn't written.** The SQL proxy returns at most 10,000 rows of one query, whatever is asked
+   for. A tree's node, leaf and level tables are read by SetID, set control value and tree name (so never another
+   SetID's tree of the same name), all effective dates together, and the date wanted is picked from those. When that
+   is 10,000 rows or more of a table, the rows are counted and read again in ranges of the node number (the level
+   number for levels), and the tree is written only when as many rows were read as were counted; 10,000 leaves or
+   more under one node, or a count that doesn't match, fails the tree: sync reports it and writes no file. A
+   permission list's page, service operation and component interface grants are read the same way, in ranges of the
+   menu, the operation and the component interface. On a direct connection a tree table is read in one query of up
+   to 200,000 rows and fails at that many. Every other table a file is made from is read up to 10,000 rows for one
+   definition (it was 2,000, and for a table-by-table definition a warning), and a read that long fails the
+   definition instead of writing part of it. Not done: the effective date isn't in the tree's query, so a tree with
+   many dates is read with all of them.
 11. **BI Publisher template: a file named twice counts as two.** A file that two versions of a template name is treated
    as two files with one name, so it gets a date in front though no other file has its name. Left: changing it renames
    files already synced.

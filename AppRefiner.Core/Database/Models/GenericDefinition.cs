@@ -60,6 +60,12 @@ namespace AppRefiner.Database.Models
     {
         public const int MaxRowsPerTable = 2000;
 
+        /// <summary>
+        /// The most rows <see cref="Read"/> takes of one table for one definition: what one query returns through the SQL
+        /// proxy. A table with that many or more fails the read (it throws), so a definition is whole or isn't read.
+        /// </summary>
+        public const int MaxRowsRead = ProjectSync.Import.ImportProbe.RowCap;
+
         private static readonly Regex SafeName = new("^[A-Z0-9_#@$]+$", RegexOptions.Compiled);
         private static readonly ConditionalWeakTable<IDataManager, Dictionary<string, List<(string RecName, string SqlTableName)>>> FieldTables = new();
         private static readonly AsyncLocal<SharedRead?> Sharing = new();
@@ -166,7 +172,12 @@ namespace AppRefiner.Database.Models
             var definition = new GenericDefinition();
             foreach (var table in toRead)
             {
-                DataTable rows = dataManager.QueryRecordRows(table.RecName, usable[table.RecName], spec.KeyColumns, keyValues, MaxRowsPerTable);
+                // As long as the limit, the read may have been cut: no definition is made from part of a table's rows.
+                DataTable rows = dataManager.QueryRecordRows(table.RecName, usable[table.RecName], spec.KeyColumns, keyValues, MaxRowsRead);
+                if (rows.Rows.Count >= MaxRowsRead)
+                    throw new InvalidOperationException(
+                        $"{string.Join(".", keyValues.Select(v => v.Trim()).Where(v => v.Length > 0))} has {MaxRowsRead} or more {table.RecName} rows, more than AppRefiner reads: " +
+                        "its file would be missing some of them, so it isn't written");
                 bool isMain = table.RecName.Equals(spec.MainRecName, StringComparison.OrdinalIgnoreCase);
                 if (isMain && rows.Rows.Count == 0) return null;
                 if (rows.Rows.Count == 0) continue;
@@ -187,7 +198,7 @@ namespace AppRefiner.Database.Models
 
         private static GenericTableRows ToRows(GenericTableSpec spec, DataTable table, IReadOnlyList<string> keyColumns)
         {
-            bool truncated = table.Rows.Count >= MaxRowsPerTable;
+            const bool truncated = false; // Read throws at its limit: what is here is whole
             if (table.Columns.Contains("DATACHUNK") && table.Columns.Contains("CHUNKSEQUENCE"))
             {
                 // Chunked text: join the chunks as stored (no trimming inside the text).

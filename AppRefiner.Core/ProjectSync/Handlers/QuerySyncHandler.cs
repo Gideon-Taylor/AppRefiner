@@ -295,8 +295,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 this.name = name;
                 this.defn = defn;
                 this.dataManager = dataManager;
-                DataRow[] Rows(string table) => dataManager
-                    .QueryRecordRows(table, string.Empty, new[] { "OPRID", "QRYNAME" }, new[] { oprid, name }, GenericDefinitionReader.MaxRowsPerTable)
+                DataRow[] Rows(string table) => OwnRows.Read(dataManager, table, new[] { "OPRID", "QRYNAME" }, new[] { oprid, name })
                     .Rows.Cast<DataRow>().ToArray();
                 selects = Rows("PSQRYSELECT").GroupBy(r => DbValue.Int(r, "SELNUM")).ToDictionary(g => g.Key, g => g.First());
                 records = Rows("PSQRYRECORD").GroupBy(r => (DbValue.Int(r, "SELNUM"), DbValue.Int(r, "RCDNUM"))).ToDictionary(g => g.Key, g => g.First());

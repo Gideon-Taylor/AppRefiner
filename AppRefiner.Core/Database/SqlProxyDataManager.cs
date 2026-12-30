@@ -281,15 +281,100 @@ namespace AppRefiner.Database
             DataTable defn = QueryByKey(SqlProxyQueryCatalog.GetPermissionListDefinitionDefn, "CLASSID", classId, 1);
             if (defn.Rows.Count == 0) return null;
 
-            DataTable items = QueryByKey(SqlProxyQueryCatalog.GetPermissionListDefinitionItems, "CLASSID", classId, MultiChunkMaxRows);
-            DataTable serviceOperations = QueryByKey(SqlProxyQueryCatalog.GetPermissionListDefinitionServiceOperations, "CLASSID", classId, MultiChunkMaxRows);
-            DataTable componentInterfaces = QueryByKey(SqlProxyQueryCatalog.GetPermissionListDefinitionComponentInterfaces, "CLASSID", classId, MultiChunkMaxRows);
+            // A delivered list can have more grants than one query returns: each table is read whole, in ranges when it must be.
+            DataTable Grants(string sql, string table, string pageColumn, string order) =>
+                WholeRows(QueryByKey(sql, "CLASSID", classId, ImportProbe.RowCap), table, new[] { "CLASSID" }, new[] { classId }, pageColumn, false, order);
+            DataTable items = Grants(SqlProxyQueryCatalog.GetPermissionListDefinitionItems, "PSAUTHITEM", "MENUNAME", "MENUNAME, BARNAME, BARITEMNAME, PNLITEMNAME");
+            DataTable serviceOperations = Grants(SqlProxyQueryCatalog.GetPermissionListDefinitionServiceOperations, "PSAUTHWS", "IB_OPERATIONNAME", "IB_OPERATIONNAME");
+            DataTable componentInterfaces = Grants(SqlProxyQueryCatalog.GetPermissionListDefinitionComponentInterfaces, "PSAUTHBUSCOMP", "BCNAME", "BCNAME, BCMETHOD");
             return PermissionListDefinition.Assemble(defn, items, serviceOperations, componentInterfaces);
+        }
+
+        /// <summary>
+        /// A record's rows by key, all of them: <see cref="QueryRecordRows"/> when that is fewer than the proxy returns of one
+        /// query (<see cref="ImportProbe.RowCap"/>), else in ranges of <paramref name="pageColumn"/> (see <see cref="WholeRows"/>).
+        /// A blank key value is bound as one space, as it is stored. Throws when the rows can't be read whole.
+        /// </summary>
+        public DataTable QueryRecordRowsWhole(string recName, IReadOnlyList<string> keyColumns, IReadOnlyList<string> keyValues, string pageColumn, bool numericPage)
+        {
+            var values = keyValues.Select(v => v.Trim().Length == 0 ? " " : v).ToList();
+            return WholeRows(QueryRecordRows(recName, string.Empty, keyColumns, values, ImportProbe.RowCap), recName, keyColumns, values, pageColumn, numericPage, pageColumn);
+        }
+
+        /// <summary>
+        /// <paramref name="first"/> when it is shorter than the proxy's row limit: it is whole. Else the table's rows with
+        /// these key values are counted and read again in ranges of <paramref name="pageColumn"/>, each in
+        /// <paramref name="order"/> (which starts with the page column): a full range's last value may be cut, so its rows
+        /// are left out and the next range starts at it. The read fails, and nothing is returned, when 10,000 rows or more
+        /// have one value, when a value turns up in two ranges (the database sorts in another order than it compares), or
+        /// when the rows read aren't as many as were counted. Names are fixed literals of the callers; values are bound.
+        /// </summary>
+        private DataTable WholeRows(DataTable first, string recName, IReadOnlyList<string> keyColumns, IReadOnlyList<string> keyValues,
+            string pageColumn, bool numericPage, string order)
+        {
+            const int cap = ImportProbe.RowCap;
+            if (first.Rows.Count < cap) return first;
+            GenericDefinitionReader.RequireSafe(keyColumns.Append(recName).Append(pageColumn).ToArray());
+            string owner = string.Join(".", keyValues.Select(v => v.Trim()).Where(v => v.Length > 0));
+            string where = string.Join(" AND ", keyColumns.Select((column, i) => $"{column} = :{i + 1}"));
+            var asked = keyColumns.Select((column, i) => (column, (string?)keyValues[i])).ToArray();
+            static string Text(object? value) => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? string.Empty;
+            InvalidOperationException NotWhole(string why) =>
+                new($"{owner} has {cap:N0} or more {recName} rows, more than one query returns, and they couldn't be read in ranges of {pageColumn}: {why}. Nothing is written for it.");
+
+            DataTable counted = Query($"SELECT COUNT(*) AS DEFN_COUNT FROM %Table({recName}) WHERE {where}", keyValues.Select(S).ToList(), 1);
+            if (counted.Rows.Count == 0 || !decimal.TryParse(Text(counted.Rows[0][0]), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal count))
+                throw NotWhole("its rows couldn't be counted");
+
+            DataTable all = first.Clone();
+            var done = new HashSet<string>(StringComparer.Ordinal);
+            string? from = null;
+            for (int range = 0; ; range++)
+            {
+                if (range > count + 2) throw NotWhole("the ranges didn't come to an end");
+                var binds = keyValues.Select(S).ToList();
+                string lower = string.Empty;
+                if (from != null)
+                {
+                    if (!numericPage) binds.Add(S(from.Length == 0 ? " " : from));
+                    else if (decimal.TryParse(from, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal number)
+                             && number == decimal.Truncate(number) && number >= int.MinValue && number <= int.MaxValue)
+                        binds.Add(I((int)number));
+                    else throw NotWhole($"'{from}' isn't a whole number");
+                    lower = $" AND {pageColumn} >= :{binds.Count}";
+                }
+                DataTable rows = Query($"SELECT * FROM %Table({recName}) WHERE {where}{lower} ORDER BY {order}", binds, cap, asked);
+                if (!rows.Columns.Contains(pageColumn)) throw NotWhole("the rows have no such column");
+                bool full = rows.Rows.Count >= cap;
+                string? last = full ? Text(rows.Rows[rows.Rows.Count - 1][pageColumn]) : null;
+                var here = new HashSet<string>(StringComparer.Ordinal);
+                foreach (DataRow row in rows.Rows)
+                {
+                    string value = Text(row[pageColumn]);
+                    if (full && value == last) continue; // read again at the start of the next range, where it is whole
+                    if (done.Contains(value)) throw NotWhole($"{pageColumn} '{value}' came back in two ranges");
+                    here.Add(value);
+                    all.ImportRow(row);
+                }
+                if (full && here.Count == 0) throw NotWhole($"{cap:N0} or more of them have {pageColumn} '{last}'");
+                done.UnionWith(here);
+                if (!full) break;
+                from = last;
+            }
+            if (all.Rows.Count != (int)count) throw NotWhole($"{all.Rows.Count:N0} rows were read where {count:N0} were counted");
+            return all;
         }
 
         public AppEngineDefinition? GetAppEngineDefinition(string aeId)
         {
-            DataTable Run(string sql, int maxRows = MultiChunkMaxRows) => QueryByKey(sql, "AE_APPLID", aeId, maxRows);
+            // A read as long as the proxy's limit may be cut: the program isn't built from part of its rows.
+            DataTable Run(string sql, int maxRows = MultiChunkMaxRows)
+            {
+                DataTable rows = QueryByKey(sql, "AE_APPLID", aeId, maxRows);
+                if (maxRows > 1 && rows.Rows.Count >= maxRows)
+                    throw new InvalidOperationException($"{aeId} has {maxRows} or more {System.Text.RegularExpressions.Regex.Match(sql, @"%Table\((\w+)\)").Groups[1].Value} rows, more than AppRefiner reads");
+                return rows;
+            }
 
             DataTable defn = Run(SqlProxyQueryCatalog.GetAppEngineDefinitionDefn, 1);
             if (defn.Rows.Count == 0) return null;

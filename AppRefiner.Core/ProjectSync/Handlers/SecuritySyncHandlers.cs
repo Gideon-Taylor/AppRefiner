@@ -121,7 +121,7 @@ namespace AppRefiner.ProjectSync.Handlers
                     FullAccess = c.AuthorizedActions == FullAccess ? true : null,
                     AuthorizedActions = c.AuthorizedActions == FullAccess ? null : c.AuthorizedActions,
                 }).ToList(),
-                QueryAccess = dataManager.QueryRecordRows("SCRTY_ACC_GRP", string.Empty, new[] { "CLASSID" }, new[] { classId }, GenericDefinitionReader.MaxRowsPerTable)
+                QueryAccess = OwnRows.Read(dataManager, "SCRTY_ACC_GRP", new[] { "CLASSID" }, new[] { classId })
                     .Rows.Cast<DataRow>()
                     .Select(r => new QueryAccessDocument
                     {
