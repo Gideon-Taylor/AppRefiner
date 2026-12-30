@@ -23,7 +23,8 @@ namespace AppRefiner.ProjectSync.Catalog
     /// <param name="Filter">A fixed predicate on the table's rows, or null for all of them.</param>
     /// <param name="ToEntry">
     /// The entry of a row's key values (trimmed, in <paramref name="KeyColumns"/>' order), without who saved it. Null for
-    /// a row that isn't a definition of its own. Rows that give one id are one entry.
+    /// a row left out on purpose: it isn't a definition sync writes. Throws, saying why, for one that should have been a
+    /// definition and can't be. Rows that give one id are one entry.
     /// </param>
     public sealed record CatalogKind(string Name, int ObjectType, string Record, IReadOnlyList<string> KeyColumns, string PageColumn,
         bool NumericPage, IReadOnlyList<string> DateColumns, string? OpridColumn, string? Filter, Func<string[], CatalogEntry?> ToEntry);
@@ -66,6 +67,21 @@ namespace AppRefiner.ProjectSync.Catalog
 
         /// <summary>From <see cref="DefinitionCatalog.ListAll"/>: how many of the kind's definitions were left out because an earlier kind listed them.</summary>
         public int AlreadyListed { get; init; }
+
+        /// <summary>
+        /// How many of the rows read were left out on purpose: they aren't definitions sync writes (a program type it
+        /// doesn't handle, a row without a name). The filter isn't tested on them. Nothing is missing because of these.
+        /// </summary>
+        public int LeftOut { get; init; }
+
+        /// <summary>The first of them: its key values, separated by |, without the blanks and zeros at the end. Null: none.</summary>
+        public string? FirstLeftOut { get; init; }
+
+        /// <summary>How many of the rows read should have given a definition and couldn't. Also in <see cref="Incomplete"/>.</summary>
+        public int Unreadable { get; init; }
+
+        /// <summary>The first of them, as <see cref="FirstLeftOut"/>, and why. Null: none.</summary>
+        public string? FirstUnreadable { get; init; }
 
         /// <summary>False: the table wasn't queried (the filter can match none of the kind, or the listing was cancelled first).</summary>
         public bool Read { get; init; } = true;
@@ -190,7 +206,7 @@ namespace AppRefiner.ProjectSync.Catalog
             int[] datePlaces = (dates ?? Array.Empty<string>()).Select(d => Array.IndexOf(keyColumns, d)).ToArray();
             return new CatalogKind(name, type, record, keyColumns, page ?? keyColumns[^1], numericPage, dates ?? Array.Empty<string>(), oprid, filter, row =>
             {
-                if (row.Length < keyColumns.Length || isDefinition?.Invoke(row) == false) return null;
+                if (isDefinition?.Invoke(row) == false) return null;
                 var keys = places.Select(i => datePlaces.Contains(i) ? DateOnly(row[i]) : row[i]).ToArray();
                 // A definition has a name: a row without one (the proxy's blank row) is none.
                 return keys.All(k => k.Length == 0) ? null : Entry(typeName ?? name, type, classes, keys, also);
@@ -202,6 +218,9 @@ namespace AppRefiner.ProjectSync.Catalog
             string? oprid = Oprid, bool numericPage = false, Func<string[], bool>? isDefinition = null) =>
             Kind(handler.Kind, type, handler.Spec.MainRecName!, handler.Spec.KeyColumns.ToArray(), classes, oprid, filter, page, numericPage: numericPage, isDefinition: isDefinition);
 
+        /// <summary>Why a row that should have been a definition can't be.</summary>
+        private static InvalidOperationException NoEntry(string why) => new(why);
+
         /// <summary>A date as YYYY-MM-DD, without a time.</summary>
         private static string DateOnly(string value) => value.Length > 10 && value[4] == '-' && value[7] == '-' ? value[..10] : value;
 
@@ -212,11 +231,11 @@ namespace AppRefiner.ProjectSync.Catalog
         /// the section (8), market (3), DBTYPE (9, <c>default</c> for all platforms) and date in its second key, as a
         /// project item does; the market is the row's, so a blank one stays blank (every market of the section).
         /// </summary>
-        private static CatalogEntry? Section(string[] row)
+        private static CatalogEntry Section(string[] row)
         {
-            if (row.Length < 5 || row[0].Length == 0 || row[1].Length == 0) return null;
+            if (row[0].Length == 0 || row[1].Length == 0) throw NoEntry("its program or section is blank");
             string market = row[2], dbType = row[3].Equals(AllPlatforms, StringComparison.OrdinalIgnoreCase) ? string.Empty : row[3];
-            if (PackSection(row[1], market, dbType, DateOnly(row[4])) is not string packed) return null;
+            string packed = PackSection(row[1], market, dbType, DateOnly(row[4]));
             return new CatalogEntry(
                 new DefinitionId(T.AppEngineSection, new[] { row[0], row[1], market.Length == 0 ? DefaultMarket : market, dbType }),
                 new LiveProjectItem
@@ -228,10 +247,10 @@ namespace AppRefiner.ProjectSync.Catalog
                 null);
         }
 
-        /// <summary>The packed section key, or null when a part is wider than its place.</summary>
-        private static string? PackSection(string section, string market, string dbType, string effDt) =>
+        /// <summary>The packed section key. Throws when a part is wider than its place.</summary>
+        private static string PackSection(string section, string market, string dbType, string effDt) =>
             section.Length > 8 || market.Length > 3 || dbType.Length > 9
-                ? null
+                ? throw NoEntry("its section, market or DBTYPE is too long for a project item's key")
                 : section.PadRight(8) + market.PadRight(3) + (dbType.Length == 0 ? AllPlatforms : dbType).PadRight(9) + effDt;
 
         // ------------------------------------------------------------------ PeopleCode
@@ -258,22 +277,27 @@ namespace AppRefiner.ProjectSync.Catalog
             [T.AppEnginePeopleCode] = "App Engine PeopleCode",
         };
 
+        /// <summary>The first key of every program type sync writes.</summary>
+        private static readonly C[] ProgramOwners =
+            { C.RECORD, C.MENU, C.PAGE, C.COMPONENTINTERFACE, C.MESSAGE, C.COMPONENT, C.APPLICATION_PACKAGE, C.AEAPPLICATIONID };
+
         /// <summary>
         /// A program's row (PSPCMPROG's seven id and value pairs, in <see cref="ImportProbe.ProgramFields"/>' order). Its id
         /// is the one its file has. Its item packs what a project item packs: an App Engine program's section, market,
         /// DBTYPE and effective date in one key, a component record field's field and event in one, and an application
-        /// class without its <c>OnExecute</c>. Null for a program of no type sync writes.
+        /// class without its <c>OnExecute</c>. Null for a program on a kind of definition sync writes no PeopleCode of. Any
+        /// other that gives no entry should have: it throws.
         /// </summary>
         private static CatalogEntry? Program(string[] row)
         {
-            if (row.Length < 14) return null;
             var fields = ImportProbe.ProgramFields(row).Select(f => Tuple.Create(f.Item1, f.Item2.Trim())).ToList();
-            if (fields.Count == 0) return null;
+            if (fields.Count == 0) throw NoEntry("it has no key ids");
+            if (!ProgramOwners.Contains((C)fields[0].Item1)) return null;
 
             bool Is(params C[] classes) => fields.Select(f => f.Item1).SequenceEqual(classes.Select(c => (int)c));
             List<LiveProjectKey> AsGiven() => fields.Select(f => Key((C)f.Item1, f.Item2)).ToList();
             int type;
-            List<LiveProjectKey>? keys;
+            List<LiveProjectKey> keys;
             switch ((C)fields[0].Item1)
             {
                 case C.RECORD when Is(C.RECORD, C.FIELD, C.METHOD):
@@ -302,7 +326,8 @@ namespace AppRefiner.ProjectSync.Catalog
                     break;
                 case C.COMPONENT when Is(C.COMPONENT, C.MARKET, C.RECORD, C.FIELD, C.METHOD):
                     // Four keys at most: the field (18) and the event share the last.
-                    (type, keys) = (T.ComponentRecFieldPeopleCode, fields[3].Item2.Length > 18 ? null
+                    (type, keys) = (T.ComponentRecFieldPeopleCode, fields[3].Item2.Length > 18
+                        ? throw NoEntry("its field is too long for a project item's key")
                         : AsGiven().Take(3).Append(Key(C.FIELD, fields[3].Item2.PadRight(18) + fields[4].Item2)).ToList());
                     break;
                 case C.APPLICATION_PACKAGE when fields.Count is >= 3 and <= 5 && fields[^1].Item1 == (int)C.METHOD && fields[^2].Item1 == (int)C.APPLICATION_CLASS:
@@ -311,22 +336,22 @@ namespace AppRefiner.ProjectSync.Catalog
                 case C.AEAPPLICATIONID when Is(C.AEAPPLICATIONID, C.AESECTION, C.MARKET, C.DBTYPE, C.EFFDT, C.AESTEP, C.METHOD):
                 {
                     string dbType = fields[3].Item2.Equals(AllPlatforms, StringComparison.OrdinalIgnoreCase) ? string.Empty : fields[3].Item2;
-                    string? packed = PackSection(fields[1].Item2, fields[2].Item2, dbType, DateOnly(fields[4].Item2));
-                    (type, keys) = (T.AppEnginePeopleCode, packed == null ? null
-                        : new List<LiveProjectKey> { Key(C.AEAPPLICATIONID, fields[0].Item2), Key(C.AESECTION, packed), Key(C.AESTEP, fields[5].Item2), Key(C.METHOD, fields[6].Item2) });
+                    string packed = PackSection(fields[1].Item2, fields[2].Item2, dbType, DateOnly(fields[4].Item2));
+                    (type, keys) = (T.AppEnginePeopleCode,
+                        new() { Key(C.AEAPPLICATIONID, fields[0].Item2), Key(C.AESECTION, packed), Key(C.AESTEP, fields[5].Item2), Key(C.METHOD, fields[6].Item2) });
                     break;
                 }
                 default:
-                    return null;
+                    throw NoEntry($"its key ids ({string.Join(", ", fields.Select(f => f.Item1))}) are no program type's");
             }
             // Every key has a value, but an App Engine program's market and DBTYPE (blank: GBL, all platforms).
             bool appEngine = type == T.AppEnginePeopleCode;
-            if (keys == null || fields.Any(f => f.Item2.Length == 0 && !(appEngine && f.Item1 is (int)C.MARKET or (int)C.DBTYPE))) return null;
+            if (fields.Any(f => f.Item2.Length == 0 && !(appEngine && f.Item1 is (int)C.MARKET or (int)C.DBTYPE))) throw NoEntry("a key is blank");
 
             // The path has every key, unpacked, so it says which program this is.
             var id = DefinitionFiles.FromPath(PeopleCodeSyncHandler.PathFor(fields));
             return id == null || id.ObjectType != type
-                ? null
+                ? throw NoEntry($"its file's path is {id?.ToString() ?? "no definition"}'s")
                 : new CatalogEntry(id, new LiveProjectItem { ObjectType = type, ObjectTypeName = ProgramTypeNames[type], Keys = keys }, null);
         }
     }

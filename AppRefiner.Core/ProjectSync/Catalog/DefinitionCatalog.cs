@@ -187,8 +187,8 @@ namespace AppRefiner.ProjectSync.Catalog
             // latest effective date where the item has its date.
             var entries = new List<CatalogEntry>();
             var places = new Dictionary<DefinitionId, int>();
-            int unread = 0;
-            string? firstUnread = null;
+            int unread = 0, leftOut = 0;
+            string? firstUnread = null, firstLeftOut = null;
             foreach (var (keys, oprid) in rows)
             {
                 CatalogEntry? entry;
@@ -199,10 +199,15 @@ namespace AppRefiner.ProjectSync.Catalog
                 catch (Exception ex)
                 {
                     unread++;
-                    firstUnread ??= $"{string.Join(".", keys.Where(k => k.Length > 0))}: {ex.Message}";
+                    firstUnread ??= $"{RowKeys(keys)}: {ex.Message}";
                     continue;
                 }
-                if (entry == null) continue;
+                if (entry == null)
+                {
+                    leftOut++;
+                    firstLeftOut ??= RowKeys(keys);
+                    continue;
+                }
                 entry = entry with { LastUpdOprid = oprid };
                 if (!places.TryGetValue(entry.Id, out int place))
                 {
@@ -214,7 +219,7 @@ namespace AppRefiner.ProjectSync.Catalog
                     entries[place] = entry;
                 }
             }
-            if (unread > 0) reasons.Add($"{Number(unread)} rows couldn't be read as definitions (the first: {firstUnread})");
+            if (unread > 0) reasons.Add($"{Number(unread)} {(unread == 1 ? "row" : "rows")} couldn't be read as definitions (the first: {firstUnread})");
 
             var listed = entries;
             if (!test.Everything)
@@ -243,6 +248,10 @@ namespace AppRefiner.ProjectSync.Catalog
                 // Without the operators, customized definitions can't be found.
                 MissingEntries = missing ?? (filter.Customized ? opridUnread : null),
                 OpridUnread = opridUnread,
+                LeftOut = leftOut,
+                FirstLeftOut = firstLeftOut,
+                Unreadable = unread,
+                FirstUnreadable = firstUnread,
             };
         }
 
@@ -267,6 +276,14 @@ namespace AppRefiner.ProjectSync.Catalog
         private static string Text(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim() ?? string.Empty;
 
         private static string Number(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
+
+        /// <summary>A row's key values, to find it by, without the blanks and zeros at the end (a program has seven pairs, most unused).</summary>
+        private static string RowKeys(string[] keys)
+        {
+            int count = keys.Length;
+            while (count > 1 && keys[count - 1] is "" or "0") count--;
+            return string.Join("|", keys.Take(count));
+        }
 
         private static string ItemKeys(CatalogEntry entry) => string.Join("\u001f", entry.Item.Keys.Select(k => k.Value));
 

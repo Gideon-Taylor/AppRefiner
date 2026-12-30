@@ -37,6 +37,11 @@ namespace AppRefiner.ProjectSync.Import
         public TimeSpan ListTime { get; init; }
         /// <summary>As <see cref="CatalogList.AlreadyListed"/>; not in <see cref="Found"/>.</summary>
         public int AlreadyListed { get; init; }
+        /// <summary>As <see cref="CatalogList.LeftOut"/>, <see cref="CatalogList.FirstLeftOut"/>, <see cref="CatalogList.Unreadable"/> and <see cref="CatalogList.FirstUnreadable"/>.</summary>
+        public int LeftOut { get; init; }
+        public string? FirstLeftOut { get; init; }
+        public int Unreadable { get; init; }
+        public string? FirstUnreadable { get; init; }
         /// <summary>The object types found, when there is more than one.</summary>
         public IReadOnlyList<ProbeTypeCount> Types { get; init; } = Array.Empty<ProbeTypeCount>();
 
@@ -60,6 +65,8 @@ namespace AppRefiner.ProjectSync.Import
         public TimeSpan Slowest { get; init; }
         public string SlowestName { get; init; } = string.Empty;
 
+        /// <summary>Files exported with no bytes: content that is there may not have been read.</summary>
+        public ProbeFindings EmptyFiles { get; init; } = ProbeFindings.None;
         /// <summary>Files whose path isn't the listed definition's.</summary>
         public ProbeFindings Mismatches { get; init; } = ProbeFindings.None;
         /// <summary>Paths another definition (of any kind before it) had written.</summary>
@@ -76,9 +83,9 @@ namespace AppRefiner.ProjectSync.Import
 
     /// <summary>
     /// Checks the definition catalog and the sync files on a real database, and times what importing it would take: lists
-    /// every kind, exports a sample of each (or all) with the project sync handlers, and checks that each file's path leads
-    /// back to its definition, that no two definitions share a path, and that a second export is the same. Files are never
-    /// written and their text isn't kept, only their paths.
+    /// every kind, exports a sample of each (or all) with the project sync handlers, and checks that each file has bytes and
+    /// a path that leads back to its definition, that no two definitions share a path, and that a second export is the same.
+    /// Files are never written and their text isn't kept, only their paths.
     /// </summary>
     public static class ImportProbe
     {
@@ -222,7 +229,11 @@ namespace AppRefiner.ProjectSync.Import
                         return true;
                     }
                     tally.Export(entry);
-                    foreach (var file in files) CheckPath(file.RelativePath, entry, tally);
+                    foreach (var file in files)
+                    {
+                        CheckPath(file.RelativePath, entry, tally);
+                        if (file.ToBytes().Length == 0) tally.EmptyFiles.Add(() => $"{file.RelativePath} ({entry.Id})");
+                    }
 
                     if (compare && !token.IsCancellationRequested)
                     {
@@ -361,11 +372,13 @@ namespace AppRefiner.ProjectSync.Import
             Line("Warnings", $"{results.Sum(r => (long)r.WarnedDefinitions):N0} definitions, {results.Sum(r => (long)r.WarnedOfMore):N0} of them about more than stored values the file leaves out");
             var left = results.Where(r => r.GaveUp).Select(r => r.Kind).ToList();
             if (left.Count > 0) Line("Gave up on", $"{string.Join(", ", left)} ({FailuresToGiveUp} failed reads in a row)");
+            Line("Empty files", $"{results.Sum(r => (long)r.EmptyFiles.Count):N0} (exported with no bytes)");
             Line("Mismatches", $"{results.Sum(r => (long)r.Mismatches.Count):N0} (files whose path isn't the listed definition)");
             Line("Shared paths", $"{results.Sum(r => (long)r.SharedPaths.Count):N0} (written by two definitions, among those exported)");
             Line("Case-only collisions", $"{results.Sum(r => (long)r.CaseCollisions.Count):N0} (among those exported)");
             Line("Unstable exports", $"{results.Sum(r => (long)r.Unstable.Count):N0} of {compared:N0} exported twice");
             Line("Incomplete lists", $"{incomplete.Count}{(incomplete.Count == 0 ? "" : " (at the end)")}");
+            Line("Rows left out", $"{results.Sum(r => (long)r.LeftOut):N0} not definitions sync writes, {results.Sum(r => (long)r.Unreadable):N0} that couldn't be read as definitions");
             Line("Operator not read", $"{noOperator.Count}{(noOperator.Count == 0 ? "" : " (kinds, at the end; no definitions are missing because of it)")}");
             if (results.Any(r => r.SectionsChecked > 0)) Line("AE sections not listed", $"{results.Sum(r => r.UnlistedSections.Count):N0} of {results.Sum(r => r.SectionsChecked):N0} in the exported programs");
             var next = kinds.Select(k => k.Name).Except(results.Select(r => r.Kind)).ToList();
@@ -392,6 +405,8 @@ namespace AppRefiner.ProjectSync.Import
                 if (r.MissingEntries != null) text.Append("  INCOMPLETE LIST: the reason is at the end\r\n");
                 text.Append($"  who last saved it: {r.LastSaved}\r\n");
                 if (r.AlreadyListed > 0) text.Append($"  {r.AlreadyListed:N0} left out: an earlier kind listed the same definition (expected for a style sheet in both of its tables)\r\n");
+                if (r.LeftOut > 0) text.Append($"  {Rows(r.LeftOut)} left out: not definitions sync writes (such as {r.FirstLeftOut})\r\n");
+                if (r.Unreadable > 0) text.Append($"  {Rows(r.Unreadable)} COULDN'T BE READ AS DEFINITIONS (such as {OneLine(r.FirstUnreadable!)})\r\n");
                 foreach (var type in r.Types) text.Append($"  {type.Type}: {type.Found:N0} found, {type.Exported:N0} exported\r\n");
                 if (r.Found == 0) continue;
                 if (good + r.Failures.Count == 0)
@@ -408,6 +423,7 @@ namespace AppRefiner.ProjectSync.Import
                 Findings("FAILED", r.Failures);
                 Findings("NOTHING TO EXPORT", r.Empty);
                 Findings("WARNING", r.Warnings, $"{r.WarnedDefinitions:N0} definitions, {r.Warnings.Count:N0} different messages");
+                Findings("EMPTY FILES", r.EmptyFiles);
                 Findings("MISMATCH", r.Mismatches);
                 Findings("SHARED PATH", r.SharedPaths);
                 Findings("CASE-ONLY COLLISION", r.CaseCollisions);
@@ -433,6 +449,8 @@ namespace AppRefiner.ProjectSync.Import
                 foreach (string shown in findings.Shown) text.Append($"    {shown}\r\n");
             }
         }
+
+        private static string Rows(int count) => count == 1 ? "1 row" : $"{count:N0} rows";
 
         private static string Duration(double seconds) => seconds < 120 ? $"{seconds:F0} s" : seconds < 7200 ? $"{seconds / 60:F1} min" : $"{seconds / 3600:F1} hours";
 
@@ -545,7 +563,7 @@ namespace AppRefiner.ProjectSync.Import
             public long Bytes;
             public TimeSpan ExportTime;
             public int ComparedTwice, SectionsChecked;
-            public readonly Counter Failures = new(), Empty = new(), Mismatches = new(), SharedPaths = new(), Unstable = new(), UnlistedSections = new();
+            public readonly Counter Failures = new(), Empty = new(), EmptyFiles = new(), Mismatches = new(), SharedPaths = new(), Unstable = new(), UnlistedSections = new();
             public readonly WarningCounter Warnings = new();
             public readonly HashSet<string> CaseVariants = new(StringComparer.Ordinal);
 
@@ -588,10 +606,15 @@ namespace AppRefiner.ProjectSync.Import
                     LastSaved = lastSaved,
                     ListTime = listTime,
                     AlreadyListed = list.AlreadyListed,
+                    LeftOut = list.LeftOut,
+                    FirstLeftOut = list.FirstLeftOut,
+                    Unreadable = list.Unreadable,
+                    FirstUnreadable = list.FirstUnreadable,
                     Types = types.Count < 2 ? Array.Empty<ProbeTypeCount>() : types.Select(t => new ProbeTypeCount(t.Name, t.Found, exportedByType.GetValueOrDefault(t.Type))).ToList(),
                     ToExport = toExport,
                     Exported = exported,
                     Empty = Empty.Findings,
+                    EmptyFiles = EmptyFiles.Findings,
                     Failures = Failures.Findings,
                     Warnings = Warnings.Findings,
                     WarnedDefinitions = Warnings.Definitions,
