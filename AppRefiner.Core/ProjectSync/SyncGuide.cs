@@ -774,6 +774,13 @@ Existing controls, component pages and menu items keep their order. Read the sch
 refused. Deletes go in reverse order: a page a component uses, a component a menu opens, or a menu item
 a permission list or content reference names is refused while that use stays.
 
+Deleting a page, a component or a component interface takes its own PeopleCode with it (a page's is the page's
+`Activate`, not the PeopleCode of a component it is on). As for a record, the delete is refused while the database
+has a program of it that this session has no synced copy of, or a newer version of one: call `get_definition`
+`page:<PAGE>`, `component:<COMP>.<MARKET>` or `component_interface:<CI>` first, which brings every program it has
+(the ones that aren't in the project under `.refs/`), then submit the delete again. A program file of it that you
+changed or deleted in the same changes is kept as yours: the developer rejects that change first.
+
 What uses a page, and where it sits: before you change or delete a page, call `find_usages` `page:<PAGE>`. It gives
 the components the page is on (itself or through other pages) with its level, scroll and rowset path in each one's
 buffer, the components it is the search page of, and the pages that have it as a subpage or secondary page. Before
@@ -845,10 +852,11 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   can't be added (no project open, the insert fails, a kind with no project item) stays in `.refs/`, and
   the answer says why. A definition that's in the project is re-read from the database into
   its project files instead (not `.refs/`): use it to get a fresh copy, or the files of something added
-  to the project after the sync. Files you changed are never overwritten. For an App Engine program or a
-  record that's in the project, the same call also brings its parts: every section and all the PeopleCode
-  of the program, all the record PeopleCode of the record, the ones that aren't in the project as read-only
-  copies under `.refs/` (today's version over an older copy). A delete of the program or record needs them.
+  to the project after the sync. Files you changed are never overwritten. For an App Engine program, a
+  record, a page, a component or a component interface that's in the project, the same call also brings its
+  parts: every section and all the PeopleCode of the program, all the PeopleCode of the record, page, component
+  or component interface, the ones that aren't in the project as read-only copies under `.refs/` (today's
+  version over an older copy). A delete of any of these needs them.
   When there are too many files to name, the answer says how many more there are and in which folders.
 - `find_definitions`: searches the database by name prefix (`ZZ_`, with `%` or `*` as wildcards) and/or
   description, per kind (field, record, page, component, sql, ..., role, permission_list, query,
