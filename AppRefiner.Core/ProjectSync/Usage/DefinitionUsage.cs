@@ -79,7 +79,8 @@ namespace AppRefiner.ProjectSync.Usage
             var lookup = Lookups.FirstOrDefault(l => l.Kind.Equals(kind.Trim(), StringComparison.OrdinalIgnoreCase)).Lookup
                 ?? throw new ArgumentException($"What uses a {kind} can't be looked up. Kinds: {string.Join(", ", Kinds)}.");
             var problems = new List<string>();
-            var reads = new UsageReads(dataManager, ImportProbe.RowCap, problems, cancellation);
+            // One cache for the whole lookup: a page on 200 components has 200 structures built, of the same pages and records.
+            var reads = new UsageReads(dataManager, ImportProbe.RowCap, problems, cancellation, new UsageReadCache());
             var (exists, found) = lookup(reads, name.Trim());
             if (exists == false) return new UsageResult(false, Array.Empty<DefinitionUse>(), 0, problems, Array.Empty<UseCount>());
 
@@ -108,7 +109,7 @@ namespace AppRefiner.ProjectSync.Usage
             int dot = use.Name.LastIndexOf('.');
             string structure = $"The structure of component {use.Name}";
             var (placements, warnings) = reads.Try<(List<UsagePlacement>?, IReadOnlyList<string>)>(structure,
-                () => ComponentStructure.PagePlacements(use.Name[..dot], use.Name[(dot + 1)..], page, reads.DataManager), (null, Array.Empty<string>()));
+                () => ComponentStructure.PagePlacements(use.Name[..dot], use.Name[(dot + 1)..], page, reads.DataManager, reads.Cache), (null, Array.Empty<string>()));
             foreach (string warning in warnings) reads.Problem($"{structure}: {warning}");
             if (placements?.Count == 0) reads.Problem($"{structure}: no place was found for page {page}, though it uses the page.");
             return use with { Placements = placements, PlacementsIncomplete = placements is not { Count: > 0 } || warnings.Count > 0 };
@@ -250,6 +251,9 @@ namespace AppRefiner.ProjectSync.Usage
         }
 
         public IDataManager DataManager { get; }
+
+        /// <summary>The rows this lookup has read, for what it builds besides (a component's structure); null without one.</summary>
+        public UsageReadCache? Cache => cache;
 
         public int MaxRows { get; }
 

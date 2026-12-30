@@ -101,8 +101,11 @@ namespace AppRefiner.ProjectSync.Usage
         /// kept for 30 seconds, since syncing a project exports many pages of the same component.
         /// Warnings says what the walk of the component couldn't follow or read in full (kept with the
         /// structure), and when a place of the page is left out: with any there, places may be missing.
+        /// <paramref name="cache"/>: the rows the caller's lookup has read, so that the structures of many components
+        /// read the pages and records they share once (it isn't kept with the structure).
         /// </summary>
-        internal static (List<UsagePlacement> Placements, IReadOnlyList<string> Warnings) PagePlacements(string component, string market, string page, IDataManager dataManager)
+        internal static (List<UsagePlacement> Placements, IReadOnlyList<string> Warnings) PagePlacements(string component, string market, string page, IDataManager dataManager,
+            UsageReadCache? cache = null)
         {
             string key = component + "." + market;
             StructureBuilder? builder = null;
@@ -116,8 +119,8 @@ namespace AppRefiner.ProjectSync.Usage
             if (builder == null)
             {
                 var warnings = new List<string>();
-                builder = new StructureBuilder(dataManager, warnings);
-                foreach (string pageName in PagesOf(dataManager, component, market, warnings)) builder.WalkPage(pageName);
+                builder = new StructureBuilder(dataManager, warnings, cache);
+                foreach (string pageName in PagesOf(dataManager, component, market, warnings, cache)) builder.WalkPage(pageName);
                 builder.Finish();
                 lock (StructureCacheLock) StructureCache[key] = (dataManager, DateTime.UtcNow, builder);
             }
