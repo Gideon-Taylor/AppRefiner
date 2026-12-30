@@ -39,8 +39,7 @@ namespace AppRefiner.ProjectSync.Usage
         /// </summary>
         public static YamlMap? Read(IDataManager dataManager, string component, string market, List<string> warnings)
         {
-            var defn = dataManager.QueryRecordRows("PSPNLGRPDEFN", string.Empty, new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market }, 1);
-            return defn.Rows.Count == 0 ? null : Build(dataManager, PagesOf(dataManager, component, market, warnings), warnings);
+            return !DefinitionVersions.RowExists(dataManager, "PSPNLGRPDEFN", new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market }) ? null : Build(dataManager, PagesOf(dataManager, component, market, warnings), warnings);
         }
 
         /// <summary>The same for a component whose pages, in order, are already read.</summary>
@@ -57,10 +56,10 @@ namespace AppRefiner.ProjectSync.Usage
         /// <summary>The pages on a component, in order.</summary>
         private static List<string> PagesOf(IDataManager dataManager, string component, string market, List<string> warnings)
         {
-            var table = dataManager.QueryRecordRows("PSPNLGROUP", string.Empty, new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market }, GenericDefinitionReader.MaxRowsPerTable);
-            if (table.Rows.Count >= GenericDefinitionReader.MaxRowsPerTable)
-                warnings.Add($"component {component}.{market}: {table.Rows.Count} pages or more; the structure is incomplete");
-            return table.Rows.Cast<DataRow>()
+            var rows = UsageReads.Matching(dataManager, "PSPNLGROUP", new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market }, GenericDefinitionReader.MaxRowsPerTable);
+            if (rows.Count >= GenericDefinitionReader.MaxRowsPerTable)
+                warnings.Add($"component {component}.{market}: {rows.Count} pages or more; the structure is incomplete");
+            return rows
                 .OrderBy(r => DbValue.Int(r, "SUBITEMNUM"))
                 .Select(r => DbValue.Text(r, "PNLNAME"))
                 .Where(p => p.Length > 0)
@@ -351,8 +350,7 @@ namespace AppRefiner.ProjectSync.Usage
             private List<DataRow> Fields(string page)
             {
                 if (pages.TryGetValue(page, out var cached)) return cached;
-                var table = dataManager.QueryRecordRows("PSPNLFIELD", string.Empty, new[] { "PNLNAME" }, new[] { page }, GenericDefinitionReader.MaxRowsPerTable);
-                var rows = table.Rows.Cast<DataRow>().OrderBy(r => DbValue.Int(r, "FIELDNUM")).ToList();
+                var rows = UsageReads.Matching(dataManager, "PSPNLFIELD", new[] { "PNLNAME" }, new[] { page }, GenericDefinitionReader.MaxRowsPerTable).OrderBy(r => DbValue.Int(r, "FIELDNUM")).ToList();
                 if (rows.Count == 0) warnings.Add($"page {page}: no fields found");
                 if (rows.Count >= GenericDefinitionReader.MaxRowsPerTable) warnings.Add($"page {page}: {rows.Count} fields or more; the structure is incomplete");
                 pages[page] = rows;
@@ -362,12 +360,12 @@ namespace AppRefiner.ProjectSync.Usage
             private RecordInfo Record(string name)
             {
                 if (records.TryGetValue(name, out var cached)) return cached;
-                var defn = dataManager.QueryRecordRows("PSRECDEFN", string.Empty, new[] { "RECNAME" }, new[] { name }, 1);
-                var info = new RecordInfo { RecType = defn.Rows.Count > 0 ? DbValue.Int(defn.Rows[0], "RECTYPE") : -1 };
+                var defn = UsageReads.Matching(dataManager, "PSRECDEFN", new[] { "RECNAME" }, new[] { name }, 1);
+                var info = new RecordInfo { RecType = defn.Count > 0 ? DbValue.Int(defn[0], "RECTYPE") : -1 };
                 records[name] = info; // before expanding subrecords, so a cycle stops here
-                var fields = dataManager.QueryRecordRows("PSRECFIELD", string.Empty, new[] { "RECNAME" }, new[] { name }, GenericDefinitionReader.MaxRowsPerTable);
-                if (fields.Rows.Count >= GenericDefinitionReader.MaxRowsPerTable) warnings.Add($"record {name}: {fields.Rows.Count} fields or more; the structure is incomplete");
-                foreach (var row in fields.Rows.Cast<DataRow>().OrderBy(r => DbValue.Int(r, "FIELDNUM")))
+                var fields = UsageReads.Matching(dataManager, "PSRECFIELD", new[] { "RECNAME" }, new[] { name }, GenericDefinitionReader.MaxRowsPerTable);
+                if (fields.Count >= GenericDefinitionReader.MaxRowsPerTable) warnings.Add($"record {name}: {fields.Count} fields or more; the structure is incomplete");
+                foreach (var row in fields.OrderBy(r => DbValue.Int(r, "FIELDNUM")))
                 {
                     string field = DbValue.Text(row, "FIELDNAME");
                     if (field.Length == 0) continue;

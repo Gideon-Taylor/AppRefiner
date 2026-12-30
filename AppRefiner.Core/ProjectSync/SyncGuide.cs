@@ -829,12 +829,14 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   isn't proof that nothing uses it: names in PeopleCode text, SQL text and HTML are never looked at, for a field the records
   that have it through a subrecord aren't listed (the subrecord is), and for a record the records that include it
   as a subrecord aren't. `notLookedAt` in the answer has the whole list for the kind: check those too, by searching
-  the files here or asking the developer. A use with no `definition` is part of a larger one: read it at its `file`.
+  the files here or asking the developer. When there are more uses than are listed, `notListed` says of which kinds,
+  and `placementsIncomplete` marks a component where the page may have more places. A use with no `definition` is part of a larger one: read it at its `file`.
 - `get_component_structure`: a component's buffer (`<COMP>.<MARKET>`): the records and fields at each scroll level
   with the PeopleCode path to each rowset, and its subpages and secondary pages, worked out from its pages in the
   database. Call it before writing PeopleCode that walks the component's rowsets.
 - `get_record_fields`: a record's fields with their types and lengths, and which are keys, search keys and list
-  box items, from the database. Call it before writing SQL or PeopleCode on a record.
+  box items, from the database. Call it before writing SQL or PeopleCode on a record. A long answer of this or
+  `get_component_structure` comes in parts: when it has `parts`, call again with `part` 2, 3... for the rest.
 - `sync_project`: re-reads what was saved in App Designer since the last sync, and definitions added to
   the project since. Use it when definitions may have changed without you knowing (the developer worked
   in App Designer). Your changes are kept. `conflicts` lists files you changed that were changed in the

@@ -26,14 +26,19 @@ namespace AppRefiner.ProjectSync.Usage
     /// For a component that a page is on, each place it has there; empty or null when none was found or the structure couldn't be
     /// read (a problem says so). Always null for a "search page", which isn't in the component's buffer.
     /// </param>
-    public sealed record DefinitionUse(string Kind, string Name, string File, string How, IReadOnlyList<UsagePlacement>? Placements = null);
+    /// <param name="PlacementsIncomplete">Places may be missing from <paramref name="Placements"/>: a problem that names the component says why.</param>
+    public sealed record DefinitionUse(string Kind, string Name, string File, string How, IReadOnlyList<UsagePlacement>? Placements = null, bool PlacementsIncomplete = false);
+
+    /// <summary>How many uses of one kind (a use's Kind and How) there are, listed or not.</summary>
+    public sealed record UseCount(string Kind, string How, int Count);
 
     /// <summary>
-    /// What uses a definition: at most 200 <paramref name="Uses"/>, of <paramref name="Total"/>. <paramref name="Problems"/> says
+    /// What uses a definition: at most 200 <paramref name="Uses"/>, of <paramref name="Total"/>, with some of every kind of use
+    /// in <paramref name="Counts"/>. <paramref name="Problems"/> says
     /// what couldn't be read, or was left out: with any there, an empty list isn't "not used", and <paramref name="Exists"/> is
     /// only sure when it is true.
     /// </summary>
-    public sealed record UsageResult(bool Exists, IReadOnlyList<DefinitionUse> Uses, int Total, IReadOnlyList<string> Problems);
+    public sealed record UsageResult(bool Exists, IReadOnlyList<DefinitionUse> Uses, int Total, IReadOnlyList<string> Problems, IReadOnlyList<UseCount> Counts);
 
     /// <summary>What uses a definition, read from the database: the answers that a file otherwise takes from other definitions.</summary>
     public static class DefinitionUsage
@@ -63,38 +68,55 @@ namespace AppRefiner.ProjectSync.Usage
         /// </summary>
         /// <param name="kind">One of <see cref="Kinds"/>; <see cref="ArgumentException"/> naming them for any other.</param>
         /// <param name="name">As get_definition takes it for the kind, in the case the database has it (only an access group's is upper-cased, as there); a document is PACKAGE/DOCUMENT.VERSION (<see cref="ArgumentException"/> when it isn't).</param>
-        public static UsageResult Find(IDataManager dataManager, string kind, string name)
+        /// <param name="cancellation">Checked before each read, so between the components of a page too.</param>
+        public static UsageResult Find(IDataManager dataManager, string kind, string name, CancellationToken cancellation = default)
         {
             var lookup = Lookups.FirstOrDefault(l => l.Kind.Equals(kind.Trim(), StringComparison.OrdinalIgnoreCase)).Lookup
                 ?? throw new ArgumentException($"What uses a {kind} can't be looked up. Kinds: {string.Join(", ", Kinds)}.");
             var problems = new List<string>();
-            var (exists, found) = lookup(new UsageReads(dataManager, ImportProbe.RowCap, problems), name.Trim());
-            if (exists == false) return new UsageResult(false, Array.Empty<DefinitionUse>(), 0, problems);
+            var reads = new UsageReads(dataManager, ImportProbe.RowCap, problems, cancellation);
+            var (exists, found) = lookup(reads, name.Trim());
+            if (exists == false) return new UsageResult(false, Array.Empty<DefinitionUse>(), 0, problems, Array.Empty<UseCount>());
 
             var uses = found.Distinct().ToList();
-            return new UsageResult(exists ?? uses.Count > 0, uses.Take(MaxListed).ToList(), uses.Count, problems);
+            var counts = uses.GroupBy(u => (u.Kind, u.How)).Select(g => new UseCount(g.Key.Kind, g.Key.How, g.Count())).ToList();
+            // Each structure is a read of the component's pages and records: only for the ones that are listed.
+            var listed = Share(uses, MaxListed).Select(u => u is { Kind: "component", How: not "search page" } ? Placed(reads, u, name.Trim()) : u).ToList();
+            return new UsageResult(exists ?? uses.Count > 0, listed, uses.Count, problems, counts);
+        }
+
+        /// <summary>At most <paramref name="max"/> of the uses, in their order: as many of each kind of use (Kind and How) as there are, or an even share.</summary>
+        public static IReadOnlyList<DefinitionUse> Share(IReadOnlyList<DefinitionUse> uses, int max)
+        {
+            if (uses.Count <= max) return uses;
+            var groups = Enumerable.Range(0, uses.Count).GroupBy(i => (uses[i].Kind, uses[i].How)).Select(g => g.ToList()).ToList();
+            var taken = new List<int>();
+            for (int round = 0; taken.Count < max; round++)
+                taken.AddRange(groups.Where(g => round < g.Count).Select(g => g[round]).Take(max - taken.Count));
+            taken.Sort();
+            return taken.Select(i => uses[i]).ToList();
+        }
+
+        /// <summary>A component's use of a page, with the places the page has there.</summary>
+        private static DefinitionUse Placed(UsageReads reads, DefinitionUse use, string page)
+        {
+            int dot = use.Name.LastIndexOf('.');
+            string structure = $"The structure of component {use.Name}";
+            var (placements, warnings) = reads.Try<(List<UsagePlacement>?, IReadOnlyList<string>)>(structure,
+                () => ComponentStructure.PagePlacements(use.Name[..dot], use.Name[(dot + 1)..], page, reads.DataManager), (null, Array.Empty<string>()));
+            foreach (string warning in warnings) reads.Problem($"{structure}: {warning}");
+            if (placements?.Count == 0) reads.Problem($"{structure}: no place was found for page {page}, though it uses the page.");
+            return use with { Placements = placements, PlacementsIncomplete = placements is not { Count: > 0 } || warnings.Count > 0 };
         }
 
         private static IEnumerable<DefinitionUse> Page(UsageReads reads, string page)
         {
-            int listed = 0;
             foreach (var (component, market, how) in PageUsage.Components(page, reads))
-            {
-                // Each structure is a read of the component's pages and records: only for the ones that will be listed.
-                List<UsagePlacement>? placements = null;
-                if (listed++ < MaxListed)
-                {
-                    string structure = $"The structure of component {component}.{market}";
-                    (placements, var warnings) = reads.Try<(List<UsagePlacement>?, IReadOnlyList<string>)>(structure,
-                        () => ComponentStructure.PagePlacements(component, market, page, reads.DataManager), (null, Array.Empty<string>()));
-                    foreach (string warning in warnings) reads.Problem($"{structure}: {warning}");
-                    if (placements?.Count == 0) reads.Problem($"{structure}: no place was found for page {page}, though it uses the page.");
-                }
-                yield return new("component", $"{component}.{market}", ComponentSyncHandler.PathFor(component, market), how, placements);
-            }
+                yield return new("component", $"{component}.{market}", ComponentSyncHandler.PathFor(component, market), how);
             // Not in PageUsage.Components: the page's file doesn't list these.
             foreach (var (component, market) in reads.Rows("PSPNLGRPDEFN", "SEARCHPNLNAME", page)
                          .Select(r => (Component: DbValue.Text(r, "PNLGRPNAME"), Market: DbValue.Text(r, "MARKET")))
+                         .Where(c => c.Component.Length > 0)
                          .OrderBy(c => c.Component, StringComparer.Ordinal).ThenBy(c => c.Market, StringComparer.Ordinal))
                 yield return new("component", $"{component}.{market}", ComponentSyncHandler.PathFor(component, market), "search page");
             foreach (var parent in PageUsage.Parents(page, reads))
@@ -140,7 +162,7 @@ namespace AppRefiner.ProjectSync.Usage
         {
             var programs = reads.Try("PSPCMPROG", () => reads.DataManager.GetRecordFieldPrograms(record, null, reads.MaxRows), new());
             reads.CheckComplete("PSPCMPROG", record, programs.Count);
-            foreach (var (field, evt) in programs.OrderBy(p => p.Field, StringComparer.Ordinal).ThenBy(p => p.Event, StringComparer.Ordinal))
+            foreach (var (field, evt) in programs.Where(p => p.Field.Length > 0).OrderBy(p => p.Field, StringComparer.Ordinal).ThenBy(p => p.Event, StringComparer.Ordinal))
                 yield return new("peoplecode", $"{record}.{field}.{evt}", PeopleCodeSyncHandler.PathFor(PeopleCodeSyncHandler.RecordFieldFields(record, field, evt)), "peoplecode");
             foreach (string page in Names(reads.Rows("PSPNLFIELD", "RECNAME", record), "PNLNAME"))
                 yield return new("page", page, PageSyncHandler.PathFor(page), "field");
@@ -159,17 +181,18 @@ namespace AppRefiner.ProjectSync.Usage
             {
                 var definition = reads.DataManager.GetAppEngineDefinition(name);
                 read = true;
-                return definition;
+                // The proxy's row for no match (see UsageReads.Matching) has no name; nor do its sections and programs below.
+                return definition?.AeId.Length > 0 ? definition : null;
             }, null);
             return program == null ? (read ? false : null, Array.Empty<DefinitionUse>()) : (true, Parts());
 
             IEnumerable<DefinitionUse> Parts()
             {
-                foreach (var section in program.Sections)
+                foreach (var section in program.Sections.Where(s => s.Name.Length > 0))
                     yield return new("app_engine_section", $"{program.AeId}.{AppEngineLayout.SectionStem(section.Name, section.Market, section.DbType)}",
                         AppEngineLayout.SectionPath(program.AeId, section), "section");
                 reads.CheckComplete("PSPCMPROG", program.AeId, program.PeopleCodePrograms.Count);
-                foreach (var use in program.PeopleCodePrograms.Select(fields =>
+                foreach (var use in program.PeopleCodePrograms.Where(fields => fields.Any(f => f.Item1 != 0)).Select(fields =>
                          {
                              string Value(PSCLASSID id) => fields.FirstOrDefault(f => f.Item1 == (int)id)?.Item2.Trim() ?? string.Empty;
                              string stem = AppEngineLayout.SectionStem(Value(PSCLASSID.AESECTION), Value(PSCLASSID.MARKET), Value(PSCLASSID.DBTYPE));
@@ -197,9 +220,11 @@ namespace AppRefiner.ProjectSync.Usage
     internal sealed class UsageReads
     {
         private readonly List<string>? problems;
+        private readonly CancellationToken cancellation;
 
-        public UsageReads(IDataManager dataManager, int maxRows, List<string>? problems = null)
+        public UsageReads(IDataManager dataManager, int maxRows, List<string>? problems = null, CancellationToken cancellation = default)
         {
+            this.cancellation = cancellation;
             DataManager = dataManager;
             MaxRows = maxRows;
             this.problems = problems;
@@ -214,7 +239,7 @@ namespace AppRefiner.ProjectSync.Usage
         public IReadOnlyList<DataRow> Rows(string table, IReadOnlyList<string> columns, IReadOnlyList<string> values)
         {
             string key = string.Join("/", values);
-            var rows = Try($"{table} for {key}", () => DataManager.QueryRecordRows(table, string.Empty, columns, values, MaxRows).Rows.Cast<DataRow>().ToList(), new());
+            var rows = Try($"{table} for {key}", () => Matching(DataManager, table, columns, values, MaxRows), new());
             CheckComplete(table, key, rows.Count);
             return rows;
         }
@@ -223,15 +248,30 @@ namespace AppRefiner.ProjectSync.Usage
         public bool? Exists(string table, string column, string value) => Exists(table, new[] { column }, new[] { value });
 
         public bool? Exists(string table, IReadOnlyList<string> columns, IReadOnlyList<string> values) =>
-            Try<bool?>($"{table} for {string.Join("/", values)}", () => DataManager.QueryRecordRows(table, string.Empty, columns, values, 1).Rows.Count > 0, null);
+            Try<bool?>($"{table} for {string.Join("/", values)}", () => DefinitionVersions.RowExists(DataManager, table, columns, values), null);
+
+        /// <summary>
+        /// The rows whose key columns hold the values asked for. The SQL proxy can answer a query that matches nothing with one
+        /// row, zeros in the number columns and blanks in the rest (as <see cref="DefinitionVersions.RowExists"/> guards): it is
+        /// no row here either. A result without the key columns can't be checked, and counts.
+        /// </summary>
+        internal static List<DataRow> Matching(IDataManager dataManager, string table, IReadOnlyList<string> columns, IReadOnlyList<string> values, int maxRows)
+        {
+            var found = dataManager.QueryRecordRows(table, string.Empty, columns, values, maxRows);
+            var rows = found.Rows.Cast<DataRow>();
+            if (columns.All(found.Columns.Contains))
+                rows = rows.Where(r => columns.Select((c, i) => DbValue.Text(r, c).Equals(values[i].Trim(), StringComparison.OrdinalIgnoreCase)).All(same => same));
+            return rows.ToList();
+        }
 
         public T Try<T>(string what, Func<T> read, T otherwise)
         {
+            cancellation.ThrowIfCancellationRequested();
             try
             {
                 return read();
             }
-            catch (Exception ex) when (problems != null)
+            catch (Exception ex) when (problems != null && ex is not OperationCanceledException)
             {
                 Debug.Log($"DefinitionUsage: {what} couldn't be read: {ex}");
                 Problem($"{what} couldn't be read: {ex.Message}");

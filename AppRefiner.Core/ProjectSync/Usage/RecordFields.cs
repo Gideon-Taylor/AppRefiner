@@ -13,9 +13,13 @@ namespace AppRefiner.ProjectSync.Usage
     /// <summary>A record's fields with their types, which belong to the field definitions.</summary>
     public static class RecordFields
     {
-        /// <summary>The record's rows in order, read from the database; null when there's no such record. Throws when it can't be read.</summary>
+        /// <summary>
+        /// The record's rows in order, read from the database; null when there's no such record. Throws when it can't be read.
+        /// The SQL proxy's row for no match (zeros and blanks) is neither a record nor a field: it has no name.
+        /// </summary>
         public static IReadOnlyList<RecordFieldInfoRow>? Read(IDataManager dataManager, string record) =>
-            dataManager.GetRecordDefinition(record)?.Fields.Select(f => new RecordFieldInfoRow(
+            dataManager.GetRecordDefinition(record) is not { RecName.Length: > 0 } definition ? null
+            : definition.Fields.Where(f => f.FieldName.Length > 0).Select(f => new RecordFieldInfoRow(
                 f.FieldName,
                 f.IsSubrecord ? "subrecord" : TypeText(f) ?? string.Empty,
                 (f.UseEdit & RecordSyncHandler.UseEdit.Key) != 0,
