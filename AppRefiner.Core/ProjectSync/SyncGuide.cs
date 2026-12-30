@@ -659,6 +659,11 @@ To see what uses one of these now, call `find_usages`: `service:<SERVICE>` gives
 `service_operation:<OP>` the permission lists that grant it, and `document:<PKG>/<DOC>.<VER>` the messages on
 it. Call it before you change or delete one: a file shows at most what was there at the last sync.
 
+Deleting a service operation's file deletes its versions, handlers and routings with it. It is refused while the
+database has one that the file, as it was synced, doesn't have (added since: nobody looked at it). A file you
+deleted is kept as yours and isn't read again, so: the developer rejects the delete, you call `get_definition`
+`service_operation:<OP>`, which reads the operation again, and you delete the file again if it should still go.
+
 Each fact is in one file only: an operation is in a service by the `service` of its own file, a message
 uses a document by its own file, and who may call an operation is `service_operations` in the permission
 lists' files. So a service file has no `operations`, a document file no `messages` and an operation file no
