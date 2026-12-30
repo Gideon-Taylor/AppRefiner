@@ -105,7 +105,7 @@ namespace AppRefiner.ProjectSync.Catalog
                     var values = row.ItemArray.Select(Text).ToArray();
                     if (values.Length < keyCount) throw new InvalidOperationException($"a row of {kind.Record} has {values.Length} columns, not its {keyCount} keys");
                     var keys = values.Take(keyCount).ToArray();
-                    if (keys.All(k => k.Length == 0)) continue; // not a row: the proxy's answer for none
+                    if (keys.All(k => k.Length == 0) || (table.Rows.Count == 1 && IsNoMatch(kind, values))) continue; // not a row: the proxy's answer for none
                     if (seen.Add(string.Join("\u001f", keys)))
                         rows.Add((keys, reading.OpridColumn != null && values.Length > keyCount ? values[keyCount] : null));
                 }
@@ -253,6 +253,21 @@ namespace AppRefiner.ProjectSync.Catalog
                 Unreadable = unread,
                 FirstUnreadable = firstUnread,
             };
+        }
+
+        /// <summary>
+        /// Whether a result's only row is what the proxy returns for no match: zeros in the number columns and blanks in the
+        /// rest, who saved it too. A kind with only numbers for keys can have a definition like that (message 0, 0), so the
+        /// database is asked for it.
+        /// </summary>
+        private bool IsNoMatch(CatalogKind kind, string[] values)
+        {
+            bool Number(int i) => i < kind.KeyColumns.Count && kind.NumberColumns.Contains(kind.KeyColumns[i]);
+            bool Zero(string value) => decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal number) && number == 0;
+            if (!values.Select((value, i) => value.Length == 0 || (Number(i) && Zero(value))).All(empty => empty)) return false;
+            if (!kind.KeyColumns.All(kind.NumberColumns.Contains)) return true;
+            string that = string.Join(" AND ", kind.KeyColumns.Select(c => $"{c} = 0"));
+            return count(kind with { Filter = kind.Filter == null ? that : $"{kind.Filter} AND {that}" }) == 0;
         }
 
         /// <summary>

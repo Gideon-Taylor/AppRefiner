@@ -27,7 +27,11 @@ namespace AppRefiner.ProjectSync.Catalog
     /// definition and can't be. Rows that give one id are one entry.
     /// </param>
     public sealed record CatalogKind(string Name, int ObjectType, string Record, IReadOnlyList<string> KeyColumns, string PageColumn,
-        bool NumericPage, IReadOnlyList<string> DateColumns, string? OpridColumn, string? Filter, Func<string[], CatalogEntry?> ToEntry);
+        bool NumericPage, IReadOnlyList<string> DateColumns, string? OpridColumn, string? Filter, Func<string[], CatalogEntry?> ToEntry)
+    {
+        /// <summary>The key columns that are numbers: the proxy's row for no match has zeros in them, and blanks in the rest.</summary>
+        public IReadOnlyList<string> NumberColumns { get; init; } = Array.Empty<string>();
+    }
 
     /// <summary>
     /// A listed definition: its id, a project item of it that the sync handlers export (built from the row, with its
@@ -101,6 +105,7 @@ namespace AppRefiner.ProjectSync.Catalog
         private const string Oprid = "LASTUPDOPRID";
         private const string DefaultMarket = "GBL";
         private const string AllPlatforms = "default";
+        private static readonly string[] AltContNum = { "ALTCONTNUM" };
 
         // Built when first asked for, so the tables further down are there whatever the order of this file.
         private static readonly Lazy<IReadOnlyList<CatalogKind>> Built = new(Build);
@@ -133,7 +138,8 @@ namespace AppRefiner.ProjectSync.Catalog
             Generic(GenericDefinitions.JobDefinition, T.JobDefinition, Of(C.PRCSJOBNAME)),
             Generic(GenericDefinitions.Recurrence, T.Recurrence, Of(C.RECURNAME)),
             // Numbered, so read in ranges of the set number, as a number. The table doesn't store who saved an entry.
-            Generic(GenericDefinitions.MessageCatalog, T.MessageCatalogEntry, Of(C.MESSAGE_SET_NBR, C.MESSAGE_NBR), page: "MESSAGE_SET_NBR", numericPage: true, oprid: null),
+            Generic(GenericDefinitions.MessageCatalog, T.MessageCatalogEntry, Of(C.MESSAGE_SET_NBR, C.MESSAGE_NBR), page: "MESSAGE_SET_NBR", numericPage: true, oprid: null,
+                numbers: new[] { "MESSAGE_SET_NBR", "MESSAGE_NBR" }),
             // SQL objects; a view's SQL is its record's and an App Engine action's its section's.
             Kind("SQL", T.Sql, "PSSQLDEFN", new[] { "SQLID" }, Of(C.SQL), filter: "SQLTYPE = '0'", also: new[] { (C.SQLTYPE, "0") }),
             Generic(GenericDefinitions.FileLayout, T.FileLayout, Of(C.FILELAYOUT)),
@@ -145,13 +151,13 @@ namespace AppRefiner.ProjectSync.Catalog
             Generic(GenericDefinitions.Message, T.Message, Of(C.MESSAGE)),
             // The schema is one stream split across rows: every row of a version gives the version. Who saved it isn't stored.
             new CatalogKind("Message Schema", T.MessageSchema, "PSIBMSGSCHEMA", new[] { "MSGNAME", "APMSGVER", "DATASEQNO" }, "MSGNAME", false, Array.Empty<string>(), null, null,
-                row => Entry("Message Schema", T.MessageSchema, Of(C.MESSAGE, C.MESSAGEVERSION), new[] { row[0], row[1] })),
+                row => Entry("Message Schema", T.MessageSchema, Of(C.MESSAGE, C.MESSAGEVERSION), new[] { row[0], row[1] })) { NumberColumns = new[] { "DATASEQNO" } },
             // Content is keyed by name, alternate number and type; the alternates of a name are one definition.
-            Kind("Image", T.Image, "PSCONTDEFN", new[] { "CONTNAME", "ALTCONTNUM" }, Of(C.IMAGE), filter: "CONTTYPE = 1", page: "CONTNAME"),
+            Kind("Image", T.Image, "PSCONTDEFN", new[] { "CONTNAME", "ALTCONTNUM" }, Of(C.IMAGE), filter: "CONTTYPE = 1", page: "CONTNAME", numbers: AltContNum),
             // Style sheets are in two tables. A name in both is listed once (the first).
-            Kind("Style Sheet", T.StyleSheet, "PSCONTDEFN", new[] { "CONTNAME", "ALTCONTNUM" }, Of(C.STYLESHEET), filter: "CONTTYPE = 9", page: "CONTNAME"),
+            Kind("Style Sheet", T.StyleSheet, "PSCONTDEFN", new[] { "CONTNAME", "ALTCONTNUM" }, Of(C.STYLESHEET), filter: "CONTTYPE = 9", page: "CONTNAME", numbers: AltContNum),
             Kind("Style Sheet (standard)", T.StyleSheet, "PSSTYLSHEETDEFN", new[] { "STYLESHEETNAME" }, Of(C.STYLESHEET), typeName: "Style Sheet"),
-            Kind("HTML", T.Html, "PSCONTDEFN", new[] { "CONTNAME", "ALTCONTNUM" }, Of(C.HTML), filter: "CONTTYPE = 4", page: "CONTNAME",
+            Kind("HTML", T.Html, "PSCONTDEFN", new[] { "CONTNAME", "ALTCONTNUM" }, Of(C.HTML), filter: "CONTTYPE = 4", page: "CONTNAME", numbers: AltContNum,
                 also: new[] { (C.CONTTYPE, "4") }),
             // Read in ranges of the entry's name: a portal has far more entries than one query returns.
             Generic(GenericDefinitions.PortalRegistry, T.PortalRegistry, Of(C.PORTALDEFINITIONNAME, C.PORTALREFTYPE, C.PORTALOBJNAME),
@@ -170,13 +176,13 @@ namespace AppRefiner.ProjectSync.Catalog
             Generic(GenericDefinitions.RelatedContentService, T.RelatedContentService, Of(C.PORTAL_NAME, C.PORTAL_OBJNAME)),
             Generic(GenericDefinitions.RelatedContentLayout, T.RelatedContentLayout, Of(C.PORTAL_NAME, C.PORTAL_OBJNAME, C.PTCS_MENUID), page: "PORTAL_OBJNAME"),
             Generic(GenericDefinitions.RelatedContentConfiguration, T.RelatedContentConfiguration, Of(C.PORTAL_NAME, C.PORTAL_OBJNAME, C.PTCS_SERVICEID, C.PTCS_INSTANCEID),
-                page: "PORTAL_OBJNAME"),
+                page: "PORTAL_OBJNAME", numbers: new[] { "PTCS_INSTANCEID" }),
             Generic(GenericDefinitions.SearchAttribute, T.SearchAttribute, Of(C.PTSF_SRCATTR_NAME)),
             Generic(GenericDefinitions.SearchDefinition, T.SearchDefinition, Of(C.PTSF_SBO_NAME)),
             Generic(GenericDefinitions.SearchCategory, T.SearchCategory, Of(C.PTSF_SRCCAT_NAME)),
             // Last: by far the most rows. Each program's first row, in the import probe's column order.
             new CatalogKind("PeopleCode", T.RecordPeopleCode, "PSPCMPROG", ProgramColumns, "OBJECTVALUE1",
-                false, Array.Empty<string>(), Oprid, "PROGSEQ = 0", Program),
+                false, Array.Empty<string>(), Oprid, "PROGSEQ = 0", Program) { NumberColumns = ProgramColumns.Where(c => c.StartsWith("OBJECTID", StringComparison.Ordinal)).ToArray() },
         };
 
         private static C[] Of(params C[] classes) => classes;
@@ -200,7 +206,7 @@ namespace AppRefiner.ProjectSync.Catalog
         /// <param name="page">The column ranges are on; default the last key column, the definition's own name.</param>
         private static CatalogKind Kind(string name, int type, string record, string[] keyColumns, C[] classes, string? oprid = Oprid, string? filter = null,
             string? page = null, int[]? order = null, string[]? dates = null, (C Class, string Value)[]? also = null, bool numericPage = false,
-            Func<string[], bool>? isDefinition = null, string? typeName = null)
+            Func<string[], bool>? isDefinition = null, string? typeName = null, string[]? numbers = null)
         {
             int[] places = order ?? Enumerable.Range(0, classes.Length).ToArray();
             int[] datePlaces = (dates ?? Array.Empty<string>()).Select(d => Array.IndexOf(keyColumns, d)).ToArray();
@@ -210,13 +216,13 @@ namespace AppRefiner.ProjectSync.Catalog
                 var keys = places.Select(i => datePlaces.Contains(i) ? DateOnly(row[i]) : row[i]).ToArray();
                 // A definition has a name: a row without one (the proxy's blank row) is none.
                 return keys.All(k => k.Length == 0) ? null : Entry(typeName ?? name, type, classes, keys, also);
-            });
+            }) { NumberColumns = numbers ?? Array.Empty<string>() };
         }
 
         /// <summary>A kind read table by table: its handler's own table and key columns.</summary>
         private static CatalogKind Generic(GenericDefinitionSyncHandler handler, int type, C[] classes, string? page = null, string? filter = null,
-            string? oprid = Oprid, bool numericPage = false, Func<string[], bool>? isDefinition = null) =>
-            Kind(handler.Kind, type, handler.Spec.MainRecName!, handler.Spec.KeyColumns.ToArray(), classes, oprid, filter, page, numericPage: numericPage, isDefinition: isDefinition);
+            string? oprid = Oprid, bool numericPage = false, Func<string[], bool>? isDefinition = null, string[]? numbers = null) =>
+            Kind(handler.Kind, type, handler.Spec.MainRecName!, handler.Spec.KeyColumns.ToArray(), classes, oprid, filter, page, numericPage: numericPage, isDefinition: isDefinition, numbers: numbers);
 
         /// <summary>Why a row that should have been a definition can't be.</summary>
         private static InvalidOperationException NoEntry(string why) => new(why);
