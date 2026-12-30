@@ -570,7 +570,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 List<UsagePlacement> placements;
                 try
                 {
-                    placements = ComponentStructure.PagePlacements(component, market, page, dataManager);
+                    placements = ComponentStructure.PagePlacements(component, market, page, dataManager).Placements;
                 }
                 catch (Exception ex)
                 {

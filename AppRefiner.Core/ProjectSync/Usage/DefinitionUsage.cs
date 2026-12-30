@@ -17,10 +17,15 @@ namespace AppRefiner.ProjectSync.Usage
     /// </summary>
     /// <param name="File">The definition's file, as sync names it.</param>
     /// <param name="How">
-    /// "page", "subpage", "secondary_page", "operation", "granted", "message", "tree", "field", "peoplecode" or "section". A
-    /// component uses a page as "page" when the page is on it, else as what the page is on the page that brings it there.
+    /// "page", "subpage", "secondary_page", "search page", "operation", "granted", "access off", "message", "tree", "field",
+    /// "peoplecode" or "section". A component uses a page as "page" when the page is on it, else as what the page is on the page
+    /// that brings it there; as "search page", a use of its own, when it's the component's search page. "access off" is a
+    /// permission list that has a row for the definition with access turned off: it grants nothing, but the row is there.
     /// </param>
-    /// <param name="Placements">For a component that uses a page, each place it has there; null when the structure couldn't be read (a problem says so).</param>
+    /// <param name="Placements">
+    /// For a component that a page is on, each place it has there; empty or null when none was found or the structure couldn't be
+    /// read (a problem says so). Always null for a "search page", which isn't in the component's buffer.
+    /// </param>
     public sealed record DefinitionUse(string Kind, string Name, string File, string How, IReadOnlyList<UsagePlacement>? Placements = null);
 
     /// <summary>
@@ -57,7 +62,7 @@ namespace AppRefiner.ProjectSync.Usage
         /// What uses a definition. A table that can't be read is one of the result's problems, and the rest is still looked for.
         /// </summary>
         /// <param name="kind">One of <see cref="Kinds"/>; <see cref="ArgumentException"/> naming them for any other.</param>
-        /// <param name="name">As get_definition takes it for the kind; a document is PACKAGE/DOCUMENT.VERSION (<see cref="ArgumentException"/> when it isn't).</param>
+        /// <param name="name">As get_definition takes it for the kind, in the case the database has it (only an access group's is upper-cased, as there); a document is PACKAGE/DOCUMENT.VERSION (<see cref="ArgumentException"/> when it isn't).</param>
         public static UsageResult Find(IDataManager dataManager, string kind, string name)
         {
             var lookup = Lookups.FirstOrDefault(l => l.Kind.Equals(kind.Trim(), StringComparison.OrdinalIgnoreCase)).Lookup
@@ -76,11 +81,22 @@ namespace AppRefiner.ProjectSync.Usage
             foreach (var (component, market, how) in PageUsage.Components(page, reads))
             {
                 // Each structure is a read of the component's pages and records: only for the ones that will be listed.
-                var placements = listed++ < MaxListed
-                    ? reads.Try($"The structure of component {component}.{market}", () => ComponentStructure.PagePlacements(component, market, page, reads.DataManager), null)
-                    : null;
+                List<UsagePlacement>? placements = null;
+                if (listed++ < MaxListed)
+                {
+                    string structure = $"The structure of component {component}.{market}";
+                    (placements, var warnings) = reads.Try<(List<UsagePlacement>?, IReadOnlyList<string>)>(structure,
+                        () => ComponentStructure.PagePlacements(component, market, page, reads.DataManager), (null, Array.Empty<string>()));
+                    foreach (string warning in warnings) reads.Problem($"{structure}: {warning}");
+                    if (placements?.Count == 0) reads.Problem($"{structure}: no place was found for page {page}, though it uses the page.");
+                }
                 yield return new("component", $"{component}.{market}", ComponentSyncHandler.PathFor(component, market), how, placements);
             }
+            // Not in PageUsage.Components: the page's file doesn't list these.
+            foreach (var (component, market) in reads.Rows("PSPNLGRPDEFN", "SEARCHPNLNAME", page)
+                         .Select(r => (Component: DbValue.Text(r, "PNLGRPNAME"), Market: DbValue.Text(r, "MARKET")))
+                         .OrderBy(c => c.Component, StringComparer.Ordinal).ThenBy(c => c.Market, StringComparer.Ordinal))
+                yield return new("component", $"{component}.{market}", ComponentSyncHandler.PathFor(component, market), "search page");
             foreach (var parent in PageUsage.Parents(page, reads))
                 yield return new("page", parent.Page, PageSyncHandler.PathFor(parent.Page), parent.As);
         }
@@ -90,7 +106,7 @@ namespace AppRefiner.ProjectSync.Usage
                 .Select(o => new DefinitionUse("service_operation", o, GenericDefinitions.ServiceOperation.PathFor(new[] { o }), "operation"));
 
         private static IEnumerable<DefinitionUse> ServiceOperation(UsageReads reads, string operation) =>
-            Granted(reads, reads.Rows("PSAUTHWS", "IB_OPERATIONNAME", operation), r => DbValue.NullableInt(r, "AUTHORIZEDACTIONS") != 0);
+            Granted(reads.Rows("PSAUTHWS", "IB_OPERATIONNAME", operation), r => DbValue.NullableInt(r, "AUTHORIZEDACTIONS") != 0);
 
         private static (bool?, IEnumerable<DefinitionUse>) Document(UsageReads reads, string name)
         {
@@ -112,7 +128,7 @@ namespace AppRefiner.ProjectSync.Usage
                 .Select(k => new DefinitionUse("tree", TreeName(k), TreeSyncHandler.PathFor(k), "tree"))
                 .OrderBy(u => u.Name, StringComparer.Ordinal);
             foreach (var tree in trees) yield return tree;
-            foreach (var list in Granted(reads, reads.Rows("SCRTY_ACC_GRP", "ACCESS_GROUP", group), r => DbValue.Text(r, "ACCESSIBLE") != "N")) yield return list;
+            foreach (var list in Granted(reads.Rows("SCRTY_ACC_GRP", "ACCESS_GROUP", group), r => DbValue.Text(r, "ACCESSIBLE") != "N")) yield return list;
         }
 
         /// <summary>A tree as get_definition takes it: [SETID/[SETCNTRLVALUE/]]NAME.YYYY-MM-DD.</summary>
@@ -163,14 +179,11 @@ namespace AppRefiner.ProjectSync.Usage
             }
         }
 
-        /// <summary>The permission lists of grant rows. One whose rows all have access turned off grants nothing: it's a problem, so that the list doesn't read as "none has a row".</summary>
-        private static IEnumerable<DefinitionUse> Granted(UsageReads reads, IEnumerable<DataRow> rows, Func<DataRow, bool> grants)
+        /// <summary>The permission lists of grant rows: "granted", or "access off" for one whose rows all have access turned off (the row is still in the list's file, and still counts when the definition is deleted).</summary>
+        private static IEnumerable<DefinitionUse> Granted(IEnumerable<DataRow> rows, Func<DataRow, bool> grants)
         {
             foreach (var list in rows.GroupBy(r => DbValue.Text(r, "CLASSID"), StringComparer.Ordinal).Where(g => g.Key.Length > 0).OrderBy(g => g.Key, StringComparer.Ordinal))
-            {
-                if (list.Any(grants)) yield return new("permission_list", list.Key, PermissionListSyncHandler.PathFor(list.Key), "granted");
-                else reads.Problem($"Permission list {list.Key} has a row for it with access turned off; it isn't listed.");
-            }
+                yield return new("permission_list", list.Key, PermissionListSyncHandler.PathFor(list.Key), list.Any(grants) ? "granted" : "access off");
         }
 
         private static IEnumerable<string> Names(IEnumerable<DataRow> rows, string column) =>
@@ -244,15 +257,22 @@ namespace AppRefiner.ProjectSync.Usage
 
         internal sealed record Parent(string Page, string As, int Level);
 
-        /// <summary>Pages with a subpage / secondary page control or secondary page button naming <paramref name="page"/>.</summary>
-        public static List<Parent> Parents(string page, UsageReads reads) =>
-            reads.Rows("PSPNLFIELD", "SUBPNLNAME", page)
+        /// <summary>Pages with a subpage / secondary page control or secondary page button naming <paramref name="page"/>. A page that names it on another type of control is a problem.</summary>
+        public static List<Parent> Parents(string page, UsageReads reads)
+        {
+            var rows = reads.Rows("PSPNLFIELD", "SUBPNLNAME", page)
                 .Select(r => (Page: DbValue.Text(r, "PNLNAME"), Type: DbValue.Int(r, "FIELDTYPE"), Level: DbValue.Int(r, "OCCURSLEVEL")))
-                .Where(r => r.Page.Length > 0 && r.Type is 11 or 18 or 21)
+                .Where(r => r.Page.Length > 0)
+                .ToList();
+            foreach (var (other, type, _) in rows.Where(r => r.Type is not (11 or 18 or 21)))
+                reads.Problem($"Page {other} names page {page} on a control of type {type} ({PageSyncHandler.TypeName(type)}), which isn't a subpage or secondary page: not listed or followed.");
+            return rows
+                .Where(r => r.Type is 11 or 18 or 21)
                 .Select(r => new Parent(r.Page, r.Type == 11 ? "subpage" : "secondary_page", r.Level))
                 .Distinct()
                 .OrderBy(p => p.Page, StringComparer.Ordinal)
                 .ToList();
+        }
 
         /// <summary>
         /// The components the page is on, then those it is on through the pages that place it, at any depth. How: "page" when the

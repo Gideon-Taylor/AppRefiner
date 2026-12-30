@@ -40,7 +40,7 @@ namespace AppRefiner.ProjectSync.Usage
         public static YamlMap? Read(IDataManager dataManager, string component, string market, List<string> warnings)
         {
             var defn = dataManager.QueryRecordRows("PSPNLGRPDEFN", string.Empty, new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market }, 1);
-            return defn.Rows.Count == 0 ? null : Build(dataManager, PagesOf(dataManager, component, market), warnings);
+            return defn.Rows.Count == 0 ? null : Build(dataManager, PagesOf(dataManager, component, market, warnings), warnings);
         }
 
         /// <summary>The same for a component whose pages, in order, are already read.</summary>
@@ -55,13 +55,17 @@ namespace AppRefiner.ProjectSync.Usage
         }
 
         /// <summary>The pages on a component, in order.</summary>
-        private static List<string> PagesOf(IDataManager dataManager, string component, string market) =>
-            dataManager.QueryRecordRows("PSPNLGROUP", string.Empty, new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market }, GenericDefinitionReader.MaxRowsPerTable)
-                .Rows.Cast<DataRow>()
+        private static List<string> PagesOf(IDataManager dataManager, string component, string market, List<string> warnings)
+        {
+            var table = dataManager.QueryRecordRows("PSPNLGROUP", string.Empty, new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market }, GenericDefinitionReader.MaxRowsPerTable);
+            if (table.Rows.Count >= GenericDefinitionReader.MaxRowsPerTable)
+                warnings.Add($"component {component}.{market}: {table.Rows.Count} pages or more; the structure is incomplete");
+            return table.Rows.Cast<DataRow>()
                 .OrderBy(r => DbValue.Int(r, "SUBITEMNUM"))
                 .Select(r => DbValue.Text(r, "PNLNAME"))
                 .Where(p => p.Length > 0)
                 .ToList();
+        }
 
         // ------------------------------------------------------------------ where a page sits
 
@@ -81,8 +85,10 @@ namespace AppRefiner.ProjectSync.Usage
         /// Where <paramref name="page"/> sits in a component's buffer (level, scroll primary record,
         /// rowset path), once per place it's walked. The component's structure is built once and
         /// kept for 30 seconds, since syncing a project exports many pages of the same component.
+        /// Warnings says what the walk of the component couldn't follow or read in full (kept with the
+        /// structure), and when a place of the page is left out: with any there, places may be missing.
         /// </summary>
-        internal static List<UsagePlacement> PagePlacements(string component, string market, string page, IDataManager dataManager)
+        internal static (List<UsagePlacement> Placements, IReadOnlyList<string> Warnings) PagePlacements(string component, string market, string page, IDataManager dataManager)
         {
             string key = component + "." + market;
             StructureBuilder? builder = null;
@@ -95,12 +101,15 @@ namespace AppRefiner.ProjectSync.Usage
             }
             if (builder == null)
             {
-                builder = new StructureBuilder(dataManager, new List<string>());
-                foreach (string pageName in PagesOf(dataManager, component, market)) builder.WalkPage(pageName);
+                var warnings = new List<string>();
+                builder = new StructureBuilder(dataManager, warnings);
+                foreach (string pageName in PagesOf(dataManager, component, market, warnings)) builder.WalkPage(pageName);
                 builder.Finish();
                 lock (StructureCacheLock) StructureCache[key] = (dataManager, DateTime.UtcNow, builder);
             }
-            return builder.PlacementsOf(page);
+            var placements = builder.PlacementsOf(page, out int leftOut);
+            return (placements, leftOut == 0 ? builder.Warnings
+                : builder.Warnings.Append($"page {page}: {leftOut} of its places left out, in a scroll whose primary record isn't known").ToList());
         }
 
         // ------------------------------------------------------------------ structure
@@ -148,6 +157,9 @@ namespace AppRefiner.ProjectSync.Usage
 
         private sealed class StructureBuilder
         {
+            /// <summary>How many pages below a component's own page are followed (subpages and secondary pages in each other).</summary>
+            private const int MaxDepth = 8;
+
             private readonly IDataManager dataManager;
             private readonly List<string> warnings;
             private readonly Scroll level0 = new() { Level = 0 };
@@ -161,6 +173,9 @@ namespace AppRefiner.ProjectSync.Usage
                 this.warnings = warnings;
             }
 
+            /// <summary>What the walk couldn't follow or read in full; complete once <see cref="Finish"/> has run.</summary>
+            public IReadOnlyList<string> Warnings => warnings;
+
             public List<string> Subpages { get; } = new();
             public List<string> SecondaryPages { get; } = new();
 
@@ -168,17 +183,22 @@ namespace AppRefiner.ProjectSync.Usage
             public List<(string Page, Scroll Scroll)> Placements { get; } = new();
 
             /// <summary>Where <paramref name="page"/> sits in the buffer: its level, scroll primary record and rowset path, once per place.</summary>
-            public List<UsagePlacement> PlacementsOf(string page)
+            /// <param name="leftOut">Places not given because the path to their rowset isn't known.</param>
+            public List<UsagePlacement> PlacementsOf(string page, out int leftOut)
             {
                 Finish();
-                return Placements
+                var scrolls = Placements
                     .Where(p => p.Page.Equals(page, StringComparison.OrdinalIgnoreCase))
                     .Select(p => Current(p.Scroll))
                     .Distinct()
+                    .ToList();
+                var placements = scrolls
                     .Select(s => (s.Level, s.Level == 0 ? null : s.PrimaryRecord, RowsetOf(s)))
                     .Where(x => x.Item3 != null)
                     .Select(x => new UsagePlacement(x.Level, x.Item2, x.Item3!))
                     .ToList();
+                leftOut = scrolls.Count - placements.Count;
+                return placements;
             }
 
             private static Scroll Current(Scroll scroll)
@@ -215,7 +235,13 @@ namespace AppRefiner.ProjectSync.Usage
             /// </summary>
             private Scroll Walk(string page, Scroll context, string? substitute, Stack<string> path)
             {
-                if (path.Contains(page, StringComparer.OrdinalIgnoreCase) || path.Count > 8) return context;
+                if (path.Contains(page, StringComparer.OrdinalIgnoreCase)) return context;
+                if (path.Count > MaxDepth)
+                {
+                    string tooDeep = $"page {page}: more than {MaxDepth} pages deep (on page {path.Peek()}); not followed, the structure is incomplete";
+                    if (!warnings.Contains(tooDeep)) warnings.Add(tooDeep);
+                    return context;
+                }
                 path.Push(page);
                 var open = new List<Scroll> { context }; // open[n] = scroll at relative level n
 
@@ -340,6 +366,7 @@ namespace AppRefiner.ProjectSync.Usage
                 var info = new RecordInfo { RecType = defn.Rows.Count > 0 ? DbValue.Int(defn.Rows[0], "RECTYPE") : -1 };
                 records[name] = info; // before expanding subrecords, so a cycle stops here
                 var fields = dataManager.QueryRecordRows("PSRECFIELD", string.Empty, new[] { "RECNAME" }, new[] { name }, GenericDefinitionReader.MaxRowsPerTable);
+                if (fields.Rows.Count >= GenericDefinitionReader.MaxRowsPerTable) warnings.Add($"record {name}: {fields.Rows.Count} fields or more; the structure is incomplete");
                 foreach (var row in fields.Rows.Cast<DataRow>().OrderBy(r => DbValue.Int(r, "FIELDNUM")))
                 {
                     string field = DbValue.Text(row, "FIELDNAME");
