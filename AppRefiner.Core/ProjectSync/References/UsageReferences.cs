@@ -7,7 +7,7 @@ using System.Data;
 namespace AppRefiner.ProjectSync.References
 {
     /// <summary>
-    /// What one load looked up for a page or a component (<see cref="UsageReferences"/>), kept in
+    /// What one load looked up for a page, a component or a service (<see cref="UsageReferences"/>), kept in
     /// <see cref="ReferenceCache"/> for the next: the references, and the definitions the answer was worked out from.
     /// </summary>
     internal sealed class CachedUsage
@@ -26,6 +26,9 @@ namespace AppRefiner.ProjectSync.References
         /// <summary>For a component: the records read for its structure, subrecords too.</summary>
         public List<string> Records { get; set; } = new();
 
+        /// <summary>For a service: its operations.</summary>
+        public List<string> Operations { get; set; } = new();
+
         /// <summary>
         /// The lookup failed or wasn't complete, and <see cref="References"/> has what an earlier load found: good to
         /// keep when a lookup fails again, never to take in place of a lookup.
@@ -41,11 +44,11 @@ namespace AppRefiner.ProjectSync.References
     }
 
     /// <summary>
-    /// The references of one Load References that a page's and a component's file don't list, since a file holds only
-    /// what its own definition stores: the components a page is on, itself or through the pages that place it, and the
-    /// records of a component's buffer (its pages' and their subpages' records). Files synced before 2026-12-29 listed
-    /// both (<c>used_by</c>, <c>structure</c>), and <see cref="ReferenceScanner.ScanCuratedDefinition"/> still reads those
-    /// keys there.
+    /// The references of one Load References that a page's, a component's and a service's file don't list, since a file
+    /// holds only what its own definition stores: the components a page is on, itself or through the pages that place it,
+    /// the records of a component's buffer (its pages' and their subpages' records), and the operations of a service
+    /// (PSSERVICEOPR). Older files listed them (<c>used_by</c> and <c>structure</c> before 2026-12-29, <c>operations</c>
+    /// before 2026-12-30), and <see cref="ReferenceScanner.ScanCuratedDefinition"/> still reads those keys there.
     /// <list type="bullet">
     /// <item>Rows are read once in a load, however many pages and components share them (<see cref="UsageReadCache"/>).</item>
     /// <item>In an incremental load, what the last load looked up is taken again when nothing it came from was saved
@@ -53,7 +56,9 @@ namespace AppRefiner.ProjectSync.References
     ///   and the pages that lead to it, and no page or component saved since places or has one of those pages (a
     ///   component that didn't use the page before). The pages and components saved since are read for that, one read
     ///   each; with more than <see cref="MaxSavedChecked"/> of them, or when the version check can't tell, every page is
-    ///   looked up. A definition deleted since isn't seen, as for any reused reference: a full load finds that.</item>
+    ///   looked up. For a service, the service wasn't saved, none of its operations was, and no operation saved since is
+    ///   one of its operations now (one read for each operation saved since, with the same limit). A definition deleted
+    ///   since isn't seen, as for any reused reference: a full load finds that.</item>
     /// <item>A lookup that fails, or that isn't complete, keeps what the last load found, says so, and is made again by
     ///   the next load. Nothing falls out of the references without a warning.</item>
     /// </list>
@@ -64,15 +69,16 @@ namespace AppRefiner.ProjectSync.References
         public const int MaxSavedChecked = 50;
 
         private const string PageTable = "PSPNLDEFN", ComponentTable = "PSPNLGRPDEFN", RecordTable = "PSRECDEFN";
+        private const string ServiceTable = "PSSERVICE", OperationTable = "PSOPERATION", ServiceOperationTable = "PSSERVICEOPR";
 
         private readonly IDataManager dataManager;
         private readonly IReadOnlyDictionary<string, CachedUsage> last;
         private readonly VersionChanges? changes;
         private readonly List<string> warnings;
         private readonly UsageReadCache reads = new();
-        private readonly HashSet<string>? pagesSaved, componentsSaved, recordsSaved;
-        private HashSet<string>? placedBySaved;
-        private bool placedBySavedRead;
+        private readonly HashSet<string>? pagesSaved, componentsSaved, recordsSaved, servicesSaved, operationsSaved;
+        private HashSet<string>? placedBySaved, servicesOfSaved;
+        private bool placedBySavedRead, servicesOfSavedRead;
 
         /// <param name="last">What the last load looked up, if there was one.</param>
         /// <param name="changes">What was saved since that load; null to look everything up.</param>
@@ -86,9 +92,11 @@ namespace AppRefiner.ProjectSync.References
             pagesSaved = Saved(PageTable);
             componentsSaved = Saved(ComponentTable);
             recordsSaved = Saved(RecordTable);
+            servicesSaved = Saved(ServiceTable);
+            operationsSaved = Saved(OperationTable);
         }
 
-        /// <summary>What this load has for each page and component, for the next load.</summary>
+        /// <summary>What this load has for each page, component and service, for the next load.</summary>
         public Dictionary<string, CachedUsage> Entries { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public int LookedUp { get; private set; }
@@ -99,7 +107,7 @@ namespace AppRefiner.ProjectSync.References
             changes == null || changes.Untracked.Contains(table) || !changes.Changed.TryGetValue(table, out var keys) ? null
             : new HashSet<string>(keys, StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>The references a page's or a component's file doesn't list. Any other file: none.</summary>
+        /// <summary>The references a page's, a component's or a service's file doesn't list. Any other file: none.</summary>
         public IReadOnlyCollection<DefinitionReference> For(string relativePath)
         {
             string path = relativePath.Replace('\\', '/');
@@ -107,12 +115,13 @@ namespace AppRefiner.ProjectSync.References
             if (DefinitionFiles.FromPath(path) is not { } id) return Array.Empty<DefinitionReference>();
             bool page = id.ObjectType == ProjectObjectType.Page && id.Keys.Count == 1 && file.Equals(PageSyncHandler.PageFileName, StringComparison.OrdinalIgnoreCase);
             bool component = id.ObjectType == ProjectObjectType.Component && id.Keys.Count == 2 && file.Equals(ComponentSyncHandler.ComponentFileName, StringComparison.OrdinalIgnoreCase);
-            if (!page && !component) return Array.Empty<DefinitionReference>();
+            bool service = id.ObjectType == ProjectObjectType.Service && id.Keys.Count == 1 && path.Equals(GenericDefinitions.Service.PathFor(id.Keys), StringComparison.OrdinalIgnoreCase);
+            if (!page && !component && !service) return Array.Empty<DefinitionReference>();
 
-            string key = page ? $"page:{id.Keys[0]}" : $"component:{id.Keys[0]}.{id.Keys[1]}";
+            string key = page ? $"page:{id.Keys[0]}" : service ? $"service:{id.Keys[0]}" : $"component:{id.Keys[0]}.{id.Keys[1]}";
             if (Entries.TryGetValue(key, out var done)) return References(done);
             last.TryGetValue(key, out var before);
-            if (before != null && (page ? PageUnchanged(id.Keys[0], before) : ComponentUnchanged(id.Keys[0], id.Keys[1], before)))
+            if (before != null && (page ? PageUnchanged(id.Keys[0], before) : service ? ServiceUnchanged(id.Keys[0], before) : ComponentUnchanged(id.Keys[0], id.Keys[1], before)))
             {
                 Reused++;
                 Entries[key] = before;
@@ -120,7 +129,7 @@ namespace AppRefiner.ProjectSync.References
             }
 
             LookedUp++;
-            string what = page ? $"the components that use page {id.Keys[0]}" : $"the records of component {id.Keys[0]}.{id.Keys[1]}";
+            string what = page ? $"the components that use page {id.Keys[0]}" : service ? $"the operations of service {id.Keys[0]}" : $"the records of component {id.Keys[0]}.{id.Keys[1]}";
             var problems = new List<string>();
             var entry = new CachedUsage();
             var found = new HashSet<DefinitionReference>();
@@ -132,6 +141,15 @@ namespace AppRefiner.ProjectSync.References
                     {
                         entry.Components.Add($"{name}.{market}");
                         if (ReferenceScanner.ComponentName(name, market) is string reference) found.Add(new DefinitionReference(ReferenceKind.Component, reference));
+                    }
+                }
+                else if (service)
+                {
+                    var operations = new UsageReads(dataManager, GenericDefinitionReader.MaxRowsPerTable, problems, cache: reads).Rows(ServiceOperationTable, "IB_SERVICENAME", id.Keys[0]);
+                    foreach (string operation in operations.Select(r => DbValue.Text(r, "IB_OPERATIONNAME")).Where(o => o.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
+                    {
+                        entry.Operations.Add(operation);
+                        found.Add(new DefinitionReference(ReferenceKind.ServiceOperation, operation.ToUpperInvariant()));
                     }
                 }
                 else if (ComponentStructure.Read(dataManager, id.Keys[0], id.Keys[1], problems, reads, entry.Pages, entry.Records) is { } structure)
@@ -173,6 +191,35 @@ namespace AppRefiner.ProjectSync.References
             !entry.Unsure && pagesSaved != null && componentsSaved != null && recordsSaved != null
             && !componentsSaved.Contains(DefinitionVersions.Join(new[] { component, market }))
             && !entry.Pages.Any(pagesSaved.Contains) && !entry.Records.Any(recordsSaved.Contains);
+
+        private bool ServiceUnchanged(string service, CachedUsage entry) =>
+            !entry.Unsure && servicesSaved != null && operationsSaved != null
+            && !servicesSaved.Contains(service) && !entry.Operations.Any(operationsSaved.Contains) // one of its operations may have left it
+            && ServicesOfSaved() is { } joined && !joined.Contains(service);
+
+        /// <summary>The services of the operations saved since the last load; null when they are too many to read, or can't be read.</summary>
+        private HashSet<string>? ServicesOfSaved()
+        {
+            if (servicesOfSavedRead) return servicesOfSaved;
+            servicesOfSavedRead = true;
+            if (operationsSaved!.Count > MaxSavedChecked) return null;
+            try
+            {
+                var services = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string operation in operationsSaved)
+                {
+                    var rows = reads.Matching(dataManager, ServiceOperationTable, new[] { "IB_OPERATIONNAME" }, new[] { operation }, GenericDefinitionReader.MaxRowsPerTable);
+                    if (rows.Count >= GenericDefinitionReader.MaxRowsPerTable) return null;
+                    services.UnionWith(rows.Select(r => DbValue.Text(r, "IB_SERVICENAME")).Where(s => s.Length > 0));
+                }
+                servicesOfSaved = services;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Debug.Log($"ProjectSync references: the services of the operations saved since the last load couldn't be read; every service's operations are looked up: {ex}");
+            }
+            return servicesOfSaved;
+        }
 
         private bool PageUnchanged(string page, CachedUsage entry)
         {

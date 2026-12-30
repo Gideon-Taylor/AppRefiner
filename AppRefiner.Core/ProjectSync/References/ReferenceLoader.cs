@@ -132,7 +132,7 @@ namespace AppRefiner.ProjectSync.References
             if (UsageWarnings.Count > 0)
             {
                 sb.AppendLine();
-                sb.AppendLine("== Usage lookups (a page's components and a component's records may be incomplete or out of date) ==");
+                sb.AppendLine("== Usage lookups (a page's components, a component's records and a service's operations may be incomplete or out of date) ==");
                 foreach (var warning in UsageWarnings) sb.AppendLine($"  {warning}");
             }
             return sb.ToString();
@@ -280,7 +280,7 @@ namespace AppRefiner.ProjectSync.References
                     continue;
                 }
                 if (scan.ParseErrors > 0) plan.ParseWarnings.Add($"{source}: {scan.ParseErrors} parse errors");
-                // A page's components and a component's records aren't in their files: they are looked up, or taken from the last load.
+                // A page's components, a component's records and a service's operations aren't in their files: they are looked up, or taken from the last load.
                 if (scanKind == ScanKind.GenericDefinition) scan.References.UnionWith(usage.For(filePath));
 
                 foreach (var reference in scan.References.Concat(ResolveBareNames(scan)))

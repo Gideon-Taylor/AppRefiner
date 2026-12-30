@@ -76,11 +76,11 @@ longer name, so code that refers to one has to be rewritten.
 | `app_engines/<AE>/<SECTION>[...].<STEP>.<Action>[.<PLATFORM>].sql` | SQL of a SQL, Do Select, Do When, Do While or Do Until action |
 | `app_engines/<AE>/<SECTION>[...].<STEP>.pcode` | PeopleCode action |
 | `app_engines/<AE>/<SECTION>[...].<STEP>.XSLT[.<PLATFORM>].xsl` | XSLT of an XSLT action. Read-only |
-| `integration_broker/services/<SERVICE>.yaml` | Integration Broker service |
-| `integration_broker/service_operations/<OPERATION>.yaml` | Service operation with its versions, handlers, routings and security |
+| `integration_broker/services/<SERVICE>.yaml` | Integration Broker service. Not in the file: its operations, which are their own files and name their service (`find_usages` `service:<SERVICE>` lists them) |
+| `integration_broker/service_operations/<OPERATION>.yaml` | Service operation with its versions, handlers and routings. Not in the file: who may call it, which the permission lists' files have (`find_usages` `service_operation:<OP>` lists them). A file with no `security` doesn't mean nobody may call the operation |
 | `integration_broker/messages/<MESSAGE>.yaml` | Message definition |
 | `integration_broker/messages/<MESSAGE>.<VERSION>.xsd` | Message schema of one message version |
-| `integration_broker/documents/<PACKAGE>/<DOCUMENT>.<VERSION>.yaml` | Document: elements, formats, messages; its generated XML / JSON schema beside it as `.xsd` / `.schema.json` |
+| `integration_broker/documents/<PACKAGE>/<DOCUMENT>.<VERSION>.yaml` | Document: elements, formats; its generated XML / JSON schema beside it as `.xsd` / `.schema.json`. Not in the file: the messages on it, which name it in their own files (`find_usages` `document:<PKG>/<DOC>.<VER>` lists them) |
 | `process_definitions/<TYPE>/<NAME>.yaml` | Process scheduler process definition |
 | `recurrences/<NAME>.yaml` | Process scheduler recurrence |
 | `job_definitions/<NAME>.yaml` | Process scheduler job: settings and its steps (processes or nested jobs) in run order |
@@ -88,8 +88,8 @@ longer name, so code that refers to one has to be rewritten.
 | `queries/<QUERY>.yaml` | PS Query: prompts, expressions, and each select (main, subqueries, unions) with its records and joins, fields and criteria. Private queries are under `queries/private/<OPRID>/` |
 | `queries/<QUERY>.sql` | The query's SQL, rebuilt from the definition as Query's View SQL shows it (meta-SQL such as `%DateIn(:1)` and `%OperatorId` kept). For reading; change the `.yaml` |
 | `connected_queries/<NAME>.yaml` | Connected query: the queries it joins, in order, each with its parent and the fields that relate them. Public ones are applied (see "Connected queries") |
-| `trees/[<SETID>/[<SET_CONTROL_VALUE>/]]<TREE>.<EFFDT>.yaml` | Tree: settings and nodes nested under their parents (`trees/_/<SET_CONTROL_VALUE>/...` when it has no SetID). Query access trees (structure ACCESS_GROUP) list each access group's records and the permission lists granted it, and are applied (see "Query access"); other trees aren't applied |
-| `access_groups/<GROUP>.yaml` | Query access group: description, and where it sits in each access tree with its records. It is applied (see "Query access") |
+| `trees/[<SETID>/[<SET_CONTROL_VALUE>/]]<TREE>.<EFFDT>.yaml` | Tree: settings and nodes nested under their parents (`trees/_/<SET_CONTROL_VALUE>/...` when it has no SetID). Query access trees (structure ACCESS_GROUP) list each access group's records, and are applied (see "Query access"); other trees aren't applied. Not in the file: who is granted a group, which the permission lists' files have, and a group's description, which is the group's |
+| `access_groups/<GROUP>.yaml` | Query access group: its description. Not in the file: the trees it is in and who is granted it (`find_usages` `access_group:<GROUP>` lists both). It is applied (see "Query access") |
 | `tree_structures/<STRUCTURE>.yaml` | Tree structure: the records and pages for its levels, nodes and details |
 | `bi_publisher/reports/<REPORT>.yaml` | BI Publisher report definition: data source, templates, output formats, bursting, viewers |
 | `bi_publisher/templates/<TEMPLATE>/template.yaml` | BI Publisher template: settings and its effective-dated versions; each version's file (`.rtf`, `.xsl`, `.pdf`...) is beside it, exactly as stored |
@@ -540,15 +540,20 @@ is granted that group or one above it. A grant with `accessible: false` cuts tha
 out of a grant above it. Administrators (PeopleSoft Administrator role) see every record of every active access tree
 without a grant.
 
-Three files, each the owner of its part; the copies elsewhere are read-only:
+Three files, each with its own part and nothing of the others':
 
 - `trees/<TREE>.1900-01-01.yaml`: the tree (structure `ACCESS_GROUP`): `description`, `status`, `category`, and its
-  `groups:` with their `records:`. Under a group, `granted_to` (from the permission lists) and the group's
-  `description` (from the group file) are read-only copies: leave them out of a new group, and as synced on an
-  existing one.
-- `access_groups/<GROUP>.yaml`: the group: `access_group`, `description` (30), `long_description`. Its `trees:` is
-  read-only: the tree files say where a group sits.
+  `groups:` with their `records:`. It doesn't say who is granted a group, or a group's description.
+- `access_groups/<GROUP>.yaml`: the group: `access_group`, `description` (30), `long_description`. It doesn't say
+  which trees the group is in, or who is granted it.
 - `permission_lists/<CLASSID>.yaml`: the grants, `query_access:` rows of `tree` and `access_group`.
+
+A tree or group file that lists no permission list doesn't mean nobody is granted it: call `find_usages`
+`access_group:<GROUP>` for the trees a group is in and the permission lists granted it. Files synced before
+2026-12-30 have a group's `granted_to` and `description` in the tree file, and `trees:` in the group file: they
+aren't written any more and are ignored. Leave them as they are or take them out; a changed one is refused with the
+file to change in its place (the permission list's for a grant, the group's for a description, the tree's for where
+a group sits).
 
 To make records queryable, write and submit together; review applies them in this order:
 
@@ -653,10 +658,14 @@ To see what uses one of these now, call `find_usages`: `service:<SERVICE>` gives
 `service_operation:<OP>` the permission lists that grant it, and `document:<PKG>/<DOC>.<VER>` the messages on
 it. Call it before you change or delete one: a file shows at most what was there at the last sync.
 
-Each fact has one owner, and any copy in another file is read-only: a service's `operations` (an operation's
-`service` puts it there), a document's `messages`, and an operation's `security` (permission lists
-grant access). After an Apply, AppRefiner re-reads the files it changed this way. Delete in reverse
-order: a role with users, a permission list a role still has, an operation a permission list grants,
+Each fact is in one file only: an operation is in a service by the `service` of its own file, a message
+uses a document by its own file, and who may call an operation is `service_operations` in the permission
+lists' files. So a service file has no `operations`, a document file no `messages` and an operation file no
+`security`, and that isn't "none": the lists above come from `find_usages`. Files synced before 2026-12-30
+have these keys: they aren't written any more and are ignored. Leave them as they are or take them out; a
+changed one is refused with the file to change in its place. The developer's load references goes from a
+service to its operations, and no longer from an operation to the permission lists that may call it. Delete
+in reverse order: a role with users, a permission list a role still has, an operation a permission list grants,
 a service with operations, or a message an operation uses is refused. Not applied yet: renames,
 SOAP and REST consumer operations, removing a version, handler or routing from an operation, and a
 permission list's `component_interfaces`; `can_start_application_server` and `allow_password_email`
@@ -860,7 +869,8 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
 - `find_usages`: what uses a definition (`page:`, `service:`, `service_operation:`, `document:`, `access_group:`,
   `record:`, `field:` or `app_engine:`, named as for `get_definition`), read from the database, not from your
   changed files. It is the only place a page's components and parent pages are listed: page.yaml doesn't have
-  them. Call it before you change or delete something others may use. `exists` says whether the
+  them. The same for a service's operations, the permission lists that may call a service operation, the messages
+  on a document, and the trees and permission lists of an access group: their files don't have them. Call it before you change or delete something others may use. `exists` says whether the
   definition is there, and `problems` what couldn't be read: with any there, a use may be missing. "No uses found"
   isn't proof that nothing uses it: names in PeopleCode text, SQL text and HTML are never looked at, for a field the records
   that have it through a subrecord aren't listed (the subrecord is), and for a record the records that include it

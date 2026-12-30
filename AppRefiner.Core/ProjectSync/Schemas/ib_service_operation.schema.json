@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Integration Broker service operation",
-  "description": "integration_broker/service_operations/<OPERATION>.yaml. The operation with its versions, handlers, routings and security.",
+  "description": "integration_broker/service_operations/<OPERATION>.yaml. The operation with its versions, handlers and routings. Who may call it isn't in this file: a permission list's own file has what it may call (permission_lists/<LIST>.yaml, service_operations), and find_usages service_operation:<OPERATION> lists the permission lists.",
   "type": "object",
   "additionalProperties": false,
   "required": ["service_operation"],
@@ -48,6 +48,7 @@
     "routings": { "type": "array", "items": { "$ref": "#/definitions/routing" } },
     "security": {
       "type": "object",
+      "description": "No longer written (files synced before 2026-12-30 have it) and ignored: leave it out. Who may call the operation belongs to the permission lists: grant or remove it under service_operations in permission_lists/<LIST>.yaml. find_usages service_operation:<OPERATION> lists the permission lists the database has; that the list isn't here doesn't mean nobody may call the operation.",
       "additionalProperties": false,
       "properties": {
         "permission_lists": {

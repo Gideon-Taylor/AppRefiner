@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Integration Broker document",
-  "description": "integration_broker/documents/<PACKAGE>/<DOCUMENT>.<VERSION>.yaml. A document (logical schema): its element tree, the formats it has, and the messages built on it. The generated XML / JSON schemas are beside it as .xsd / .schema.json; they're derived from the elements, so change the elements.",
+  "description": "integration_broker/documents/<PACKAGE>/<DOCUMENT>.<VERSION>.yaml. A document (logical schema): its element tree and the formats it has. The messages built on it aren't in this file: each message's own file names its document, and find_usages document:<PACKAGE>/<DOCUMENT>.<VERSION> lists them. The generated XML / JSON schemas are beside it as .xsd / .schema.json; they're derived from the elements, so change the elements.",
   "type": "object",
   "additionalProperties": false,
   "required": ["document", "package", "version"],
@@ -28,7 +28,7 @@
         }
       }
     },
-    "messages": { "type": "array", "description": "Messages whose versions use this document.", "items": { "type": "string" } },
+    "messages": { "type": "array", "description": "No longer written (files synced before 2026-12-30 have it) and ignored: leave it out. A message uses a document by its own file, integration_broker/messages/<MESSAGE>.yaml. find_usages document:<PACKAGE>/<DOCUMENT>.<VERSION> lists the messages the database has; that the list isn't here doesn't mean no message uses the document.", "items": { "type": "string" } },
     "dependencies": { "type": "array", "description": "Documents this one refers to (App Designer's Dependency Documents, PSLSDEPCHLDDFN), as PACKAGE/DOCUMENT.VERSION. Read-only.", "items": { "type": "string" } }
   },
   "definitions": {

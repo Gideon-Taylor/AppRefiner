@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Integration Broker service",
-  "description": "integration_broker/services/<SERVICE>.yaml (PSSERVICE, PSSERVICEOPR). Operations are their own files under integration_broker/service_operations/.",
+  "description": "integration_broker/services/<SERVICE>.yaml (PSSERVICE). The service's operations aren't in this file: each is its own file under integration_broker/service_operations/, which names its service, and find_usages service:<SERVICE> lists them.",
   "type": "object",
   "additionalProperties": false,
   "required": ["service"],
@@ -19,6 +19,6 @@
     "open_api": { "const": true },
     "peoplesoft_service": { "const": true },
     "owner_id": { "type": "string" },
-    "operations": { "type": "array", "description": "Service operation names.", "items": { "type": "string" } }
+    "operations": { "type": "array", "description": "No longer written (files synced before 2026-12-30 have it) and ignored: leave it out. An operation belongs to a service by the service key of its own file, integration_broker/service_operations/<OPERATION>.yaml. find_usages service:<SERVICE> lists the operations the database has; that the list isn't here doesn't mean the service has none.", "items": { "type": "string" } }
   }
 }

@@ -193,8 +193,10 @@ namespace AppRefiner.ProjectSync.References
         /// <summary>
         /// A synced curated definition file (Integration Broker, process scheduler, portal
         /// registry, App Engine, components), read as a YAML tree. Edges come from the format's key
-        /// names, wherever they appear: app_class, message / uri_document (NAME.VERSION), operations,
-        /// service, permission_lists, roles, iscript (WEBLIB_X.FIELD.Event.IScript_Y), record,
+        /// names, wherever they appear: app_class, message / uri_document (NAME.VERSION), operations (a service
+        /// file synced before 2026-12-30; a service's operations are looked up now, <see cref="UsageReferences"/>),
+        /// service, permission_lists (not a service operation's, in the <c>security</c> of a file synced before
+        /// 2026-12-30: an operation doesn't lead to the permission lists that may call it), roles, iscript (WEBLIB_X.FIELD.Event.IScript_Y), record,
         /// search_record / add_search_record, call_program, a message_set + message_number pair
         /// (message catalog), components (process definitions), a map with menu + component
         /// (+ market: a content reference target), and a process of type Application Engine. With the file's
@@ -252,6 +254,8 @@ namespace AppRefiner.ProjectSync.References
                         }
                         foreach (var (key, value) in map)
                         {
+                            // Who may call a service operation, in a file synced before 2026-12-30: the permission lists', not followed.
+                            if (ReferenceEquals(map, root) && key as string == "security" && map.ContainsKey("service_operation")) continue;
                             switch (key as string)
                             {
                                 case "app_class": Add(ReferenceKind.AppClass, Str(value)); break;
