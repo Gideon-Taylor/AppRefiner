@@ -1,6 +1,7 @@
 using AppRefiner.Database;
 using AppRefiner.Database.Models;
 using AppRefiner.LiveProject;
+using AppRefiner.ProjectSync.Usage;
 using System.Data;
 
 namespace AppRefiner.ProjectSync.Handlers
@@ -555,25 +556,21 @@ namespace AppRefiner.ProjectSync.Handlers
 
         // ------------------------------------------------------------------ usage
 
-        private sealed record Parent(string Page, string As, int Level);
-
         /// <summary>
         /// The pages that place this one (as subpage or secondary page) and, following those up to
         /// components, every component that uses it with where it lands in that component's buffer.
         /// </summary>
-        private (List<YamlMap> EmbeddedIn, List<YamlMap> UsedBy) Usage(string page, IDataManager dataManager)
+        private static (List<YamlMap> EmbeddedIn, List<YamlMap> UsedBy) Usage(string page, IDataManager dataManager)
         {
-            var parents = Parents(page, dataManager);
-            var components = new List<(string Component, string Market)>();
-            CollectComponents(page, dataManager, components, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-
+            var reads = new UsageReads(dataManager, GenericDefinitionReader.MaxRowsPerTable);
+            var parents = PageUsage.Parents(page, reads);
             var usedBy = new List<YamlMap>();
-            foreach (var (component, market) in components)
+            foreach (var (component, market, _) in PageUsage.Components(page, reads))
             {
-                List<(int Level, string? Scroll, string Rowset)> placements;
+                List<UsagePlacement> placements;
                 try
                 {
-                    placements = ComponentSyncHandler.PagePlacements(component, market, page, dataManager);
+                    placements = ComponentStructure.PagePlacements(component, market, page, dataManager);
                 }
                 catch (Exception ex)
                 {
@@ -592,32 +589,6 @@ namespace AppRefiner.ProjectSync.Handlers
 
             var embeddedIn = parents.Select(p => new YamlMap().Set("page", p.Page).Set("as", p.As).Set("level", p.Level)).ToList();
             return (embeddedIn, usedBy);
-        }
-
-        /// <summary>Pages with a subpage / secondary page control or secondary page button naming <paramref name="page"/>.</summary>
-        private static List<Parent> Parents(string page, IDataManager dataManager)
-        {
-            var rows = dataManager.QueryRecordRows("PSPNLFIELD", string.Empty, new[] { "SUBPNLNAME" }, new[] { page }, GenericDefinitionReader.MaxRowsPerTable);
-            return rows.Rows.Cast<DataRow>()
-                .Select(r => (Page: DbValue.Text(r, "PNLNAME"), Type: DbValue.Int(r, "FIELDTYPE"), Level: DbValue.Int(r, "OCCURSLEVEL")))
-                .Where(r => r.Page.Length > 0 && r.Type is 11 or 18 or 21)
-                .Select(r => new Parent(r.Page, r.Type == 11 ? "subpage" : "secondary_page", r.Level))
-                .Distinct()
-                .OrderBy(p => p.Page, StringComparer.Ordinal)
-                .ToList();
-        }
-
-        private static void CollectComponents(string page, IDataManager dataManager, List<(string, string)> found, HashSet<string> visited)
-        {
-            if (!visited.Add(page) || visited.Count > 200) return;
-            var direct = dataManager.QueryRecordRows("PSPNLGROUP", string.Empty, new[] { "PNLNAME" }, new[] { page }, GenericDefinitionReader.MaxRowsPerTable);
-            foreach (DataRow row in direct.Rows)
-            {
-                var entry = (DbValue.Text(row, "PNLGRPNAME"), DbValue.Text(row, "MARKET"));
-                if (entry.Item1.Length > 0 && !found.Contains(entry)) found.Add(entry);
-            }
-            foreach (var parent in Parents(page, dataManager))
-                CollectComponents(parent.Page, dataManager, found, visited);
         }
     }
 }

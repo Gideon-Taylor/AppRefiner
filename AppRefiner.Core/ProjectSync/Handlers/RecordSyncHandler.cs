@@ -1,6 +1,7 @@
 using AppRefiner.Database;
 using AppRefiner.Database.Models;
 using AppRefiner.LiveProject;
+using AppRefiner.ProjectSync.Usage;
 using YamlDotNet.Core;
 using YamlDotNet.Serialization;
 
@@ -208,7 +209,7 @@ namespace AppRefiner.ProjectSync.Handlers
             {
                 Name = f.FieldName,
                 Subrecord = SyncYaml.Flag(f.IsSubrecord),
-                Type = f.IsSubrecord || f.FieldType == null ? null : FieldSyncHandler.TypeText(f.FieldType.Value, f.Length, f.DecimalPos),
+                Type = RecordFields.TypeText(f),
                 Key = SyncYaml.Flag(Bit(UseEdit.Key)),
                 DuplicateOrderKey = SyncYaml.Flag(Bit(UseEdit.DuplicateOrderKey)),
                 DescendingKey = SyncYaml.Flag(Bit(UseEdit.DescendingKey)),

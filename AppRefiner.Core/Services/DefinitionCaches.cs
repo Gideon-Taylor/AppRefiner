@@ -1,5 +1,6 @@
 using AppRefiner.Database;
 using AppRefiner.ProjectSync.Handlers;
+using AppRefiner.ProjectSync.Usage;
 using PeopleCodeTypeInfo.Contracts;
 
 namespace AppRefiner.Services
@@ -99,7 +100,7 @@ namespace AppRefiner.Services
             try
             {
                 AppEngineLayout.ForgetCached();
-                ComponentSyncHandler.ForgetStructures();
+                ComponentStructure.ForgetStructures();
                 PortalRegistryLayout.ForgetParents();
             }
             catch (Exception ex)

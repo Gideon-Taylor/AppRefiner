@@ -1,0 +1,285 @@
+using AppRefiner.Database;
+using AppRefiner.Database.Models;
+using AppRefiner.ProjectSync.Handlers;
+using AppRefiner.ProjectSync.Import;
+using AppRefiner.ProjectSync.References;
+using System.Data;
+
+namespace AppRefiner.ProjectSync.Usage
+{
+    /// <summary>Where a page sits in a component's buffer: the level, the scroll's primary record (null at level 0) and the PeopleCode path to its rowset.</summary>
+    public sealed record UsagePlacement(int Level, string? Scroll, string Rowset);
+
+    /// <summary>
+    /// One definition that uses another. <paramref name="Kind"/> and <paramref name="Name"/> are what get_definition takes, except
+    /// two that are part of a larger definition: <c>peoplecode</c> (REC.FIELD.Event; PROGRAM.SECTION[.MARKET][.PLATFORM].STEP) and
+    /// <c>app_engine_section</c> (PROGRAM.SECTION[.MARKET][.PLATFORM]).
+    /// </summary>
+    /// <param name="File">The definition's file, as sync names it.</param>
+    /// <param name="How">
+    /// "page", "subpage", "secondary_page", "operation", "granted", "message", "tree", "field", "peoplecode" or "section". A
+    /// component uses a page as "page" when the page is on it, else as what the page is on the page that brings it there.
+    /// </param>
+    /// <param name="Placements">For a component that uses a page, each place it has there; null when the structure couldn't be read (a problem says so).</param>
+    public sealed record DefinitionUse(string Kind, string Name, string File, string How, IReadOnlyList<UsagePlacement>? Placements = null);
+
+    /// <summary>
+    /// What uses a definition: at most 200 <paramref name="Uses"/>, of <paramref name="Total"/>. <paramref name="Problems"/> says
+    /// what couldn't be read, or was left out: with any there, an empty list isn't "not used", and <paramref name="Exists"/> is
+    /// only sure when it is true.
+    /// </summary>
+    public sealed record UsageResult(bool Exists, IReadOnlyList<DefinitionUse> Uses, int Total, IReadOnlyList<string> Problems);
+
+    /// <summary>What uses a definition, read from the database: the answers that a file otherwise takes from other definitions.</summary>
+    public static class DefinitionUsage
+    {
+        private const int MaxListed = 200;
+
+        /// <summary>Whether the definition exists (null: couldn't be read) and what uses it, read only when it's enumerated.</summary>
+        private delegate (bool? Exists, IEnumerable<DefinitionUse> Uses) Lookup(UsageReads reads, string name);
+
+        private static readonly IReadOnlyList<(string Kind, Lookup Lookup)> Lookups = new (string, Lookup)[]
+        {
+            ("page", (reads, name) => (reads.Exists("PSPNLDEFN", "PNLNAME", name), Page(reads, name))),
+            ("service", (reads, name) => (reads.Exists("PSSERVICE", "IB_SERVICENAME", name), Service(reads, name))),
+            ("service_operation", (reads, name) => (reads.Exists("PSOPERATION", "IB_OPERATIONNAME", name), ServiceOperation(reads, name))),
+            ("document", (reads, name) => Document(reads, name)),
+            ("access_group", (reads, name) => (reads.Exists("ACCESS_GRP_TBL", "ACCESS_GROUP", name.ToUpperInvariant()), AccessGroup(reads, name.ToUpperInvariant()))),
+            ("record", (reads, name) => (reads.Exists("PSRECDEFN", "RECNAME", name), Record(reads, name))),
+            ("field", (reads, name) => (reads.Exists("PSDBFIELD", "FIELDNAME", name), Field(reads, name))),
+            ("app_engine", (reads, name) => AppEngine(reads, name)),
+        };
+
+        /// <summary>The kinds <see cref="Find"/> takes, by get_definition's names.</summary>
+        public static IReadOnlyList<string> Kinds { get; } = Lookups.Select(l => l.Kind).ToList();
+
+        /// <summary>
+        /// What uses a definition. A table that can't be read is one of the result's problems, and the rest is still looked for.
+        /// </summary>
+        /// <param name="kind">One of <see cref="Kinds"/>; <see cref="ArgumentException"/> naming them for any other.</param>
+        /// <param name="name">As get_definition takes it for the kind; a document is PACKAGE/DOCUMENT.VERSION (<see cref="ArgumentException"/> when it isn't).</param>
+        public static UsageResult Find(IDataManager dataManager, string kind, string name)
+        {
+            var lookup = Lookups.FirstOrDefault(l => l.Kind.Equals(kind.Trim(), StringComparison.OrdinalIgnoreCase)).Lookup
+                ?? throw new ArgumentException($"What uses a {kind} can't be looked up. Kinds: {string.Join(", ", Kinds)}.");
+            var problems = new List<string>();
+            var (exists, found) = lookup(new UsageReads(dataManager, ImportProbe.RowCap, problems), name.Trim());
+            if (exists == false) return new UsageResult(false, Array.Empty<DefinitionUse>(), 0, problems);
+
+            var uses = found.Distinct().ToList();
+            return new UsageResult(exists ?? uses.Count > 0, uses.Take(MaxListed).ToList(), uses.Count, problems);
+        }
+
+        private static IEnumerable<DefinitionUse> Page(UsageReads reads, string page)
+        {
+            int listed = 0;
+            foreach (var (component, market, how) in PageUsage.Components(page, reads))
+            {
+                // Each structure is a read of the component's pages and records: only for the ones that will be listed.
+                var placements = listed++ < MaxListed
+                    ? reads.Try($"The structure of component {component}.{market}", () => ComponentStructure.PagePlacements(component, market, page, reads.DataManager), null)
+                    : null;
+                yield return new("component", $"{component}.{market}", ComponentSyncHandler.PathFor(component, market), how, placements);
+            }
+            foreach (var parent in PageUsage.Parents(page, reads))
+                yield return new("page", parent.Page, PageSyncHandler.PathFor(parent.Page), parent.As);
+        }
+
+        private static IEnumerable<DefinitionUse> Service(UsageReads reads, string service) =>
+            Names(reads.Rows("PSSERVICEOPR", "IB_SERVICENAME", service), "IB_OPERATIONNAME")
+                .Select(o => new DefinitionUse("service_operation", o, GenericDefinitions.ServiceOperation.PathFor(new[] { o }), "operation"));
+
+        private static IEnumerable<DefinitionUse> ServiceOperation(UsageReads reads, string operation) =>
+            Granted(reads, reads.Rows("PSAUTHWS", "IB_OPERATIONNAME", operation), r => DbValue.NullableInt(r, "AUTHORIZEDACTIONS") != 0);
+
+        private static (bool?, IEnumerable<DefinitionUse>) Document(UsageReads reads, string name)
+        {
+            var keys = DefinitionReference.DocumentKeys(name) ?? throw new ArgumentException($"'{name}' isn't a document's PACKAGE/DOCUMENT.VERSION.");
+            var columns = GenericDefinitions.Document.Spec.KeyColumns;
+            IEnumerable<DefinitionUse> Messages()
+            {
+                foreach (string message in Names(reads.Rows("PSMSGVER", columns, keys), "MSGNAME"))
+                    yield return new("message", message, GenericDefinitions.Message.PathFor(new[] { message }), "message");
+            }
+            return (reads.Exists("PSLSDEFN", columns, keys), Messages());
+        }
+
+        private static IEnumerable<DefinitionUse> AccessGroup(UsageReads reads, string group)
+        {
+            var trees = reads.Rows("PSTREENODE", "TREE_NODE", group)
+                .Where(r => DbValue.Text(r, "TREE_NODE_TYPE") == "G")
+                .Select(r => new TreeSyncHandler.TreeKeys(DbValue.Text(r, "SETID"), DbValue.Text(r, "SETCNTRLVALUE"), DbValue.Text(r, "TREE_NAME"), DbValue.Date(r, "EFFDT")))
+                .Select(k => new DefinitionUse("tree", TreeName(k), TreeSyncHandler.PathFor(k), "tree"))
+                .OrderBy(u => u.Name, StringComparer.Ordinal);
+            foreach (var tree in trees) yield return tree;
+            foreach (var list in Granted(reads, reads.Rows("SCRTY_ACC_GRP", "ACCESS_GROUP", group), r => DbValue.Text(r, "ACCESSIBLE") != "N")) yield return list;
+        }
+
+        /// <summary>A tree as get_definition takes it: [SETID/[SETCNTRLVALUE/]]NAME.YYYY-MM-DD.</summary>
+        private static string TreeName(TreeSyncHandler.TreeKeys keys) =>
+            (keys.SetId.Length > 0 || keys.SetCntrlValue.Length > 0 ? keys.SetId + "/" : "")
+            + (keys.SetCntrlValue.Length > 0 ? keys.SetCntrlValue + "/" : "") + $"{keys.Tree}.{keys.EffDt}";
+
+        private static IEnumerable<DefinitionUse> Record(UsageReads reads, string record)
+        {
+            var programs = reads.Try("PSPCMPROG", () => reads.DataManager.GetRecordFieldPrograms(record, null, reads.MaxRows), new());
+            reads.CheckComplete("PSPCMPROG", record, programs.Count);
+            foreach (var (field, evt) in programs.OrderBy(p => p.Field, StringComparer.Ordinal).ThenBy(p => p.Event, StringComparer.Ordinal))
+                yield return new("peoplecode", $"{record}.{field}.{evt}", PeopleCodeSyncHandler.PathFor(PeopleCodeSyncHandler.RecordFieldFields(record, field, evt)), "peoplecode");
+            foreach (string page in Names(reads.Rows("PSPNLFIELD", "RECNAME", record), "PNLNAME"))
+                yield return new("page", page, PageSyncHandler.PathFor(page), "field");
+        }
+
+        /// <summary>The records with a row for the field; one that has it through a subrecord isn't listed, the subrecord is.</summary>
+        private static IEnumerable<DefinitionUse> Field(UsageReads reads, string field) =>
+            Names(reads.Rows("PSRECFIELD", "FIELDNAME", field).Where(r => DbValue.Text(r, "SUBRECORD") != "Y"), "RECNAME")
+                .Select(r => new DefinitionUse("record", r, RecordSyncHandler.PathFor(r), "field"));
+
+        private static (bool?, IEnumerable<DefinitionUse>) AppEngine(UsageReads reads, string name)
+        {
+            bool read = false;
+            // Not AppEngineLayout.Load: its copy may be up to 30 seconds old.
+            var program = reads.Try($"App Engine program {name}", () =>
+            {
+                var definition = reads.DataManager.GetAppEngineDefinition(name);
+                read = true;
+                return definition;
+            }, null);
+            return program == null ? (read ? false : null, Array.Empty<DefinitionUse>()) : (true, Parts());
+
+            IEnumerable<DefinitionUse> Parts()
+            {
+                foreach (var section in program.Sections)
+                    yield return new("app_engine_section", $"{program.AeId}.{AppEngineLayout.SectionStem(section.Name, section.Market, section.DbType)}",
+                        AppEngineLayout.SectionPath(program.AeId, section), "section");
+                reads.CheckComplete("PSPCMPROG", program.AeId, program.PeopleCodePrograms.Count);
+                foreach (var use in program.PeopleCodePrograms.Select(fields =>
+                         {
+                             string Value(PSCLASSID id) => fields.FirstOrDefault(f => f.Item1 == (int)id)?.Item2.Trim() ?? string.Empty;
+                             string stem = AppEngineLayout.SectionStem(Value(PSCLASSID.AESECTION), Value(PSCLASSID.MARKET), Value(PSCLASSID.DBTYPE));
+                             return new DefinitionUse("peoplecode", $"{program.AeId}.{stem}.{Value(PSCLASSID.AESTEP)}", PeopleCodeSyncHandler.PathFor(fields), "peoplecode");
+                         }).OrderBy(u => u.Name, StringComparer.Ordinal))
+                    yield return use;
+            }
+        }
+
+        /// <summary>The permission lists of grant rows. One whose rows all have access turned off grants nothing: it's a problem, so that the list doesn't read as "none has a row".</summary>
+        private static IEnumerable<DefinitionUse> Granted(UsageReads reads, IEnumerable<DataRow> rows, Func<DataRow, bool> grants)
+        {
+            foreach (var list in rows.GroupBy(r => DbValue.Text(r, "CLASSID"), StringComparer.Ordinal).Where(g => g.Key.Length > 0).OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                if (list.Any(grants)) yield return new("permission_list", list.Key, PermissionListSyncHandler.PathFor(list.Key), "granted");
+                else reads.Problem($"Permission list {list.Key} has a row for it with access turned off; it isn't listed.");
+            }
+        }
+
+        private static IEnumerable<string> Names(IEnumerable<DataRow> rows, string column) =>
+            rows.Select(r => DbValue.Text(r, column)).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// The reads of a usage lookup. With a problem list, a table that can't be read, or that has more rows than were read, is
+    /// said there and the lookup goes on; without one, the failure is the caller's.
+    /// </summary>
+    internal sealed class UsageReads
+    {
+        private readonly List<string>? problems;
+
+        public UsageReads(IDataManager dataManager, int maxRows, List<string>? problems = null)
+        {
+            DataManager = dataManager;
+            MaxRows = maxRows;
+            this.problems = problems;
+        }
+
+        public IDataManager DataManager { get; }
+
+        public int MaxRows { get; }
+
+        public IReadOnlyList<DataRow> Rows(string table, string column, string value) => Rows(table, new[] { column }, new[] { value });
+
+        public IReadOnlyList<DataRow> Rows(string table, IReadOnlyList<string> columns, IReadOnlyList<string> values)
+        {
+            string key = string.Join("/", values);
+            var rows = Try($"{table} for {key}", () => DataManager.QueryRecordRows(table, string.Empty, columns, values, MaxRows).Rows.Cast<DataRow>().ToList(), new());
+            CheckComplete(table, key, rows.Count);
+            return rows;
+        }
+
+        /// <summary>Whether the table has a row for the key; null when it can't be read.</summary>
+        public bool? Exists(string table, string column, string value) => Exists(table, new[] { column }, new[] { value });
+
+        public bool? Exists(string table, IReadOnlyList<string> columns, IReadOnlyList<string> values) =>
+            Try<bool?>($"{table} for {string.Join("/", values)}", () => DataManager.QueryRecordRows(table, string.Empty, columns, values, 1).Rows.Count > 0, null);
+
+        public T Try<T>(string what, Func<T> read, T otherwise)
+        {
+            try
+            {
+                return read();
+            }
+            catch (Exception ex) when (problems != null)
+            {
+                Debug.Log($"DefinitionUsage: {what} couldn't be read: {ex}");
+                Problem($"{what} couldn't be read: {ex.Message}");
+                return otherwise;
+            }
+        }
+
+        public void CheckComplete(string table, string key, int rows)
+        {
+            if (rows >= MaxRows) Problem($"{table} has {MaxRows} rows or more for {key}: the list is incomplete.");
+        }
+
+        public void Problem(string problem)
+        {
+            if (problems?.Contains(problem) == false) problems.Add(problem);
+        }
+    }
+
+    /// <summary>The pages and components that use a page.</summary>
+    internal static class PageUsage
+    {
+        private const int MaxPages = 200;
+
+        internal sealed record Parent(string Page, string As, int Level);
+
+        /// <summary>Pages with a subpage / secondary page control or secondary page button naming <paramref name="page"/>.</summary>
+        public static List<Parent> Parents(string page, UsageReads reads) =>
+            reads.Rows("PSPNLFIELD", "SUBPNLNAME", page)
+                .Select(r => (Page: DbValue.Text(r, "PNLNAME"), Type: DbValue.Int(r, "FIELDTYPE"), Level: DbValue.Int(r, "OCCURSLEVEL")))
+                .Where(r => r.Page.Length > 0 && r.Type is 11 or 18 or 21)
+                .Select(r => new Parent(r.Page, r.Type == 11 ? "subpage" : "secondary_page", r.Level))
+                .Distinct()
+                .OrderBy(p => p.Page, StringComparer.Ordinal)
+                .ToList();
+
+        /// <summary>
+        /// The components the page is on, then those it is on through the pages that place it, at any depth. How: "page" when the
+        /// page itself is on the component, else what the page is on its parent there.
+        /// </summary>
+        public static List<(string Component, string Market, string How)> Components(string page, UsageReads reads)
+        {
+            var found = new List<(string Component, string Market, string How)>();
+            Collect(page, "page", reads, found, new HashSet<string>(StringComparer.OrdinalIgnoreCase), depth: 0);
+            return found;
+        }
+
+        private static void Collect(string page, string how, UsageReads reads, List<(string Component, string Market, string How)> found, HashSet<string> visited, int depth)
+        {
+            if (!visited.Add(page)) return;
+            if (visited.Count > MaxPages)
+            {
+                reads.Problem($"More than {MaxPages} pages lead to it: only {MaxPages} pages were followed, so components may be missing.");
+                return;
+            }
+            foreach (var row in reads.Rows("PSPNLGROUP", "PNLNAME", page))
+            {
+                string component = DbValue.Text(row, "PNLGRPNAME"), market = DbValue.Text(row, "MARKET");
+                if (component.Length > 0 && !found.Any(f => f.Component == component && f.Market == market)) found.Add((component, market, how));
+            }
+            foreach (var parent in Parents(page, reads))
+                Collect(parent.Page, depth == 0 ? parent.As : how, reads, found, visited, depth + 1);
+        }
+    }
+}

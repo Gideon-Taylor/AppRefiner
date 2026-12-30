@@ -5,7 +5,7 @@ using System.Xml.Linq;
 namespace AppRefiner.ProjectSync.Handlers
 {
     /// <summary>An ordered YAML mapping that leaves out nulls, empty strings and empty lists.</summary>
-    internal sealed class YamlMap : Dictionary<string, object?>
+    public sealed class YamlMap : Dictionary<string, object?>
     {
         public YamlMap Set(string key, object? value)
         {
