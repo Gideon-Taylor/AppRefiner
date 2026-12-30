@@ -223,16 +223,20 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("default_format", formats.FirstOrDefault(f => DbValue.Text(f, "IS_DEFAULT") == "Y") is DataRow def ? DbValue.Text(def, "PT_FORMAT_TYPE") : null)
                 .Set("burst_field", T("BURST_FIELDNAME"))
                 .Set("unique_burst_value", BipLayout.Flag(T("UNIQUEBURSTVALUE")))
-                .Set("search_keys", BipLayout.All(dataManager, "PSXPRPTSRCHKEYS", key, value).Select(r => DbValue.Text(r, "SEARCH_FIELDNAME")).ToList())
+                // search_keys, scope_fields and viewers.other by name: the rows have no order of their own, and the order the
+                // database gives them in isn't the file's.
+                .Set("search_keys", BipLayout.All(dataManager, "PSXPRPTSRCHKEYS", key, value).Select(r => DbValue.Text(r, "SEARCH_FIELDNAME")).OrderBy(s => s, StringComparer.Ordinal).ToList())
                 .Set("security", T("SEC_JOIN_TABLE").Length > 0 || T("SECURITY_FIELDNAME").Length > 0
                     ? new YamlMap().Set("join_table", T("SEC_JOIN_TABLE")).Set("field", T("SECURITY_FIELDNAME")).Set("id_type_code", T("SECIDTYPE"))
                         .Set("scope_fields", BipLayout.All(dataManager, "PSXPRPTSCOPEFLD", key, value)
+                            .OrderBy(r => DbValue.Text(r, "DS_FIELD_NAME"), StringComparer.Ordinal).ThenBy(r => DbValue.Text(r, "SEC_JOIN_FLD_NAME"), StringComparer.Ordinal)
                             .Select(r => new YamlMap().Set("field", DbValue.Text(r, "DS_FIELD_NAME")).Set("join_field", DbValue.Text(r, "SEC_JOIN_FLD_NAME"))).ToList())
                     : null)
                 .Set("viewers", viewers.Count == 0 ? null : new YamlMap()
                     // DISTIDTYPE 3 = role (seen); others kept as codes.
                     .Set("roles", viewers.Where(v => DbValue.Text(v, "DISTIDTYPE") == "3").Select(v => DbValue.Text(v, "DISTID")).OrderBy(s => s, StringComparer.Ordinal).ToList())
                     .Set("other", viewers.Where(v => DbValue.Text(v, "DISTIDTYPE") != "3")
+                        .OrderBy(v => DbValue.Text(v, "DISTIDTYPE"), StringComparer.Ordinal).ThenBy(v => DbValue.Text(v, "DISTID"), StringComparer.Ordinal)
                         .Select(v => new YamlMap().Set("id_type_code", DbValue.Text(v, "DISTIDTYPE")).Set("id", DbValue.Text(v, "DISTID"))).ToList()))
                 .Set("output_destination_type_code", T("OUTDESTTYPE") is { Length: > 0 } dest && dest != "0" ? dest : null)
                 .Set("output_destination", T("OUTDEST"))

@@ -52,7 +52,7 @@
     "default_format": { "type": "string" },
     "burst_field": { "type": "string" },
     "unique_burst_value": { "type": "boolean" },
-    "search_keys": { "type": "array", "items": { "type": "string" } },
+    "search_keys": { "type": "array", "items": { "type": "string" }, "description": "Written in the order of the names (as scope_fields and viewers.other are): the rows have no order of their own." },
     "security": {
       "type": "object",
       "additionalProperties": false,

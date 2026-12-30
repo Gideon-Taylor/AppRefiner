@@ -96,7 +96,10 @@ namespace AppRefiner.ProjectSync.Handlers
                 return new YamlMap()
                     .Set("node", DbValue.Text(node, "TREE_NODE"))
                     .Set("level", Positive(DbValue.Int(node, "TREE_LEVEL_NUM")))
-                    .Set("leaves", leaves[number].Select(l =>
+                    // By range: the rows have no order of their own, and the order the database gives them in isn't the file's.
+                    .Set("leaves", leaves[number]
+                        .OrderBy(l => DbValue.Text(l, "RANGE_FROM"), StringComparer.Ordinal).ThenBy(l => DbValue.Text(l, "RANGE_TO"), StringComparer.Ordinal)
+                        .Select(l =>
                     {
                         string from = DbValue.Text(l, "RANGE_FROM"), to = DbValue.Text(l, "RANGE_TO");
                         return (object)(to.Length == 0 || to == from ? from : $"{from} - {to}");

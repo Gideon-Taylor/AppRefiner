@@ -40,7 +40,7 @@
       "properties": {
         "node": { "type": "string" },
         "level": { "type": "integer" },
-        "leaves": { "type": "array", "items": { "type": "string" }, "description": "Detail values: a value, or FROM - TO for a range." },
+        "leaves": { "type": "array", "items": { "type": "string" }, "description": "Detail values: a value, or FROM - TO for a range. Written in the order of the values, not the order the database gives the rows in." },
         "nodes": { "type": "array", "items": { "$ref": "#/definitions/node" } }
       }
     }
