@@ -257,6 +257,22 @@ namespace AppRefiner.Database
             return RecordDefinition.Assemble(defn, fields, fieldTypes, indexes, keys, peopleCode);
         }
 
+        /// <summary>
+        /// A record with its fields and their types and nothing else of it (no indexes, keys or PeopleCode): three of
+        /// <see cref="GetRecordDefinition"/>'s six queries. Null when there's no such record.
+        /// </summary>
+        public RecordDefinition? GetRecordFields(string recordName, CancellationToken cancellation = default)
+        {
+            DataTable defn = QueryByKey(SqlProxyQueryCatalog.GetRecordDefinitionDefn, "RECNAME", recordName, 1);
+            if (defn.Rows.Count == 0) return null;
+
+            cancellation.ThrowIfCancellationRequested();
+            DataTable fields = QueryByKey(SqlProxyQueryCatalog.GetRecordDefinitionFields, "RECNAME", recordName, MultiChunkMaxRows);
+            cancellation.ThrowIfCancellationRequested();
+            DataTable fieldTypes = Query(SqlProxyQueryCatalog.GetRecordDefinitionFieldTypes, new[] { S(recordName) }, MultiChunkMaxRows, ("FIELDNAME", null));
+            return RecordDefinition.Assemble(defn, fields, fieldTypes, new DataTable(), new DataTable(), new DataTable());
+        }
+
         public FieldDefinition? GetFieldDefinition(string fieldName)
         {
             DataTable defn = QueryByKey(SqlProxyQueryCatalog.GetFieldDefinitionDefn, "FIELDNAME", fieldName, 1);

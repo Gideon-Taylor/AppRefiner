@@ -32,6 +32,8 @@ namespace AppRefiner.ProjectSync.Import
         public bool Read { get; init; } = true;
         public string? MissingEntries { get; init; }
         public string? OpridUnread { get; init; }
+        /// <summary>As <see cref="CatalogList.NotInRelease"/>.</summary>
+        public bool NotInRelease { get; init; }
         /// <summary>Whether who last saved each definition is known, in words.</summary>
         public string LastSaved { get; init; } = "known";
         public TimeSpan ListTime { get; init; }
@@ -359,14 +361,16 @@ namespace AppRefiner.ProjectSync.Import
 
             var kinds = DefinitionCatalog.Kinds;
             bool Listed(ProbeResult r) => r.Read && (r.MissingEntries == null || r.Found > 0);
+            var notInRelease = results.Where(r => r.NotInRelease).Select(r => r.Kind).ToList();
             var incomplete = results.Where(r => r.MissingEntries != null).ToList();
             var noOperator = results.Where(r => r.OpridUnread != null).ToList();
-            var notListed = results.Where(r => !Listed(r)).Select(r => r.Kind).ToList();
+            var notListed = results.Where(r => !Listed(r) && !r.NotInRelease).Select(r => r.Kind).ToList();
             int compared = results.Sum(r => r.ComparedTwice), empty = results.Sum(r => r.Empty.Count);
             void Line(string label, string value) => text.Append($"  {label + ":",-23} {value}\r\n");
 
             text.Append("SUMMARY\r\n");
-            Line("Kinds listed", $"{results.Count(Listed)} of {kinds.Count}{(notListed.Count == 0 ? "" : $" (not: {string.Join(", ", notListed)})")}");
+            Line("Kinds listed", $"{results.Count(Listed)} of {kinds.Count - notInRelease.Count}{(notListed.Count == 0 ? "" : $" (not: {string.Join(", ", notListed)})")}");
+            if (notInRelease.Count > 0) Line("Not in this release", $"{string.Join(", ", notInRelease)} (the database doesn't have the table: nothing is missing)");
             Line("Definitions found", $"{results.Sum(r => (long)r.Found):N0}");
             Line("Exported", $"{results.Sum(r => (long)r.Exported):N0} of {results.Sum(r => (long)r.ToExport):N0} chosen{(empty == 0 ? "" : $" (listed, but nothing to export: {empty:N0})")}");
             Line("Failed", $"{results.Sum(r => (long)r.Failures.Count):N0}");
@@ -397,6 +401,11 @@ namespace AppRefiner.ProjectSync.Import
                 more |= (good == 0 && r.Found > 0) || r.Failures.Count > 0;
 
                 text.Append($"\r\n{r.Kind}: ");
+                if (r.NotInRelease)
+                {
+                    text.Append($"not in this release: PSRECDEFN doesn't list {kinds.FirstOrDefault(k => k.Name == r.Kind)?.Record}, so the database has none\r\n");
+                    continue;
+                }
                 if (!r.Read)
                 {
                     text.Append(r.MissingEntries == null ? "not read: nothing of this kind can match the prefixes\r\n" : "not read\r\n");
@@ -485,16 +494,33 @@ namespace AppRefiner.ProjectSync.Import
             public int Definitions { get; private set; }
             public int OfMore { get; private set; }
 
+            // How a format ends a note on rows its file doesn't show, which an update leaves alone (queries, connected queries).
+            private const string KeptAsStored = "an update keeps them as stored";
+
+            // The messages that are notes, as they are kept: one cut short has lost its ending.
+            private readonly HashSet<string> notes = new(StringComparer.Ordinal);
+
             private static bool IsLeftOut(string message) => message.EndsWith(LeftOut, StringComparison.Ordinal);
+
+            /// <summary>
+            /// A message that only says what the file doesn't show of the definition, by its whole text: nothing is wrong
+            /// with the export.
+            /// </summary>
+            private static bool IsNote(string warning)
+            {
+                string whole = OneLine(warning, int.MaxValue);
+                return IsLeftOut(whole) || whole.Contains(KeptAsStored, StringComparison.Ordinal);
+            }
 
             public void Add(DefinitionId id, IReadOnlyList<string> warnings)
             {
                 if (warnings.Count == 0) return;
+                foreach (string warning in warnings.Where(IsNote)) notes.Add(Message(id, warning));
                 var own = warnings.Select(w => Message(id, w)).Distinct(StringComparer.Ordinal).ToList();
                 foreach (string message in own)
                     messages[message] = messages.TryGetValue(message, out var known) ? (known.Example, known.Definitions + 1) : (id.ToString(), 1);
                 Definitions++;
-                if (own.Any(m => !IsLeftOut(m))) OfMore++;
+                if (warnings.Any(w => !IsNote(w))) OfMore++;
             }
 
             private static string Message(DefinitionId id, string warning)
@@ -506,9 +532,9 @@ namespace AppRefiner.ProjectSync.Import
                 return name == null ? message : message[(name.Length + 2)..];
             }
 
-            /// <summary>The messages that aren't about values left out first, then the ones most definitions have.</summary>
+            /// <summary>The messages that aren't notes first, then the ones most definitions have.</summary>
             public ProbeFindings Findings => messages.Count == 0 ? ProbeFindings.None : new(messages.Count,
-                messages.OrderBy(m => IsLeftOut(m.Key)).ThenByDescending(m => m.Value.Definitions).ThenBy(m => m.Key, StringComparer.Ordinal).Take(ShownPerKind)
+                messages.OrderBy(m => notes.Contains(m.Key)).ThenByDescending(m => m.Value.Definitions).ThenBy(m => m.Key, StringComparer.Ordinal).Take(ShownPerKind)
                     .Select(m => $"{m.Value.Example}: {m.Key}{(m.Value.Definitions == 1 ? "" : $" (and {m.Value.Definitions - 1:N0} more)")}").ToList());
         }
 
@@ -585,6 +611,7 @@ namespace AppRefiner.ProjectSync.Import
             private static string Saved(CatalogList list)
             {
                 string? column = DefinitionCatalog.Kinds.FirstOrDefault(k => k.Name == list.Kind)?.OpridColumn;
+                if (list.NotInRelease) return "not in this release";
                 if (!list.Read) return "not read";
                 if (column == null) return "not stored, as far as the catalog knows";
                 if (list.OpridUnread != null) return $"NOT KNOWN, {column} couldn't be read";
@@ -603,6 +630,7 @@ namespace AppRefiner.ProjectSync.Import
                     Found = found,
                     Read = list.Read,
                     MissingEntries = list.MissingEntries,
+                    NotInRelease = list.NotInRelease,
                     OpridUnread = list.OpridUnread,
                     LastSaved = lastSaved,
                     ListTime = listTime,

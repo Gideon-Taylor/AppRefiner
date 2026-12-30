@@ -80,7 +80,7 @@ namespace AppRefiner.ProjectSync.Usage
                 ?? throw new ArgumentException($"What uses a {kind} can't be looked up. Kinds: {string.Join(", ", Kinds)}.");
             var problems = new List<string>();
             // One cache for the whole lookup: a page on 200 components has 200 structures built, of the same pages and records.
-            var reads = new UsageReads(dataManager, ImportProbe.RowCap, problems, cancellation, new UsageReadCache());
+            var reads = new UsageReads(dataManager, ImportProbe.RowCap, problems, cancellation, new UsageReadCache(cancellation));
             var (exists, found) = lookup(reads, name.Trim());
             if (exists == false) return new UsageResult(false, Array.Empty<DefinitionUse>(), 0, problems, Array.Empty<UseCount>());
 
@@ -325,9 +325,14 @@ namespace AppRefiner.ProjectSync.Usage
     internal sealed class UsageReadCache
     {
         private readonly Dictionary<string, List<DataRow>> read = new(StringComparer.Ordinal);
+        private readonly CancellationToken cancellation;
+
+        /// <param name="cancellation">Checked before each read: a lookup that was cancelled sends no further query.</param>
+        public UsageReadCache(CancellationToken cancellation = default) => this.cancellation = cancellation;
 
         public List<DataRow> Matching(IDataManager dataManager, string table, IReadOnlyList<string> columns, IReadOnlyList<string> values, int maxRows)
         {
+            cancellation.ThrowIfCancellationRequested();
             string key = string.Join("\u001F", new[] { table.ToUpperInvariant(), maxRows.ToString() }.Concat(columns.Select(c => c.ToUpperInvariant())).Concat(values.Select(v => v.Trim())));
             if (read.TryGetValue(key, out var rows)) return rows;
             rows = UsageReads.Matching(dataManager, table, columns, values, maxRows);

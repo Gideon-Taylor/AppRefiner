@@ -89,18 +89,31 @@ namespace AppRefiner.ProjectSync.Handlers
         /// A file name (a finished path segment) for each of a folder's files, no two the same and none
         /// <paramref name="reserved"/>, case aside (Windows doesn't tell them apart). A name nothing else has is the
         /// file's own; those that clash get the file's id and a dot in front, which is stable whatever order the files
-        /// come in, and the others keep theirs.
+        /// come in, and the others keep theirs. A new name can be one another file has, so this goes on until none
+        /// clash. The end is safe: files that their ids don't tell apart after as many rounds as there are files (one
+        /// id twice with one name) get the id, a number and their own name, by the order they came in.
         /// </summary>
         public static List<(string Id, string Name)> DistinctNames(IReadOnlyList<(string Id, string Name)> files, params string[] reserved)
         {
             var result = files.Select(f => (f.Id, Name: SyncPaths.Segment(f.Name))).ToList();
-            for (int round = 0; round < 4; round++)
-            {
-                var clashing = result.GroupBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
-                    .Where(g => g.Count() > 1 || reserved.Contains(g.Key, StringComparer.OrdinalIgnoreCase))
-                    .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                if (clashing.Count == 0) break;
+            HashSet<string> Clashing() => result.GroupBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1 || reserved.Contains(g.Key, StringComparer.OrdinalIgnoreCase))
+                .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var clashing = Clashing();
+            for (int round = 0; clashing.Count > 0 && round < files.Count + 2; round++, clashing = Clashing())
                 result = result.Select((f, i) => clashing.Contains(f.Name) ? (f.Id, SyncPaths.Segment(f.Id + "." + (round == 0 ? files[i].Name : SyncPaths.Unescape(f.Name)))) : f).ToList();
+            if (clashing.Count == 0) return result;
+
+            // The safe end: the names that don't clash stay, and each of the others takes the first numbered name that is free.
+            var used = result.Where(f => !clashing.Contains(f.Name)).Select(f => f.Name).Concat(reserved).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < result.Count; i++)
+            {
+                if (!clashing.Contains(result[i].Name)) continue;
+                string name;
+                int number = 1;
+                do name = SyncPaths.Segment($"{files[i].Id}.{number++}.{files[i].Name}"); while (!used.Add(name));
+                result[i] = (result[i].Id, name);
             }
             return result;
         }

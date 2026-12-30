@@ -89,6 +89,12 @@ namespace AppRefiner.ProjectSync.Catalog
 
         /// <summary>False: the table wasn't queried (the filter can match none of the kind, or the listing was cancelled first).</summary>
         public bool Read { get; init; } = true;
+
+        /// <summary>
+        /// True: the kind's table isn't in this database's PeopleTools release (PSRECDEFN doesn't list it), so there is
+        /// nothing of the kind. It wasn't queried (<see cref="Read"/> is false), and nothing is missing: not <see cref="Incomplete"/>.
+        /// </summary>
+        public bool NotInRelease { get; init; }
     }
 
     /// <summary>
@@ -293,6 +299,13 @@ namespace AppRefiner.ProjectSync.Catalog
         /// DBTYPE and effective date in one key, a component record field's field and event in one, and an application
         /// class without its <c>OnExecute</c>. Null for a program on a kind of definition sync writes no PeopleCode of. Any
         /// other that gives no entry should have: it throws.
+        /// <para>
+        /// App Engine PeopleCode: a step's program has a row for each effective date of its section, and its file's path
+        /// has no date, so the rows of every date are one entry. <see cref="DefinitionCatalog"/> keeps the one whose
+        /// packed key sorts last: the latest effective date (the date ends the key, as yyyy-MM-dd), also when that date
+        /// is in the future, where App Engine itself runs the latest one that isn't. The programs of the earlier dates
+        /// aren't listed, and aren't in a file.
+        /// </para>
         /// </summary>
         private static CatalogEntry? Program(string[] row)
         {

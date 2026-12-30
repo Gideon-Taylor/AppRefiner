@@ -40,6 +40,15 @@ namespace AppRefiner.ProjectSync.Usage
         public static YamlMap? Read(IDataManager dataManager, string component, string market, List<string> warnings) =>
             Read(dataManager, component, market, warnings, null, null, null);
 
+        /// <summary>The same, for a caller that can be cancelled: no query is sent after it was (OperationCanceledException).</summary>
+        public static YamlMap? Read(IDataManager dataManager, string component, string market, List<string> warnings, CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var structure = Read(dataManager, component, market, warnings, new UsageReadCache(cancellation), null, null);
+            cancellation.ThrowIfCancellationRequested();
+            return structure;
+        }
+
         /// <summary>
         /// <see cref="Read(IDataManager, string, string, List{string})"/> for many components in one go: rows another lookup
         /// has read come from <paramref name="cache"/>. <paramref name="pages"/> and <paramref name="records"/> get the

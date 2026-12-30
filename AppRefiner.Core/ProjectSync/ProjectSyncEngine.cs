@@ -189,6 +189,13 @@ namespace AppRefiner.ProjectSync
             var itemRows = new List<ProjectItemRow>();
             var inProject = new HashSet<string>();
             var noLongerProduced = new List<SyncedFileEntry>();
+            // Each path this sync keeps or writes, as it is spelled, with the definition it is of: a second definition
+            // whose path differs from one of these in case only would be the same file on this disk.
+            var taken = new Dictionary<string, (string Path, string Label)>(StringComparer.OrdinalIgnoreCase);
+            void Take(IEnumerable<string> paths, string label)
+            {
+                foreach (string path in paths) taken.TryAdd(path, (path, label));
+            }
 
             int done = 0;
             foreach (var item in state.Items)
@@ -234,6 +241,7 @@ namespace AppRefiner.ProjectSync
                     changes.Unchanged(DefinitionVersions.ForItem(item)))
                 {
                     manifest.Definitions.Add(previousDef);
+                    Take(previousDef.Files.Select(f => f.Path), label);
                     row.Files = previousDef.Files.Select(f => f.Path).ToList();
                     row.Note = "unchanged since the last sync";
                     report.DefinitionsUnchanged++;
@@ -289,6 +297,21 @@ namespace AppRefiner.ProjectSync
                     row.Note = "not found in the database";
                     continue;
                 }
+
+                // A path that another definition of this sync has in other case: one file on a disk that doesn't tell case
+                // apart, where the second would overwrite the first. The second isn't written, and says so.
+                var sameFile = files.Select(f => (Mine: f.RelativePath, Other: taken.TryGetValue(f.RelativePath, out var other) ? other : default))
+                    .FirstOrDefault(x => x.Other.Path != null && !string.Equals(x.Other.Path, x.Mine, StringComparison.Ordinal));
+                if (sameFile.Mine != null)
+                {
+                    report.Errors.Add($"{label}: its file {sameFile.Mine} differs only in case from {sameFile.Other.Path} of {sameFile.Other.Label}. " +
+                                      "They are one file on this disk, so this definition isn't written: the file holds the other one");
+                    // What an earlier sync wrote for it was that same file, which is the other definition's now.
+                    if (previousDef != null) noLongerProduced.AddRange(previousDef.Files);
+                    row.Note = $"not written: {sameFile.Mine} differs only in case from {sameFile.Other.Path} ({sameFile.Other.Label})";
+                    continue;
+                }
+                Take(files.Select(f => f.RelativePath), label);
 
                 var def = new SyncedDefinition
                 {

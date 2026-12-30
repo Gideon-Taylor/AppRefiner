@@ -21,6 +21,7 @@ namespace AppRefiner.ProjectSync.Catalog
     {
         private readonly Func<CatalogKind, string?, bool, string?, DataTable> range;
         private readonly Func<CatalogKind, int> count;
+        private readonly Func<CatalogKind, bool>? inRelease;
 
         /// <param name="range">
         /// A kind's rows with from &lt;= page column &lt; to (to null: no upper end; from null: no lower end; fromExclusive:
@@ -28,27 +29,29 @@ namespace AppRefiner.ProjectSync.Catalog
         /// then its operator column if it has one.
         /// </param>
         /// <param name="count">How many rows a kind has, under its fixed filter.</param>
-        public DefinitionCatalog(Func<CatalogKind, string?, bool, string?, DataTable> range, Func<CatalogKind, int> count)
+        /// <param name="inRelease">Whether this database's release has a kind's table; null: every kind's.</param>
+        public DefinitionCatalog(Func<CatalogKind, string?, bool, string?, DataTable> range, Func<CatalogKind, int> count, Func<CatalogKind, bool>? inRelease = null)
         {
             this.range = range;
             this.count = count;
+            this.inRelease = inRelease;
         }
 
         /// <summary>The catalog of the database Application Designer is signed in to, read through its SQL proxy.</summary>
-        /// <remarks>A kind whose table the release doesn't have isn't read (<see cref="OptionalTables"/>); its list says so.</remarks>
+        /// <remarks>
+        /// A kind whose table the release doesn't have isn't read (<see cref="OptionalTables"/>): its list is
+        /// <see cref="CatalogList.NotInRelease"/>, not incomplete.
+        /// </remarks>
         public static DefinitionCatalog For(SqlProxyDataManager dataManager) => new(
-            (kind, from, fromExclusive, to) => OptionalTables.Listed(dataManager, kind.Record)
-                ? dataManager.ListCatalogRange(kind, from, fromExclusive, to)
-                : throw new InvalidOperationException($"{kind.Record} isn't in this database: PSRECDEFN doesn't list it"),
-            dataManager.CountCatalog);
+            dataManager.ListCatalogRange, dataManager.CountCatalog, kind => OptionalTables.Listed(dataManager, kind.Record));
 
         /// <summary>The kinds listed, in <see cref="ListAll"/>'s order. See <see cref="CatalogKinds"/> for what is never listed.</summary>
         public static IReadOnlyList<CatalogKind> Kinds => CatalogKinds.All;
 
         /// <summary>
-        /// One kind's definitions that pass the filter. Never throws: a table this PeopleTools release doesn't have, a
-        /// query that fails or a cancelled token give what was listed so far, with <see cref="CatalogList.Incomplete"/>
-        /// saying why.
+        /// One kind's definitions that pass the filter. Never throws: a query that fails or a cancelled token give what
+        /// was listed so far, with <see cref="CatalogList.Incomplete"/> saying why. A table this PeopleTools release
+        /// doesn't have gives an empty list that is <see cref="CatalogList.NotInRelease"/>: nothing is missing from it.
         /// <para>
         /// The filter is tested here on the listed rows, not in the query. When a kind's first read fails with its
         /// operator column, it is read once more without: an operator column the table turns out not to have costs only
@@ -76,6 +79,7 @@ namespace AppRefiner.ProjectSync.Catalog
             if (!test.CanMatch(kind)) return new CatalogList(kind.Name, Array.Empty<CatalogEntry>(), null) { Read = false };
             if (token.IsCancellationRequested)
                 return new CatalogList(kind.Name, Array.Empty<CatalogEntry>(), "it wasn't read: the listing was stopped first") { Read = false };
+            if (inRelease != null && !inRelease(kind)) return new CatalogList(kind.Name, Array.Empty<CatalogEntry>(), null) { Read = false, NotInRelease = true };
 
             string? opridUnread = null;
             var reasons = new List<string>();
@@ -189,7 +193,8 @@ namespace AppRefiner.ProjectSync.Catalog
             }
 
             // Rows to entries. Rows that give one id are one entry: the one whose item's keys sort last, which is the
-            // latest effective date where the item has its date.
+            // latest effective date where the item has its date (an App Engine section, and the PeopleCode of its steps:
+            // the latest date there is, a future one too).
             var entries = new List<CatalogEntry>();
             var places = new Dictionary<DefinitionId, int>();
             int unread = 0, leftOut = 0;

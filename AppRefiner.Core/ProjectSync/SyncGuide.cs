@@ -890,7 +890,9 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   that have it through a subrecord aren't listed (the subrecord is), and for a record the records that include it
   as a subrecord aren't. `notLookedAt` in the answer has the whole list for the kind: check those too, by searching
   the files here or asking the developer. When there are more uses than are listed, `notListed` says of which kinds,
-  and `placementsIncomplete` marks a component where the page may have more places. A use with no `definition` is part of a larger one: read it at its `file`.
+  and `placementsIncomplete` marks a component where the page may have more places. A page's places in a component
+  are worked out once and kept for up to 30 seconds, so a change saved just before may not be in them; when a page is
+  on more components than an answer holds the places of, `answer` says how many are without. A use with no `definition` is part of a larger one: read it at its `file`.
 - `get_component_structure`: a component's buffer (`<COMP>.<MARKET>`): the records and fields at each scroll level
   with the PeopleCode path to each rowset, and its subpages and secondary pages, worked out from its pages in the
   database. component.yaml doesn't have them. Call it before writing PeopleCode that walks the component's rowsets.
