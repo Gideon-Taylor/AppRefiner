@@ -58,7 +58,9 @@ namespace AppRefiner.ProjectSync.Handlers
         /// Where each file of a template goes: its user file name in the template's folder, with
         /// the version's effective date in front when two of the template's files share a name.
         /// A file more than one row names takes the earliest date (then language) of them: the rows are put in
-        /// order first, so that the order the database gives them in decides nothing.
+        /// order first, so that the order the database gives them in decides nothing. Files that would still have one
+        /// path (two files of one version with one name, a stored name that is <c>template.yaml</c> or another's name with
+        /// its date) get their file id in front (<see cref="DistinctNames"/>); every other file keeps its name.
         /// </summary>
         public static Dictionary<string, string> TemplateFilePaths(IDataManager dataManager, string template)
         {
@@ -73,9 +75,33 @@ namespace AppRefiner.ProjectSync.Handlers
             var names = entries.Select(e => (e.FileId, e.EffDt, Name: FileName(dataManager, e.FileId) ?? e.FileId)).ToList();
             var duplicated = names.GroupBy(n => n.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var named = new List<(string Id, string Name)>();
             foreach (var n in names)
-                result.TryAdd(n.FileId, SyncPaths.Relative(Root, "templates", template, duplicated.Contains(n.Name) ? $"{n.EffDt}.{n.Name}" : n.Name));
+                if (!named.Any(x => x.Id.Equals(n.FileId, StringComparison.OrdinalIgnoreCase)))
+                    named.Add((n.FileId, duplicated.Contains(n.Name) ? $"{n.EffDt}.{n.Name}" : n.Name));
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (id, name) in DistinctNames(named, TemplateFileName))
+                result[id] = SyncPaths.Path(Root, "templates", SyncPaths.Segment(template), name);
+            return result;
+        }
+
+        /// <summary>
+        /// A file name (a finished path segment) for each of a folder's files, no two the same and none
+        /// <paramref name="reserved"/>, case aside (Windows doesn't tell them apart). A name nothing else has is the
+        /// file's own; those that clash get the file's id and a dot in front, which is stable whatever order the files
+        /// come in, and the others keep theirs.
+        /// </summary>
+        public static List<(string Id, string Name)> DistinctNames(IReadOnlyList<(string Id, string Name)> files, params string[] reserved)
+        {
+            var result = files.Select(f => (f.Id, Name: SyncPaths.Segment(f.Name))).ToList();
+            for (int round = 0; round < 4; round++)
+            {
+                var clashing = result.GroupBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+                    .Where(g => g.Count() > 1 || reserved.Contains(g.Key, StringComparer.OrdinalIgnoreCase))
+                    .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (clashing.Count == 0) break;
+                result = result.Select((f, i) => clashing.Contains(f.Name) ? (f.Id, SyncPaths.Segment(f.Id + "." + (round == 0 ? files[i].Name : SyncPaths.Unescape(f.Name)))) : f).ToList();
+            }
             return result;
         }
 
@@ -392,16 +418,24 @@ namespace AppRefiner.ProjectSync.Handlers
             string dir = BipLayout.DataSourceDir(keys.Type, keys.Id, keys.Oprid);
             var files = new List<SyncFile>();
 
-            string? Attached(string table, string column)
+            // The schema and the sample data: each table's rows in chunk order, then by file name (the table's other key),
+            // so the name is the first chunk's whichever row the database gives first.
+            var attached = new List<(string Id, string Name, List<DataRow> Rows)>();
+            foreach (var (id, table, column) in new[] { ("schema", "PSXPSCHEMAFLMN", "SCHEMAFILE"), ("sample_data", "PSXPSMPLDTMN", "SAMPLEDATFILE") })
             {
-                // In chunk order: the file's name is the first chunk's, whichever row the database gives first.
-                var rows = BipLayout.All(dataManager, table, KeyColumns, KeyValuesOf(keys)).OrderBy(r => DbValue.Int(r, "FILE_SEQ")).ToList();
-                if (rows.Count == 0) return null;
+                var rows = BipLayout.All(dataManager, table, KeyColumns, KeyValuesOf(keys))
+                    .OrderBy(r => DbValue.Int(r, "FILE_SEQ")).ThenBy(r => DbValue.Text(r, "ATTACHSYSFILENAME"), StringComparer.Ordinal).ToList();
+                if (rows.Count == 0) continue;
                 string name = DbValue.Text(rows[0], "ATTACHSYSFILENAME") is { Length: > 0 } n ? n : DbValue.Text(d, column);
-                if (name.Length == 0) return null;
-                string path = SyncPaths.Path(dir, SyncPaths.Segment(name));
-                files.Add(SyncFile.Binary(path, BipLayout.AttachmentBytes(rows)));
-                return path;
+                if (name.Length > 0) attached.Add((id, name, rows));
+            }
+            // Both are named by a stored name: when they'd have one path, or data_source.yaml's, each says which it is in front.
+            var names = BipLayout.DistinctNames(attached.Select(a => (a.Id, a.Name)).ToList(), BipLayout.DataSourceFileName);
+            var paths = new Dictionary<string, string>();
+            for (int i = 0; i < attached.Count; i++)
+            {
+                paths[attached[i].Id] = SyncPaths.Path(dir, names[i].Name);
+                files.Add(SyncFile.Binary(paths[attached[i].Id], BipLayout.AttachmentBytes(attached[i].Rows)));
             }
 
             var doc = new YamlMap()
@@ -413,8 +447,8 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("query", keys.Type == "QRY" ? keys.Id : null)
                 .Set("connected_query", keys.Type == "CQR" ? keys.Id : null)
                 .Set("owner_id", DbValue.Text(d, "OBJECTOWNERID"))
-                .Set("schema_file", Attached("PSXPSCHEMAFLMN", "SCHEMAFILE"))
-                .Set("sample_data_file", Attached("PSXPSMPLDTMN", "SAMPLEDATFILE"));
+                .Set("schema_file", paths.GetValueOrDefault("schema"))
+                .Set("sample_data_file", paths.GetValueOrDefault("sample_data"));
             string yaml =
                 "# Generated by AppRefiner project sync from the BI Publisher data source (PSXPDATASRC), with its schema and sample data beside it.\n" +
                 SyncYaml.Serializer.Serialize(doc);

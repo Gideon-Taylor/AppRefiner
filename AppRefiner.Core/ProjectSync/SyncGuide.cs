@@ -92,8 +92,8 @@ longer name, so code that refers to one has to be rewritten.
 | `access_groups/<GROUP>.yaml` | Query access group: its description. Not in the file: the trees it is in and who is granted it (`find_usages` `access_group:<GROUP>` lists both). It is applied (see "Query access") |
 | `tree_structures/<STRUCTURE>.yaml` | Tree structure: the records and pages for its levels, nodes and details |
 | `bi_publisher/reports/<REPORT>.yaml` | BI Publisher report definition: data source, templates, output formats, bursting, viewers |
-| `bi_publisher/templates/<TEMPLATE>/template.yaml` | BI Publisher template: settings and its effective-dated versions; each version's file (`.rtf`, `.xsl`, `.pdf`...) is beside it, exactly as stored |
-| `bi_publisher/data_sources/<TYPE>/<DATA_SOURCE>[.<OWNER>]/data_source.yaml` | BI Publisher data source (a query, connected query or XML file) with its schema and sample data files beside it |
+| `bi_publisher/templates/<TEMPLATE>/template.yaml` | BI Publisher template: settings and its effective-dated versions; each version's file (`.rtf`, `.xsl`, `.pdf`...) is beside it, exactly as stored, at the path the version gives: its stored name, with the version's date in front when two of the template's files have that name, and its file id too when they'd still have one path |
+| `bi_publisher/data_sources/<TYPE>/<DATA_SOURCE>[.<OWNER>]/data_source.yaml` | BI Publisher data source (a query, connected query or XML file) with its schema and sample data files beside it, at the paths it gives (`schema.` or `sample_data.` in front of a name both have) |
 | `bi_publisher/files/<FILE_ID>/<FILE_NAME>` | BI Publisher file no template uses, exactly as stored |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml` | Portal registry folder, nested under its parent folders |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml` | Content reference, in its folder, with its security and attributes |

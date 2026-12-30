@@ -22,8 +22,10 @@ It fails when
 
 - a handler is registered that has no row here, or a row here has no handler;
 - a handler reads a table its row doesn't list, or reads a listed table by a key that isn't the definition's own;
-- a statement the SQL proxy data manager sends names a table, joined ones included, that the row doesn't list, binds
-  a column the row doesn't give as a key, or binds a value that isn't the definition's own or a name its rows give;
+- a statement the SQL proxy data manager sends names a table, joined ones included, that the row doesn't list, has a
+  table that isn't written `%Table(...)`, binds a column the row doesn't give as a key, binds a value that isn't the
+  definition's own or a name its rows give, or binds one the test can't give a column (it reads `=`, `<>`, `<`, `>`,
+  `<=`, `>=`, `LIKE` and `IN` lists);
 - a row lists a table no export reads;
 - a file changes when every row that isn't the definition's own is changed, or when the database returns its rows in
   another order, or between two exports of the same data;
@@ -154,7 +156,17 @@ Fixed with this audit:
   returned first, and two files could be given one path. The rows are put in order (date, then file id) first, so the
   file takes the earliest date.
 - **BI Publisher file: which template's folder.** A file two templates use went with whichever row the database returned
-  first. It goes with the first template by name.
+  first. It goes with the template that names it as a template file, else as a map file, a schema, an XSLT, a
+  translation, in that order; among several that name it the same way, the first by name.
+- **BI Publisher template: two files, one path.** One version names up to four files (template, map, schema, XSLT) and
+  all have that version's date, so two of them with one stored name were both written as `<date>.<name>` and one was
+  lost; so was a file whose stored name is `template.yaml`, or is another file's name with its date. Names are now
+  compared without regard to case (Windows doesn't tell them apart) once they are made, and the files that would still
+  share a path, and only those, get their file id in front: `<FILEID>.<date>.<name>`. `template.yaml`, the file's own
+  path and the path mapping all come from the one function, so they agree.
+- **BI Publisher data source: schema and sample of one name.** The two attached files are named by their stored names;
+  with one name, or the name `data_source.yaml`, one was lost. Those that clash get `schema.` or `sample_data.` in
+  front. A data source's attachment rows are in the order of chunk, then file name.
 - **BI Publisher report: `template_control`.** Ordered by the control value only; rows with one value are now in the
   order of template and language.
 - **BI Publisher data source: the attached file's name.** Taken from whichever chunk row came first; it is the first
@@ -192,8 +204,10 @@ Open:
 4. **BI Publisher file: the path.** A file used by a template is written in that template's folder
    (`PSXPTMPLFILEDEF`, `PSXPTMPLTRINFO`, by the file's id), with the version's effective date in front when another file
    of the template has the same name. Its content is its own; its path changes when the template stops using it, or when
-   another of the template's files takes or gives up its name. A file two templates use is in the folder of the first
-   by name. Left as it is, for the reason in 3.
+   another of the template's files takes or gives up its name. A file two templates use is in one folder only (which
+   one: see the fixed findings), and the other template's `template.yaml` still gives a path in its own folder, where
+   nothing is written. To give the real path a template would have to read the other templates that use each of its
+   files. Left as it is, for the reason in 3.
 5. **Record: `tablespace` differs between data managers.** A record with no tablespace row for all platforms has one
    for each platform. The direct Oracle connection takes Oracle's row, the direct SQL Server connection SQL Server's,
    and the SQL proxy, which doesn't know the platform, the first by platform code. The same record can give two files.
@@ -235,23 +249,27 @@ Kept on purpose, and not exceptions:
 
 Stored values that are real content and aren't in any file yet, so a change to them doesn't show in a diff.
 
-Tables a handler reads and writes nothing of. The test works this list out from the handlers (for a table-by-table
-handler, the tables its format never asks for or reads no column of; for the others, the tables whose rows can change
-without a file changing) and fails when it isn't the one here:
+Tables a handler reads and writes nothing of. The test works this list out from the handlers and fails when it isn't
+the one here: a table is on it when the handler's format never asks for it, or when every value in the definition's
+rows of it can change (the keys, and the columns rows are picked by, apart) without a file changing. A column a format
+marks as left out on purpose counts as not written.
 
 | Handler | Read and not written | What they are |
 |---|---|---|
 | `App Engine Section` | `PSAEAPPLDEFN`, `PSAEAPPLSTATE`, `PSAEAPPLTEMPTBL`, `PSPCMPROG` | the program's own rows, which are in `program.yaml`, and the list of its PeopleCode programs: not a gap, read because the program is read whole |
 | `Connected Query` | `PSCONQRSDEFNLAN`, `PSCONQRSXFORM` | language rows and XSLT: the file says only that there are some (`has:`) |
+| `Document` | `PSDOCSCMADFN`, `PSLSDEPDEFN` | the stored schema's target location and publisher (the schema itself is written); a dependency's description and owner (the documents depended on are written, from another table) |
 | `HTML` | `PSCONTDEFN` | the HTML object's description and other properties; the file is the content alone |
 | `IB Queue` | `PSQUEUEOVRD` | a queue's overrides |
+| `Menu` | `PSXFERITEM` | a menu's transfer items: lost |
 | `Message` | `PSMSGNRSCHEMA`, `PSMSGPARTS`, `PSMSGSCHEMA` | a container message's parts, and the schemas stored with the message |
-| `Portal Registry Entry` | `PSPRSMHIDDEN`, `PSPRSMHPASGPGLT`, `PSPRSMNAVINFO` | where an entry is hidden, its homepage pagelet assignments, and its navigation rows |
+| `Portal Registry Entry` | `PSPRSMHIDDEN`, `PSPRSMHPASGPGLT`, `PSPRSMNAVINFO`, `PSPRSMSYSATTR` | where an entry is hidden, its homepage pagelet assignments, and its navigation rows: lost. `PSPRSMSYSATTR` has the system attributes' names only, and they are written with their values from `PSPRSMSYSATTRVL`: not a gap |
 | `Process Definition` | `PRCSDEFNCOND`, `PRCSDEFNMETA`, `PRCSDEFNURL`, `PRCSDEFNURLKEY`, `PRCSDEFNXFER` | a process's conditions, metadata, URL with its keys, and page transfer |
 | `Query` | `PSQRYBINDLANG`, `PSQRYDEFNLANG`, `PSQRYFIELDDEP`, `PSQRYFIELDLANG`, `PSQRYHDFTTEXT`, `PSQRYXFORM` | language rows, field dependencies, header and footer text, XSLT: the file says only that there are some (`has:`) |
 | `Search Category` | `PSPTSF_FACET_DT` | facet details |
 | `Search Definition` | `PSPTSF_GN_DCATR`, `PSPTSF_GN_DSMAP`, `PSPTSF_GN_DSPRC` | generic data source attributes, mapping and process |
-| `Service Operation` | `PSIBRTNGSUBDEFN`, `PSOPRURIDATA`, `PSOPRVDCONTTYPE`, `PSOPRVERQUEPARM` | routing sub-definitions, REST URI data, a version's content types and queue parameters |
+| `Service Operation` | `PSIBRTNGSUBDEFN`, `PSOPERATIONAE`, `PSOPERATIONCI`, `PSOPERATIONDMS`, `PSOPRURIDATA`, `PSOPRVDCONTTYPE`, `PSOPRVERQUEPARM` | real content, lost: an operation's App Engine, component interface and Data Mover rows (`PSOPERATIONAE`, `PSOPERATIONCI`, `PSOPERATIONDMS`); routing sub-definitions, REST URI data, a version's content types and queue parameters |
+| `Style Sheet` | `PSCONTDEFN` | a free form style sheet's description and other properties; the file is the content alone |
 
 Sync says so when it happens: a table-by-table handler and an App Engine section give a warning naming the tables and
 columns of the definition that have a value and aren't in its file, and a query and a connected query one naming what
