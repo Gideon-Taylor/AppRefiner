@@ -382,7 +382,7 @@ namespace AppRefiner.Database
             string columns = string.Join(", ", keyColumns);
             return Query($"SELECT DISTINCT {columns} FROM %Table({table}) WHERE {keyColumns[0]} LIKE :1 ORDER BY {columns}",
                 new[] { S(prefix.ToUpperInvariant() + "%") }, MultiChunkMaxRows,
-                keyColumns.Select((column, i) => (column, i == 0 && prefix.Trim().Length > 0 ? prefix : null)).ToArray());
+                (keyColumns[0], prefix.Trim().Length > 0 ? prefix : null));
         }
 
         /// <summary>
