@@ -10,7 +10,7 @@ using T = AppRefiner.ProjectSync.ProjectObjectType;
 
 namespace AppRefiner.ProjectSync.Import
 {
-    /// <summary>One kind of definition Snapshot Project and Restore Snapshot (AppRefiner Code Assist, debug) list and export. The first key column is the name prefixes apply to.</summary>
+    /// <summary>One kind of definition in <see cref="ImportProbe.Types"/>, to list and export. The first key column is the name prefixes apply to.</summary>
     /// <param name="Include">Whether a listed row (its key values) is one to export.</param>
     public sealed record ProbeType(string Name, string Table, IReadOnlyList<string> KeyColumns,
         Func<string[], bool> Include, Func<string[], IDataManager, IReadOnlyList<SyncFile>> Export);
@@ -35,6 +35,8 @@ namespace AppRefiner.ProjectSync.Import
         /// <summary>Whether who last saved each definition is known, in words.</summary>
         public string LastSaved { get; init; } = "known";
         public TimeSpan ListTime { get; init; }
+        /// <summary>As <see cref="CatalogList.AlreadyListed"/>; not in <see cref="Found"/>.</summary>
+        public int AlreadyListed { get; init; }
         /// <summary>The object types found, when there is more than one.</summary>
         public IReadOnlyList<ProbeTypeCount> Types { get; init; } = Array.Empty<ProbeTypeCount>();
 
@@ -44,6 +46,11 @@ namespace AppRefiner.ProjectSync.Import
         /// <summary>Listed, but the export found nothing.</summary>
         public ProbeFindings Empty { get; init; } = ProbeFindings.None;
         public ProbeFindings Failures { get; init; } = ProbeFindings.None;
+        /// <summary>The handlers' warnings from the first exports: each different message once, with an example and how many more have it.</summary>
+        public ProbeFindings Warnings { get; init; } = ProbeFindings.None;
+        public int WarnedDefinitions { get; init; }
+        /// <summary>Those of them with a warning about more than stored values the file leaves out: it may be incomplete.</summary>
+        public int WarnedOfMore { get; init; }
         /// <summary>The kind was left after <see cref="ImportProbe.FailuresToGiveUp"/> failed reads in a row, <see cref="NotTried"/> short of the end.</summary>
         public bool GaveUp { get; init; }
         public int NotTried { get; init; }
@@ -93,7 +100,7 @@ namespace AppRefiner.ProjectSync.Import
         private static ProbeType Named(string name, string table, string key, Func<string, IDataManager, IReadOnlyList<SyncFile>> export) =>
             new(name, table, new[] { key }, _ => true, (k, dm) => export(k[0], dm));
 
-        /// <summary>The kinds Snapshot Project and Restore Snapshot look for definitions in. The probe itself lists the catalog's.</summary>
+        /// <summary>Six kinds to list by prefix. Used outside this repository; the probe itself lists the catalog's kinds.</summary>
         public static IReadOnlyList<ProbeType> Types { get; } = new[]
         {
             Named("Record", "PSRECDEFN", "RECNAME", RecordSyncHandler.ExportRecord),
@@ -187,14 +194,20 @@ namespace AppRefiner.ProjectSync.Import
                 try
                 {
                     var handler = handlers.FirstOrDefault(h => h.CanHandle(entry.Item)) ?? throw new InvalidOperationException("no handler exports it");
-                    IReadOnlyList<SyncFile> Read()
+                    (IReadOnlyList<SyncFile> Files, IReadOnlyList<string> Warnings) Read()
                     {
-                        var read = handler.Export(entry.Item, dataManager);
-                        handler.TakeWarnings(); // or a handler would keep them
-                        return read;
+                        try
+                        {
+                            return (handler.Export(entry.Item, dataManager), handler.TakeWarnings());
+                        }
+                        catch
+                        {
+                            handler.TakeWarnings(); // or the handler would give them with the next definition's
+                            throw;
+                        }
                     }
 
-                    files = Read();
+                    (files, var warnings) = Read();
                     long bytes = files.Sum(f => (long)f.ToBytes().Length);
                     var took = clock.Elapsed;
                     failedInARow = 0;
@@ -202,6 +215,7 @@ namespace AppRefiner.ProjectSync.Import
                     // Good reads only: one that fails at once would make the rest look quick.
                     tally.ExportTime += took;
                     tally.Bytes += bytes;
+                    tally.Warnings.Add(entry.Id, warnings);
                     if (files.Count == 0)
                     {
                         tally.Empty.Add(() => entry.Id.ToString());
@@ -217,7 +231,7 @@ namespace AppRefiner.ProjectSync.Import
                         IReadOnlyList<SyncFile> again;
                         try
                         {
-                            again = Read();
+                            again = Read().Files;
                         }
                         catch (Exception ex)
                         {
@@ -344,6 +358,7 @@ namespace AppRefiner.ProjectSync.Import
             Line("Definitions found", $"{results.Sum(r => (long)r.Found):N0}");
             Line("Exported", $"{results.Sum(r => (long)r.Exported):N0} of {results.Sum(r => (long)r.ToExport):N0} chosen{(empty == 0 ? "" : $" (listed, but nothing to export: {empty:N0})")}");
             Line("Failed", $"{results.Sum(r => (long)r.Failures.Count):N0}");
+            Line("Warnings", $"{results.Sum(r => (long)r.WarnedDefinitions):N0} definitions, {results.Sum(r => (long)r.WarnedOfMore):N0} of them about more than stored values the file leaves out");
             var left = results.Where(r => r.GaveUp).Select(r => r.Kind).ToList();
             if (left.Count > 0) Line("Gave up on", $"{string.Join(", ", left)} ({FailuresToGiveUp} failed reads in a row)");
             Line("Mismatches", $"{results.Sum(r => (long)r.Mismatches.Count):N0} (files whose path isn't the listed definition)");
@@ -376,6 +391,7 @@ namespace AppRefiner.ProjectSync.Import
                 text.Append($"{r.Found:N0} found, listed in {r.ListTime.TotalSeconds:F1} s\r\n");
                 if (r.MissingEntries != null) text.Append("  INCOMPLETE LIST: the reason is at the end\r\n");
                 text.Append($"  who last saved it: {r.LastSaved}\r\n");
+                if (r.AlreadyListed > 0) text.Append($"  {r.AlreadyListed:N0} left out: an earlier kind listed the same definition (expected for a style sheet in both of its tables)\r\n");
                 foreach (var type in r.Types) text.Append($"  {type.Type}: {type.Found:N0} found, {type.Exported:N0} exported\r\n");
                 if (r.Found == 0) continue;
                 if (good + r.Failures.Count == 0)
@@ -391,6 +407,7 @@ namespace AppRefiner.ProjectSync.Import
                 if (r.SectionsChecked > 0) text.Append($"  sections of the exported programs not in the App Engine Section list: {r.UnlistedSections.Count:N0} of {r.SectionsChecked:N0}\r\n");
                 Findings("FAILED", r.Failures);
                 Findings("NOTHING TO EXPORT", r.Empty);
+                Findings("WARNING", r.Warnings, $"{r.WarnedDefinitions:N0} definitions, {r.Warnings.Count:N0} different messages");
                 Findings("MISMATCH", r.Mismatches);
                 Findings("SHARED PATH", r.SharedPaths);
                 Findings("CASE-ONLY COLLISION", r.CaseCollisions);
@@ -409,10 +426,10 @@ namespace AppRefiner.ProjectSync.Import
             AtTheEnd("WHO LAST SAVED IT COULDN'T BE READ (nothing is missing from a list because of this)", noOperator, r => r.OpridUnread);
             return text.ToString();
 
-            void Findings(string label, ProbeFindings findings)
+            void Findings(string label, ProbeFindings findings, string? count = null)
             {
                 if (findings.Count == 0) return;
-                text.Append($"  {label}: {findings.Count:N0}{(findings.Count > findings.Shown.Count ? $", the first {findings.Shown.Count}" : "")}\r\n");
+                text.Append($"  {label}: {count ?? findings.Count.ToString("N0")}{(findings.Count > findings.Shown.Count ? $", the first {findings.Shown.Count}" : "")}\r\n");
                 foreach (string shown in findings.Shown) text.Append($"    {shown}\r\n");
             }
         }
@@ -433,6 +450,47 @@ namespace AppRefiner.ProjectSync.Import
             }
 
             public ProbeFindings Findings => count == 0 ? ProbeFindings.None : new(count, shown.ToList());
+        }
+
+        /// <summary>
+        /// A kind's warnings. The same message (without the definition's own name in front) is kept once, with the first
+        /// definition that has it and how many do: values a format doesn't use are on many definitions.
+        /// </summary>
+        private sealed class WarningCounter
+        {
+            // How DefinitionRows and AppEngineFormats end a note on stored values their format doesn't use.
+            private const string LeftOut = " not in the file";
+
+            private readonly Dictionary<string, (string Example, int Definitions)> messages = new(StringComparer.Ordinal);
+
+            public int Definitions { get; private set; }
+            public int OfMore { get; private set; }
+
+            private static bool IsLeftOut(string message) => message.EndsWith(LeftOut, StringComparison.Ordinal);
+
+            public void Add(DefinitionId id, IReadOnlyList<string> warnings)
+            {
+                if (warnings.Count == 0) return;
+                var own = warnings.Select(w => Message(id, w)).Distinct(StringComparer.Ordinal).ToList();
+                foreach (string message in own)
+                    messages[message] = messages.TryGetValue(message, out var known) ? (known.Example, known.Definitions + 1) : (id.ToString(), 1);
+                Definitions++;
+                if (own.Any(m => !IsLeftOut(m))) OfMore++;
+            }
+
+            private static string Message(DefinitionId id, string warning)
+            {
+                string message = OneLine(warning);
+                // How many rows a table has is different for each definition.
+                if (IsLeftOut(message)) return System.Text.RegularExpressions.Regex.Replace(message, @": \d+ row\(s\)", ": row(s)");
+                string? name = id.Keys.FirstOrDefault(k => k.Length > 0 && message.StartsWith(k + ": ", StringComparison.Ordinal));
+                return name == null ? message : message[(name.Length + 2)..];
+            }
+
+            /// <summary>The messages that aren't about values left out first, then the ones most definitions have.</summary>
+            public ProbeFindings Findings => messages.Count == 0 ? ProbeFindings.None : new(messages.Count,
+                messages.OrderBy(m => IsLeftOut(m.Key)).ThenByDescending(m => m.Value.Definitions).ThenBy(m => m.Key, StringComparer.Ordinal).Take(ShownPerKind)
+                    .Select(m => $"{m.Value.Example}: {m.Key}{(m.Value.Definitions == 1 ? "" : $" (and {m.Value.Definitions - 1:N0} more)")}").ToList());
         }
 
         /// <summary>Every path written so far and the first definition that wrote it.</summary>
@@ -488,6 +546,7 @@ namespace AppRefiner.ProjectSync.Import
             public TimeSpan ExportTime;
             public int ComparedTwice, SectionsChecked;
             public readonly Counter Failures = new(), Empty = new(), Mismatches = new(), SharedPaths = new(), Unstable = new(), UnlistedSections = new();
+            public readonly WarningCounter Warnings = new();
             public readonly HashSet<string> CaseVariants = new(StringComparer.Ordinal);
 
             public void Export(CatalogEntry entry)
@@ -528,11 +587,15 @@ namespace AppRefiner.ProjectSync.Import
                     OpridUnread = list.OpridUnread,
                     LastSaved = lastSaved,
                     ListTime = listTime,
+                    AlreadyListed = list.AlreadyListed,
                     Types = types.Count < 2 ? Array.Empty<ProbeTypeCount>() : types.Select(t => new ProbeTypeCount(t.Name, t.Found, exportedByType.GetValueOrDefault(t.Type))).ToList(),
                     ToExport = toExport,
                     Exported = exported,
                     Empty = Empty.Findings,
                     Failures = Failures.Findings,
+                    Warnings = Warnings.Findings,
+                    WarnedDefinitions = Warnings.Definitions,
+                    WarnedOfMore = Warnings.OfMore,
                     GaveUp = GaveUp,
                     NotTried = toExport - Tried,
                     Bytes = Bytes,

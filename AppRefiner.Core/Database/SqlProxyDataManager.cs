@@ -338,7 +338,7 @@ namespace AppRefiner.Database
             return (maxSecond, changed);
         }
 
-        // DEBUG-ONLY: source control experiment (Snapshot Project, Restore Snapshot). See docs/debug-only-code.md.
+        // DEBUG-ONLY: source control experiment, used outside this repository. See docs/debug-only-code.md.
         /// <summary>
         /// The key values of a PeopleTools record's rows whose first key column starts with <paramref name="prefix"/>
         /// (LIKE, so _ and % in it match more: check again), at most the proxy's row limit. Upper-cased, as definition names are.

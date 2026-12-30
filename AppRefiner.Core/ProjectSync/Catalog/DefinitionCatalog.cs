@@ -248,7 +248,8 @@ namespace AppRefiner.ProjectSync.Catalog
 
         /// <summary>
         /// Every kind's list, in <see cref="Kinds"/>' order, read as it is asked for. An id is listed once: where two kinds
-        /// have it (a style sheet in both of its tables), the second leaves it out. A kind that can't be listed doesn't stop
+        /// have it (a style sheet in both of its tables), the second leaves it out and counts it
+        /// (<see cref="CatalogList.AlreadyListed"/>). A kind that can't be listed doesn't stop
         /// the others. Once the token is cancelled the kinds not read yet come back empty, with
         /// <see cref="CatalogList.Incomplete"/> saying so: there is always a list for every kind.
         /// </summary>
@@ -259,7 +260,7 @@ namespace AppRefiner.ProjectSync.Catalog
             {
                 var list = List(kind, filter, progress, token);
                 var fresh = list.Entries.Where(e => listed.Add(e.Id)).ToList();
-                yield return fresh.Count == list.Entries.Count ? list : list with { Entries = fresh };
+                yield return fresh.Count == list.Entries.Count ? list : list with { Entries = fresh, AlreadyListed = list.Entries.Count - fresh.Count };
             }
         }
 

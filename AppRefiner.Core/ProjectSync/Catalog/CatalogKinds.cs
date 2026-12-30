@@ -64,6 +64,9 @@ namespace AppRefiner.ProjectSync.Catalog
         /// <summary>The part of <see cref="Incomplete"/> that means only that the operator column couldn't be read, or null.</summary>
         public string? OpridUnread { get; init; }
 
+        /// <summary>From <see cref="DefinitionCatalog.ListAll"/>: how many of the kind's definitions were left out because an earlier kind listed them.</summary>
+        public int AlreadyListed { get; init; }
+
         /// <summary>False: the table wasn't queried (the filter can match none of the kind, or the listing was cancelled first).</summary>
         public bool Read { get; init; } = true;
     }
