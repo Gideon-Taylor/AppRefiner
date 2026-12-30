@@ -314,6 +314,8 @@ namespace AppRefiner.ProjectSync
                 report.DefinitionsSynced++;
             }
 
+            report.Warnings.AddRange(OptionalTables.TakeWarnings(dataManager));
+
             // Once every definition is known: names that used to share a file don't now, and the one whose name it is keeps it.
             var produced = new HashSet<string>(manifest.Definitions.SelectMany(d => d.Files).Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
             foreach (var stale in noLongerProduced.Where(f => !produced.Contains(f.Path)).DistinctBy(f => f.Path, StringComparer.OrdinalIgnoreCase))

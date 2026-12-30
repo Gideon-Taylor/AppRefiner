@@ -308,9 +308,11 @@ namespace AppRefiner.ProjectSync
         public static Dictionary<string, int> Current(IDataManager dataManager, List<string> warnings)
         {
             var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            // One query for nearly all of them. If it fails, the tables are read without asking for each.
+            bool canAsk = OptionalTables.LookUp(dataManager, AllSources.Where(s => s != Records && s.UpdateColumn == null).Select(s => s.Table), "VERSION");
             foreach (var source in AllSources)
             {
-                if (!InRelease(dataManager, source)) continue;
+                if (canAsk && !InRelease(dataManager, source)) continue;
                 try
                 {
                     result[source.Table] = source.Read(dataManager, int.MaxValue, 0).Max;

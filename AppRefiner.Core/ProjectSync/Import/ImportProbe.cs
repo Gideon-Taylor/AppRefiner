@@ -205,7 +205,8 @@ namespace AppRefiner.ProjectSync.Import
                     {
                         try
                         {
-                            return (handler.Export(entry.Item, dataManager), handler.TakeWarnings());
+                            var exported = handler.Export(entry.Item, dataManager);
+                            return (exported, handler.TakeWarnings().Concat(OptionalTables.TakeWarnings(dataManager)).ToList());
                         }
                         catch
                         {

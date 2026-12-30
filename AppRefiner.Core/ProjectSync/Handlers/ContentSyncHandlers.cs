@@ -129,7 +129,7 @@ namespace AppRefiner.ProjectSync.Handlers
         /// <summary>The PSSTYLSHEETDEFN row of a standard or sub style sheet (free-form ones are content), or null.</summary>
         private static DataRow? StandardStyleSheet(IDataManager dataManager, string name)
         {
-            if (!OptionalTables.Listed(dataManager, "PSSTYLSHEETDEFN")) return null;
+            if (!OptionalTables.ListedForFiles(dataManager, "PSSTYLSHEETDEFN")) return null;
             try
             {
                 var rows = dataManager.QueryRecordRows("PSSTYLSHEETDEFN", string.Empty, new[] { "STYLESHEETNAME" }, new[] { name }, 1);

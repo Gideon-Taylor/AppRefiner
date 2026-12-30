@@ -313,7 +313,7 @@ namespace AppRefiner.ProjectSync.Handlers
                     foreach (string table in tables)
                     {
                         // A table this PeopleTools release doesn't have holds no rows for any query.
-                        if (!OptionalTables.Listed(dataManager, table)) continue;
+                        if (!OptionalTables.ListedForFiles(dataManager, table)) continue;
                         try
                         {
                             if (dataManager.QueryRecordRows(table, string.Empty, new[] { "OPRID", "QRYNAME" }, new[] { oprid, name }, 1).Rows.Count == 0) continue;
