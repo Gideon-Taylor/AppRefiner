@@ -65,8 +65,8 @@ namespace AppRefiner.Database.Models
             // Every effective date each variant has, in the detail rows or on its steps (only the latest is read).
             var effectiveDates = sectionDetails.Rows.Cast<DataRow>().Concat(stepRows)
                 .GroupBy(SectionKey)
-                .ToDictionary(g => g.Key, g => g.Select(r => DbValue.Date(r, "EFFDT")).Where(d => d.Length > 0).Distinct(StringComparer.Ordinal).Count(),
-                    StringComparer.Ordinal);
+                .ToDictionary(g => g.Key, g => g.Select(r => DbValue.Date(r, "EFFDT")).Where(d => d.Length > 0).Distinct(StringComparer.Ordinal)
+                    .OrderBy(d => d, StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
             var variantKeys = new SortedSet<string>(StringComparer.Ordinal);
             foreach (var key in detailRows.Keys) variantKeys.Add(key);
             foreach (var key in latestStepDate.Keys) variantKeys.Add(key);
@@ -97,7 +97,8 @@ namespace AppRefiner.Database.Models
                     Market = parts[1],
                     DbType = parts[2],
                     EffDt = effDt,
-                    EffectiveDateCount = effectiveDates.TryGetValue(key, out int dates) ? dates : 0,
+                    EffectiveDateCount = effectiveDates.TryGetValue(key, out var dates) ? dates.Count : 0,
+                    EffectiveDates = dates ?? new List<string>(),
                     Properties = properties,
                 };
                 program.Sections.Add(section);
@@ -161,6 +162,8 @@ namespace AppRefiner.Database.Models
         public string EffDt { get; init; } = string.Empty;
         /// <summary>How many effective dates the database has for this section, market and platform; only <see cref="EffDt"/> (the latest) is read.</summary>
         public int EffectiveDateCount { get; init; }
+        /// <summary>Those effective dates (yyyy-MM-dd), oldest first: the ones in the variant's detail rows and on its steps.</summary>
+        public List<string> EffectiveDates { get; init; } = new();
         public SortedDictionary<string, string> Properties { get; init; } = new(StringComparer.Ordinal);
         public List<AeStep> Steps { get; } = new();
     }
