@@ -153,9 +153,10 @@ namespace AppRefiner.ProjectSync.Handlers
             return rows.Where(r => Names(r, name)).ToList();
         }
 
-        /// <summary>Whether the definition has a row in <paramref name="table"/>; a read that fails is warned about and counts as none.</summary>
+        /// <summary>Whether the definition has a row in <paramref name="table"/>; a table the release doesn't have has none, and a read that fails is warned about and counts as none.</summary>
         private bool HasRows(IDataManager dataManager, string table, string name)
         {
+            if (!OptionalTables.Listed(dataManager, table)) return false;
             try
             {
                 return dataManager.QueryRecordRows(table, string.Empty, new[] { "OPRID", "CONQRSNAME" }, new[] { " ", name }, 1)

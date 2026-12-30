@@ -35,7 +35,12 @@ namespace AppRefiner.ProjectSync.Catalog
         }
 
         /// <summary>The catalog of the database Application Designer is signed in to, read through its SQL proxy.</summary>
-        public static DefinitionCatalog For(SqlProxyDataManager dataManager) => new(dataManager.ListCatalogRange, dataManager.CountCatalog);
+        /// <remarks>A kind whose table the release doesn't have isn't read (<see cref="OptionalTables"/>); its list says so.</remarks>
+        public static DefinitionCatalog For(SqlProxyDataManager dataManager) => new(
+            (kind, from, fromExclusive, to) => OptionalTables.Listed(dataManager, kind.Record)
+                ? dataManager.ListCatalogRange(kind, from, fromExclusive, to)
+                : throw new InvalidOperationException($"{kind.Record} isn't in this database: PSRECDEFN doesn't list it"),
+            dataManager.CountCatalog);
 
         /// <summary>The kinds listed, in <see cref="ListAll"/>'s order. See <see cref="CatalogKinds"/> for what is never listed.</summary>
         public static IReadOnlyList<CatalogKind> Kinds => CatalogKinds.All;

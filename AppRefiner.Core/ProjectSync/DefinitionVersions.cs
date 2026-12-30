@@ -297,12 +297,20 @@ namespace AppRefiner.ProjectSync
             }
         }
 
-        /// <summary>Reads each tracked table's highest VERSION now. A table that can't be read is left out.</summary>
+        /// <summary>
+        /// False for a tracked table this PeopleTools release doesn't have (<see cref="OptionalTables"/>). It has no
+        /// definitions, so it is left out without a warning.
+        /// </summary>
+        private static bool InRelease(IDataManager dataManager, VersionSource source) =>
+            source == Records || OptionalTables.Listed(dataManager, source.Table);
+
+        /// <summary>Reads each tracked table's highest VERSION now. A table that can't be read, or isn't in the release, is left out.</summary>
         public static Dictionary<string, int> Current(IDataManager dataManager, List<string> warnings)
         {
             var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var source in AllSources)
             {
+                if (!InRelease(dataManager, source)) continue;
                 try
                 {
                     result[source.Table] = source.Read(dataManager, int.MaxValue, 0).Max;
@@ -331,6 +339,7 @@ namespace AppRefiner.ProjectSync
                     // Not tracked last time (a source added since): re-read its definitions now, and
                     // record where it stands so the next sync can compare against it.
                     changes.Untracked.Add(source.Table);
+                    if (!InRelease(dataManager, source)) continue;
                     try
                     {
                         changes.Current[source.Table] = source.Read(dataManager, int.MaxValue, 0).Max;
