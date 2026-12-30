@@ -26,8 +26,8 @@ Prefixes `IS_, FUNCLIB_IS_, WEBLIB_IS_`, every definition of six types. **10,275
 
 ## Restore without a session (EP92U058, 2026-12-29)
 
-Code Assist's applier ran on a throwaway folder: no agent, session window or submitted ticket, and no change to
-the applier. Tested on a field, record, page, SQL definition, record PeopleCode and app classes.
+Code Assist's applier ran on a throwaway folder: no agent or session window, and no change to
+the code that writes to the database. Tested on a field, record, page, SQL definition, record PeopleCode and app classes.
 
 | # | Change undone | Result | Time |
 |---|---|---|---|
@@ -35,12 +35,19 @@ the applier. Tested on a field, record, page, SQL definition, record PeopleCode 
 | 2 | Field length, a field added to the record, a control moved on the page | 3 of 4; the record was refused, then went back on a second run | 0.6 s |
 | 3 | New class and new SQL | Both deleted, nothing else touched | 0.4 s |
 | 4 | Deleted SQL | Created again and added to the project | 0.3 s |
+| 2 again, after the fix below | Same changes | 4 of 4 in one run | 0.9 s |
+| 6, after the fix | A new field with its own PeopleCode on an existing record | 3 of 3: the code, then the record, then the field | 0.6 s |
 | 5 | Edited SQL and a class left open in its editor | SQL went back; the class was refused as open | 0.2 s |
 
 Found:
 
 - **False "changed since it was synced" on the record (2).** `record.yaml` holds a copy of each field's type, so
-  restoring the field changed the record's file. Code Assist sessions can hit this too. Being fixed.
+  restoring the field changed the record's file. Code Assist sessions could hit this too. Fixed for records, pages,
+  components, services, service operations, documents and App Engine programs (AppRefinerCodeAssist `0c34308`); only the
+  record fix was tried live.
+- **Still open:** App Engine section variants. Changing `public` on two variants of a section together refuses one of them.
+- **Warnings about reference-only content** (a field's type, the PeopleCode list) appear in the plan although the
+  developer didn't change those. Removing generated content settles this too.
 - **`layout.txt` shows in the plan as "can't apply"** although it comes right by itself when the page is restored.
   Removing generated files settles this.
 - **A deleted definition stays in the App Designer project.** Undo has to take it out, or say so.
