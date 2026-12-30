@@ -127,8 +127,8 @@ namespace AppRefiner.ProjectSync.Catalog
             new CatalogKind("App Engine Section", T.AppEngineSection, "PSAESECTDTLDEFN", new[] { "AE_APPLID", "AE_SECTION", "MARKET", "DBTYPE", "EFFDT" }, "AE_APPLID",
                 false, new[] { "EFFDT" }, null, null, Section),
             Generic(GenericDefinitions.Message, T.Message, Of(C.MESSAGE)),
-            // The schema is one stream split across rows: every row of a version gives the version.
-            new CatalogKind("Message Schema", T.MessageSchema, "PSIBMSGSCHEMA", new[] { "MSGNAME", "APMSGVER", "DATASEQNO" }, "MSGNAME", false, Array.Empty<string>(), Oprid, null,
+            // The schema is one stream split across rows: every row of a version gives the version. Who saved it isn't stored.
+            new CatalogKind("Message Schema", T.MessageSchema, "PSIBMSGSCHEMA", new[] { "MSGNAME", "APMSGVER", "DATASEQNO" }, "MSGNAME", false, Array.Empty<string>(), null, null,
                 row => Entry("Message Schema", T.MessageSchema, Of(C.MESSAGE, C.MESSAGEVERSION), new[] { row[0], row[1] })),
             // Content is keyed by name, alternate number and type; the alternates of a name are one definition.
             Kind("Image", T.Image, "PSCONTDEFN", new[] { "CONTNAME", "ALTCONTNUM" }, Of(C.IMAGE), filter: "CONTTYPE = 1", page: "CONTNAME"),
