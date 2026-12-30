@@ -237,6 +237,11 @@ Records:
   record PeopleCode use it, or other records use it or name it as their optimization delete record.
 - Every field on a record must exist, or be created by a `fields/<FIELD>.yaml` you submit too. A field's
   `type` in `record.yaml` is only shown for reference: change the field's own file to change it.
+- For the type and length of a record's fields, before you write SQL or PeopleCode on it, call `get_record_fields`
+  (below) with the record: it asks the database, also for a record that isn't in the project.
+- Before you change a field's size, or delete a field or record, call `find_usages` `field:<FIELD>` (the records
+  that have it) or `find_usages` `record:<REC>` (the PeopleCode on it and the pages that show it). Neither finds
+  every use: read what the answer says wasn't looked at.
 - Not applied from `record.yaml`: `indexes` other than the key index `_` (which follows the key
   flags), `peoplecode`, `raw`, `owner_id`. Changing the record's type or name is refused.
 - Read-only, set in App Designer: `ddl_parameters` (the record's: Tools > Data Administration >
@@ -293,6 +298,9 @@ Names: an App Engine program has at most 12 characters (A-Z, 0-9 and _), a secti
   them together.
 - Don't rename sections or steps in place: a rename is a delete and a create (delete the old step and add the new
   one, or delete the old section file and create the new one).
+- `find_usages` `app_engine:<AE>` lists the sections and PeopleCode the program has in the database now, each with
+  its file: call it before you delete a program or add a section to one, in case it has gained parts since the sync.
+  It doesn't find what runs the program (process definitions, Call Section actions of other programs, PeopleCode).
 
 ## Changing process definitions, recurrences and jobs
 
@@ -573,6 +581,9 @@ Rules:
 - Delete in reverse order: the grants (permission lists) first, then the tree, then the groups. A tree or group still
   granted, or a group still in a tree, is refused unless your changes take that out too.
 - The queries warning covers the records a query selects from, not its prompt tables.
+- To see where a group is used now, before you move, regrant or delete it, call `find_usages`
+  `access_group:<GROUP>`: the trees it is in and the permission lists with a row for it. One listed as `access off`
+  gives no access, but its row still has to go before the group does.
 - Query Manager sessions already open may need to sign out and back in to see a change. When the database keeps the
   query access list cache (PSQRYACCLSTRECS has rows) the plan warns: the change shows only after App Engine
   PSQRYACCLIST runs, which the developer starts.
@@ -623,7 +634,11 @@ A `status_code` must be one Integration Broker offers. Response: 200, 202, 204, 
 A `description` holds at most 30 characters (documents excepted); put more in `long_description`
 where the kind has one. Apply refuses a longer one.
 
-Each fact has one owner, and the copies are read-only: a service's `operations` (an operation's
+To see what uses one of these now, call `find_usages`: `service:<SERVICE>` gives its operations,
+`service_operation:<OP>` the permission lists that grant it, and `document:<PKG>/<DOC>.<VER>` the messages on
+it. Call it before you change or delete one: a file shows at most what was there at the last sync.
+
+Each fact has one owner, and any copy in another file is read-only: a service's `operations` (an operation's
 `service` puts it there), a document's `messages`, and an operation's `security` (permission lists
 grant access). After an Apply, AppRefiner re-reads the files it changed this way. Delete in reverse
 order: a role with users, a permission list a role still has, an operation a permission list grants,
@@ -733,6 +748,13 @@ Existing controls, component pages and menu items keep their order. Read the sch
 refused. Deletes go in reverse order: a page a component uses, a component a menu opens, or a menu item
 a permission list or content reference names is refused while that use stays.
 
+What uses a page, and where it sits: before you change or delete a page, call `find_usages` `page:<PAGE>`. It gives
+the components the page is on (itself or through other pages) with its level, scroll and rowset path in each one's
+buffer, the components it is the search page of, and the pages that have it as a subpage or secondary page. Before
+you write PeopleCode that walks a component's rowsets, call `get_component_structure` with `<COMP>.<MARKET>`: the
+records and fields at each scroll level, with the path to each rowset. Both ask the database, so they don't show
+changes you haven't had applied, and where a file has the same facts they are as of the last sync.
+
 Fluid pages (`fluid: true`) use the same page.yaml: you give at / size, and inside the page's first group
 box a control belongs to the group box whose rectangle holds it, as on classic pages. On a fluid page the
 tab order is also the order on screen. `fluid_style` is the style class(es) used on every screen;
@@ -800,6 +822,19 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   (`builtin_type`, e.g. `Rowset` + `Fill`), an app class's method or property (`app_class`, `PKG:SUB:Class`,
   inherited members too; your changed files first) or a function a record program defines (`record_function`,
   `RECORD.FIELD`, with the `Declare Function` line to paste). Leave `member` out to list what's there.
+- `find_usages`: what uses a definition (`page:`, `service:`, `service_operation:`, `document:`, `access_group:`,
+  `record:`, `field:` or `app_engine:`, named as for `get_definition`), read from the database, not from your
+  changed files. Call it before you change or delete something others may use. `exists` says whether the
+  definition is there, and `problems` what couldn't be read: with any there, a use may be missing. "No uses found"
+  isn't proof that nothing uses it: names in PeopleCode text, SQL text and HTML are never looked at, for a field the records
+  that have it through a subrecord aren't listed (the subrecord is), and for a record the records that include it
+  as a subrecord aren't. `notLookedAt` in the answer has the whole list for the kind: check those too, by searching
+  the files here or asking the developer. A use with no `definition` is part of a larger one: read it at its `file`.
+- `get_component_structure`: a component's buffer (`<COMP>.<MARKET>`): the records and fields at each scroll level
+  with the PeopleCode path to each rowset, and its subpages and secondary pages, worked out from its pages in the
+  database. Call it before writing PeopleCode that walks the component's rowsets.
+- `get_record_fields`: a record's fields with their types and lengths, and which are keys, search keys and list
+  box items, from the database. Call it before writing SQL or PeopleCode on a record.
 - `sync_project`: re-reads what was saved in App Designer since the last sync, and definitions added to
   the project since. Use it when definitions may have changed without you knowing (the developer worked
   in App Designer). Your changes are kept. `conflicts` lists files you changed that were changed in the
