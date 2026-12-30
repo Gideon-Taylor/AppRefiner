@@ -9,8 +9,9 @@ namespace AppRefiner.ProjectSync.Handlers
     /// <summary>
     /// Definitions stored as content in PSCONTDEFN / PSCONTENT, like HTML: style sheets (CONTTYPE 9)
     /// as <c>style_sheets/&lt;NAME&gt;.css</c> and images (CONTTYPE 1) as
-    /// <c>images/&lt;NAME&gt;.&lt;ext&gt;</c>, the image bytes exactly as stored. Only the base
-    /// content is written (ALTCONTNUM 0); language alternates are left out.
+    /// <c>images/&lt;NAME&gt;.&lt;ext&gt;</c>, the image bytes exactly as stored. A
+    /// definition can have alternates (ALTCONTNUM; delivered ones start at 1, not 0): only the lowest it has is written.
+    /// Images, style sheets and HTML can share a name, so rows are always picked by CONTTYPE too.
     /// </summary>
     public sealed class ContentSyncHandler : IProjectSyncHandler
     {
@@ -59,16 +60,27 @@ namespace AppRefiner.ProjectSync.Handlers
                 return Array.Empty<SyncFile>();
             }
 
-            byte[] bytes = Content(dataManager, name);
+            int alternate = DbValue.Int(definition, "ALTCONTNUM");
+            byte[] bytes = Content(dataManager, name, alternate);
+            void WarnIfEmpty(int length)
+            {
+                if (length == 0) warnings.Add($"{name}: PSCONTENT has no content for this {Kind.ToLowerInvariant()} (CONTTYPE {contType}, ALTCONTNUM {alternate}): the file is empty");
+            }
             if (contType == 9)
-                return new[] { new SyncFile(SyncPaths.Relative("style_sheets", name + ".css"), StoredText.FromBytes(bytes)) };
+            {
+                // Text is stored with a terminating null, which isn't part of it (as for HTML).
+                string css = StoredText.FromBytes(bytes).TrimEnd('\0');
+                WarnIfEmpty(css.Length);
+                return new[] { new SyncFile(SyncPaths.Relative("style_sheets", name + ".css"), css) };
+            }
+            WarnIfEmpty(bytes.Length);
 
             string storedFormat = DbValue.Text(definition, "CONTFMT").ToLowerInvariant();
             string extension = ImageExtension(bytes) ?? (storedFormat.Length > 0 ? storedFormat : "bin");
             return new[] { SyncFile.Binary(SyncPaths.Relative("images", $"{name}.{extension}"), bytes) };
         }
 
-        /// <summary>The PSCONTDEFN row of this type (base content), or null.</summary>
+        /// <summary>The PSCONTDEFN row of this type with the lowest ALTCONTNUM, or null.</summary>
         private DataRow? Definition(IDataManager dataManager, string name)
         {
             var rows = dataManager.QueryRecordRows("PSCONTDEFN", string.Empty, new[] { "CONTNAME" }, new[] { name }, 100);
@@ -78,13 +90,13 @@ namespace AppRefiner.ProjectSync.Handlers
                 .FirstOrDefault();
         }
 
-        /// <summary>PSCONTENT chunks of the base content, joined in SEQNUM order.</summary>
-        private byte[] Content(IDataManager dataManager, string name)
+        /// <summary>PSCONTENT chunks of one alternate of this type, joined in SEQNUM order.</summary>
+        private byte[] Content(IDataManager dataManager, string name, int alternate)
         {
             var rows = dataManager.QueryRecordRows("PSCONTENT", string.Empty, new[] { "CONTNAME" }, new[] { name }, GenericDefinitionReader.MaxRowsPerTable);
             var chunks = rows.Rows.Cast<DataRow>()
                 .Where(r => !rows.Columns.Contains("CONTTYPE") || DbValue.Int(r, "CONTTYPE") == contType)
-                .Where(r => !rows.Columns.Contains("ALTCONTNUM") || DbValue.Int(r, "ALTCONTNUM") == 0)
+                .Where(r => !rows.Columns.Contains("ALTCONTNUM") || DbValue.Int(r, "ALTCONTNUM") == alternate)
                 .OrderBy(r => DbValue.Int(r, "SEQNUM"))
                 .Select(r => r["CONTDATA"]);
             using var output = new MemoryStream();
