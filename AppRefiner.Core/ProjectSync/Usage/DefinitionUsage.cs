@@ -27,7 +27,12 @@ namespace AppRefiner.ProjectSync.Usage
     /// read (a problem says so). Always null for a "search page", which isn't in the component's buffer.
     /// </param>
     /// <param name="PlacementsIncomplete">Places may be missing from <paramref name="Placements"/>: a problem that names the component says why.</param>
-    public sealed record DefinitionUse(string Kind, string Name, string File, string How, IReadOnlyList<UsagePlacement>? Placements = null, bool PlacementsIncomplete = false);
+    /// <param name="Detail">
+    /// For a permission list granted an access group: the tree the grant is for, as "tree NAME", then in brackets the trees
+    /// of that name that have the group ([SETID/]NAME.YYYY-MM-DD, as get_definition takes them). A list granted the group in
+    /// two trees is two uses, since the access can be on in one and off in the other. Null for any other use.
+    /// </param>
+    public sealed record DefinitionUse(string Kind, string Name, string File, string How, IReadOnlyList<UsagePlacement>? Placements = null, bool PlacementsIncomplete = false, string? Detail = null);
 
     /// <summary>How many uses of one kind (a use's Kind and How) there are, listed or not.</summary>
     public sealed record UseCount(string Kind, string How, int Count);
@@ -147,10 +152,21 @@ namespace AppRefiner.ProjectSync.Usage
             var trees = reads.Rows("PSTREENODE", "TREE_NODE", group)
                 .Where(r => DbValue.Text(r, "TREE_NODE_TYPE") == "G")
                 .Select(r => new TreeSyncHandler.TreeKeys(DbValue.Text(r, "SETID"), DbValue.Text(r, "SETCNTRLVALUE"), DbValue.Text(r, "TREE_NAME"), DbValue.Date(r, "EFFDT")))
-                .Select(k => new DefinitionUse("tree", TreeName(k), TreeSyncHandler.PathFor(k), "tree"))
-                .OrderBy(u => u.Name, StringComparer.Ordinal);
-            foreach (var tree in trees) yield return tree;
-            foreach (var list in Granted(reads.Rows("SCRTY_ACC_GRP", "ACCESS_GROUP", group), r => DbValue.Text(r, "ACCESSIBLE") != "N")) yield return list;
+                .Select(k => (Keys: k, Use: new DefinitionUse("tree", TreeName(k), TreeSyncHandler.PathFor(k), "tree")))
+                .OrderBy(t => t.Use.Name, StringComparer.Ordinal).ToList();
+            foreach (var tree in trees) yield return tree.Use;
+            // A grant is for one tree: a list granted the group in two trees is two uses, each "granted" or "access off" for
+            // its own tree. The row has the tree's name only; the trees of that name with the group are named with it.
+            foreach (var grant in reads.Rows("SCRTY_ACC_GRP", "ACCESS_GROUP", group)
+                         .Select(r => (List: DbValue.Text(r, "CLASSID"), Tree: DbValue.Text(r, "TREE_NAME"), Off: DbValue.Text(r, "ACCESSIBLE") == "N"))
+                         .Where(g => g.List.Length > 0)
+                         .GroupBy(g => (g.List, g.Tree))
+                         .OrderBy(g => g.Key.List, StringComparer.Ordinal).ThenBy(g => g.Key.Tree, StringComparer.Ordinal))
+            {
+                var dated = trees.Where(t => t.Keys.Tree.Equals(grant.Key.Tree, StringComparison.OrdinalIgnoreCase)).Select(t => t.Use.Name).ToList();
+                yield return new("permission_list", grant.Key.List, PermissionListSyncHandler.PathFor(grant.Key.List), grant.All(g => g.Off) ? "access off" : "granted",
+                    Detail: $"tree {grant.Key.Tree}" + (dated.Count > 0 ? $" ({string.Join(", ", dated)})" : ""));
+            }
         }
 
         /// <summary>A tree as get_definition takes it: [SETID/[SETCNTRLVALUE/]]NAME.YYYY-MM-DD.</summary>

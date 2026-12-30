@@ -602,8 +602,9 @@ Rules:
   granted, or a group still in a tree, is refused unless your changes take that out too.
 - The queries warning covers the records a query selects from, not its prompt tables.
 - To see where a group is used now, before you move, regrant or delete it, call `find_usages`
-  `access_group:<GROUP>`: the trees it is in and the permission lists with a row for it. One listed as `access off`
-  gives no access, but its row still has to go before the group does.
+  `access_group:<GROUP>`: the trees it is in and the permission lists with a row for it, once for each tree the row
+  is for (`detail` names the tree). One listed as `access off` gives no access in that tree, but its row still has to
+  go before the group does.
 - Query Manager sessions already open may need to sign out and back in to see a change. When the database keeps the
   query access list cache (PSQRYACCLSTRECS has rows) the plan warns: the change shows only after App Engine
   PSQRYACCLIST runs, which the developer starts.
