@@ -188,6 +188,7 @@ namespace AppRefiner.ProjectSync
             };
             var itemRows = new List<ProjectItemRow>();
             var inProject = new HashSet<string>();
+            var noLongerProduced = new List<SyncedFileEntry>();
 
             int done = 0;
             foreach (var item in state.Items)
@@ -305,14 +306,18 @@ namespace AppRefiner.ProjectSync
                 if (previousDef != null)
                 {
                     var current = new HashSet<string>(files.Select(f => f.RelativePath), StringComparer.OrdinalIgnoreCase);
-                    foreach (var stale in previousDef.Files.Where(f => !current.Contains(f.Path)))
-                        RemoveStale(root, stale, report);
+                    noLongerProduced.AddRange(previousDef.Files.Where(f => !current.Contains(f.Path)));
                 }
 
                 manifest.Definitions.Add(def);
                 row.Files = def.Files.Select(f => f.Path).ToList();
                 report.DefinitionsSynced++;
             }
+
+            // Once every definition is known: names that used to share a file don't now, and the one whose name it is keeps it.
+            var produced = new HashSet<string>(manifest.Definitions.SelectMany(d => d.Files).Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
+            foreach (var stale in noLongerProduced.Where(f => !produced.Contains(f.Path)).DistinctBy(f => f.Path, StringComparer.OrdinalIgnoreCase))
+                RemoveStale(root, stale, report);
 
             // Definitions that left the project (removal saved): move them to .refs/.
             foreach (var (identity, def) in previousDefs)
@@ -399,7 +404,9 @@ namespace AppRefiner.ProjectSync
             }
             if (previous != null)
             {
-                var current = new HashSet<string>(written, StringComparer.OrdinalIgnoreCase);
+                // Another definition's files stay: two names could share a file before %XX.
+                var current = new HashSet<string>(written.Concat(manifest.Definitions.Where(d => d != previous).SelectMany(d => d.Files).Select(f => f.Path)),
+                    StringComparer.OrdinalIgnoreCase);
                 foreach (var stale in previous.Files.Where(f => !current.Contains(f.Path)))
                     DeleteIfExists(SyncPaths.Absolute(root, stale.Path), root);
                 manifest.Definitions[manifest.Definitions.IndexOf(previous)] = def;

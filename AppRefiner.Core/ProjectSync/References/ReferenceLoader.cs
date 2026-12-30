@@ -782,9 +782,9 @@ namespace AppRefiner.ProjectSync.References
                 }
                 case ReferenceKind.Sql:
                 {
-                    // sql/NAME.sql, or only market/platform variants (sql/NAME.<suffix>.sql); SQL IDs have no dots.
-                    string plain = SyncPaths.Relative("sql", reference.Name + ".sql");
-                    string variantPrefix = SyncPaths.Relative("sql", reference.Name) + ".";
+                    // sql/NAME.sql, or only market/platform variants (sql/NAME.<suffix>.sql).
+                    string plain = SyncPaths.Path("sql", SyncPaths.Joined(new[] { reference.Name }, ".sql"));
+                    string variantPrefix = plain[..^"sql".Length];
                     return projectPaths.Any(p => p.Equals(plain, StringComparison.OrdinalIgnoreCase)
                         || p.StartsWith(variantPrefix, StringComparison.OrdinalIgnoreCase));
                 }
@@ -841,7 +841,7 @@ namespace AppRefiner.ProjectSync.References
                 case ReferenceKind.Image:
                 {
                     // The extension depends on the image format.
-                    string prefix = SyncPaths.Relative("images", reference.Name) + ".";
+                    string prefix = SyncPaths.Relative("images", reference.Name + ".x")[..^1];
                     return projectPaths.Any(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
                 }
                 default:

@@ -128,6 +128,7 @@ namespace AppRefiner.ProjectSync.Handlers
             var pairs = fields.Where(f => f.Item1 != 0).Select(f => (Id: (PSCLASSID)f.Item1, Value: f.Item2.Trim())).ToList();
             string Value(PSCLASSID id) => pairs.FirstOrDefault(p => p.Id == id).Value ?? string.Empty;
             string evt = Value(PSCLASSID.METHOD);
+            static string File(params string[] parts) => SyncPaths.Joined(parts, ".pcode");
             var root = pairs[0].Id;
 
             switch (root)
@@ -140,23 +141,23 @@ namespace AppRefiner.ProjectSync.Handlers
                     return SyncPaths.Relative(new[] { "app_packages" }.Concat(segments).ToArray());
                 }
                 case PSCLASSID.RECORD:
-                    return SyncPaths.Relative("records", Value(PSCLASSID.RECORD), $"{Value(PSCLASSID.FIELD)}.{evt}.pcode");
+                    return SyncPaths.Path("records", SyncPaths.Segment(Value(PSCLASSID.RECORD)), File(Value(PSCLASSID.FIELD), evt));
 
                 case PSCLASSID.PAGE:
                     return SyncPaths.Relative("pages", Value(PSCLASSID.PAGE), $"{evt}.pcode");
 
                 case PSCLASSID.COMPONENT:
                 {
-                    var segments = new List<string> { "components", $"{Value(PSCLASSID.COMPONENT)}.{Value(PSCLASSID.MARKET)}" };
+                    var segments = new List<string> { "components", SyncPaths.Joined(new[] { Value(PSCLASSID.COMPONENT), Value(PSCLASSID.MARKET) }, "") };
                     string record = Value(PSCLASSID.RECORD);
                     string field = Value(PSCLASSID.FIELD);
-                    if (record.Length > 0) segments.Add(record);
-                    segments.Add(field.Length > 0 ? $"{field}.{evt}.pcode" : $"{evt}.pcode");
-                    return SyncPaths.Relative(segments.ToArray());
+                    if (record.Length > 0) segments.Add(SyncPaths.Segment(record));
+                    segments.Add(field.Length > 0 ? File(field, evt) : File(evt));
+                    return SyncPaths.Path(segments.ToArray());
                 }
                 case PSCLASSID.MENU:
-                    return SyncPaths.Relative("menus", Value(PSCLASSID.MENU),
-                        $"{Value(PSCLASSID.MENUBAR)}.{Value(PSCLASSID.MENUITEM)}.{evt}.pcode");
+                    return SyncPaths.Path("menus", SyncPaths.Segment(Value(PSCLASSID.MENU)),
+                        File(Value(PSCLASSID.MENUBAR), Value(PSCLASSID.MENUITEM), evt));
 
                 case PSCLASSID.AEAPPLICATIONID:
                     return AppEngineLayout.PeopleCodePath(Value(PSCLASSID.AEAPPLICATIONID), Value(PSCLASSID.AESECTION),
@@ -169,12 +170,12 @@ namespace AppRefiner.ProjectSync.Handlers
                 {
                     string subscription = Value(PSCLASSID.SUBSCRIPTION);
                     return subscription.Length > 0
-                        ? SyncPaths.Relative("messages", Value(PSCLASSID.MESSAGE), "subscriptions", $"{subscription}.{evt}.pcode")
+                        ? SyncPaths.Path("messages", SyncPaths.Segment(Value(PSCLASSID.MESSAGE)), "subscriptions", File(subscription, evt))
                         : SyncPaths.Relative("messages", Value(PSCLASSID.MESSAGE), $"{evt}.pcode");
                 }
                 default:
                     // Unknown shape: still one stable file per program.
-                    return SyncPaths.Relative("peoplecode", string.Join(".", pairs.Select(p => p.Value)) + ".pcode");
+                    return SyncPaths.Path("peoplecode", File(pairs.Select(p => p.Value).ToArray()));
             }
         }
     }

@@ -52,7 +52,7 @@ namespace AppRefiner.Commands.BuiltIn
             string? stopped = null;
             // Not %TEMP%: a remote desktop server can clear that at sign-out.
             string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppRefiner", "sc-probe",
-                SyncPaths.Segment(string.IsNullOrWhiteSpace(appDesigner.DBName) ? "unknown" : appDesigner.DBName));
+                SyncPaths.FolderName(string.IsNullOrWhiteSpace(appDesigner.DBName) ? "unknown" : appDesigner.DBName));
             Directory.CreateDirectory(folder);
             string file = Path.Combine(folder, $"import-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
             string heading = $"AppRefiner {typeof(DebugImportProbeCommand).Assembly.GetName().Version}, database {appDesigner.DBName}, {DateTime.Now:yyyy-MM-dd HH:mm}\r\n" +

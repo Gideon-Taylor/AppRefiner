@@ -119,7 +119,7 @@ namespace AppRefiner.ProjectSync.References
             Add(ReferenceKind.Record, document.QuerySecurityRecord);
             Add(ReferenceKind.Record, document.AuditRecord);
             if (document.Query is { Length: > 0 } query)
-                Add(ReferenceKind.Query, Path.GetFileNameWithoutExtension(query));
+                Add(ReferenceKind.Query, SyncPaths.Unescape(Path.GetFileNameWithoutExtension(query)));
             foreach (var field in document.Fields ?? new())
             {
                 Add(field.Subrecord == true ? ReferenceKind.Record : ReferenceKind.Field, field.Name);

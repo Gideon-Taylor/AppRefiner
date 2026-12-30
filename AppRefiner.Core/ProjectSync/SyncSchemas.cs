@@ -51,7 +51,7 @@ namespace AppRefiner.ProjectSync
             (Pattern(@"tree_structures/[^/]+\.yaml"), "tree_structure"),
             (Pattern(@"bi_publisher/reports/[^/]+\.yaml"), "bip_report"),
             (Pattern(@"bi_publisher/templates/[^/]+/template\.yaml"), "bip_template"),
-            (Pattern(@"bi_publisher/data_sources/[^/]+/data_source\.yaml"), "bip_data_source"),
+            (Pattern(@"bi_publisher/data_sources/[^/]+/[^/]+/data_source\.yaml"), "bip_data_source"),
             (Pattern(@"url_definitions/[^/]+\.yaml"), "url_definition"),
             (Pattern(@"component_interfaces/[^/]+/component_interface\.yaml"), "component_interface"),
             (Pattern(@"styles/[^/]+\.yaml"), "style"),

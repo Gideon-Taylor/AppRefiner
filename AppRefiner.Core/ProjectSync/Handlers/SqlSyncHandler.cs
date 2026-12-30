@@ -31,18 +31,21 @@ namespace AppRefiner.ProjectSync.Handlers
         {
             var files = new List<SyncFile>();
             foreach (var variant in dataManager.GetSqlDefinitionVariants(sqlId, SqlObjectType))
-                files.Add(new SyncFile(SyncPaths.Relative("sql", VariantFileName(sqlId, variant)), Shared.SQL.SqlTextFormatter.TryFormat(variant.Text)));
+                files.Add(new SyncFile(SyncPaths.Path("sql", VariantFileName(new[] { sqlId }, variant)), Shared.SQL.SqlTextFormatter.TryFormat(variant.Text)));
             return files;
         }
 
-        /// <summary><c>NAME[.MKT][.PLATFORM].sql</c>: market suffix unless GBL, platform suffix unless generic.</summary>
-        internal static string VariantFileName(string baseName, SqlDefinitionVariant variant)
+        /// <summary>
+        /// <c>NAME[.MKT][.PLATFORM].sql</c>: market suffix unless GBL, platform suffix unless generic. A finished name
+        /// (<see cref="SyncPaths.Joined"/>); <paramref name="name"/> is the values before the suffixes.
+        /// </summary>
+        internal static string VariantFileName(IEnumerable<string> name, SqlDefinitionVariant variant, string extension = ".sql")
         {
-            string name = baseName;
+            var parts = name.ToList();
             string market = variant.Market.Trim();
-            if (market.Length > 0 && !market.Equals("GBL", StringComparison.OrdinalIgnoreCase)) name += "." + market;
-            if (!variant.IsGenericPlatform) name += "." + PlatformName(variant.DbType);
-            return name + ".sql";
+            if (market.Length > 0 && !market.Equals("GBL", StringComparison.OrdinalIgnoreCase)) parts.Add(market);
+            if (!variant.IsGenericPlatform) parts.Add(PlatformName(variant.DbType));
+            return SyncPaths.Joined(parts, extension);
         }
 
         private static string SqlId(LiveProjectItem item) =>

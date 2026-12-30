@@ -12,8 +12,8 @@ namespace AppRefiner.ProjectSync.Handlers
     /// <list type="bullet">
     /// <item>report definitions (project type 86) as <c>reports/&lt;REPORT&gt;.yaml</c> (PSXPRPTDEFN and its child tables);</item>
     /// <item>template definitions (85) as <c>templates/&lt;TEMPLATE&gt;/template.yaml</c> (PSXPTMPLDEFN, PSXPTMPLFILEDEF);</item>
-    /// <item>template files (87, by FILEID) as the files themselves, in their template's folder (PSFILEDEFN, PSFILEDATA);</item>
-    /// <item>data sources (88) as <c>data_sources/&lt;DS_ID&gt;/data_source.yaml</c> with their schema and sample data files.</item>
+    /// <item>template files (87, by FILEID) as the files themselves, in their template's folder, or in <c>files/&lt;FILEID&gt;/</c> when no template uses them (PSFILEDEFN, PSFILEDATA);</item>
+    /// <item>data sources (88) as <c>data_sources/&lt;DS_TYPE&gt;/&lt;DS_ID&gt;[.&lt;OPRID&gt;]/data_source.yaml</c> with their schema and sample data files.</item>
     /// </list>
     /// PSFILEDATA keeps a file as one base64 zlib stream split across DATACHUNK rows; the data
     /// source files are plain bytes split across FILE_DATA rows.
@@ -28,8 +28,9 @@ namespace AppRefiner.ProjectSync.Handlers
         public static string TemplateDir(string template) => SyncPaths.Relative(Root, "templates", template);
         public static string TemplatePath(string template) => SyncPaths.Relative(Root, "templates", template, TemplateFileName);
 
-        public static string DataSourceDir(string id, string oprid) =>
-            SyncPaths.Relative(Root, "data_sources", oprid.Trim().Length > 0 ? $"{id}.{oprid.Trim()}" : id);
+        public static string DataSourceDir(string type, string id, string oprid) =>
+            SyncPaths.Path(Root, "data_sources", SyncPaths.Segment(type),
+                SyncPaths.Joined(oprid.Trim().Length > 0 ? new[] { id, oprid } : new[] { id }, ""));
 
         /// <summary>The values of an item's keys in order (BIP key classes aren't in <see cref="PSCLASSID"/>).</summary>
         public static List<string> KeyValues(LiveProjectItem item) =>
@@ -212,7 +213,7 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("type", BipLayout.DataSourceType(dsType))
                     .Set("id", dsId)
                     .Set("owner", T("OPRID"))
-                    .Set("file", BipLayout.DataSourceDir(dsId, T("OPRID")) + "/" + BipLayout.DataSourceFileName)
+                    .Set("file", BipLayout.DataSourceDir(dsType, dsId, T("OPRID")) + "/" + BipLayout.DataSourceFileName)
                     .Set("query", dsType is "QRY" ? dsId : null))
                 .Set("template_type", T("PT_TEMPLATE_TYPE"))
                 .Set("templates", templates)
@@ -340,7 +341,7 @@ namespace AppRefiner.ProjectSync.Handlers
             string path = BipLayout.TemplateOf(dataManager, fileId) is string template
                 && BipLayout.TemplateFilePaths(dataManager, template).TryGetValue(fileId, out var p)
                 ? p
-                : SyncPaths.Relative(BipLayout.Root, "files", DbValue.Text(d, "USERFILENAME") is { Length: > 0 } name ? name : fileId);
+                : SyncPaths.Relative(BipLayout.Root, "files", fileId, DbValue.Text(d, "USERFILENAME") is { Length: > 0 } name ? name : fileId);
             return new[] { SyncFile.Binary(path, BipLayout.FileBytes(dataManager, fileId)) };
         }
     }
@@ -375,7 +376,7 @@ namespace AppRefiner.ProjectSync.Handlers
         {
             var keys = Keys(item);
             if (BipLayout.One(dataManager, "PSXPDATASRC", KeyColumns, KeyValuesOf(keys)) is not DataRow d) return Array.Empty<SyncFile>();
-            string dir = BipLayout.DataSourceDir(keys.Id, keys.Oprid);
+            string dir = BipLayout.DataSourceDir(keys.Type, keys.Id, keys.Oprid);
             var files = new List<SyncFile>();
 
             string? Attached(string table, string column)
@@ -384,7 +385,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 if (rows.Count == 0) return null;
                 string name = DbValue.Text(rows[0], "ATTACHSYSFILENAME") is { Length: > 0 } n ? n : DbValue.Text(d, column);
                 if (name.Length == 0) return null;
-                string path = dir + "/" + name;
+                string path = SyncPaths.Path(dir, SyncPaths.Segment(name));
                 files.Add(SyncFile.Binary(path, BipLayout.AttachmentBytes(rows)));
                 return path;
             }

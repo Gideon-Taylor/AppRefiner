@@ -65,7 +65,7 @@ namespace AppRefiner.ProjectSync.Handlers
         }
 
         public static string PathFor(string name, string market) =>
-            SyncPaths.Relative("components", $"{name}.{market}", ComponentFileName);
+            SyncPaths.Path("components", SyncPaths.Joined(new[] { name, market }, ""), ComponentFileName);
 
         internal IReadOnlyList<SyncFile> Export(string name, string market, IDataManager dataManager)
         {

@@ -89,12 +89,13 @@ longer name, so code that refers to one has to be rewritten.
 | `queries/<QUERY>.yaml` | PS Query: prompts, expressions, and each select (main, subqueries, unions) with its records and joins, fields and criteria. Private queries are under `queries/private/<OPRID>/` |
 | `queries/<QUERY>.sql` | The query's SQL, rebuilt from the definition as Query's View SQL shows it (meta-SQL such as `%DateIn(:1)` and `%OperatorId` kept). For reading; change the `.yaml` |
 | `connected_queries/<NAME>.yaml` | Connected query: the queries it joins, in order, each with its parent and the fields that relate them. Public ones are applied (see "Connected queries") |
-| `trees/[<SETID>/]<TREE>.<EFFDT>.yaml` | Tree: settings and nodes nested under their parents. Query access trees (structure ACCESS_GROUP) list each access group's records and the permission lists granted it, and are applied (see "Query access"); other trees aren't applied |
+| `trees/[<SETID>/[<SET_CONTROL_VALUE>/]]<TREE>.<EFFDT>.yaml` | Tree: settings and nodes nested under their parents (`trees/_/<SET_CONTROL_VALUE>/...` when it has no SetID). Query access trees (structure ACCESS_GROUP) list each access group's records and the permission lists granted it, and are applied (see "Query access"); other trees aren't applied |
 | `access_groups/<GROUP>.yaml` | Query access group: description, and where it sits in each access tree with its records. It is applied (see "Query access") |
 | `tree_structures/<STRUCTURE>.yaml` | Tree structure: the records and pages for its levels, nodes and details |
 | `bi_publisher/reports/<REPORT>.yaml` | BI Publisher report definition: data source, templates, output formats, bursting, viewers |
 | `bi_publisher/templates/<TEMPLATE>/template.yaml` | BI Publisher template: settings and its effective-dated versions; each version's file (`.rtf`, `.xsl`, `.pdf`...) is beside it, exactly as stored |
-| `bi_publisher/data_sources/<DATA_SOURCE>/data_source.yaml` | BI Publisher data source (a query, connected query or XML file) with its schema and sample data files beside it |
+| `bi_publisher/data_sources/<TYPE>/<DATA_SOURCE>[.<OWNER>]/data_source.yaml` | BI Publisher data source (a query, connected query or XML file) with its schema and sample data files beside it |
+| `bi_publisher/files/<FILE_ID>/<FILE_NAME>` | BI Publisher file no template uses, exactly as stored |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<FOLDER>/_folder.yaml` | Portal registry folder, nested under its parent folders |
 | `portal_registry/<PORTAL>/<FOLDER>/.../<CREF>.yaml` | Content reference, in its folder, with its security and attributes |
 | `component_interfaces/<CI>/component_interface.yaml` | Component interface: component, keys, properties and collections (nested as the component buffer), standard methods enabled |
@@ -119,6 +120,8 @@ longer name, so code that refers to one has to be rewritten.
 | `.apprefiner/references.yaml` | If present: what the last full "load references" put in `.refs/`, and which files refer to each definition. Not updated by `get_definition`, so it can be out of date |
 
 Each file belongs to exactly one App Designer definition, and its path identifies that definition. A record is its `record.yaml` plus any view SQL next to it.
+In a path, `%XX` is a character of the name that a file name can't have, or a dot inside one of its dotted parts, as two hex
+digits: `A:B` is `A%3AB`, `AUX` is `%41UX`. Inside the files, names are written as they are.
 
 ## Changing things
 

@@ -41,7 +41,7 @@ namespace AppRefiner.ProjectSync.Handlers
             {
                 foreach (var variant in dataManager.GetSqlDefinitionVariants(record.RecName, "2"))
                 {
-                    string path = SyncPaths.Relative("records", record.RecName, SqlSyncHandler.VariantFileName("view", variant));
+                    string path = SyncPaths.Path("records", SyncPaths.Segment(record.RecName), SqlSyncHandler.VariantFileName(new[] { "view" }, variant));
                     files.Add(new SyncFile(path, Shared.SQL.SqlTextFormatter.TryFormat(variant.Text)));
                     viewFiles.Add(path);
                 }

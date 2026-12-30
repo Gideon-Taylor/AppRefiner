@@ -30,32 +30,35 @@ namespace AppRefiner.ProjectSync.Handlers
             return value.Length == 0 || value.Equals("default", StringComparison.OrdinalIgnoreCase) ? null : SqlSyncHandler.PlatformName(value);
         }
 
-        /// <summary><c>SECTION[.MKT][.PLATFORM]</c></summary>
-        public static string SectionStem(string section, string market, string dbType)
+        /// <summary><c>SECTION[.MKT][.PLATFORM]</c>, for messages; a file name joins <see cref="SectionParts"/>.</summary>
+        public static string SectionStem(string section, string market, string dbType) =>
+            string.Join(".", SectionParts(section, market, dbType));
+
+        /// <summary>The values a section's file names start with: the section, its market unless GBL, its platform unless all.</summary>
+        public static IReadOnlyList<string> SectionParts(string section, string market, string dbType)
         {
-            string stem = section.Trim();
+            var parts = new List<string> { section.Trim() };
             market = market.Trim();
-            if (market.Length > 0 && !market.Equals("GBL", StringComparison.OrdinalIgnoreCase)) stem += "." + market;
-            if (Platform(dbType) is string platform) stem += "." + platform;
-            return stem;
+            if (market.Length > 0 && !market.Equals("GBL", StringComparison.OrdinalIgnoreCase)) parts.Add(market);
+            if (Platform(dbType) is string platform) parts.Add(platform);
+            return parts;
         }
 
         public static string SectionPath(string aeId, AeSection section) =>
-            SyncPaths.Relative("app_engines", aeId, SectionStem(section.Name, section.Market, section.DbType) + ".section.yaml");
+            InProgram(aeId, SyncPaths.Joined(SectionParts(section.Name, section.Market, section.DbType), ".section.yaml"));
 
         public static string PeopleCodePath(string aeId, string section, string market, string dbType, string step) =>
-            SyncPaths.Relative("app_engines", aeId, $"{SectionStem(section, market, dbType)}.{step.Trim()}.pcode");
+            InProgram(aeId, SyncPaths.Joined(SectionParts(section, market, dbType).Append(step), ".pcode"));
 
         /// <summary><c>app_engines/AE/SECTION[...].STEP.Action[.MKT][.PLATFORM].sql</c>: one variant of an action's SQL.</summary>
-        public static string SqlPath(string aeId, string sectionStem, string step, string actionName, SqlDefinitionVariant variant) =>
-            SyncPaths.Relative("app_engines", aeId, SqlSyncHandler.VariantFileName($"{sectionStem}.{step}.{actionName}", variant));
+        public static string SqlPath(string aeId, IReadOnlyList<string> sectionParts, string step, string actionName, SqlDefinitionVariant variant) =>
+            InProgram(aeId, SqlSyncHandler.VariantFileName(sectionParts.Append(step).Append(actionName), variant));
 
         /// <summary><c>app_engines/AE/SECTION[...].STEP.XSLT[.MKT][.PLATFORM].xsl</c>: one variant of an XSLT action's text.</summary>
-        public static string XsltPath(string aeId, string sectionStem, string step, SqlDefinitionVariant variant)
-        {
-            string name = SqlSyncHandler.VariantFileName($"{sectionStem}.{step}.XSLT", variant);
-            return SyncPaths.Relative("app_engines", aeId, name[..^".sql".Length] + ".xsl");
-        }
+        public static string XsltPath(string aeId, IReadOnlyList<string> sectionParts, string step, SqlDefinitionVariant variant) =>
+            InProgram(aeId, SqlSyncHandler.VariantFileName(sectionParts.Append(step).Append("XSLT"), variant, ".xsl"));
+
+        private static string InProgram(string aeId, string fileName) => SyncPaths.Path("app_engines", SyncPaths.Segment(aeId), fileName);
 
         /// <summary>File name part for an action's SQL (S, D, H, W Do While, N Do Until); null for actions without SQL.</summary>
         public static string? SqlActionName(string type) => type switch
@@ -257,6 +260,7 @@ namespace AppRefiner.ProjectSync.Handlers
         {
             var files = new List<SyncFile>();
             var views = new List<RowView>();
+            var parts = AppEngineLayout.SectionParts(section.Name, section.Market, section.DbType);
             string stem = AppEngineLayout.SectionStem(section.Name, section.Market, section.DbType);
             void Warn(string warning)
             {
@@ -294,7 +298,7 @@ namespace AppRefiner.ProjectSync.Handlers
                         var sqlFiles = new List<string>();
                         foreach (var variant in dataManager.GetSqlDefinitionVariants(action.SqlId, "1"))
                         {
-                            string path = AppEngineLayout.SqlPath(program.AeId, stem, step.Name, actionName, variant);
+                            string path = AppEngineLayout.SqlPath(program.AeId, parts, step.Name, actionName, variant);
                             files.Add(new SyncFile(path, Shared.SQL.SqlTextFormatter.TryFormat(variant.Text)));
                             sqlFiles.Add(path);
                         }
@@ -308,7 +312,7 @@ namespace AppRefiner.ProjectSync.Handlers
                         var xslFiles = new List<string>();
                         foreach (var variant in dataManager.GetSqlDefinitionVariants(action.SqlId, "6"))
                         {
-                            string path = AppEngineLayout.XsltPath(program.AeId, stem, step.Name, variant);
+                            string path = AppEngineLayout.XsltPath(program.AeId, parts, step.Name, variant);
                             files.Add(new SyncFile(path, variant.Text));
                             xslFiles.Add(path);
                         }

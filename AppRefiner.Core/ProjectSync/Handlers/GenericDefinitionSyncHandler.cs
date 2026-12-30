@@ -163,7 +163,7 @@ namespace AppRefiner.ProjectSync.Handlers
                     new GenericTableSpec("PSLSDEPCHLDDFN"),
                     new GenericTableSpec("PSMSGVER"),
                 }),
-            keys => SyncPaths.Relative("integration_broker", "documents", keys[0], $"{keys[1]}.{keys[2]}.yaml"),
+            keys => SyncPaths.Path("integration_broker", "documents", SyncPaths.Segment(keys[0]), SyncPaths.Joined(new[] { keys[1], keys[2] }, ".yaml")),
             CuratedFormats.Document,
             subjectKey: 1, // the document name, not its version
             alsoMatchKeys: new[] { 0 }); // or its package (documents named generically, e.g. INBOUND_URI, live in a prefixed package)
@@ -253,7 +253,7 @@ namespace AppRefiner.ProjectSync.Handlers
         public static readonly GenericDefinitionSyncHandler RelatedContentConfiguration = new("Related Content Configuration", ProjectObjectType.RelatedContentConfiguration,
             Spec("Related Content Configuration", new[] { "PORTAL_NAME", "PORTAL_OBJNAME", "PTCS_SERVICEID", "PTCS_INSTANCEID" },
                 "PSPTCSSRVCONF", "PSPTCS_MAPFLDS"),
-            keys => SyncPaths.Relative("related_content", "content_references", keys[0], keys[1], $"{keys[2]}.{keys[3]}.yaml"),
+            keys => SyncPaths.Path("related_content", "content_references", SyncPaths.Segment(keys[0]), SyncPaths.Segment(keys[1]), SyncPaths.Joined(new[] { keys[2], keys[3] }, ".yaml")),
             ToolsDefinitionFormats.RelatedContentConfiguration,
             subjectKey: 1, // the content reference
             alsoMatchKeys: new[] { 2 }); // or the service
@@ -261,7 +261,7 @@ namespace AppRefiner.ProjectSync.Handlers
         public static readonly GenericDefinitionSyncHandler RelatedContentLayout = new("Related Content Layout", ProjectObjectType.RelatedContentLayout,
             Spec("Related Content Layout", new[] { "PORTAL_NAME", "PORTAL_OBJNAME", "PTCS_MENUID" },
                 "PSPTCS_MENU_TBL", "PSPTCS_MNUFLDRS", "PSPTCS_MNULINKS", "PSPTCS_MENULOC"),
-            keys => SyncPaths.Relative("related_content", "content_references", keys[0], keys[1], keys[2] + ".layout.yaml"),
+            keys => SyncPaths.Path("related_content", "content_references", SyncPaths.Segment(keys[0]), SyncPaths.Segment(keys[1]), SyncPaths.Joined(new[] { keys[2] }, ".layout.yaml")),
             ToolsDefinitionFormats.RelatedContentLayout,
             subjectKey: 1);
 

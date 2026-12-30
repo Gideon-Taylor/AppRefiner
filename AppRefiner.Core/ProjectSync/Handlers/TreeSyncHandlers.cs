@@ -38,11 +38,12 @@ namespace AppRefiner.ProjectSync.Handlers
 
         internal static string PathFor(TreeKeys keys)
         {
-            var parts = new List<string> { "trees" };
-            if (keys.SetId.Length > 0) parts.Add(keys.SetId);
-            if (keys.SetCntrlValue.Length > 0) parts.Add(keys.SetCntrlValue);
-            parts.Add(keys.Tree + (keys.EffDt.Length > 0 ? "." + keys.EffDt : string.Empty) + ".yaml");
-            return SyncPaths.Relative(parts.ToArray());
+            var path = new List<string> { "trees" };
+            // A set control value without a SetID is under _ (a blank value), so it isn't read as a SetID.
+            if (keys.SetId.Length > 0 || keys.SetCntrlValue.Length > 0) path.Add(SyncPaths.Segment(keys.SetId));
+            if (keys.SetCntrlValue.Length > 0) path.Add(SyncPaths.Segment(keys.SetCntrlValue));
+            path.Add(SyncPaths.Joined(keys.EffDt.Length > 0 ? new[] { keys.Tree, keys.EffDt } : new[] { keys.Tree }, ".yaml"));
+            return SyncPaths.Path(path.ToArray());
         }
 
         /// <summary>A tree with no SetID: <c>trees/&lt;TREE&gt;.&lt;EFFDT&gt;.yaml</c>.</summary>

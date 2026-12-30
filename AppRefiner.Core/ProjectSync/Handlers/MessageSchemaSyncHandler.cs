@@ -28,7 +28,7 @@ namespace AppRefiner.ProjectSync.Handlers
         }
 
         public static string PathFor(string message, string version) =>
-            SyncPaths.Relative("integration_broker", "messages", $"{message}.{version}.xsd");
+            SyncPaths.Path("integration_broker", "messages", SyncPaths.Joined(new[] { message, version }, ".xsd"));
 
         public IReadOnlyList<SyncFile> Export(LiveProjectItem item, IDataManager dataManager)
         {
