@@ -10,6 +10,11 @@ using T = AppRefiner.ProjectSync.ProjectObjectType;
 
 namespace AppRefiner.ProjectSync.Import
 {
+    /// <summary>One kind of definition Snapshot Project and Restore Snapshot (AppRefiner Code Assist, debug) list and export. The first key column is the name prefixes apply to.</summary>
+    /// <param name="Include">Whether a listed row (its key values) is one to export.</param>
+    public sealed record ProbeType(string Name, string Table, IReadOnlyList<string> KeyColumns,
+        Func<string[], bool> Include, Func<string[], IDataManager, IReadOnlyList<SyncFile>> Export);
+
     /// <summary>What a check found: how many in all, and the first <see cref="ImportProbe.ShownPerKind"/> of them.</summary>
     public sealed record ProbeFindings(int Count, IReadOnlyList<string> Shown)
     {
@@ -39,6 +44,9 @@ namespace AppRefiner.ProjectSync.Import
         /// <summary>Listed, but the export found nothing.</summary>
         public ProbeFindings Empty { get; init; } = ProbeFindings.None;
         public ProbeFindings Failures { get; init; } = ProbeFindings.None;
+        /// <summary>The kind was left after <see cref="ImportProbe.FailuresToGiveUp"/> failed reads in a row, <see cref="NotTried"/> short of the end.</summary>
+        public bool GaveUp { get; init; }
+        public int NotTried { get; init; }
         public long Bytes { get; init; }
         /// <summary>First exports that worked only.</summary>
         public TimeSpan ExportTime { get; init; }
@@ -70,7 +78,10 @@ namespace AppRefiner.ProjectSync.Import
         /// <summary>The most rows the hook's SQL proxy returns for one query (kMaxRows in SqlProxyProtocol.h).</summary>
         public const int RowCap = 10000;
 
-        /// <summary>This many failed reads in a row mean the connection is gone, not that the definitions are bad.</summary>
+        /// <summary>
+        /// This many failed reads in a row end a kind. When the next one read fails as often too, with nothing read in
+        /// between, it is the connection that is gone, and the run ends.
+        /// </summary>
         public const int FailuresToGiveUp = 20;
 
         /// <summary>The most findings of one check shown for a kind; all are counted.</summary>
@@ -78,6 +89,25 @@ namespace AppRefiner.ProjectSync.Import
 
         /// <summary>The most definitions of a kind exported a second time.</summary>
         public const int ComparedPerKind = 200;
+
+        private static ProbeType Named(string name, string table, string key, Func<string, IDataManager, IReadOnlyList<SyncFile>> export) =>
+            new(name, table, new[] { key }, _ => true, (k, dm) => export(k[0], dm));
+
+        /// <summary>The kinds Snapshot Project and Restore Snapshot look for definitions in. The probe itself lists the catalog's.</summary>
+        public static IReadOnlyList<ProbeType> Types { get; } = new[]
+        {
+            Named("Record", "PSRECDEFN", "RECNAME", RecordSyncHandler.ExportRecord),
+            Named("Field", "PSDBFIELD", "FIELDNAME", FieldSyncHandler.ExportField),
+            Named("Page", "PSPNLDEFN", "PNLNAME", (name, dm) => new PageSyncHandler().Export(name, dm)),
+            // Type 0 only: a view's SQL is in its record's files.
+            new ProbeType("SQL", "PSSQLDEFN", new[] { "SQLID", "SQLTYPE" }, k => k[1] == "0", (k, dm) => SqlSyncHandler.ExportSql(k[0], dm)),
+            Named("App Engine", "PSAEAPPLDEFN", "AE_APPLID", AppEngineLayout.ExportAll),
+            new ProbeType("PeopleCode", "PSPCMPROG", new[]
+            {
+                "OBJECTVALUE1", "OBJECTID1", "OBJECTID2", "OBJECTVALUE2", "OBJECTID3", "OBJECTVALUE3", "OBJECTID4", "OBJECTVALUE4",
+                "OBJECTID5", "OBJECTVALUE5", "OBJECTID6", "OBJECTVALUE6", "OBJECTID7", "OBJECTVALUE7",
+            }, _ => true, (k, dm) => PeopleCodeSyncHandler.ExportProgram(ProgramFields(k), dm)),
+        };
 
         /// <summary>A PeopleCode row's keys (value and id of the first, then id and value of each other) as program fields, without the unused pairs.</summary>
         public static List<Tuple<int, string>> ProgramFields(string[] row)
@@ -120,16 +150,19 @@ namespace AppRefiner.ProjectSync.Import
             bool cut = token.IsCancellationRequested;
 
             var sinceSave = Stopwatch.StartNew();
-            int failedInARow = 0;
+            int failedInARow = 0; // since the last good read, of any kind
             foreach (var tally in tallies)
             {
                 var chosen = tally.Chosen;
-                for (int i = 0; i < chosen.Count && !token.IsCancellationRequested && failedInARow < FailuresToGiveUp; i++)
+                int failedOfKind = 0; // the same, of this kind
+                for (int i = 0; i < chosen.Count && !token.IsCancellationRequested && !tally.GaveUp; i++)
                 {
                     progress?.Report(new SyncProgress($"Reading {tally.Kind}", i, chosen.Count, chosen[i].Id.ToString()));
                     // Every so many, so that those compared are spread over those exported.
                     bool compare = i == 0 || Spread(i, chosen.Count, ComparedPerKind) != Spread(i - 1, chosen.Count, ComparedPerKind);
-                    if (!Export(chosen[i], tally, compare)) failedInARow++;
+                    if (Export(chosen[i], tally, compare)) failedOfKind = 0;
+                    else (failedOfKind, failedInARow) = (Math.Min(failedOfKind, failedInARow) + 1, failedInARow + 1);
+                    tally.GaveUp = failedOfKind >= FailuresToGiveUp;
                     if (save != null && sinceSave.Elapsed >= interval)
                     {
                         save(SoFar());
@@ -138,8 +171,9 @@ namespace AppRefiner.ProjectSync.Import
                 }
                 cut |= token.IsCancellationRequested && tally.Tried < chosen.Count;
                 if (chosen.Count > 0 && !cut) save?.Invoke(SoFar());
-                if (failedInARow >= FailuresToGiveUp)
-                    return (SoFar(), $"Gave up after {FailuresToGiveUp} failed reads in a row (is App Designer still running and connected?)");
+                // Never one kind alone: it is left after half as many. Kinds with fewer definitions than that add up.
+                if (failedInARow >= 2 * FailuresToGiveUp)
+                    return (SoFar(), $"Gave up after {failedInARow} failed reads in a row, of more than one kind (is App Designer still running and connected?)");
                 tally.Release();
             }
             return (SoFar(), cut ? "Stopped early" : null);
@@ -310,6 +344,8 @@ namespace AppRefiner.ProjectSync.Import
             Line("Definitions found", $"{results.Sum(r => (long)r.Found):N0}");
             Line("Exported", $"{results.Sum(r => (long)r.Exported):N0} of {results.Sum(r => (long)r.ToExport):N0} chosen{(empty == 0 ? "" : $" (listed, but nothing to export: {empty:N0})")}");
             Line("Failed", $"{results.Sum(r => (long)r.Failures.Count):N0}");
+            var left = results.Where(r => r.GaveUp).Select(r => r.Kind).ToList();
+            if (left.Count > 0) Line("Gave up on", $"{string.Join(", ", left)} ({FailuresToGiveUp} failed reads in a row)");
             Line("Mismatches", $"{results.Sum(r => (long)r.Mismatches.Count):N0} (files whose path isn't the listed definition)");
             Line("Shared paths", $"{results.Sum(r => (long)r.SharedPaths.Count):N0} (written by two definitions, among those exported)");
             Line("Case-only collisions", $"{results.Sum(r => (long)r.CaseCollisions.Count):N0} (among those exported)");
@@ -348,6 +384,7 @@ namespace AppRefiner.ProjectSync.Import
                     continue;
                 }
                 text.Append($"  {r.Exported:N0} exported of {r.ToExport:N0} chosen, {r.Empty.Count:N0} with nothing to export, {r.Failures.Count:N0} failed, {r.Bytes / 1024.0:N0} KB in {r.ExportTime.TotalSeconds:F1} s ({each * 1000:F0} ms each)\r\n");
+                if (r.GaveUp) text.Append($"  GAVE UP on this kind after {FailuresToGiveUp} failed reads in a row: {r.NotTried:N0} of {r.ToExport:N0} chosen weren't tried\r\n");
                 if (r.SlowestName.Length > 0) text.Append($"  slowest {r.Slowest.TotalSeconds:F1} s: {r.SlowestName}\r\n");
                 text.Append(good == 0 ? "  none could be read, so this can't estimate the time\r\n" : $"  all of them: about {Duration(full)}\r\n");
                 if (r.ComparedTwice > 0) text.Append($"  exported twice: {r.ComparedTwice:N0}, {(r.Unstable.Count == 0 ? "all the same" : $"{r.Unstable.Count:N0} different")}\r\n");
@@ -446,6 +483,7 @@ namespace AppRefiner.ProjectSync.Import
             public string Kind => list.Kind;
             public IReadOnlyList<CatalogEntry> Chosen { get; private set; }
             public int Tried;
+            public bool GaveUp;
             public long Bytes;
             public TimeSpan ExportTime;
             public int ComparedTwice, SectionsChecked;
@@ -495,6 +533,8 @@ namespace AppRefiner.ProjectSync.Import
                     Exported = exported,
                     Empty = Empty.Findings,
                     Failures = Failures.Findings,
+                    GaveUp = GaveUp,
+                    NotTried = toExport - Tried,
                     Bytes = Bytes,
                     ExportTime = ExportTime,
                     Slowest = slowest,
