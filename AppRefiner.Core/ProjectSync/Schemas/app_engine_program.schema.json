@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Application Engine program",
-  "description": "app_engines/<AE>/program.yaml. Program properties, state records, temp tables and an index of the section and PeopleCode files; each section variant is its own <SECTION>[.<MKT>][.<PLATFORM>].section.yaml beside this file. Applied by AppRefiner: create the file for a new program, edit it to change the program, delete it to delete the program. Names: at most 12 characters, A-Z, 0-9 and _.",
+  "description": "app_engines/<AE>/program.yaml. Program properties, state records and temp tables: what the program itself stores. Each section variant is its own <SECTION>[.<MKT>][.<PLATFORM>].section.yaml beside this file and each PeopleCode action its own .pcode file; the file doesn't list them. find_usages app_engine:<AE> lists the sections and PeopleCode the database has, and get_definition app_engine:<AE> brings the files of those the session doesn't have. Applied by AppRefiner: create the file for a new program, edit it to change the program, delete it to delete the program. Names: at most 12 characters, A-Z, 0-9 and _.",
   "type": "object",
   "additionalProperties": false,
   "required": ["app_engine"],
@@ -40,7 +40,7 @@
     },
     "sections": {
       "type": "array",
-      "description": "Every section variant: an index sync writes. Editing it does nothing (you get a warning). To add, change or delete a section, create, edit or delete its .section.yaml.",
+      "description": "No longer written (files synced before 2026-12-30 have it) and ignored: leave it out. To add, change or delete a section, create, edit or delete its .section.yaml. find_usages app_engine:<AE> lists the sections the database has; get_definition app_engine:<AE> brings their files.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -56,7 +56,7 @@
     },
     "peoplecode": {
       "type": "array",
-      "description": "PeopleCode action files of this program (<SECTION>[...].<STEP>.pcode): an index sync writes. Editing it does nothing (you get a warning); each .pcode file is its own item.",
+      "description": "No longer written (files synced before 2026-12-30 have it) and ignored: leave it out. Each PeopleCode action is its own file (<SECTION>[...].<STEP>.pcode). find_usages app_engine:<AE> lists the programs the database has; get_definition app_engine:<AE> brings their files.",
       "items": { "type": "string" }
     }
   },

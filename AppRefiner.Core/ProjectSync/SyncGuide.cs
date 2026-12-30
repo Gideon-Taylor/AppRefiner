@@ -66,12 +66,12 @@ longer name, so code that refers to one has to be rewritten.
 | `images/<NAME>.<ext>` | Images, exactly as stored (png, gif, jpg, svg...) |
 | `file_layouts/<NAME>.yaml` | File layout: format, segments and their fields |
 | `message_catalog/<SET>/<NUMBER>.yaml` | Message catalog entry: severity, text, explanation |
-| `records/<REC>/record.yaml` | Record definition: type, fields with their record settings (keys, required, prompt tables, defaults), indexes, and which field PeopleCode exists |
+| `records/<REC>/record.yaml` | Record definition: type, fields with their record settings (keys, required, prompt tables, defaults) and indexes. Not in the file: the fields' types and lengths, which belong to the field definitions (call `get_record_fields` `<REC>`), and a list of the record's PeopleCode (the `.pcode` files beside it; `find_usages` `record:<REC>` lists the programs the database has) |
 | `records/<REC>/view[.<MARKET>][.<PLATFORM>].sql` | View text of a view record |
 | `fields/<FIELD>.yaml` | Field definition: type, length, labels, translate values |
 | `roles/<ROLE>.yaml` | Role: description, options and its permission lists (members aren't included) |
 | `permission_lists/<CLASSID>.yaml` | Permission list: options, page access, web library (iScript) functions, service operations, component interface methods, query access (`query_access`: the access groups it is granted) |
-| `app_engines/<AE>/program.yaml` | App Engine program: properties, state records, temp tables, section list |
+| `app_engines/<AE>/program.yaml` | App Engine program: properties, state records, temp tables. Not in the file: a list of its sections and PeopleCode, which are the files beside it (`find_usages` `app_engine:<AE>` lists the ones the database has; `get_definition` `app_engine:<AE>` brings their files) |
 | `app_engines/<AE>/<SECTION>[.<MKT>][.<PLATFORM>].section.yaml` | One App Engine section: steps in run order, each with its actions |
 | `app_engines/<AE>/<SECTION>[...].<STEP>.<Action>[.<PLATFORM>].sql` | SQL of a SQL, Do Select, Do When, Do While or Do Until action |
 | `app_engines/<AE>/<SECTION>[...].<STEP>.pcode` | PeopleCode action |
@@ -234,15 +234,21 @@ Records:
   record or its subrecords is applied with a warning; a name that is no field is refused.
 - Delete a record: delete its `record.yaml` (and `view.sql`). Refused while pages, components or
   record PeopleCode use it, or other records use it or name it as their optimization delete record.
-- Every field on a record must exist, or be created by a `fields/<FIELD>.yaml` you submit too. A field's
-  `type` in `record.yaml` is only shown for reference: change the field's own file to change it.
+  The delete takes the record's PeopleCode with it, so it is also refused while the database has a program
+  this session has no synced copy of, or a newer version of one: call `get_definition` `record:<REC>` first,
+  which brings every program the record has (the ones that aren't in the project under `.refs/`), then submit
+  the delete again.
+- Every field on a record must exist, or be created by a `fields/<FIELD>.yaml` you submit too. `record.yaml`
+  doesn't have a field's `type` (a file from an older sync does, and it is ignored): the type belongs to the
+  field, so change the field's own file to change it.
 - For the type and length of a record's fields, before you write SQL or PeopleCode on it, call `get_record_fields`
   (below) with the record: it asks the database, also for a record that isn't in the project.
 - Before you change a field's size, or delete a field or record, call `find_usages` `field:<FIELD>` (the records
   that have it) or `find_usages` `record:<REC>` (the PeopleCode on it and the pages that show it). Neither finds
   every use: read what the answer says wasn't looked at.
 - Not applied from `record.yaml`: `indexes` other than the key index `_` (which follows the key
-  flags), `peoplecode`, `raw`, `owner_id`. Changing the record's type or name is refused.
+  flags), `raw`, `owner_id`, and `peoplecode` and a field's `type` in a file from an older sync (leave them as
+  they are or take them out). Changing the record's type or name is refused.
 - Read-only, set in App Designer: `ddl_parameters` (the record's: Tools > Data Administration >
   Record DDL; an index's: Tools > Data Administration > Indexes > Change Record Indexes, Edit DDL) and
   an index's `custom_order` (its key order set by hand: Tools > Data Administration > Indexes > Change
@@ -275,9 +281,15 @@ Names: an App Engine program has at most 12 characters (A-Z, 0-9 and _), a secti
 (letters, digits and _).
 
 - `program.yaml` is the program: create it for a new program, edit it to change its properties, state records and
-  temp tables, delete it to delete the program. Its `sections:` and `peoplecode:` lists are an index sync writes:
-  editing them does nothing (you get a warning), so edit the section files instead. `type` can't be changed (a new
+  temp tables, delete it to delete the program. It doesn't list the program's sections or PeopleCode: they are the
+  files beside it. (A file from an older sync has `sections:` and `peoplecode:` lists: they are ignored, so leave
+  them as they are or take them out, and edit the section files instead.) `type` can't be changed (a new
   program is `standard`), and `owner_id` isn't set.
+- Deleting a program takes all its sections and PeopleCode with it, so it is refused while the database has one this
+  session has no synced copy of, or a newer version of one. Call `get_definition` `app_engine:<AE>` first: for a program
+  in the project it brings every section (each market and platform, with its SQL) and all the PeopleCode the program has,
+  the ones that aren't in the project under `.refs/`; then submit the delete again. Files of these that you changed are
+  never overwritten (the answer lists them).
 - `<SECTION>[.<MKT>][.<PLATFORM>].section.yaml` is one variant of a section: create it to add the section or the
   variant, edit it to change its steps and their actions, delete it to delete the variant (the section with its
   last variant). Steps are matched by name, ignoring case. Left out, a new SQL action's `on_no_rows` is
@@ -298,7 +310,8 @@ Names: an App Engine program has at most 12 characters (A-Z, 0-9 and _), a secti
 - Don't rename sections or steps in place: a rename is a delete and a create (delete the old step and add the new
   one, or delete the old section file and create the new one).
 - `find_usages` `app_engine:<AE>` lists the sections and PeopleCode the program has in the database now, each with
-  its file: call it before you delete a program or add a section to one, in case it has gained parts since the sync.
+  its file (program.yaml doesn't list them): call it before you add a section to a program, in case it has gained
+  parts since the sync, and `get_definition` `app_engine:<AE>` to get the files of all of them.
   It doesn't find what runs the program (process definitions, Call Section actions of other programs, PeopleCode).
 
 ## Changing process definitions, recurrences and jobs
@@ -819,7 +832,11 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   can't be added (no project open, the insert fails, a kind with no project item) stays in `.refs/`, and
   the answer says why. A definition that's in the project is re-read from the database into
   its project files instead (not `.refs/`): use it to get a fresh copy, or the files of something added
-  to the project after the sync. Files you changed are never overwritten.
+  to the project after the sync. Files you changed are never overwritten. For an App Engine program or a
+  record that's in the project, the same call also brings its parts: every section and all the PeopleCode
+  of the program, all the record PeopleCode of the record, the ones that aren't in the project as read-only
+  copies under `.refs/` (today's version over an older copy). A delete of the program or record needs them.
+  When there are too many files to name, the answer says how many more there are and in which folders.
 - `find_definitions`: searches the database by name prefix (`ZZ_`, with `%` or `*` as wildcards) and/or
   description, per kind (field, record, page, component, sql, ..., role, permission_list, query,
   connected_query, service, service_operation, document, process_definition, job_definition,
@@ -851,7 +868,7 @@ is only applied when the developer clicks Apply. Only files you submit can be ap
   with the PeopleCode path to each rowset, and its subpages and secondary pages, worked out from its pages in the
   database. component.yaml doesn't have them. Call it before writing PeopleCode that walks the component's rowsets.
 - `get_record_fields`: a record's fields with their types and lengths, and which are keys, search keys and list
-  box items, from the database. Call it before writing SQL or PeopleCode on a record. A long answer of this or
+  box items, from the database. record.yaml doesn't have the types. Call it before writing SQL or PeopleCode on a record. A long answer of this or
   `get_component_structure` comes in parts: when it has `parts`, call again with `part` 2, 3... for the rest.
 - `sync_project`: re-reads what was saved in App Designer since the last sync, and definitions added to
   the project since. Use it when definitions may have changed without you knowing (the developer worked

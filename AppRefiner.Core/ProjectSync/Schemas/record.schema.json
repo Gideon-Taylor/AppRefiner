@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PeopleSoft record definition",
-  "description": "records/<REC>/record.yaml. One record definition (PSRECDEFN, PSRECFIELD, PSINDEXDEFN/PSKEYDEFN). Field definitions themselves are fields/<FIELD>.yaml; only record-level settings for each field are here. Keys that would be empty, false or zero are left out.",
+  "description": "records/<REC>/record.yaml. One record definition (PSRECDEFN, PSRECFIELD, PSINDEXDEFN/PSKEYDEFN): what the record itself stores. Field definitions themselves are fields/<FIELD>.yaml; only record-level settings for each field are here, not its type: get_record_fields lists a record's fields with their types. The record's PeopleCode is the .pcode files beside this file and isn't listed in it: find_usages record:<REC> lists the programs the database has. Keys that would be empty, false or zero are left out.",
   "type": "object",
   "additionalProperties": false,
   "required": ["record", "type"],
@@ -51,7 +51,7 @@
     "indexes": { "type": "array", "items": { "$ref": "#/definitions/index" } },
     "peoplecode": {
       "type": "array",
-      "description": "Record field PeopleCode programs that exist on this record, for reference. The code is in the .pcode files listed.",
+      "description": "No longer written (files synced before 2026-12-30 have it) and ignored: leave it out. The record's PeopleCode programs are the .pcode files beside this file (records/<REC>/<FIELD>.<Event>.pcode), each its own definition: create, edit or delete those. find_usages record:<REC> lists the programs the database has.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -85,7 +85,7 @@
         "subrecord": { "const": true, "description": "This entry is a subrecord, not a field." },
         "type": {
           "type": "string",
-          "description": "The field's type, for reference (it belongs to the field definition): char(n), long, long(n), number(n,d), signed_number(n,d), date, time, datetime, image, image_ref (an attachment field shows as image here).",
+          "description": "No longer written (files synced before 2026-12-30 have it) and ignored: leave it out. A field's type belongs to the field definition: get_record_fields gives a record's fields with their types, and fields/<FIELD>.yaml is where a type is changed.",
           "pattern": "^(char\\([0-9]+\\)|long(\\([0-9]+\\))?|(number|signed_number)\\([0-9]+,[0-9]+\\)|date|time|datetime|image|image_ref|fieldtype_[0-9]+)$"
         },
         "key": { "const": true },
