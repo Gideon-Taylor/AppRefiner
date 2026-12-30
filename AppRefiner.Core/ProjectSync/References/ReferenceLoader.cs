@@ -91,7 +91,8 @@ namespace AppRefiner.ProjectSync.References
             int reused = load.Count(n => n.Reused);
             if (reused > 0) sb.AppendLine($"Reused {reused} definitions unchanged since the last load; read {load.Count - reused} from the database.");
             if (UsageLookedUp + UsageReused > 0)
-                sb.AppendLine($"Looked up the components of pages and the records of components for {UsageLookedUp} definitions; took {UsageReused} from the last load (nothing they came from was saved since).");
+                sb.AppendLine($"Looked up the components of pages, the records of components and the operations of services for {UsageLookedUp} definitions" +
+                              (UsageReused > 0 ? $"; took {UsageReused} from the last load (nothing they came from was saved since)." : "."));
             sb.AppendLine();
             sb.AppendLine($"To load into {SyncPaths.ReferencesDir}/: {load.Count} definitions ({load.Sum(n => n.Files.Count)} files)");
             foreach (var group in load.GroupBy(n => n.Reference.Kind).OrderBy(g => g.Key))
@@ -228,7 +229,7 @@ namespace AppRefiner.ProjectSync.References
                 plan.VersionsNow = DefinitionVersions.Current(dataManager, plan.Warnings);
                 plan.Mode = $"full ({fullReason})";
             }
-            var usage = new UsageReferences(dataManager, lastLoad?.Usage, changes, plan.UsageWarnings);
+            var usage = new UsageReferences(dataManager, lastLoad?.Usage, changes, plan.UsageWarnings, fullLoad: fullReason != null);
             plan.Usage = usage.Entries;
             var projectPaths = new HashSet<string>(
                 manifest.Definitions.SelectMany(d => d.Files).Select(f => f.Path), StringComparer.OrdinalIgnoreCase);

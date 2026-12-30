@@ -60,7 +60,9 @@ namespace AppRefiner.ProjectSync.References
     ///   one of its operations now (one read for each operation saved since, with the same limit). A definition deleted
     ///   since isn't seen, as for any reused reference: a full load finds that.</item>
     /// <item>A lookup that fails, or that isn't complete, keeps what the last load found, says so, and is made again by
-    ///   the next load. Nothing falls out of the references without a warning.</item>
+    ///   the next load. Nothing falls out of the references without a warning. A full load keeps them only where a read
+    ///   failed: where the lookup was made and warns, what it found is what there is, so a reference that is no longer
+    ///   one goes.</item>
     /// </list>
     /// </summary>
     internal sealed class UsageReferences
@@ -76,6 +78,7 @@ namespace AppRefiner.ProjectSync.References
         private readonly VersionChanges? changes;
         private readonly List<string> warnings;
         private readonly UsageReadCache reads = new();
+        private readonly bool fullLoad;
         private readonly HashSet<string>? pagesSaved, componentsSaved, recordsSaved, servicesSaved, operationsSaved;
         private HashSet<string>? placedBySaved, servicesOfSaved;
         private bool placedBySavedRead, servicesOfSavedRead;
@@ -83,8 +86,13 @@ namespace AppRefiner.ProjectSync.References
         /// <param name="last">What the last load looked up, if there was one.</param>
         /// <param name="changes">What was saved since that load; null to look everything up.</param>
         /// <param name="warnings">Gets what couldn't be looked up, or not in full, and what was kept in its place.</param>
-        public UsageReferences(IDataManager dataManager, IReadOnlyDictionary<string, CachedUsage>? last, VersionChanges? changes, List<string> warnings)
+        /// <param name="fullLoad">
+        /// A full load, which is how a reference that is no longer one goes: what the last load found is kept only where
+        /// a read failed, not where the lookup was made and warned.
+        /// </param>
+        public UsageReferences(IDataManager dataManager, IReadOnlyDictionary<string, CachedUsage>? last, VersionChanges? changes, List<string> warnings, bool fullLoad = false)
         {
+            this.fullLoad = fullLoad;
             this.dataManager = dataManager;
             this.last = last ?? new Dictionary<string, CachedUsage>();
             this.changes = changes;
@@ -133,11 +141,13 @@ namespace AppRefiner.ProjectSync.References
             var problems = new List<string>();
             var entry = new CachedUsage();
             var found = new HashSet<DefinitionReference>();
+            UsageReads? lookup = null;
             try
             {
                 if (page)
                 {
-                    foreach (var (name, market, _) in PageUsage.Components(id.Keys[0], new UsageReads(dataManager, GenericDefinitionReader.MaxRowsPerTable, problems, cache: reads), entry.Pages))
+                    lookup = new UsageReads(dataManager, GenericDefinitionReader.MaxRowsPerTable, problems, cache: reads);
+                    foreach (var (name, market, _) in PageUsage.Components(id.Keys[0], lookup, entry.Pages))
                     {
                         entry.Components.Add($"{name}.{market}");
                         if (ReferenceScanner.ComponentName(name, market) is string reference) found.Add(new DefinitionReference(ReferenceKind.Component, reference));
@@ -145,7 +155,8 @@ namespace AppRefiner.ProjectSync.References
                 }
                 else if (service)
                 {
-                    var operations = new UsageReads(dataManager, GenericDefinitionReader.MaxRowsPerTable, problems, cache: reads).Rows(ServiceOperationTable, "IB_SERVICENAME", id.Keys[0]);
+                    lookup = new UsageReads(dataManager, GenericDefinitionReader.MaxRowsPerTable, problems, cache: reads);
+                    var operations = lookup.Rows(ServiceOperationTable, "IB_SERVICENAME", id.Keys[0]);
                     foreach (string operation in operations.Select(r => DbValue.Text(r, "IB_OPERATIONNAME")).Where(o => o.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
                     {
                         entry.Operations.Add(operation);
@@ -174,9 +185,12 @@ namespace AppRefiner.ProjectSync.References
             warnings.AddRange(problems.Select(p => $"{path}: {what} may not all be found ({p})"));
             if (problems.Count > 0)
             {
-                // Not complete: what the last load found through it stays, and the next load looks again.
+                // Not complete: what the last load found through it stays, and the next load looks again. On a full load
+                // only where a read failed: a lookup that was made and warns (a page named by a control of another type,
+                // more rows than are read) warns again next time, and what it once found would never go.
                 entry.Unsure = true;
-                int kept = before == null ? 0 : References(before).Count(found.Add);
+                bool keep = !fullLoad || lookup?.Failed == true;
+                int kept = before == null || !keep ? 0 : References(before).Count(found.Add);
                 if (kept > 0) warnings.Add($"{path}: {kept} the last load found through it, and this one didn't, are kept");
             }
             entry.References = found.Select(r => new CachedUsageReference { Kind = ReferenceLoader.KindKey(r.Kind), Name = r.Name }).ToList();

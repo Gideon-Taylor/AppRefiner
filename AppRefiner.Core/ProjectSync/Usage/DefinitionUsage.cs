@@ -252,6 +252,9 @@ namespace AppRefiner.ProjectSync.Usage
 
         public IDataManager DataManager { get; }
 
+        /// <summary>Whether a read of this lookup failed (it is one of the problems): what was found isn't all there is.</summary>
+        public bool Failed { get; private set; }
+
         /// <summary>The rows this lookup has read, for what it builds besides (a component's structure); null without one.</summary>
         public UsageReadCache? Cache => cache;
 
@@ -297,6 +300,7 @@ namespace AppRefiner.ProjectSync.Usage
             catch (Exception ex) when (problems != null && ex is not OperationCanceledException)
             {
                 Debug.Log($"DefinitionUsage: {what} couldn't be read: {ex}");
+                Failed = true;
                 Problem($"{what} couldn't be read: {ex.Message}");
                 return otherwise;
             }
