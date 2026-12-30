@@ -49,7 +49,7 @@ public class DeclaredVariableTypeTests
         var declared = Assert.Single(Declared("Local ApiObject &u;\n&u.Delete();"));
 
         Assert.Null(declared.Source);
-        Assert.Equal(new[] { "PortalRegistry", "Query" }, declared.Candidates);
+        Assert.Equal(new[] { "ContentReference", "Link", "PortalRegistry", "Query" }, declared.Candidates);
     }
 
     [Fact]

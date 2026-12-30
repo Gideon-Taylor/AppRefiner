@@ -36,6 +36,18 @@ public class ApiObjectTypeTests
     }
 
     [Fact]
+    public void AssignedSections_Resolve_Through_The_Collection()
+    {
+        var property = PeopleCodeTypeDatabase.GetProperty("TabDefinition", "AssignedSections");
+        Assert.Equal(PeopleCodeType.AssignedSectionCollection, property!.Type);
+
+        var first = PeopleCodeTypeDatabase.GetMethod("AssignedSectionCollection", "First");
+        Assert.Equal(PeopleCodeType.AssignedSection, first!.ReturnType.Type);
+        Assert.True(PeopleCodeType.AssignedSection.IsBuiltinObject());
+        Assert.True(PeopleCodeTypeDatabase.IsApiObjectSubtype("AssignedSection"));
+    }
+
+    [Fact]
     public void ApiObjectSubtypes_Are_BuiltinObjects()
     {
         Assert.True(PeopleCodeType.Session.IsBuiltinObject());

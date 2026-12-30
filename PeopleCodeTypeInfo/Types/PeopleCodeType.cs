@@ -572,6 +572,8 @@ public enum PeopleCodeType : byte
     MethodInfo = 242,
     MethodInfoCollection = 243,
     DataItem = 244,
+    AssignedSection = 245,
+    AssignedSectionCollection = 246,
 
 }
 
@@ -824,6 +826,8 @@ public static class BuiltinTypeExtensions
             "methodinfo" => PeopleCodeType.MethodInfo,
             "methodinfocollection" => PeopleCodeType.MethodInfoCollection,
             "dataitem" => PeopleCodeType.DataItem,
+            "assignedsection" => PeopleCodeType.AssignedSection,
+            "assignedsectioncollection" => PeopleCodeType.AssignedSectionCollection,
 
             _ => PeopleCodeType.Unknown
         };
@@ -879,7 +883,7 @@ public static class BuiltinTypeExtensions
     /// </summary>
     public static bool IsBuiltinObject(this PeopleCodeType type)
     {
-        return type >= PeopleCodeType.AeSection && type <= PeopleCodeType.DataItem;
+        return type >= PeopleCodeType.AeSection && type <= PeopleCodeType.AssignedSectionCollection;
     }
 
     /// <summary>
