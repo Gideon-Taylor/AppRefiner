@@ -56,7 +56,17 @@ namespace AppRefiner.ProjectSync.Catalog
 
     /// <summary>One kind's definitions.</summary>
     /// <param name="Incomplete">Why the list may not have every definition (or every entry's operator), or null: it has.</param>
-    public sealed record CatalogList(string Kind, IReadOnlyList<CatalogEntry> Entries, string? Incomplete);
+    public sealed record CatalogList(string Kind, IReadOnlyList<CatalogEntry> Entries, string? Incomplete)
+    {
+        /// <summary>The part of <see cref="Incomplete"/> that means definitions may be missing, or null: none are.</summary>
+        public string? MissingEntries { get; init; } = Incomplete;
+
+        /// <summary>The part of <see cref="Incomplete"/> that means only that the operator column couldn't be read, or null.</summary>
+        public string? OpridUnread { get; init; }
+
+        /// <summary>False: the table wasn't queried (the filter can match none of the kind, or the listing was cancelled first).</summary>
+        public bool Read { get; init; } = true;
+    }
 
     /// <summary>
     /// The kinds the catalog lists: every definition a sync handler writes that is a definition of its own.

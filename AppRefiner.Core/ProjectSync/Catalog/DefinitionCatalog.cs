@@ -54,9 +54,25 @@ namespace AppRefiner.ProjectSync.Catalog
         /// </summary>
         public CatalogList List(CatalogKind kind, CatalogFilter filter, IProgress<SyncProgress>? progress, CancellationToken token)
         {
-            var test = new FilterTest(filter);
-            if (!test.CanMatch(kind)) return new CatalogList(kind.Name, Array.Empty<CatalogEntry>(), null);
+            try
+            {
+                return Listed(kind, filter, progress, token);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex, $"DefinitionCatalog: listing {kind.Name} failed");
+                return new CatalogList(kind.Name, Array.Empty<CatalogEntry>(), $"the listing failed ({ex.Message})");
+            }
+        }
 
+        private CatalogList Listed(CatalogKind kind, CatalogFilter filter, IProgress<SyncProgress>? progress, CancellationToken token)
+        {
+            var test = new FilterTest(filter);
+            if (!test.CanMatch(kind)) return new CatalogList(kind.Name, Array.Empty<CatalogEntry>(), null) { Read = false };
+            if (token.IsCancellationRequested)
+                return new CatalogList(kind.Name, Array.Empty<CatalogEntry>(), "it wasn't read: the listing was stopped first") { Read = false };
+
+            string? opridUnread = null;
             var reasons = new List<string>();
             var rows = new List<(string[] Keys, string? Oprid)>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -80,7 +96,7 @@ namespace AppRefiner.ProjectSync.Catalog
                     // The table may not have the column. If it is the table that is missing, this fails too.
                     var without = reading with { OpridColumn = null };
                     table = range(without, from, fromExclusive, to);
-                    reasons.Add($"{reading.OpridColumn} couldn't be read ({ex.Message}), so who saved each isn't known and none counts as customized");
+                    opridUnread = $"{reading.OpridColumn} couldn't be read ({ex.Message}), so who saved each isn't known and none counts as customized";
                     reading = without;
                 }
                 first = false;
@@ -200,14 +216,41 @@ namespace AppRefiner.ProjectSync.Catalog
             }
             if (unread > 0) reasons.Add($"{Number(unread)} rows couldn't be read as definitions (the first: {firstUnread})");
 
-            var listed = test.Everything ? entries : entries.Where(test.Matches).ToList();
-            return new CatalogList(kind.Name, listed, reasons.Count == 0 ? null : string.Join("; ", reasons));
+            var listed = entries;
+            if (!test.Everything)
+            {
+                listed = new List<CatalogEntry>();
+                int untested = 0;
+                string? firstUntested = null;
+                foreach (var entry in entries)
+                {
+                    try
+                    {
+                        if (test.Matches(entry)) listed.Add(entry);
+                    }
+                    catch (Exception ex)
+                    {
+                        untested++;
+                        firstUntested ??= $"{entry.Id}: {ex.Message}";
+                    }
+                }
+                if (untested > 0) reasons.Add($"{Number(untested)} definitions couldn't be tested against the filter and were left out (the first: {firstUntested})");
+            }
+
+            string? missing = reasons.Count == 0 ? null : string.Join("; ", reasons);
+            return new CatalogList(kind.Name, listed, opridUnread == null ? missing : missing == null ? opridUnread : $"{opridUnread}; {missing}")
+            {
+                // Without the operators, customized definitions can't be found.
+                MissingEntries = missing ?? (filter.Customized ? opridUnread : null),
+                OpridUnread = opridUnread,
+            };
         }
 
         /// <summary>
         /// Every kind's list, in <see cref="Kinds"/>' order, read as it is asked for. An id is listed once: where two kinds
         /// have it (a style sheet in both of its tables), the second leaves it out. A kind that can't be listed doesn't stop
-        /// the others; a cancelled token ends with the kind in hand.
+        /// the others. Once the token is cancelled the kinds not read yet come back empty, with
+        /// <see cref="CatalogList.Incomplete"/> saying so: there is always a list for every kind.
         /// </summary>
         public IEnumerable<CatalogList> ListAll(CatalogFilter filter, IProgress<SyncProgress>? progress, CancellationToken token)
         {
@@ -217,7 +260,6 @@ namespace AppRefiner.ProjectSync.Catalog
                 var list = List(kind, filter, progress, token);
                 var fresh = list.Entries.Where(e => listed.Add(e.Id)).ToList();
                 yield return fresh.Count == list.Entries.Count ? list : list with { Entries = fresh };
-                if (token.IsCancellationRequested) yield break;
             }
         }
 
@@ -242,8 +284,7 @@ namespace AppRefiner.ProjectSync.Catalog
 
             private bool ByPrefix => prefixes.Prefixes.Count > 0;
 
-            /// <summary>Nothing is set.</summary>
-            public bool Everything => !ByPrefix && filter.Messages.Count == 0 && !filter.Customized;
+            public bool Everything => filter.IsEmpty;
 
             private static bool IsMessages(CatalogKind kind) => kind.ObjectType == T.MessageCatalogEntry;
 
