@@ -290,6 +290,9 @@ Names: an App Engine program has at most 12 characters (A-Z, 0-9 and _), a secti
   in the project it brings every section (each market and platform, with its SQL) and all the PeopleCode the program has,
   the ones that aren't in the project under `.refs/`; then submit the delete again. Files of these that you changed are
   never overwritten (the answer lists them).
+  A program where a section, or a step's PeopleCode, has more than one effective date can't be deleted from here, nor
+  can such a section, step or `.pcode` file: only the latest date is read and has a file, so the delete is refused and
+  the developer does it in Application Designer. The same when a program's sections can't be read at all.
 - `<SECTION>[.<MKT>][.<PLATFORM>].section.yaml` is one variant of a section: create it to add the section or the
   variant, edit it to change its steps and their actions, delete it to delete the variant (the section with its
   last variant). Steps are matched by name, ignoring case. Left out, a new SQL action's `on_no_rows` is
