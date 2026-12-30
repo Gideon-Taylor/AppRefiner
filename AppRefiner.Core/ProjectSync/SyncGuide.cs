@@ -764,10 +764,11 @@ Text from the message catalog: a label or static text with `label_type: message`
 `message_number` and no text (`static_text: ""`, no `label:`). The text is the message's: read it in the
 message's own file under `message_catalog/` (`get_definition` `message_catalog_entry:<SET>.<NUMBER>` fetches it).
 It is shared by every page and program that names the message, and AppRefiner doesn't apply message catalog
-changes: to reword it, ask the developer. `layout_page` and `preview_page` read the message's text from the database to
+changes: to reword it, ask the developer (the message catalog is maintained online, in PeopleTools). `layout_page` and `preview_page` read the message's text from the database to
 measure and draw the control. For text of the page's own, write `label:` (or the text after `static_text:`) with
 `label_type: text`. A `pages/<PAGE>/layout.txt` in a folder synced before 2026-12-29 is an old drawing: it isn't
-written any more, nothing is applied from it, and the next sync removes it; call `preview_page` for a drawing.
+written any more and nothing is applied from it. The next sync removes one you didn't change; one you changed
+goes, with your change, when its page is read again (`get_definition` says so). Call `preview_page` for a drawing.
 
 Fluid pages (`fluid: true`) use the same page.yaml: you give at / size, and inside the page's first group
 box a control belongs to the group box whose rectangle holds it, as on classic pages. On a fluid page the

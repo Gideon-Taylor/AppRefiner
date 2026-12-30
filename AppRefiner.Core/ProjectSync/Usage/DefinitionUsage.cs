@@ -221,10 +221,13 @@ namespace AppRefiner.ProjectSync.Usage
     {
         private readonly List<string>? problems;
         private readonly CancellationToken cancellation;
+        private readonly UsageReadCache? cache;
 
-        public UsageReads(IDataManager dataManager, int maxRows, List<string>? problems = null, CancellationToken cancellation = default)
+        /// <param name="cache">Rows already read are taken from it, and those read are kept in it: for many lookups in one go.</param>
+        public UsageReads(IDataManager dataManager, int maxRows, List<string>? problems = null, CancellationToken cancellation = default, UsageReadCache? cache = null)
         {
             this.cancellation = cancellation;
+            this.cache = cache;
             DataManager = dataManager;
             MaxRows = maxRows;
             this.problems = problems;
@@ -239,7 +242,7 @@ namespace AppRefiner.ProjectSync.Usage
         public IReadOnlyList<DataRow> Rows(string table, IReadOnlyList<string> columns, IReadOnlyList<string> values)
         {
             string key = string.Join("/", values);
-            var rows = Try($"{table} for {key}", () => Matching(DataManager, table, columns, values, MaxRows), new());
+            var rows = Try($"{table} for {key}", () => cache?.Matching(DataManager, table, columns, values, MaxRows) ?? Matching(DataManager, table, columns, values, MaxRows), new());
             CheckComplete(table, key, rows.Count);
             return rows;
         }
@@ -290,6 +293,25 @@ namespace AppRefiner.ProjectSync.Usage
         }
     }
 
+    /// <summary>
+    /// The rows that usage lookups made in one go have read (<see cref="UsageReads.Matching"/>), by table, key columns and
+    /// values: a page's controls, a record's fields or a page's components are read once however many lookups need them.
+    /// For as long as nothing is saved in between: one Load References, not longer. A read that fails isn't kept.
+    /// </summary>
+    internal sealed class UsageReadCache
+    {
+        private readonly Dictionary<string, List<DataRow>> read = new(StringComparer.Ordinal);
+
+        public List<DataRow> Matching(IDataManager dataManager, string table, IReadOnlyList<string> columns, IReadOnlyList<string> values, int maxRows)
+        {
+            string key = string.Join("\u001F", new[] { table.ToUpperInvariant(), maxRows.ToString() }.Concat(columns.Select(c => c.ToUpperInvariant())).Concat(values.Select(v => v.Trim())));
+            if (read.TryGetValue(key, out var rows)) return rows;
+            rows = UsageReads.Matching(dataManager, table, columns, values, maxRows);
+            read[key] = rows;
+            return rows;
+        }
+    }
+
     /// <summary>The pages and components that use a page.</summary>
     internal static class PageUsage
     {
@@ -318,10 +340,13 @@ namespace AppRefiner.ProjectSync.Usage
         /// The components the page is on, then those it is on through the pages that place it, at any depth. How: "page" when the
         /// page itself is on the component, else what the page is on its parent there.
         /// </summary>
-        public static List<(string Component, string Market, string How)> Components(string page, UsageReads reads)
+        /// <param name="followed">Gets the pages whose components were read: the page, and every page that leads to it.</param>
+        public static List<(string Component, string Market, string How)> Components(string page, UsageReads reads, ICollection<string>? followed = null)
         {
             var found = new List<(string Component, string Market, string How)>();
-            Collect(page, "page", reads, found, new HashSet<string>(StringComparer.OrdinalIgnoreCase), depth: 0);
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Collect(page, "page", reads, found, visited, depth: 0);
+            foreach (string each in visited) followed?.Add(each);
             return found;
         }
 

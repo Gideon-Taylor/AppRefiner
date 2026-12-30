@@ -37,9 +37,25 @@ namespace AppRefiner.ProjectSync.Usage
         /// when there's no such component. <paramref name="warnings"/> gets what the walk couldn't follow. Throws when a table
         /// can't be read.
         /// </summary>
-        public static YamlMap? Read(IDataManager dataManager, string component, string market, List<string> warnings)
+        public static YamlMap? Read(IDataManager dataManager, string component, string market, List<string> warnings) =>
+            Read(dataManager, component, market, warnings, null, null, null);
+
+        /// <summary>
+        /// <see cref="Read(IDataManager, string, string, List{string})"/> for many components in one go: rows another lookup
+        /// has read come from <paramref name="cache"/>. <paramref name="pages"/> and <paramref name="records"/> get the
+        /// definitions the answer was worked out from (the pages walked, subpages and secondary pages too, and the records
+        /// read, subrecords too): it stays the same for as long as none of them, and the component, is saved.
+        /// </summary>
+        internal static YamlMap? Read(IDataManager dataManager, string component, string market, List<string> warnings, UsageReadCache? cache,
+            ICollection<string>? pages, ICollection<string>? records)
         {
-            return !DefinitionVersions.RowExists(dataManager, "PSPNLGRPDEFN", new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market }) ? null : Build(dataManager, PagesOf(dataManager, component, market, warnings), warnings);
+            if (!DefinitionVersions.RowExists(dataManager, "PSPNLGRPDEFN", new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market })) return null;
+            var builder = new StructureBuilder(dataManager, warnings, cache);
+            foreach (string page in PagesOf(dataManager, component, market, warnings, cache)) builder.WalkPage(page);
+            var structure = builder.ToMap();
+            foreach (string page in builder.PagesRead) pages?.Add(page);
+            foreach (string record in builder.RecordsRead) records?.Add(record);
+            return structure;
         }
 
         /// <summary>The same for a component whose pages, in order, are already read.</summary>
@@ -47,16 +63,15 @@ namespace AppRefiner.ProjectSync.Usage
         {
             var builder = new StructureBuilder(dataManager, warnings);
             foreach (string page in pages) builder.WalkPage(page);
-            return new YamlMap()
-                .Set("subpages", builder.Subpages)
-                .Set("secondary_pages", builder.SecondaryPages)
-                .Set("structure", builder.ToYaml());
+            return builder.ToMap();
         }
 
         /// <summary>The pages on a component, in order.</summary>
-        private static List<string> PagesOf(IDataManager dataManager, string component, string market, List<string> warnings)
+        private static List<string> PagesOf(IDataManager dataManager, string component, string market, List<string> warnings, UsageReadCache? cache = null)
         {
-            var rows = UsageReads.Matching(dataManager, "PSPNLGROUP", new[] { "PNLGRPNAME", "MARKET" }, new[] { component, market }, GenericDefinitionReader.MaxRowsPerTable);
+            string[] columns = { "PNLGRPNAME", "MARKET" }, values = { component, market };
+            var rows = cache?.Matching(dataManager, "PSPNLGROUP", columns, values, GenericDefinitionReader.MaxRowsPerTable)
+                ?? UsageReads.Matching(dataManager, "PSPNLGROUP", columns, values, GenericDefinitionReader.MaxRowsPerTable);
             if (rows.Count >= GenericDefinitionReader.MaxRowsPerTable)
                 warnings.Add($"component {component}.{market}: {rows.Count} pages or more; the structure is incomplete");
             return rows
@@ -161,16 +176,31 @@ namespace AppRefiner.ProjectSync.Usage
 
             private readonly IDataManager dataManager;
             private readonly List<string> warnings;
+            private readonly UsageReadCache? cache;
             private readonly Scroll level0 = new() { Level = 0 };
             private readonly Dictionary<string, List<DataRow>> pages = new(StringComparer.OrdinalIgnoreCase);
             private readonly Dictionary<string, RecordInfo> records = new(StringComparer.OrdinalIgnoreCase);
             private readonly HashSet<int> unknownTypesWithPages = new();
 
-            public StructureBuilder(IDataManager dataManager, List<string> warnings)
+            public StructureBuilder(IDataManager dataManager, List<string> warnings, UsageReadCache? cache = null)
             {
                 this.dataManager = dataManager;
                 this.warnings = warnings;
+                this.cache = cache;
             }
+
+            /// <summary>The pages whose controls were read, and the records whose rows were, so far.</summary>
+            public IReadOnlyCollection<string> PagesRead => pages.Keys;
+            public IReadOnlyCollection<string> RecordsRead => records.Keys;
+
+            private List<DataRow> Rows(string table, string column, string value, int maxRows) =>
+                cache?.Matching(dataManager, table, new[] { column }, new[] { value }, maxRows) ?? UsageReads.Matching(dataManager, table, new[] { column }, new[] { value }, maxRows);
+
+            /// <summary><c>subpages</c>, <c>secondary_pages</c> and <c>structure</c>, as component.yaml had them.</summary>
+            public YamlMap ToMap() => new YamlMap()
+                .Set("subpages", Subpages)
+                .Set("secondary_pages", SecondaryPages)
+                .Set("structure", ToYaml());
 
             /// <summary>What the walk couldn't follow or read in full; complete once <see cref="Finish"/> has run.</summary>
             public IReadOnlyList<string> Warnings => warnings;
@@ -350,7 +380,7 @@ namespace AppRefiner.ProjectSync.Usage
             private List<DataRow> Fields(string page)
             {
                 if (pages.TryGetValue(page, out var cached)) return cached;
-                var rows = UsageReads.Matching(dataManager, "PSPNLFIELD", new[] { "PNLNAME" }, new[] { page }, GenericDefinitionReader.MaxRowsPerTable).OrderBy(r => DbValue.Int(r, "FIELDNUM")).ToList();
+                var rows = Rows("PSPNLFIELD", "PNLNAME", page, GenericDefinitionReader.MaxRowsPerTable).OrderBy(r => DbValue.Int(r, "FIELDNUM")).ToList();
                 if (rows.Count == 0) warnings.Add($"page {page}: no fields found");
                 if (rows.Count >= GenericDefinitionReader.MaxRowsPerTable) warnings.Add($"page {page}: {rows.Count} fields or more; the structure is incomplete");
                 pages[page] = rows;
@@ -360,10 +390,10 @@ namespace AppRefiner.ProjectSync.Usage
             private RecordInfo Record(string name)
             {
                 if (records.TryGetValue(name, out var cached)) return cached;
-                var defn = UsageReads.Matching(dataManager, "PSRECDEFN", new[] { "RECNAME" }, new[] { name }, 1);
+                var defn = Rows("PSRECDEFN", "RECNAME", name, 1);
                 var info = new RecordInfo { RecType = defn.Count > 0 ? DbValue.Int(defn[0], "RECTYPE") : -1 };
                 records[name] = info; // before expanding subrecords, so a cycle stops here
-                var fields = UsageReads.Matching(dataManager, "PSRECFIELD", new[] { "RECNAME" }, new[] { name }, GenericDefinitionReader.MaxRowsPerTable);
+                var fields = Rows("PSRECFIELD", "RECNAME", name, GenericDefinitionReader.MaxRowsPerTable);
                 if (fields.Count >= GenericDefinitionReader.MaxRowsPerTable) warnings.Add($"record {name}: {fields.Count} fields or more; the structure is incomplete");
                 foreach (var row in fields.OrderBy(r => DbValue.Int(r, "FIELDNUM")))
                 {

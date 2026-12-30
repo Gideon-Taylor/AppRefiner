@@ -57,6 +57,16 @@ namespace AppRefiner.ProjectSync.References
         public int ProjectFilesScanned { get; set; }
         public int DefinitionsScanned { get; set; }
         public List<string> ParseWarnings { get; } = new();
+
+        /// <summary>
+        /// What couldn't be looked up, or not in full, of what a page's and a component's file don't list (the components a
+        /// page is on, the records of a component's buffer), and what was kept from the last load in its place.
+        /// </summary>
+        public List<string> UsageWarnings { get; } = new();
+
+        /// <summary>The pages and components whose uses were looked up in the database, and those taken from the last load.</summary>
+        public int UsageLookedUp { get; set; }
+        public int UsageReused { get; set; }
         public List<string> Warnings { get; } = new();
         public TimeSpan Elapsed { get; set; }
 
@@ -65,6 +75,9 @@ namespace AppRefiner.ProjectSync.References
 
         /// <summary>Each definition table's highest VERSION when discovery started; saved with the cache by Apply.</summary>
         internal Dictionary<string, int>? VersionsNow { get; set; }
+
+        /// <summary>What was looked up for each page and component (<see cref="UsageReferences"/>); saved with the cache by Apply.</summary>
+        internal Dictionary<string, CachedUsage>? Usage { get; set; }
 
         public IEnumerable<ReferenceNode> ToLoad => Nodes.Where(n => n.Status == ReferenceStatus.Loaded);
 
@@ -77,6 +90,8 @@ namespace AppRefiner.ProjectSync.References
             sb.AppendLine($"Scanned {ProjectFilesScanned} project files and {DefinitionsScanned} referenced definitions in {Elapsed.TotalMilliseconds:F0} ms.");
             int reused = load.Count(n => n.Reused);
             if (reused > 0) sb.AppendLine($"Reused {reused} definitions unchanged since the last load; read {load.Count - reused} from the database.");
+            if (UsageLookedUp + UsageReused > 0)
+                sb.AppendLine($"Looked up the components of pages and the records of components for {UsageLookedUp} definitions; took {UsageReused} from the last load (nothing they came from was saved since).");
             sb.AppendLine();
             sb.AppendLine($"To load into {SyncPaths.ReferencesDir}/: {load.Count} definitions ({load.Sum(n => n.Files.Count)} files)");
             foreach (var group in load.GroupBy(n => n.Reference.Kind).OrderBy(g => g.Key))
@@ -113,6 +128,12 @@ namespace AppRefiner.ProjectSync.References
                 sb.AppendLine();
                 sb.AppendLine("== Parse warnings (references may be incomplete) ==");
                 foreach (var warning in ParseWarnings) sb.AppendLine($"  {warning}");
+            }
+            if (UsageWarnings.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("== Usage lookups (a page's components and a component's records may be incomplete or out of date) ==");
+                foreach (var warning in UsageWarnings) sb.AppendLine($"  {warning}");
             }
             return sb.ToString();
         }
@@ -183,7 +204,9 @@ namespace AppRefiner.ProjectSync.References
 
             var plan = new ReferencePlan { Root = root, Filter = filter.Describe() };
             this.root = root;
-            cache = fullLoad ? null : ReferenceCache.Load(root);
+            // Also read for a full load: what it looked up for a page or component stays when the lookup fails now.
+            var lastLoad = ReferenceCache.Load(root);
+            cache = fullLoad ? null : lastLoad;
             string? fullReason =
                 fullLoad ? "full load requested"
                 : cache == null ? "first load"
@@ -205,6 +228,8 @@ namespace AppRefiner.ProjectSync.References
                 plan.VersionsNow = DefinitionVersions.Current(dataManager, plan.Warnings);
                 plan.Mode = $"full ({fullReason})";
             }
+            var usage = new UsageReferences(dataManager, lastLoad?.Usage, changes, plan.UsageWarnings);
+            plan.Usage = usage.Entries;
             var projectPaths = new HashSet<string>(
                 manifest.Definitions.SelectMany(d => d.Files).Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
             var projectRecords = ProjectKeyValues(state, ProjectObjectType.Record, PSCLASSID.RECORD);
@@ -255,9 +280,8 @@ namespace AppRefiner.ProjectSync.References
                     continue;
                 }
                 if (scan.ParseErrors > 0) plan.ParseWarnings.Add($"{source}: {scan.ParseErrors} parse errors");
-                // A page's components and a component's records aren't in their files: they are looked up.
-                if (scanKind == ScanKind.GenericDefinition)
-                    scan.References.UnionWith(ReferenceScanner.ScanUsage(filePath, dataManager, plan.ParseWarnings).References);
+                // A page's components and a component's records aren't in their files: they are looked up, or taken from the last load.
+                if (scanKind == ScanKind.GenericDefinition) scan.References.UnionWith(usage.For(filePath));
 
                 foreach (var reference in scan.References.Concat(ResolveBareNames(scan)))
                 {
@@ -283,6 +307,8 @@ namespace AppRefiner.ProjectSync.References
                 }
             }
 
+            plan.UsageLookedUp = usage.LookedUp;
+            plan.UsageReused = usage.Reused;
             stopwatch.Stop();
             plan.Elapsed = stopwatch.Elapsed;
             return plan;
@@ -907,6 +933,7 @@ namespace AppRefiner.ProjectSync.References
                 TableVersions = plan.VersionsNow,
                 Filter = plan.Filter,
                 WrittenBy = SyncManifest.CurrentBuild,
+                Usage = plan.Usage ?? new(),
             };
             int written = 0;
             foreach (var node in toLoad)
@@ -1118,7 +1145,8 @@ namespace AppRefiner.ProjectSync.References
 
     /// <summary>
     /// <c>.apprefiner/references-cache.json</c>: what the last load wrote for each reference (file
-    /// hashes) and the definition versions it was read at, so the next load reuses unchanged ones.
+    /// hashes), what it looked up for each page and component, and the definition versions it was
+    /// read at, so the next load reuses unchanged ones.
     /// </summary>
     internal sealed class ReferenceCache
     {
@@ -1131,6 +1159,9 @@ namespace AppRefiner.ProjectSync.References
         public string? WrittenBy { get; set; }
         public Dictionary<string, CachedReference> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>What the load looked up for each page ("page:NAME") and component ("component:NAME.MARKET") of the walk.</summary>
+        public Dictionary<string, CachedUsage> Usage { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
         public static ReferenceCache? Load(string root)
         {
             string path = SyncPaths.Absolute(root, FileName);
@@ -1139,6 +1170,7 @@ namespace AppRefiner.ProjectSync.References
             {
                 var cache = System.Text.Json.JsonSerializer.Deserialize<ReferenceCache>(File.ReadAllText(path), JsonOptions);
                 if (cache != null) cache.Entries = new Dictionary<string, CachedReference>(cache.Entries, StringComparer.OrdinalIgnoreCase);
+                if (cache != null) cache.Usage = new Dictionary<string, CachedUsage>(cache.Usage ?? new(), StringComparer.OrdinalIgnoreCase);
                 return cache;
             }
             catch (Exception ex)
