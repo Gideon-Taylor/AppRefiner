@@ -156,6 +156,14 @@ namespace AppRefiner
             // Prepare a buffer to hold the window caption.
             StringBuilder caption = new(256);
             int length = GetWindowText(grandparent, caption, caption.Capacity);
+            if (length == 0)
+            {
+                // A window with tabs (a style sheet's) has an untitled tab window here; the title is on its parent.
+                StringBuilder className = new(256);
+                GetClassName(grandparent, className, className.Capacity);
+                if (className.ToString().Contains(":TabWnd:", StringComparison.Ordinal))
+                    length = GetWindowText(GetParent(grandparent), caption, caption.Capacity);
+            }
             return length > 0 ? caption.ToString() : string.Empty;
         }
 
