@@ -94,6 +94,40 @@ namespace AppRefiner.ProjectSync
         }
 
         /// <summary>
+        /// <paramref name="path"/>, or when another file has it in other case (Windows would take the two for one file) the path
+        /// with a letter written <c>%XX</c>: the first one that differs, more of them while the result is taken too. Roles BUYER and
+        /// Buyer are <c>BUYER.yaml</c> and <c>B%75yer.yaml</c>, and each reads back as its own name (<see cref="Unescape"/>).
+        /// Pivet names files the same way (its DefinitionPaths.Apart): change both.
+        /// </summary>
+        /// <param name="holder">The path another file has, as it is spelled, that is this one but for case; null when none has.</param>
+        public static string Apart(string path, Func<string, string?> holder)
+        {
+            if (holder(path) is not { } other || other == path || other.Length != path.Length) return path;
+            string result = path;
+            for (int i = 0, added = 0; i < path.Length; i++)
+            {
+                if (path[i] == other[i] || path[i] > 0xFF) continue;
+                result = result[..(i + added)] + Code(path[i]) + result[(i + added + 1)..];
+                added += 2;
+                if (holder(result) == null) return result;
+            }
+            return path;
+        }
+
+        /// <summary>Whether <paramref name="path"/> is <paramref name="plain"/> with one or more letters written <c>%XX</c> (<see cref="Apart"/>).</summary>
+        public static bool IsApart(string path, string plain)
+        {
+            int at = 0;
+            foreach (char c in plain)
+            {
+                if (at < path.Length && path[at] == c) at++;
+                else if (char.IsLetter(c) && string.CompareOrdinal(path, at, Code(c), 0, 3) == 0) at += 3;
+                else return false;
+            }
+            return at == path.Length && path.Length > plain.Length;
+        }
+
+        /// <summary>
         /// What an AppRefiner before <c>%XX</c> named the file that is now <paramref name="path"/> (the same path when nothing
         /// changed). A session synced by one can still have a changed file there: sync keeps it and writes the new path beside it.
         /// </summary>

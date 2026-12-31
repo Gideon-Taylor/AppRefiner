@@ -380,7 +380,7 @@ namespace AppRefiner.ProjectSync.Import
             Line("Empty files", $"{results.Sum(r => (long)r.EmptyFiles.Count):N0} (exported with no bytes)");
             Line("Mismatches", $"{results.Sum(r => (long)r.Mismatches.Count):N0} (files whose path isn't the listed definition)");
             Line("Shared paths", $"{results.Sum(r => (long)r.SharedPaths.Count):N0} (written by two definitions, among those exported)");
-            Line("Case-only collisions", $"{results.Sum(r => (long)r.CaseCollisions.Count):N0} (among those exported)");
+            Line("Case-only collisions", $"{results.Sum(r => (long)r.CaseCollisions.Count):N0} (among those exported; a sync names them apart with %XX)");
             Line("Unstable exports", $"{results.Sum(r => (long)r.Unstable.Count):N0} of {compared:N0} exported twice");
             Line("Incomplete lists", $"{incomplete.Count}{(incomplete.Count == 0 ? "" : " (at the end)")}");
             Line("Rows left out", $"{results.Sum(r => (long)r.LeftOut):N0} not definitions sync writes, {results.Sum(r => (long)r.Unreadable):N0} that couldn't be read as definitions");

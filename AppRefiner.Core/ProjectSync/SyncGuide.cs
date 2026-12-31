@@ -120,7 +120,9 @@ longer name, so code that refers to one has to be rewritten.
 
 Each file belongs to exactly one App Designer definition, and its path identifies that definition. A record is its `record.yaml` plus any view SQL next to it.
 In a path, `%XX` is a character of the name that a file name can't have, or a dot inside one of its dotted parts, as two hex
-digits: `A:B` is `A%3AB`, `AUX` is `%41UX`. Inside the files, names are written as they are.
+digits: `A:B` is `A%3AB`, `AUX` is `%41UX`. When two names differ only in case, one of them has a letter written so too, because
+Windows would take them for one file: roles `BUYER` and `Buyer` are `BUYER.yaml` and `B%75yer.yaml`. Inside the files, names are
+written as they are.
 
 ## Changing things
 

@@ -190,15 +190,21 @@ namespace AppRefiner.ProjectSync
             var inProject = new HashSet<string>();
             var noLongerProduced = new List<SyncedFileEntry>();
             // Each path this sync keeps or writes, as it is spelled, with the definition it is of: a second definition
-            // whose path differs from one of these in case only would be the same file on this disk.
+            // whose path differs from one of these in case only would be the same file on this disk, so it is named apart.
             var taken = new Dictionary<string, (string Path, string Label)>(StringComparer.OrdinalIgnoreCase);
             void Take(IEnumerable<string> paths, string label)
             {
                 foreach (string path in paths) taken.TryAdd(path, (path, label));
             }
 
+            // The last sync's files of the definitions still in the project keep their names, reached yet or not.
+            var stillHere = state.Items.Select(i => SyncedDefinition.IdentityOf(i.ObjectType, i.Keys)).ToHashSet();
+            var reserved = new Dictionary<string, (string Path, string Identity)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var def in previousDefs.Values.Where(d => stillHere.Contains(d.Identity)))
+                foreach (var file in def.Files) reserved.TryAdd(file.Path, (file.Path, def.Identity));
+
             int done = 0;
-            foreach (var item in state.Items)
+            foreach (var item in InCaseOrder(state.Items))
             {
                 string identity = SyncedDefinition.IdentityOf(item.ObjectType, item.Keys);
                 if (cancellationToken.IsCancellationRequested) report.Cancelled = true;
@@ -298,8 +304,12 @@ namespace AppRefiner.ProjectSync
                     continue;
                 }
 
-                // A path that another definition of this sync has in other case: one file on a disk that doesn't tell case
-                // apart, where the second would overwrite the first. The second isn't written, and says so.
+                files = NamedApart(files, previousDef, path => taken.TryGetValue(path, out var held) ? held.Path
+                    : reserved.TryGetValue(path, out var kept) && kept.Identity != identity ? kept.Path : null);
+
+                // A path that another definition of this sync still has in other case (the letters that differ have no %XX):
+                // one file on a disk that doesn't tell case apart, where the second would overwrite the first. The second
+                // isn't written, and says so.
                 var sameFile = files.Select(f => (Mine: f.RelativePath, Other: taken.TryGetValue(f.RelativePath, out var other) ? other : default))
                     .FirstOrDefault(x => x.Other.Path != null && !string.Equals(x.Other.Path, x.Mine, StringComparison.Ordinal));
                 if (sameFile.Mine != null)
@@ -348,7 +358,8 @@ namespace AppRefiner.ProjectSync
             foreach (var (identity, def) in previousDefs)
             {
                 if (inProject.Contains(identity)) continue;
-                foreach (var file in def.Files) MoveToReferences(root, file, report);
+                // One that another definition now has in other case (the one that left had the plain name) is that one's file.
+                foreach (var file in def.Files.Where(f => !produced.Contains(f.Path))) MoveToReferences(root, file, report);
             }
 
             // Cancelled: items not reached weren't checked, so keep the last sync's versions for
@@ -442,6 +453,59 @@ namespace AppRefiner.ProjectSync
             }
             WriteText(root, SyncPaths.ManifestFile, manifest.Serialize());
             return written;
+        }
+
+        /// <summary>
+        /// The items, those that are one item but for case put in order among their own places (upper case first), so that
+        /// which of them keeps its plain file name (<see cref="SyncPaths.Apart"/>) doesn't depend on the project's order.
+        /// </summary>
+        private static IReadOnlyList<LiveProjectItem> InCaseOrder(IReadOnlyList<LiveProjectItem> items)
+        {
+            var result = items.ToArray();
+            var groups = items.Select((item, at) => (Item: item, At: at, Identity: SyncedDefinition.IdentityOf(item.ObjectType, item.Keys)))
+                .GroupBy(x => x.Identity, StringComparer.OrdinalIgnoreCase).Where(g => g.Select(x => x.Identity).Distinct().Count() > 1);
+            foreach (var group in groups)
+                foreach (var (place, item) in group.Select(x => x.At).Zip(group.OrderBy(x => x.Identity, StringComparer.Ordinal).Select(x => x.Item)))
+                    result[place] = item;
+            return result;
+        }
+
+        /// <summary>
+        /// A definition's files under the names they have in this folder: a name the last sync gave it stays, and one
+        /// another file has in other case is written apart (<see cref="SyncPaths.Apart"/>). Its files that name each
+        /// other (a section its SQL) name the new paths.
+        /// </summary>
+        private static IReadOnlyList<SyncFile> NamedApart(IReadOnlyList<SyncFile> files, SyncedDefinition? previous, Func<string, string?> holder)
+        {
+            var renamed = new Dictionary<string, string>(StringComparer.Ordinal);
+            var mine = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in files.Select(f => f.RelativePath).OrderBy(p => p, StringComparer.Ordinal))
+            {
+                string named = previous?.Files.FirstOrDefault(f => SyncPaths.IsApart(f.Path, path))?.Path
+                    ?? SyncPaths.Apart(path, p => holder(p) ?? (mine.TryGetValue(p, out var other) ? other : null));
+                mine.TryAdd(named, named);
+                if (named != path) renamed[path] = named;
+            }
+            if (renamed.Count == 0) return files;
+            return files.Select(f =>
+            {
+                string path = renamed.GetValueOrDefault(f.RelativePath, f.RelativePath);
+                if (f.Bytes != null) return f with { RelativePath = path };
+                string content = f.Content;
+                foreach (var (from, to) in renamed) content = content.Replace(from, to, StringComparison.Ordinal);
+                return f with { RelativePath = path, Content = content };
+            }).ToList();
+        }
+
+        /// <summary>
+        /// An export of one definition (<see cref="ExportDefinition"/>) under the names its files have, or would get, in the
+        /// folder <paramref name="manifest"/> is of: the same ones a sync gives them.
+        /// </summary>
+        public static IReadOnlyList<SyncFile> NamedAsIn(SyncManifest manifest, string identity, IReadOnlyList<SyncFile> files)
+        {
+            var others = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in manifest.Definitions.Where(d => d.Identity != identity).SelectMany(d => d.Files)) others.TryAdd(file.Path, file.Path);
+            return NamedApart(files, manifest.Definitions.FirstOrDefault(d => d.Identity == identity), path => others.GetValueOrDefault(path));
         }
 
         /// <summary>Writes one file if sync owns it; returns the manifest entry, or null if not owned.</summary>

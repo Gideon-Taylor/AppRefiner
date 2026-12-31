@@ -446,7 +446,9 @@ conflict over. `AppRefiner.Core` gets one two-way mapping used by sync, source c
 
 - `SyncPaths.Segment` replaces characters Windows doesn't allow with `_`, which can't be undone.
   Those characters will be escaped instead.
-- Names that differ only by case would collide on Windows. They're reported.
+- Names that differ only by case would collide on Windows. The first in character order (upper case
+  first) keeps its name and the other gets its first differing letter as `%XX`: `BUYER.yaml` and
+  `B%75yer.yaml`. A name a folder already has stays. Pivet uses the same rule.
 - Indexes, translate values and similar items are stored in their owner's file and map to it.
   Turning a change inside a file back into such an item belongs to the release builder.
 - The first import proves the mapping: every definition goes from item to file and back.
