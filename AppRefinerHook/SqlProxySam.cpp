@@ -391,12 +391,8 @@ bool EnsureDescribeReady(HSAMTRAN h, uint32_t defaultStringCch, std::vector<Colu
         OutputDebugStringA(dbg);
 
         if (erc == 8) {
-            // Exec failed hard — still try describe once (some paths set cols on error)
-            if (TryDescribeColumns(h, defaultStringCch, cols, lastErr)) {
-                *alreadyExecuted = true;
-                return true;
-            }
-            err = L"SamExec failed rc=8 and describe still unavailable: " + lastErr;
+            // Failed, even if the columns could be described now: a fetch after it might say "no rows".
+            err = L"SamExec failed rc=8";
             return false;
         }
 
@@ -551,6 +547,15 @@ ExecResult ExecuteSelect(const ExecRequest& request) {
             result.rowCount++;
         };
 
+        // A read that fails part way gives no rows at all: a caller must never take part of them for the whole.
+        auto fetchFailed = [&](const wchar_t* step, int code) {
+            result.status = Status::SamError;
+            result.errorMessage = std::wstring(step) + L" failed rc=" + std::to_wstring(code) +
+                L" after " + std::to_wstring(result.rowCount) + L" row(s)";
+            result.cells.clear();
+            result.rowCount = 0;
+        };
+
         // If we already SamExec'd to populate describe info, only Fetch.
         // Otherwise ExecFetch (exec + first fetch).
         if (alreadyExecuted) {
@@ -563,51 +568,37 @@ ExecResult ExecuteSelect(const ExecRequest& request) {
             rc = g_sam.SamFetch(h);
             result.samRc = rc;
             result.fetchFlags |= kFetchedFirst;
-            if (rc == 8) {
-                result.status = Status::Ok;
-                result.rowCount = 0;
-                g_sam.SamDestroy(h);
-                return result;
-            }
-            if (rc != 0) {
-                // No first row
-                result.status = Status::Ok;
-                result.rowCount = 0;
-                g_sam.SamDestroy(h);
-                return result;
-            }
-            appendRow();
         } else {
             rc = g_sam.SamExecFetch(h, 1);
             result.samRc = rc;
             result.fetchFlags |= kFetchedFirst;
-            if (rc == 8) {
-                result.status = Status::Ok;
-                result.rowCount = 0;
-                g_sam.SamDestroy(h);
-                return result;
-            }
-            appendRow();
         }
+        if (rc != kSamRow) {
+            if (rc != kSamNoRow) fetchFailed(alreadyExecuted ? L"SamFetch" : L"SamExecFetch", rc);
+            g_sam.SamDestroy(h);
+            return result;
+        }
+        appendRow();
 
+        int frc = kSamRow;
         while (result.rowCount < maxRows && g_sam.SamFetch) {
-            int frc = g_sam.SamFetch(h);
+            frc = g_sam.SamFetch(h);
             result.lastFetchRc = frc;
             result.fetchFlags |= kFetchedMore;
-            if (frc != 0) {
+            if (frc != kSamRow) {
                 break;
             }
             appendRow();
         }
 
-        if (result.rowCount >= maxRows && g_sam.SamFetch) {
-            int frc = g_sam.SamFetch(h);
+        result.status = Status::Ok;
+        if (frc == kSamRow && result.rowCount >= maxRows && g_sam.SamFetch) {
+            frc = g_sam.SamFetch(h);
             result.lastFetchRc = frc;
             result.fetchFlags |= kFetchedMore;
-            result.status = (frc == 0) ? Status::Truncated : Status::Ok;
-        } else {
-            result.status = Status::Ok;
+            if (frc == kSamRow) result.status = Status::Truncated;
         }
+        if (frc != kSamRow && frc != kSamNoRow) fetchFailed(L"SamFetch", frc);
     } catch (...) {
         result.status = Status::SamError;
         result.errorMessage = L"Exception during SAM execution";

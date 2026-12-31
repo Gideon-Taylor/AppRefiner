@@ -5,8 +5,8 @@ namespace AppRefiner.Database.SqlProxy
 {
     /// <summary>
     /// Counts the return codes App Designer's SQL library gives, with a few example statements for each combination, in a
-    /// text file. The hook treats a fetch that failed as "no rows", as what the codes other than 0 mean isn't documented: this
-    /// shows which ones occur, and with what. Off unless <see cref="Start"/> was called. Bind values aren't written.
+    /// text file. The codes aren't documented; the hook takes 0 for a row, 3 for no (more) rows and any other for a failure, from
+    /// what this showed on one PeopleTools release. It shows whether that holds on another. Off unless <see cref="Start"/> was called. Bind values aren't written.
     /// </summary>
     public static class SqlProxyReturnCodes
     {

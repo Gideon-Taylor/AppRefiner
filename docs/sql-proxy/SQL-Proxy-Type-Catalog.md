@@ -108,7 +108,7 @@ Used in extended ExecSql request/response:
 1. **Long raw lifetime** — copy bytes out of SAM-owned memory before `SamDestroy`.  
 2. **Empty PROGTXT rows** — `ppData`/length NULL/0; represent as empty `byte[0]`.  
 3. **Max rows / map size** — open-target search can be large; cap with `Truncated` status.  
-4. **SamExecFetch rc 8** — currently treated as zero rows; may need split vs real SQL errors.  
+4. **Fetch return codes** — 0 is a row, 3 is no (more) rows (every one of 16,900 queries on PeopleTools 8.63.4, 2026-12-30); any other code is reported as a failure. AppRefiner counts the codes in `%LOCALAPPDATA%\AppRefiner\sql-codes`; other releases and SQL Server haven't been looked at.
 5. **Oracle vs SQL Server SQL text** — DataManagers already dialect-specific; connection `Dialect` must match.
 
 ---

@@ -50,12 +50,17 @@ struct ExecResult {
     uint32_t columnCount = 0;
     uint32_t rowCount = 0;
     std::vector<CellValue> cells; // row-major
-    // What SAM returned, reported as it is: what its codes other than 0 mean isn't documented, and nothing is decided on
-    // these. samRc above is the first fetch's (SamFetch, or SamExecFetch when fetchFlags lacks kFetchAfterExec).
+    // What SAM returned at each step (see kSamNoRow). samRc above is the first fetch's (SamFetch, or SamExecFetch when
+    // fetchFlags lacks kFetchAfterExec).
     int32_t execRc = 0;      // SamExec, when it ran before the first fetch
     int32_t lastFetchRc = 0; // the last SamFetch after the first row: the code that ended the rows
     uint32_t fetchFlags = 0;
 };
+
+// A fetch's codes, undocumented: 0 is a row and 3 is no (more) rows, as every one of 16,900 queries gave on PeopleTools
+// 8.63.4 (5,926 of them matched nothing). Any other code is taken for a failure.
+constexpr int kSamRow = 0;
+constexpr int kSamNoRow = 3;
 
 constexpr uint32_t kFetchAfterExec = 0x1;  // SamExec ran first (execRc)
 constexpr uint32_t kFetchedFirst = 0x2;    // the first fetch ran (samRc)
