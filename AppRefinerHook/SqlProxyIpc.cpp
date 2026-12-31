@@ -368,6 +368,10 @@ std::vector<uint8_t> BuildExecResult(const ExecResult& r) {
             break; // Null: type only
         }
     }
+    // SAM's return codes (older hooks stop before these, older clients don't read them)
+    w.WriteU32(r.fetchFlags);
+    w.WriteI32(r.execRc);
+    w.WriteI32(r.lastFetchRc);
     return w.Data();
 }
 

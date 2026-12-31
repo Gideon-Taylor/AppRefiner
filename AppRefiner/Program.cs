@@ -10,6 +10,10 @@ namespace AppRefiner
         {
             DebugUi.Install();
             Database.OracleDbConnection.TnsAdmin = () => Properties.Settings.Default.TNS_ADMIN;
+            // One file a run. Not %TEMP%: a remote desktop server can clear that at sign-out.
+            Database.SqlProxy.SqlProxyReturnCodes.Start(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppRefiner", "sql-codes", $"codes-{DateTime.Now:yyyyMMdd-HHmmss}.txt"),
+                $"AppRefiner {typeof(Program).Assembly.GetName().Version}, started {DateTime.Now:yyyy-MM-dd HH:mm}");
             // To customize application configuration such as set high DPI settings or default font,
             // see https://aka.ms/applicationconfiguration.
             Application.EnableVisualStyles();

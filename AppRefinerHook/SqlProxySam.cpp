@@ -358,7 +358,7 @@ bool TryDescribeColumns(HSAMTRAN h, uint32_t defaultStringCch, std::vector<Colum
 // Prepare / open result metadata so describe works. Sets *alreadyExecuted if SamExec ran
 // (caller must SamFetch, not SamExecFetch).
 bool EnsureDescribeReady(HSAMTRAN h, uint32_t defaultStringCch, std::vector<ColumnScratch>& cols,
-                         bool* alreadyExecuted, std::wstring& err) {
+                         bool* alreadyExecuted, ExecResult& result, std::wstring& err) {
     *alreadyExecuted = false;
 
     // 1) Always try compile (prepare) first — cheap if already done
@@ -384,6 +384,8 @@ bool EnsureDescribeReady(HSAMTRAN h, uint32_t defaultStringCch, std::vector<Colu
     //    SamExec without fetch should populate describe info; then we register buffers and Fetch.
     if (g_sam.SamExec) {
         int erc = g_sam.SamExec(h, /*a2*/ 0, /*flags*/ 1);
+        result.execRc = erc;
+        result.fetchFlags |= kFetchAfterExec;
         char dbg[96];
         sprintf_s(dbg, "SqlProxySam: SamExec (pre-describe) rc=%d\n", erc);
         OutputDebugStringA(dbg);
@@ -503,7 +505,7 @@ ExecResult ExecuteSelect(const ExecRequest& request) {
 
         if (request.columns.empty()) {
             // Ad-hoc path: compile / possibly SamExec so PS_sqlnsi fills metadata, then describe
-            if (!EnsureDescribeReady(h, defaultStringCch, cols, &alreadyExecuted, layoutErr)) {
+            if (!EnsureDescribeReady(h, defaultStringCch, cols, &alreadyExecuted, result, layoutErr)) {
                 result.status = Status::SamError;
                 result.errorMessage = layoutErr;
                 g_sam.SamDestroy(h);
@@ -560,6 +562,7 @@ ExecResult ExecuteSelect(const ExecRequest& request) {
             }
             rc = g_sam.SamFetch(h);
             result.samRc = rc;
+            result.fetchFlags |= kFetchedFirst;
             if (rc == 8) {
                 result.status = Status::Ok;
                 result.rowCount = 0;
@@ -577,6 +580,7 @@ ExecResult ExecuteSelect(const ExecRequest& request) {
         } else {
             rc = g_sam.SamExecFetch(h, 1);
             result.samRc = rc;
+            result.fetchFlags |= kFetchedFirst;
             if (rc == 8) {
                 result.status = Status::Ok;
                 result.rowCount = 0;
@@ -588,6 +592,8 @@ ExecResult ExecuteSelect(const ExecRequest& request) {
 
         while (result.rowCount < maxRows && g_sam.SamFetch) {
             int frc = g_sam.SamFetch(h);
+            result.lastFetchRc = frc;
+            result.fetchFlags |= kFetchedMore;
             if (frc != 0) {
                 break;
             }
@@ -595,7 +601,10 @@ ExecResult ExecuteSelect(const ExecRequest& request) {
         }
 
         if (result.rowCount >= maxRows && g_sam.SamFetch) {
-            result.status = (g_sam.SamFetch(h) == 0) ? Status::Truncated : Status::Ok;
+            int frc = g_sam.SamFetch(h);
+            result.lastFetchRc = frc;
+            result.fetchFlags |= kFetchedMore;
+            result.status = (frc == 0) ? Status::Truncated : Status::Ok;
         } else {
             result.status = Status::Ok;
         }

@@ -132,7 +132,9 @@ namespace AppRefiner.Database.SqlProxy
                     throw new InvalidOperationException($"SqlProxy.ExecSql: unexpected msgType {msgType}");
                 }
 
-                return ParseExecSqlResult(responsePayload);
+                var result = ParseExecSqlResult(responsePayload);
+                SqlProxyReturnCodes.Record(sql, result);
+                return result;
             }
         }
 
@@ -338,10 +340,20 @@ namespace AppRefiner.Database.SqlProxy
                 }
             }
 
+            SamCodes? codes = null;
+            if (r.Remaining >= 12)
+            {
+                uint ran = r.ReadUInt32();
+                int exec = r.ReadInt32(), last = r.ReadInt32();
+                codes = new SamCodes((ran & SamCodes.AfterExec) != 0 ? exec : null, (ran & SamCodes.FetchedFirst) != 0 ? samRc : null,
+                    (ran & SamCodes.FetchedMore) != 0 ? last : null);
+            }
+
             return new SqlProxyResult
             {
                 Status = status,
                 SamReturnCode = samRc,
+                Codes = codes,
                 ErrorMessage = string.IsNullOrEmpty(error) ? null : error,
                 Columns = columns,
                 ColumnCount = colCount,

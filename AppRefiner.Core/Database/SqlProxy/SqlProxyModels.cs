@@ -124,10 +124,22 @@
         }
     }
 
+    /// <summary>
+    /// What App Designer's SQL library returned at each step; null for a step that didn't run.
+    /// <paramref name="First"/> is the first fetch's, <paramref name="Last"/> the one that ended the rows after it.
+    /// </summary>
+    public sealed record SamCodes(int? Exec, int? First, int? Last)
+    {
+        public const uint AfterExec = 0x1, FetchedFirst = 0x2, FetchedMore = 0x4;
+    }
+
     public sealed class SqlProxyResult
     {
         public SqlProxyStatus Status { get; init; }
         public int SamReturnCode { get; init; }
+
+        /// <summary>SAM's codes for this query; null from a hook that doesn't send them. Recorded, not acted on.</summary>
+        public SamCodes? Codes { get; init; }
         public string? ErrorMessage { get; init; }
         public IReadOnlyList<SqlProxyColumnInfo>? Columns { get; init; }
         public int ColumnCount { get; init; }

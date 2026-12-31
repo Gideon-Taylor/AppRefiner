@@ -50,7 +50,16 @@ struct ExecResult {
     uint32_t columnCount = 0;
     uint32_t rowCount = 0;
     std::vector<CellValue> cells; // row-major
+    // What SAM returned, reported as it is: what its codes other than 0 mean isn't documented, and nothing is decided on
+    // these. samRc above is the first fetch's (SamFetch, or SamExecFetch when fetchFlags lacks kFetchAfterExec).
+    int32_t execRc = 0;      // SamExec, when it ran before the first fetch
+    int32_t lastFetchRc = 0; // the last SamFetch after the first row: the code that ended the rows
+    uint32_t fetchFlags = 0;
 };
+
+constexpr uint32_t kFetchAfterExec = 0x1;  // SamExec ran first (execRc)
+constexpr uint32_t kFetchedFirst = 0x2;    // the first fetch ran (samRc)
+constexpr uint32_t kFetchedMore = 0x4;     // a SamFetch after the first row ran (lastFetchRc)
 
 // Must run on App Designer UI thread only.
 ExecResult ExecuteSelect(const ExecRequest& request);
