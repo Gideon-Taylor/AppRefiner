@@ -328,7 +328,9 @@ namespace AppRefiner.ProjectSync.Catalog
                 case C.PAGE when Is(C.PAGE, C.METHOD):
                     (type, keys) = (T.PagePeopleCode, AsGiven());
                     break;
-                case C.COMPONENTINTERFACE when Is(C.COMPONENTINTERFACE, C.METHOD):
+                case C.COMPONENTINTERFACE when Is(C.COMPONENTINTERFACE, C.METHOD)
+                    || Is(C.COMPONENTINTERFACE, C.COMPINTFCPROPERTY, C.METHOD)
+                    || Is(C.COMPONENTINTERFACE, C.COMPINTFCPROPERTY, C.COMPINTFCPROPERTY, C.METHOD):
                     (type, keys) = (T.ComponentInterfacePeopleCode, AsGiven());
                     break;
                 case C.MESSAGE when Is(C.MESSAGE, C.METHOD):

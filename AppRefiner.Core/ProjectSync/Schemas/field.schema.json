@@ -33,11 +33,11 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "long", "short"],
+        "required": ["id"],
         "properties": {
           "id": { "type": "string" },
-          "long": { "type": "string" },
-          "short": { "type": "string" },
+          "long": { "type": "string", "description": "Long name. Give it on a label you add or change; missing in a synced file: blank in the database." },
+          "short": { "type": "string", "description": "Short name. Give it on a label you add or change; missing in a synced file: blank in the database." },
           "default": { "const": true, "description": "The field's default label (exactly one should have it)." }
         }
       }
@@ -48,13 +48,13 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["value", "long", "short"],
+        "required": ["value"],
         "properties": {
           "value": { "type": "string", "description": "The stored code: 1 to the field's length (at most 4), no surrounding spaces. Usually upper case." },
           "effective_date": { "type": "string", "description": "YYYY-MM-DD; 1900-01-01 when left out. A value can have several rows with different dates." },
           "status": { "enum": ["active", "inactive"], "description": "active when left out. Set inactive to retire a value data may still use (removing deletes the row)." },
-          "long": { "type": "string", "description": "Long name, 1-30 characters (the drop-down shows it)." },
-          "short": { "type": "string", "description": "Short name, 1-10 characters." }
+          "long": { "type": "string", "description": "Long name, 1-30 characters (the drop-down shows it). Give it on a value you add or change; missing in a synced file: blank in the database." },
+          "short": { "type": "string", "description": "Short name, 1-10 characters. Give it on a value you add or change; missing in a synced file: blank in the database." }
         }
       }
     },

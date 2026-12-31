@@ -26,8 +26,7 @@ namespace AppRefiner.ProjectSync
             YamlNode? root;
             try
             {
-                var stream = new YamlStream();
-                stream.Load(new StringReader(yaml));
+                var stream = SyncYaml.ReadNodes(yaml);
                 root = stream.Documents.Count == 0 ? null : stream.Documents[0].RootNode;
             }
             catch (YamlException ex)

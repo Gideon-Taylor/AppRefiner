@@ -146,7 +146,7 @@
     "ddl_parameter": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["platform", "name", "value"],
+      "required": ["platform", "name"],
       "description": "One DDL parameter override. Kept as stored. Don't edit.",
       "properties": {
         "platform": {
@@ -157,7 +157,7 @@
           ]
         },
         "name": { "type": "string", "description": "The parameter (PARMNAME), e.g. INIT, NEXT." },
-        "value": { "type": "string", "description": "Its value (PARMVALUE), as text." },
+        "value": { "type": "string", "description": "Its value (PARMVALUE), as text; left out when blank." },
         "sizing_set": { "type": "integer", "description": "SIZINGSET, written only when it isn't 0." }
       }
     }

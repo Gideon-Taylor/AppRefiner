@@ -930,7 +930,9 @@ namespace AppRefiner.ProjectSync.Handlers
                     .Set("hide_homepage_selector", tile.FlagIfSet("grouplet_hs_disabl"));
                 tile.Skip("grouplet_altheight", "grouplet_altwidth", "grouplet_display");
                 // Every content reference has a PSPRSMNUI row; only show settings that differ from the 1x1 default.
-                bool isDefault = tileMap.Count == 3 && tileMap["width"] is 1 && tileMap["height"] is 1 && tileMap["type_code"] is 1;
+                // A blank column has no key, so three keys needn't be these three.
+                bool isDefault = tileMap.Count == 3
+                    && new[] { "width", "height", "type_code" }.All(k => tileMap.TryGetValue(k, out var value) && value is 1);
                 if (!isDefault) doc.Set("tile", tileMap);
             }
             return new FormatResult(doc, Array.Empty<SyncFile>());

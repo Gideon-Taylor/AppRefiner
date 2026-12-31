@@ -164,7 +164,11 @@ namespace AppRefiner.ProjectSync.Handlers
                         Value(PSCLASSID.MARKET), Value(PSCLASSID.DBTYPE), Value(PSCLASSID.AESTEP));
 
                 case PSCLASSID.COMPONENTINTERFACE:
-                    return SyncPaths.Relative("component_interfaces", Value(PSCLASSID.COMPONENTINTERFACE), $"{evt}.pcode");
+                {
+                    // The interface's own (Methods), or a property's: the property, after the collection it is in, both of one class.
+                    var parts = pairs.Skip(1).Where(p => p.Id != PSCLASSID.METHOD && p.Value.Length > 0).Select(p => p.Value).Append(evt);
+                    return SyncPaths.Path("component_interfaces", SyncPaths.Segment(Value(PSCLASSID.COMPONENTINTERFACE)), File(parts.ToArray()));
+                }
 
                 case PSCLASSID.MESSAGE:
                 {

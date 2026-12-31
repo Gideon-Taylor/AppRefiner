@@ -22,13 +22,28 @@ namespace AppRefiner.ProjectSync.Handlers
 
         /// <summary>
         /// Platform name of a DBTYPE, or null for "all platforms": blank in the AE tables, "default"
-        /// in PSPCMPROG and project keys.
+        /// in PSPCMPROG and project keys. The AE tables store a platform as its digit, PSPCMPROG as a
+        /// name (<see cref="ProgramDbType"/>); either gives the same platform.
         /// </summary>
         public static string? Platform(string dbType)
         {
             string value = dbType.Trim();
-            return value.Length == 0 || value.Equals("default", StringComparison.OrdinalIgnoreCase) ? null : SqlSyncHandler.PlatformName(value);
+            if (value.Length == 0 || value.Equals(AllPlatforms, StringComparison.OrdinalIgnoreCase)) return null;
+            if (value.Equals(MicrosoftKey, StringComparison.OrdinalIgnoreCase)) return MicrosoftName;
+            return PlatformNames.FirstOrDefault(n => n.Equals(value, StringComparison.OrdinalIgnoreCase)) ?? SqlSyncHandler.PlatformName(value);
         }
+
+        /// <summary>
+        /// A platform (<see cref="Platform"/>, null for all) as an App Engine program's PSPCMPROG key has it: <c>default</c>,
+        /// or the platform's name, which is ours except for SQL Server's <c>MICROSFT</c> (seen on 8.63).
+        /// </summary>
+        public static string ProgramDbType(string? platform) =>
+            platform == null ? AllPlatforms : platform.Equals(MicrosoftName, StringComparison.OrdinalIgnoreCase) ? MicrosoftKey : platform;
+
+        private const string AllPlatforms = "default";
+        private const string MicrosoftKey = "MICROSFT";
+        private static readonly string MicrosoftName = SqlSyncHandler.PlatformName("7");
+        private static readonly string[] PlatformNames = Enumerable.Range(0, 9).Select(n => SqlSyncHandler.PlatformName(n.ToString())).ToArray();
 
         /// <summary><c>SECTION[.MKT][.PLATFORM]</c>, for messages; a file name joins <see cref="SectionParts"/>.</summary>
         public static string SectionStem(string section, string market, string dbType) =>

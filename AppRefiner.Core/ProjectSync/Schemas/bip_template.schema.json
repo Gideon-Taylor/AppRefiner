@@ -22,7 +22,12 @@
         "additionalProperties": false,
         "properties": {
           "effective_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-          "status": { "type": "string", "enum": ["active", "inactive"] },
+          "status": {
+            "anyOf": [
+              { "type": "string", "enum": ["active", "inactive"] },
+              { "type": "string", "pattern": "^[A-Z]{1,3}$", "description": "A stored code that isn't decoded yet." }
+            ]
+          },
           "file": { "type": "string", "description": "The template file (project-relative path)." },
           "map_file": { "type": "string", "description": "PDF templates: the field mapping file." },
           "xsd_file": { "type": "string" },
@@ -39,7 +44,12 @@
         "properties": {
           "effective_date": { "type": "string" },
           "language": { "type": "string" },
-          "status": { "type": "string", "enum": ["active", "inactive"] },
+          "status": {
+            "anyOf": [
+              { "type": "string", "enum": ["active", "inactive"] },
+              { "type": "string", "pattern": "^[A-Z]{1,3}$", "description": "A stored code that isn't decoded yet." }
+            ]
+          },
           "file": { "type": "string", "description": "The XLIFF translation file." }
         }
       }

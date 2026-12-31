@@ -21,6 +21,7 @@ namespace AppRefiner.ProjectSync
     /// column's value: blank for all platforms (<c>default</c> in a project key), else the platform's digit.</item>
     /// <item>App Engine PeopleCode (43): those four and the step.</item>
     /// <item>Component record field PeopleCode (48): component, market, record, field, event.</item>
+    /// <item>Component interface PeopleCode (42): interface, event; between them the property, after its collection if it is in one.</item>
     /// <item>Application class (58): the packages, then the class (no <c>OnExecute</c>).</item>
     /// <item>SQL object (30), HTML (51), connected query (91): the name only.</item>
     /// <item>Query (10): name, owner (blank when public). BI Publisher data source (88): type, id, owner (blank or not).</item>
@@ -148,7 +149,7 @@ namespace AppRefiner.ProjectSync
                     keys[1] = bare ? packed.Trim() : Part(0, 8);
                     keys[2] = bare ? string.Empty : Part(8, 3);
                     if (keys[2].Length == 0 || keys[2].Equals(DefaultMarket, StringComparison.OrdinalIgnoreCase)) keys[2] = DefaultMarket;
-                    keys[3] = dbType.Equals("default", StringComparison.OrdinalIgnoreCase) ? string.Empty : DbTypeOf(dbType) ?? dbType;
+                    keys[3] = AppEngineLayout.Platform(dbType) is { } platform ? DbTypeOf(platform) ?? dbType : string.Empty;
                     break;
                 }
             }
@@ -182,6 +183,9 @@ namespace AppRefiner.ProjectSync
                     // Four keys at most: the field (18) and the event share the last.
                     if (k[3].Length > 18) return null;
                     keys = new() { Key(C.COMPONENT, k[0]), Key(C.MARKET, k[1]), Key(C.RECORD, k[2]), Key(C.FIELD, k[3].PadRight(18) + k[4]) };
+                    break;
+                case T.ComponentInterfacePeopleCode:
+                    keys = k.Select((value, i) => Key(i == 0 ? C.COMPONENTINTERFACE : i == k.Count - 1 ? C.METHOD : C.COMPINTFCPROPERTY, value)).ToList();
                     break;
                 case T.AppPackagePeopleCode:
                     keys = k.Take(k.Count - 1).Select((package, i) => Key(kind.Classes[i], package)).Append(Key(C.APPLICATION_CLASS, k[^1])).ToList();
@@ -231,7 +235,7 @@ namespace AppRefiner.ProjectSync
             /// <summary>Keys that may be blank; every other key has a value.</summary>
             public int[] MayBeBlank { get; init; } = Array.Empty<int>();
 
-            /// <summary>The fewest keys an id has (an application class has one to three packages).</summary>
+            /// <summary>The fewest keys an id has (an application class has one to three packages, component interface PeopleCode up to two properties).</summary>
             public int MinKeys { get; init; } = Classes.Length;
 
             /// <summary>The handler takes the item's keys in order, whatever their classes (the table-by-table handlers do).</summary>
@@ -289,7 +293,8 @@ namespace AppRefiner.ProjectSync
             K(T.Sql, "SQL", Of(C.SQL), S("sql/{.}.sql", SqlObject)),
             G(T.FileLayout, "File Layout", Of(C.FILELAYOUT), S("file_layouts/{}.yaml")),
             G(T.ComponentInterface, "Component Interface", Of(C.COMPONENTINTERFACE), S("component_interfaces/{}/component_interface.yaml")),
-            Pc(T.ComponentInterfacePeopleCode, "Component Interface PeopleCode", Of(C.COMPONENTINTERFACE, C.METHOD), S("component_interfaces/{}/{}.pcode")),
+            Pc(T.ComponentInterfacePeopleCode, "Component Interface PeopleCode", Of(C.COMPONENTINTERFACE, C.COMPINTFCPROPERTY, C.COMPINTFCPROPERTY, C.METHOD), S("component_interfaces/{}/{.}.pcode"))
+                with { MinKeys = 2 },
             K(T.AppEngineProgram, "App Engine Program", Of(C.AEAPPLICATIONID), S("app_engines/{}/program.yaml")),
             K(T.AppEngineSection, "App Engine Section", Of(C.AEAPPLICATIONID, C.AESECTION, C.MARKET, C.DBTYPE),
                 S("app_engines/{}/{.}.section.yaml", Section), S("app_engines/{}/{.}.sql", c => SectionText(c, xslt: false)), S("app_engines/{}/{.}.xsl", c => SectionText(c, xslt: true)))

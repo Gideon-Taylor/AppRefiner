@@ -1,13 +1,18 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "BI Publisher data source",
-  "description": "bi_publisher/data_sources/<DATA_SOURCE>/data_source.yaml (PSXPDATASRC), with the schema and sample data files (PSXPSCHEMAFLMN, PSXPSMPLDTMN) beside it.",
+  "description": "bi_publisher/data_sources/<TYPE>/<DATA_SOURCE>[.<OWNER>]/data_source.yaml (PSXPDATASRC), with the schema and sample data files (PSXPSCHEMAFLMN, PSXPSMPLDTMN) beside it.",
   "type": "object",
   "additionalProperties": false,
   "required": ["data_source", "type"],
   "properties": {
     "data_source": { "type": "string" },
-    "type": { "type": "string", "enum": ["query", "connected_query", "xml_file", "rowset", "xml_doc"] },
+    "type": {
+      "anyOf": [
+        { "type": "string", "enum": ["query", "connected_query", "xml_file", "rowset", "xml_doc"] },
+        { "type": "string", "pattern": "^[A-Z]{1,3}$", "description": "A stored code that isn't decoded yet." }
+      ]
+    },
     "owner": { "type": "string", "description": "OPRID of a private data source." },
     "description": { "type": "string" },
     "active": { "type": "boolean", "description": "false when the data source is inactive." },

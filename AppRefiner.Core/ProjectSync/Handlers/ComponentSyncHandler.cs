@@ -141,8 +141,7 @@ namespace AppRefiner.ProjectSync.Handlers
             YamlDotNet.RepresentationModel.YamlMappingNode? root;
             try
             {
-                var stream = new YamlDotNet.RepresentationModel.YamlStream();
-                stream.Load(new StringReader(yaml));
+                var stream = SyncYaml.ReadNodes(yaml);
                 root = stream.Documents.Count == 1 ? stream.Documents[0].RootNode as YamlDotNet.RepresentationModel.YamlMappingNode : null;
             }
             catch (YamlDotNet.Core.YamlException ex)

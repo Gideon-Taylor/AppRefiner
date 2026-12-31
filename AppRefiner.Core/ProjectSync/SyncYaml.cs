@@ -1,5 +1,6 @@
 using YamlDotNet.Core;
 using YamlDotNet.Core.Events;
+using YamlDotNet.RepresentationModel;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.EventEmitters;
 using YamlDotNet.Serialization.NamingConventions;
@@ -10,6 +11,12 @@ namespace AppRefiner.ProjectSync
     public static class SyncYaml
     {
         /// <summary>
+        /// How many levels deep a file may nest, written or read. Page controls nest (a scroll area in a group box in a
+        /// grid...) past YamlDotNet's own limits: 50 levels written, 100 read.
+        /// </summary>
+        public const int MaxDepth = 500;
+
+        /// <summary>
         /// snake_case keys; nulls and empty lists left out. Strings that would read back as something
         /// else (~, null, true, 1, 1.0...) are quoted, so a stored "~" stays a string.
         /// </summary>
@@ -19,13 +26,36 @@ namespace AppRefiner.ProjectSync
             .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull | DefaultValuesHandling.OmitEmptyCollections)
             .DisableAliases()
             .WithEventEmitter(next => new FlowListEmitter(next))
+            .WithMaximumRecursion(MaxDepth)
             .Build();
 
         /// <summary>Reads sync's own files; tolerates keys an agent added.</summary>
         public static IDeserializer Deserializer { get; } = new DeserializerBuilder()
             .WithNamingConvention(UnderscoredNamingConvention.Instance)
             .IgnoreUnmatchedProperties()
+            .WithMaximumRecursion(MaxDepth)
             .Build();
+
+        /// <summary>
+        /// The text as YAML nodes. Throws <see cref="YamlException"/> when it isn't YAML or nests deeper than
+        /// <see cref="MaxDepth"/>, for which YamlDotNet itself throws another type.
+        /// </summary>
+        public static YamlStream ReadNodes(TextReader text)
+        {
+            var stream = new YamlStream { MaxDepth = MaxDepth };
+            try
+            {
+                stream.Load(text);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new YamlException($"couldn't be read (nested more than {MaxDepth} levels deep?): {ex.Message}", ex);
+            }
+            return stream;
+        }
+
+        /// <inheritdoc cref="ReadNodes(TextReader)"/>
+        public static YamlStream ReadNodes(string text) => ReadNodes(new StringReader(text));
 
         /// <summary>Null for false, so flags only appear when set.</summary>
         public static bool? Flag(bool value) => value ? true : null;

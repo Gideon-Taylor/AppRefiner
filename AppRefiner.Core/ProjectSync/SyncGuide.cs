@@ -57,7 +57,7 @@ longer name, so code that refers to one has to be rewritten.
 | `components/<COMP>.<MARKET>/component.yaml` | Component: properties and pages. Not in the file: its structure (the component buffer: records and fields at each scroll level, with the PeopleCode path to each scroll's rowset), subpages and secondary pages, which come from its pages (call `get_component_structure` `<COMP>.<MARKET>`) |
 | `menus/<MENU>/<BAR>.<ITEM>.<Event>.pcode` | Menu PeopleCode |
 | `menus/<MENU>/menu.yaml` | Menu: properties, bars and their items, each with the component it opens |
-| `component_interfaces/<CI>/<Method>.pcode` | Component interface PeopleCode |
+| `component_interfaces/<CI>/[[<COLLECTION>.]<PROPERTY>.]<Event>.pcode` | Component interface PeopleCode: the interface's own (`Methods.pcode`), or one property's |
 | `messages/<MSG>/...` | Message and subscription PeopleCode |
 | `sql/<NAME>[.<MARKET>][.<PLATFORM>].sql` | SQL definitions; a suffix marks a market or database-specific variant |
 | `html/<NAME>.html` | HTML definitions |
