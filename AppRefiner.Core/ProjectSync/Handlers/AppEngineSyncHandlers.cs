@@ -323,7 +323,8 @@ namespace AppRefiner.ProjectSync.Handlers
                     views.Add(a);
                     var map = new YamlMap()
                         .Set("type", AeAction.TypeName(action.Type))
-                        .Set("description", a.Text("descr"));
+                        .Set("description", a.Text("descr"))
+                        .Set("long_description", a.Text("descrlong"));
 
                     if (action.Type == "P")
                     {
@@ -376,6 +377,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 steps.Add(new YamlMap()
                     .Set("name", step.Name)
                     .Set("description", st.Text("descr"))
+                    .Set("long_description", st.Text("descrlong"))
                     .Set("active", st.Text("ae_active_status") is string active ? active == "A" : null)
                     .Set("on_error", AppEngineFormats.OnError(st.Text("ae_abend_action")))
                     .Set("commit", AppEngineFormats.CommitAfter(st.Text("ae_commit_after")))
@@ -393,6 +395,7 @@ namespace AppRefiner.ProjectSync.Handlers
                 .Set("platform", AppEngineLayout.Platform(section.DbType))
                 .Set("effective_date", section.EffDt)
                 .Set("description", s.Text("descr"))
+                .Set("long_description", s.Text("descrlong"))
                 .Set("active", s.Text("eff_status") is string status ? status == "A" : null)
                 .Set("public", s.Flag("ae_public_sw"))
                 .Set("section_type", AppEngineFormats.SectionType(s.Text("ae_section_type")))

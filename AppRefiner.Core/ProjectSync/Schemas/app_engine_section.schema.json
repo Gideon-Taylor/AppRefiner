@@ -18,6 +18,7 @@
     },
     "effective_date": { "type": "string" },
     "description": { "type": "string" },
+    "long_description": { "type": "string", "description": "The section's comments in App Designer (this variant's)." },
     "active": { "type": "boolean" },
     "public": { "type": "boolean", "description": "Callable from other programs." },
     "section_type": { "enum": ["prepare_only", "critical_updates"], "description": "Left out on a new section: prepare_only. critical_updates can't be applied: set this in App Designer." },
@@ -34,6 +35,7 @@
       "properties": {
         "name": { "type": "string", "maxLength": 8, "examples": ["Step01"], "description": "At most 8 characters, letters, digits and _. Steps are matched by name, ignoring case: renaming one deletes it and creates a new step." },
         "description": { "type": "string" },
+        "long_description": { "type": "string", "description": "The step's comments in App Designer." },
         "active": { "type": "boolean" },
         "on_error": { "enum": ["abort", "ignore", "suppress"] },
         "commit": { "enum": ["default", "later", "after_step"] },
@@ -55,6 +57,7 @@
           ]
         },
         "description": { "type": "string" },
+        "long_description": { "type": "string", "description": "The action's comments in App Designer." },
         "file": { "type": "string", "description": "The action's .sql, .pcode or (xslt, read-only) .xsl file. A new SQL action needs its .sql (the generic base text, no platform suffix), submitted with this file. A .pcode is its own item." },
         "files": {
           "type": "array",

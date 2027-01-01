@@ -297,9 +297,10 @@ Names: an App Engine program has at most 12 characters (A-Z, 0-9 and _), a secti
   the developer does it in Application Designer. The same when a program's sections can't be read at all.
 - `<SECTION>[.<MKT>][.<PLATFORM>].section.yaml` is one variant of a section: create it to add the section or the
   variant, edit it to change its steps and their actions, delete it to delete the variant (the section with its
-  last variant). Steps are matched by name, ignoring case. Left out, a new SQL action's `on_no_rows` is
-  `continue` and a new section's `section_type` is `prepare_only`. A Call Section's section must exist or be in
-  your changes, unless the call is `dynamic`.
+  last variant). Steps are matched by name, ignoring case. `long_description` on the section, a step or an
+  action is its comments in App Designer: keep it unless the change makes it wrong.
+  Left out, a new SQL action's `on_no_rows` is `continue` and a new section's `section_type` is `prepare_only`.
+  A Call Section's section must exist or be in your changes, unless the call is `dynamic`.
 - Refused, so set this in App Designer: adding or changing an XSLT action (its `.xsl` is read-only), a `restartable` Do Select, bulk
   `reuse_statement` and `critical_updates`.
 - SQL: when a section file adds or changes an action with SQL (SQL, Do Select, Do When, Do While, Do Until), its
